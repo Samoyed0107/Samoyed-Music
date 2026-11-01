@@ -9,6 +9,14 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthFailureDiagnosticCatego
 internal enum class RuntimeIdentityType { MIX_SONG_ID, ALBUM_AUDIO_ID, NONE }
 internal enum class RuntimeParserOutcome { SUCCESS, PROVIDER_FAILURE, INVALID_RESPONSE, TRANSPORT_FAILURE, NOT_RUN }
 internal enum class RuntimeFinalState { READY, EMPTY, ERROR, REJECTED, CANCELLED }
+internal enum class RuntimeCloudDeletePreflightState {
+    AUTHORITY_MISMATCH,
+    PRE_READ_FAILURE,
+    SNAPSHOT_INVALID,
+    TARGET_ABSENT,
+    TARGET_DUPLICATE,
+    READY_TO_MUTATE,
+}
 
 /** Debug-only, closed-vocabulary diagnostics. No identifiers, URLs, credentials, or bodies. */
 internal object RuntimeClosureDiagnostics {
@@ -80,6 +88,16 @@ internal object RuntimeClosureDiagnostics {
         "stage=${safeToken(stage)} backend=${backend.name} http_status=${safeStatus(httpStatus)} " +
             "transport_category=${transportCategory?.name ?: "NONE"} " +
             "transformed_body=$transformedBodyPresent exception_type=${exceptionType?.let(::safeToken) ?: "NONE"}",
+    )
+
+    fun cloudDeletePreflight(
+        backend: KugouBackend,
+        state: RuntimeCloudDeletePreflightState,
+        itemCount: Int? = null,
+        targetMatches: Int? = null,
+    ) = emit(
+        "CLOUD_DELETE_PREFLIGHT",
+        "backend=${backend.name} state=${state.name} items=${itemCount ?: -1} target_matches=${targetMatches ?: -1}",
     )
 
     fun cloudWriteInitiateWireShape(backend: KugouBackend, httpStatus: Int?, body: String) {

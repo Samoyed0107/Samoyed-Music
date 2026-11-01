@@ -77,6 +77,7 @@ class CloudWriteDeleteRepositoryStateTest {
             )
             assertEquals(CloudDeleteOutcome.Succeeded(target), result)
             assertTrue(lines.any { it.contains("event=CLOUD_WRITE_REQUEST") && it.contains("stage=CLOUD_WRITE_DELETE") })
+            assertTrue(lines.any { it.contains("event=CLOUD_DELETE_PREFLIGHT") && it.contains("state=READY_TO_MUTATE") && it.contains("backend=STANDARD") })
             assertTrue(lines.any { it.contains("event=CLOUD_WRITE_RESULT") && it.contains("stage=CLOUD_WRITE_DELETE") && it.contains("http_status=200") && it.contains("transformed_body=true") })
             assertFalse(lines.joinToString("\n").contains("secret-membership-id"))
         } finally {
@@ -169,6 +170,43 @@ class CloudWriteDeleteRepositoryStateTest {
         assertEquals(CloudDeleteOutcome.Failed(other, CloudWriteFailure.AuthorityMismatch), mismatch)
         assertEquals(0, writes)
         assertEquals(0, mismatchReads.loadCount)
+    }
+
+    @Test
+    fun deletePreflightDiagnosticsClassifyPreMutationExitsWithoutIdentifiers() = runBlocking {
+        val context = context()
+        val target = CloudMembershipId(context.accountIdentity, "secret-target")
+        val lines = mutableListOf<String>()
+        RuntimeClosureDiagnostics.setObserverForTesting(lines::add)
+        try {
+            val timeout = KugouCloudWriteRepository(
+                recordingReadRepository(ArrayDeque(listOf(CloudReadResult.Failure(CloudReadFailure.Timeout)))),
+            ).delete(context.withExecutor { error("must not mutate") }, target)
+            assertEquals(
+                CloudDeleteOutcome.Failed(target, CloudWriteFailure.ReadFailure(CloudReadFailure.Timeout)),
+                timeout,
+            )
+
+            val absent = KugouCloudWriteRepository(
+                recordingReadRepository(ArrayDeque(listOf(success(context, emptyList())))),
+            ).delete(context.withExecutor { error("must not mutate") }, target)
+            assertEquals(CloudDeleteOutcome.NoOpAlreadySatisfied(target), absent)
+
+            val other = CloudMembershipId(AccountIdentity(AccountProvider.KUGOU, "other-account"), "secret-target")
+            val mismatch = KugouCloudWriteRepository(
+                recordingReadRepository(ArrayDeque(listOf(success(context, listOf(item(target)))))),
+            ).delete(context.withExecutor { error("must not mutate") }, other)
+            assertEquals(CloudDeleteOutcome.Failed(other, CloudWriteFailure.AuthorityMismatch), mismatch)
+        } finally {
+            RuntimeClosureDiagnostics.setObserverForTesting(null)
+        }
+
+        val joined = lines.joinToString("\n")
+        assertTrue(lines.any { it.contains("event=CLOUD_DELETE_PREFLIGHT") && it.contains("state=PRE_READ_FAILURE") })
+        assertTrue(lines.any { it.contains("event=CLOUD_DELETE_PREFLIGHT") && it.contains("state=TARGET_ABSENT") })
+        assertTrue(lines.any { it.contains("event=CLOUD_DELETE_PREFLIGHT") && it.contains("state=AUTHORITY_MISMATCH") })
+        assertFalse(joined.contains("secret-target"))
+        assertFalse(joined.contains("other-account"))
     }
 
     @Test

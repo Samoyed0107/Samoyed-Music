@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_DELETE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.CLOUD_WRITE_DELETE_URL
 import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
+import com.wenking.samoyedmusic.diagnostics.RuntimeCloudDeletePreflightState
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
@@ -42,19 +43,53 @@ internal class KugouCloudWriteRepository(
             target.sessionNamespace != context.sessionNamespace ||
             context.sessionGeneration.namespace != context.sessionNamespace
         ) {
+            RuntimeClosureDiagnostics.cloudDeletePreflight(
+                backend = context.sessionNamespace.backend,
+                state = RuntimeCloudDeletePreflightState.AUTHORITY_MISMATCH,
+            )
             return CloudDeleteOutcome.Failed(target, CloudWriteFailure.AuthorityMismatch)
         }
         val preRead = readAuthoritative(context)
         val preSnapshot = when (preRead) {
-            is AuthoritativeRead.Failure -> return CloudDeleteOutcome.Failed(target, preRead.failure)
+            is AuthoritativeRead.Failure -> {
+                RuntimeClosureDiagnostics.cloudDeletePreflight(
+                    backend = context.sessionNamespace.backend,
+                    state = if (preRead.failure == CloudWriteFailure.InvalidAuthoritativeState) {
+                        RuntimeCloudDeletePreflightState.SNAPSHOT_INVALID
+                    } else {
+                        RuntimeCloudDeletePreflightState.PRE_READ_FAILURE
+                    },
+                )
+                return CloudDeleteOutcome.Failed(target, preRead.failure)
+            }
             is AuthoritativeRead.Success -> preRead.snapshot
         }
 
         val matches = preSnapshot.orderedItems.filter { it.membershipId == target }
-        if (matches.isEmpty()) return CloudDeleteOutcome.NoOpAlreadySatisfied(target)
+        if (matches.isEmpty()) {
+            RuntimeClosureDiagnostics.cloudDeletePreflight(
+                backend = context.sessionNamespace.backend,
+                state = RuntimeCloudDeletePreflightState.TARGET_ABSENT,
+                itemCount = preSnapshot.orderedItems.size,
+                targetMatches = 0,
+            )
+            return CloudDeleteOutcome.NoOpAlreadySatisfied(target)
+        }
         if (matches.size != 1) {
+            RuntimeClosureDiagnostics.cloudDeletePreflight(
+                backend = context.sessionNamespace.backend,
+                state = RuntimeCloudDeletePreflightState.TARGET_DUPLICATE,
+                itemCount = preSnapshot.orderedItems.size,
+                targetMatches = matches.size,
+            )
             return CloudDeleteOutcome.Failed(target, CloudWriteFailure.InvalidAuthoritativeState)
         }
+        RuntimeClosureDiagnostics.cloudDeletePreflight(
+            backend = context.sessionNamespace.backend,
+            state = RuntimeCloudDeletePreflightState.READY_TO_MUTATE,
+            itemCount = preSnapshot.orderedItems.size,
+            targetMatches = 1,
+        )
 
         currentCoroutineContext().ensureActive()
         val request = deleteRequest(context, matches.single())
