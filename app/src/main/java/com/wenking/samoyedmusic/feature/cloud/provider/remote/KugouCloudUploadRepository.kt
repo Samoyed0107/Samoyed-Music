@@ -22,6 +22,7 @@ import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudProviderItem
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadRepository
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadResult
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadSnapshot
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadAssetReader
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadFingerprint
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadLocalAsset
@@ -241,6 +242,7 @@ internal class KugouCloudUploadRepository(
             ) {
                 CloudUploadOutcome.Ambiguous("云盘回读不属于当前上传会话，结果待确认。", fingerprint)
             } else {
+                emitReconcileSnapshotDiagnostics(snapshot, asset, fingerprint, context)
                 exactMembership(snapshot.orderedItems, fingerprint, context)
                     ?.let { CloudUploadOutcome.Succeeded(it, fingerprint) }
                     ?: CloudUploadOutcome.Ambiguous("Provider 尚未在云盘回读中确认该文件。", fingerprint)
@@ -288,6 +290,36 @@ internal class KugouCloudUploadRepository(
         return runCatching {
             JsonParser.parseString(response.body).takeIf(JsonElement::isJsonObject)?.asJsonObject
         }.getOrNull()
+    }
+
+    private fun emitReconcileSnapshotDiagnostics(
+        snapshot: CloudReadSnapshot,
+        asset: CloudUploadLocalAsset,
+        fingerprint: CloudUploadFingerprint,
+        context: AuthenticatedRequestContext,
+    ) {
+        val expectedHash = fingerprint.md5.lowercase()
+        val expectedFileName = providerCloudFileName(asset)
+        val scoped = snapshot.orderedItems.filter {
+            it.membershipId.accountIdentity == context.accountIdentity &&
+                it.membershipId.sessionNamespace == context.sessionNamespace
+        }
+        fun hashMatches(item: CloudProviderItem): Boolean =
+            expectedHash in listOfNotNull(item.providerHash, item.providerStandardHash).map(String::lowercase)
+        fun sizeMatches(item: CloudProviderItem): Boolean =
+            item.sizeBytes == null || item.sizeBytes == fingerprint.sizeBytes
+        fun filenameMatches(item: CloudProviderItem): Boolean =
+            item.fileName?.equals(expectedFileName, ignoreCase = true) == true
+        RuntimeClosureDiagnostics.cloudUploadReconcileSnapshot(
+            backend = context.sessionNamespace.backend,
+            itemCount = scoped.size,
+            hashMatches = scoped.count(::hashMatches),
+            sizeMatches = scoped.count(::sizeMatches),
+            filenameMatches = scoped.count(::filenameMatches),
+            hashSizeMatches = scoped.count { hashMatches(it) && sizeMatches(it) },
+            filenameSizeMatches = scoped.count { filenameMatches(it) && sizeMatches(it) },
+            listVersionPresent = snapshot.providerListVersion != null,
+        )
     }
 
     private fun exactMembership(

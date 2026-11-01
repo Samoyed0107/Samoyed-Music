@@ -178,6 +178,22 @@ internal object RuntimeClosureDiagnostics {
             "external_host_present=$externalHostPresent external_host_accepted=$externalHostAccepted",
     )
 
+    fun cloudUploadReconcileSnapshot(
+        backend: KugouBackend,
+        itemCount: Int,
+        hashMatches: Int,
+        sizeMatches: Int,
+        filenameMatches: Int,
+        hashSizeMatches: Int,
+        filenameSizeMatches: Int,
+        listVersionPresent: Boolean,
+    ) = emit(
+        "CLOUD_UPLOAD_RECONCILE_SNAPSHOT",
+        "backend=${backend.name} items=$itemCount hash_matches=$hashMatches size_matches=$sizeMatches " +
+            "filename_matches=$filenameMatches hash_size_matches=$hashSizeMatches " +
+            "filename_size_matches=$filenameSizeMatches list_ver_present=$listVersionPresent",
+    )
+
     fun comments(
         stage: String,
         backend: KugouBackend,

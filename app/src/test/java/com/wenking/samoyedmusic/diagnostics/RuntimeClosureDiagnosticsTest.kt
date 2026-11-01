@@ -8,6 +8,35 @@ import org.junit.Test
 
 class RuntimeClosureDiagnosticsTest {
     @Test
+    fun cloudReconcileDiagnosticsExposeCountsOnly() {
+        val lines = mutableListOf<String>()
+        RuntimeClosureDiagnostics.setObserverForTesting(lines::add)
+        try {
+            RuntimeClosureDiagnostics.cloudUploadReconcileSnapshot(
+                backend = KugouBackend.STANDARD,
+                itemCount = 45,
+                hashMatches = 0,
+                sizeMatches = 1,
+                filenameMatches = 1,
+                hashSizeMatches = 0,
+                filenameSizeMatches = 1,
+                listVersionPresent = true,
+            )
+        } finally {
+            RuntimeClosureDiagnostics.setObserverForTesting(null)
+        }
+
+        val joined = lines.joinToString("\n")
+        assertTrue(joined.contains("CLOUD_UPLOAD_RECONCILE_SNAPSHOT"))
+        assertTrue(joined.contains("backend=STANDARD"))
+        assertTrue(joined.contains("items=45"))
+        assertTrue(joined.contains("hash_matches=0"))
+        assertTrue(joined.contains("filename_size_matches=1"))
+        assertFalse(joined.contains("电击小子"))
+        assertFalse(joined.contains("abcdef", ignoreCase = true))
+    }
+
+    @Test
     fun rank599AndCommentsDiagnosticsExposeOnlyClosedSanitizedCategories() {
         val lines = mutableListOf<String>()
         RuntimeClosureDiagnostics.setObserverForTesting(lines::add)
