@@ -37,6 +37,25 @@ class KugouLiteAudioSourceAdmissionTest {
         )
     }
 
+    @Test fun statusTwoBuyOnlyIsTypedPaywallButUnknownMemberStillFailsClosed() {
+        assertEquals(
+            KugouLiteAudioSourceOutcome.Paywall,
+            KugouLiteAudioSourceAdmission.admit(
+                200,
+                bytes("""{"status":2,"errcode":0,"fail_process":["buy"],"url":[]}"""),
+                hash,
+            ),
+        )
+        assertEquals(
+            KugouLiteAudioSourceOutcome.InvalidResponse,
+            KugouLiteAudioSourceAdmission.admit(
+                200,
+                bytes("""{"status":2,"errcode":0,"fail_process":["buy","unknown"],"url":[]}"""),
+                hash,
+            ),
+        )
+    }
+
     @Test fun statusThreeWithoutBusinessErrorRequiresAuthenticatedFreeListen() {
         assertEquals(
             KugouLiteAudioSourceOutcome.AuthenticatedFreeListenRequired,

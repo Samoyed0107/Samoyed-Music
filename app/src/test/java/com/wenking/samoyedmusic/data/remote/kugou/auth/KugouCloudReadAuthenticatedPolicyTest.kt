@@ -360,6 +360,7 @@ class KugouCloudReadAuthenticatedPolicyTest {
                 AuthenticatedRequestPurpose("profile-read"),
                 AuthenticatedRequestPurpose("listening-rank-read"),
                 AuthenticatedRequestPurpose("account-read"),
+                AuthenticatedRequestPurpose("purchased-read"),
                 AuthenticatedRequestPurpose("account-write-cloudlist-add-list"),
                 AuthenticatedRequestPurpose("account-write-cloudlist-add-songs"),
                 AuthenticatedRequestPurpose("account-write-cloudlist-delete-songs"),

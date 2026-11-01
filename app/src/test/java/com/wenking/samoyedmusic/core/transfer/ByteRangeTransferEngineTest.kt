@@ -17,6 +17,38 @@ import org.junit.Test
 
 class ByteRangeTransferEngineTest {
     @Test
+    fun responseCancelSignalsTransportButOwnerCloseOwnsStreamAndResponseCleanup() {
+        var transportCancels = 0
+        var inputCloses = 0
+        var responseCloses = 0
+        val input = object : InputStream() {
+            override fun read(): Int = -1
+            override fun close() {
+                inputCloses += 1
+            }
+        }
+        val response = ByteRangeTransferResponse(
+            statusCode = 200,
+            input = input,
+            contentLength = 0,
+            contentRangeStart = null,
+            cancelAction = { transportCancels += 1 },
+            closeAction = { responseCloses += 1 },
+        )
+
+        response.cancel()
+
+        assertEquals(1, transportCancels)
+        assertEquals(0, inputCloses)
+        assertEquals(0, responseCloses)
+
+        response.close()
+
+        assertEquals(1, inputCloses)
+        assertEquals(1, responseCloses)
+    }
+
+    @Test
     fun freshTransferWritesVerifiedBytesAndClosesResponse() {
         val partial = tempFile()
         val progress = mutableListOf<ByteTransferProgress>()
@@ -304,6 +336,7 @@ class ByteRangeTransferEngineTest {
                     status = 200,
                     input = blocking,
                     contentLength = 8,
+                    cancelAction = blocking::cancelTransport,
                     closeAction = { responseClosed = true },
                 )
             },
@@ -385,6 +418,7 @@ class ByteRangeTransferEngineTest {
         rangeStart: Long? = null,
         rangeEnd: Long? = null,
         rangeTotal: Long? = null,
+        cancelAction: () -> Unit = {},
         closeAction: () -> Unit = {},
     ) = ByteRangeTransferResponse(
         statusCode = status,
@@ -393,6 +427,7 @@ class ByteRangeTransferEngineTest {
         contentRangeStart = rangeStart,
         contentRangeEnd = rangeEnd,
         contentRangeTotal = rangeTotal,
+        cancelAction = cancelAction,
         closeAction = closeAction,
     )
 
@@ -447,6 +482,7 @@ class ByteRangeTransferEngineTest {
     private class BlockingInputStream : InputStream() {
         val entered = CountDownLatch(1)
         private val released = CountDownLatch(1)
+        @Volatile private var transportCancelled = false
         @Volatile var closed = false
             private set
 
@@ -459,8 +495,13 @@ class ByteRangeTransferEngineTest {
         override fun read(b: ByteArray, off: Int, len: Int): Int {
             entered.countDown()
             released.await(2, TimeUnit.SECONDS)
-            if (closed) throw IOException("cancelled")
+            if (transportCancelled || closed) throw IOException("cancelled")
             return -1
+        }
+
+        fun cancelTransport() {
+            transportCancelled = true
+            released.countDown()
         }
 
         override fun close() {

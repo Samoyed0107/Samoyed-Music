@@ -239,6 +239,38 @@ class KugouDownloadSourceRepositoryTest {
     }
 
     @Test
+    fun standardUnresolvedExactRenditionUsesAuthenticatedProviderVerification() = runBlocking {
+        val unresolvedRequest = request(AudioQuality.HighQuality)
+        var authenticatedCalls = 0
+        val result = fixtureRepository(
+            privilegeDataSource = KugouDownloadPrivilegeDataSource {
+                RemoteDataResult.Success(
+                    privilegeEvidence(capability(AudioQuality.HighQuality, HIGH_HASH, DownloadAccess.Unresolved)),
+                )
+            },
+            sourceDataSource = KugouDownloadSourceDataSource { _, _ ->
+                error("Unresolved Standard verification must use the current-account source route.")
+            },
+            authenticatedSourceDataSource = identityAwareAuthenticatedSource { hash, quality, lookup ->
+                authenticatedCalls++
+                assertEquals(HIGH_HASH, hash)
+                assertEquals(AudioQuality.HighQuality, quality)
+                assertEquals(requireNotNull(unresolvedRequest.songRef).nativeId, lookup.mixSongId)
+                KugouAuthenticatedTrackerDataResult.Success(
+                    sourceEvidence(hash = HIGH_HASH, bitrate = 320_000, q = "320"),
+                )
+            },
+        ).resolve(unresolvedRequest)
+
+        assertTrue("$result", result is DownloadSourceResult.Success)
+        assertEquals(1, authenticatedCalls)
+        assertEquals(
+            DownloadSourceAuthorityScope.CurrentAccountSession,
+            (result as DownloadSourceResult.Success).descriptor.authorityScope,
+        )
+    }
+
+    @Test
     fun restrictedStandardDownload_hydratesMixSongIdBeforeTrackerAlbumAudioUse() = runBlocking {
         val restrictedRequest = request(AudioQuality.HighQuality)
         var observedLookup: KugouAudioIdentityLookup? = null

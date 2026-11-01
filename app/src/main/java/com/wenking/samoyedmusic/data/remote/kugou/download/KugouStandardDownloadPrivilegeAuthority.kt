@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.data.remote.kugou.download
 
+import android.util.Log
+import com.wenking.samoyedmusic.BuildConfig
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.Strictness
@@ -15,6 +17,12 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTracker
 import com.wenking.samoyedmusic.data.remote.kugou.auth.standardDownloadPrivilegeRequest
 import com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileProtocol
 import com.wenking.samoyedmusic.feature.account.auth.*
+import com.wenking.samoyedmusic.feature.account.purchased.KugouPurchasedPlaybackEvidenceSource
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedContentEvidence
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedDownloadEvidenceSource
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedDownloadProbe
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedPlaybackEvidenceResult
+import com.wenking.samoyedmusic.feature.account.purchased.matchesDownloadProbe
 import com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadCapabilityResult
@@ -40,11 +48,13 @@ internal class KugouStandardDownloadPrivilegeAuthority(
     private val currentContext: () -> AuthenticatedRequestContext?,
     private val isContextCurrent: (AuthenticatedRequestContext) -> Boolean,
     private val invalidateUnauthorized: (AuthenticatedRequestContext) -> Unit = {},
+    private val purchasedEvidenceSource: PurchasedDownloadEvidenceSource? = null,
 ) : StandardDownloadPrivilegeAuthority {
     constructor(runtime: ProductionAuthRuntime) : this(
         { runtime.authenticatedRequestContext },
         { runtime.isCurrent(it) && runtime.isCurrentSessionGeneration(it.sessionGeneration) },
         { runtime.invalidateProviderSessionIfCurrent(it, ProviderSessionInvalidation.Revoked) },
+        KugouPurchasedPlaybackEvidenceSource(runtime),
     )
 
     override fun isCurrent(snapshot: StandardDownloadPrivilegeSnapshot): Boolean = isContextCurrent(snapshot.context)
@@ -172,9 +182,131 @@ internal class KugouStandardDownloadPrivilegeAuthority(
             ) rendition.copy(capability = rendition.capability.copy(access = DownloadAccess.ExactSourceCandidate))
             else rendition
         }) else withStandard
+
+        if (BuildConfig.DEBUG) {
+            for ((quality, rendition) in interpreted.renditions) {
+                val tuple = rendition.providerPrivilege
+                runCatching {
+                    Log.d(
+                        "FourIssuePadDiag",
+                        "event=STANDARD_DOWNLOAD_AUTHORITY " +
+                            "quality=${quality.name} " +
+                            "status=${tuple.status} " +
+                            "privilege=${tuple.privilege} " +
+                            "fail_process=${tuple.failProcess} " +
+                            "pay_type=${tuple.payType} " +
+                            "access=${when (rendition.capability.access) {
+                                DownloadAccess.Free -> "FREE"
+                                DownloadAccess.VipRequired -> "VIP_REQUIRED"
+                                DownloadAccess.AuthRequired -> "AUTH_REQUIRED"
+                                DownloadAccess.ExactSourceCandidate -> "EXACT_SOURCE_CANDIDATE"
+                                DownloadAccess.Unresolved -> "UNRESOLVED"
+                                is DownloadAccess.Unavailable -> "UNAVAILABLE"
+                            }} " +
+                            "vip_positive=${vip > 0} " +
+                            "purchased_source_present=${purchasedEvidenceSource != null}",
+                    )
+                }
+            }
+            runCatching {
+                Log.d(
+                    "FourIssuePadDiag",
+                    "event=STANDARD_PURCHASE_OVERLAY_GATE " +
+                        "vip_positive=${vip > 0} " +
+                        "purchased_source_present=${purchasedEvidenceSource != null} " +
+                        "overlay_entered=${purchasedEvidenceSource != null}",
+                )
+            }
+        }
+
+        val purchaseAware = if (purchasedEvidenceSource != null) {
+            val albumAudioId = identity.albumAudioId.toLongOrNull()?.takeIf { it > 0L } ?: return invalid()
+            val currentAlbumId = albumId.toLongOrNull()?.takeIf { it > 0L } ?: return invalid()
+            val updated = interpreted.renditions.toMutableMap()
+            for ((quality, rendition) in interpreted.renditions) {
+                val purchasedCandidateTuple =
+                    rendition.providerPrivilege == KugouDownloadProviderPrivilege(0, 2, 4, 1) ||
+                        rendition.providerPrivilege == KugouDownloadProviderPrivilege(4, 10, 0, 0)
+                if (!purchasedCandidateTuple ||
+                    rendition.capability.access !is DownloadAccess.Unavailable ||
+                    !rendition.capability.providerRenditionHash.matches(Regex("[0-9a-f]{32}")) ||
+                    (quality != AudioQuality.Standard && rendition.goods?.let { goods ->
+                        goods.goodsId != null && goods.goodsId > 0 &&
+                            goods.albumId == currentAlbumId &&
+                            goods.albumAudioId == albumAudioId
+                    } != true)
+                ) {
+                    continue
+                }
+
+                val probe = PurchasedDownloadProbe(
+                    albumAudioId = albumAudioId,
+                    albumId = currentAlbumId,
+                    requestedQuality = quality,
+                    providerContentHash = rendition.capability.providerRenditionHash,
+                )
+                val purchased = purchasedEvidenceSource.lookup(context, probe)
+                coroutineContext.ensureActive()
+                if (!isContextCurrent(context)) return authRequired()
+                when (purchased) {
+                    PurchasedPlaybackEvidenceResult.Stale -> return authRequired()
+                    is PurchasedPlaybackEvidenceResult.Unavailable -> Unit
+                    PurchasedPlaybackEvidenceResult.InvalidIdentity ->
+                        return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+                    is PurchasedPlaybackEvidenceResult.Current -> {
+                        if (purchased.evidence.matchesDownloadProbe(
+                                context,
+                                probe,
+                                KugouSessionNamespace.STANDARD,
+                            )
+                        ) {
+                            updated[quality] = rendition.copy(
+                                capability = rendition.capability.copy(
+                                    access = DownloadAccess.ExactSourceCandidate,
+                                ),
+                            )
+                        }
+                    }
+                    PurchasedPlaybackEvidenceResult.NotPurchased -> Unit
+                }
+            }
+            interpreted.copy(renditions = updated)
+        } else {
+            interpreted
+        }
+
+        // The current-account authority has already strictly bound account, session, Song identity,
+        // AlbumID/AlbumAudioID and exact rendition hashes above. Do not turn a merely unrecognized
+        // Provider tuple into a local denial: carry it as Unresolved to the read-only authenticated
+        // Download Source, which remains final authority. Known explicit unavailable shapes stay
+        // fail-closed, and the anonymous/global parser remains unchanged.
+        val providerFirst = purchaseAware.copy(renditions = purchaseAware.renditions.mapValues { (quality, rendition) ->
+            val tuple = rendition.providerPrivilege
+            val knownExplicitUnavailable = tuple == KugouDownloadProviderPrivilege(0, 0, 0, 0) ||
+                tuple == KugouDownloadProviderPrivilege(0, 2, 4, 1) ||
+                tuple == KugouDownloadProviderPrivilege(0, 8, 4, 3) ||
+                tuple == KugouDownloadProviderPrivilege(2, 10, 0, 0)
+            val identityBound = rendition.capability.providerRenditionHash.matches(Regex("[0-9a-f]{32}")) &&
+                (quality == AudioQuality.Standard || rendition.goods?.let { goods ->
+                    goods.goodsId != null && goods.goodsId > 0 &&
+                        goods.albumId?.toString() == albumId &&
+                        goods.albumAudioId?.toString() == identity.albumAudioId
+                } == true)
+            if (rendition.capability.access is DownloadAccess.Unavailable &&
+                !knownExplicitUnavailable &&
+                identityBound
+            ) {
+                rendition.copy(
+                    capability = rendition.capability.copy(access = DownloadAccess.Unresolved),
+                )
+            } else {
+                rendition
+            }
+        })
+
         coroutineContext.ensureActive()
         if (!isContextCurrent(context)) return authRequired()
-        return RemoteDataResult.Success(StandardDownloadPrivilegeSnapshot(interpreted, context, vip))
+        return RemoteDataResult.Success(StandardDownloadPrivilegeSnapshot(providerFirst, context, vip))
     }
 }
 

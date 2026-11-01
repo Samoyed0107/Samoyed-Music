@@ -35,26 +35,31 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class R37PickerSafetyRegressionTest {
     @Test
-    fun unresolvedAndUnavailableKeepDistinctMessagesAndCannotPrepare() = runTest {
+    fun unresolvedCurrentAuthorityReachesProviderVerificationWhileUnavailableDoesNot() = runTest {
         val authority = SessionGenerationAuthority()
         val options = listOf(
             option(AudioQuality.Standard, DownloadAccess.Unresolved),
             option(AudioQuality.HighQuality, DownloadAccess.Unavailable()),
         )
+        val verified = mutableListOf<AudioQuality>()
         val batch = verifyStandardDownloadAdmissions(
             song(), options,
-            StandardDownloadAdmissionRepository { _, _ -> error("Neither capability is a source candidate") },
+            StandardDownloadAdmissionRepository { _, quality ->
+                verified += quality
+                authorized(quality, 12_345L)
+            },
             token(authority), current(authority),
         )
         val rows = standardUpgradeOptions(
             options, emptySet(), admissions = batch.admissions, vipPreparationSupported = true,
         ).associateBy(PlaylistDownloadOption::quality)
 
-        assertEquals("下载授权状态尚未验证", rows.getValue(AudioQuality.Standard).unavailableReason)
+        assertEquals(listOf(AudioQuality.Standard), verified)
+        assertTrue(rows.getValue(AudioQuality.Standard).enabled)
+        assertNull(rows.getValue(AudioQuality.Standard).unavailableReason)
+        assertEquals(12_345L, rows.getValue(AudioQuality.Standard).estimatedBytes)
         assertEquals("当前账户无该音质下载权限", rows.getValue(AudioQuality.HighQuality).unavailableReason)
-        assertFalse(rows.getValue(AudioQuality.Standard).enabled)
         assertFalse(rows.getValue(AudioQuality.HighQuality).enabled)
-        assertNull(rows.getValue(AudioQuality.Standard).estimatedBytes)
         assertNull(rows.getValue(AudioQuality.HighQuality).estimatedBytes)
     }
 

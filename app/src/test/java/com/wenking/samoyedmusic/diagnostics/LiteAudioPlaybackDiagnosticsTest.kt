@@ -30,6 +30,28 @@ class LiteAudioPlaybackDiagnosticsTest {
         LiteAudioPlaybackDiagnostics.emit(PlaybackDiagnosticAttempt(32L), LiteAudioPlaybackDiagnostics.Stage.PROVIDER_VIP)
     }
 
+    @Test fun `purchased candidate category is fixed safe and payload free`() {
+        val lines = mutableListOf<String>()
+        PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+        LiteAudioPlaybackDiagnostics.emit(
+            PlaybackDiagnosticAttempt(34L),
+            LiteAudioPlaybackDiagnostics.Stage.AUTHORIZATION_ADMISSION,
+            "PURCHASED_CANDIDATE",
+        )
+        LiteAudioPlaybackDiagnostics.emit(
+            PlaybackDiagnosticAttempt(34L),
+            LiteAudioPlaybackDiagnostics.Stage.AUTHORIZATION_ADMISSION,
+            "PURCHASED_CANDIDATE token=https://private.example/secret",
+        )
+
+        if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
+            assertEquals(1, lines.size)
+            assertTrue(lines.single().contains("category=PURCHASED_CANDIDATE"))
+            assertFalse(lines.single().contains("private.example"))
+            assertFalse(lines.single().contains("token="))
+        } else assertTrue(lines.isEmpty())
+    }
+
     @Test fun `charged diagnostics stay typed closed and payload free`() {
         val lines = mutableListOf<String>()
         PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }

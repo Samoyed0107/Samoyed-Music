@@ -153,7 +153,14 @@ sealed interface ByteTransferOutcome {
     ) : ByteTransferOutcome
 }
 
-/** One opened HTTP-like response. The caller owns and closes it. */
+/**
+ * One opened HTTP-like response.
+ *
+ * The transfer owner is the only thread allowed to close [input]/the response. [cancel] only
+ * signals the transport to abort a blocking I/O operation; the transfer loop then unwinds and
+ * closes the response from its owning thread. This avoids racing Okio reads with a foreign-thread
+ * ResponseBody/InputStream close.
+ */
 class ByteRangeTransferResponse(
     val statusCode: Int,
     val input: InputStream,
@@ -168,7 +175,6 @@ class ByteRangeTransferResponse(
 
     fun cancel() {
         cancelAction()
-        close()
     }
 
     override fun close() {

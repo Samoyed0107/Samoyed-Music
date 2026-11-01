@@ -210,7 +210,7 @@ class DownloadTransferConcurrencyTest {
     }
 
     @Test
-    fun pauseDispatchesSocketCloseOffCallerThread_andStillStopsPhysicalRead() {
+    fun pauseDispatchesTransportCancelOffCallerThread_andOwnerClosesResponse() {
         val request = request()
         val partial = tempFile()
         val blocking = BlockingInputStream()
@@ -242,6 +242,7 @@ class DownloadTransferConcurrencyTest {
             assertTrue(result.result is DownloadTransferResult.Paused)
             assertTrue(blocking.closed)
             assertNotEquals(caller, controlThread.get())
+            assertNotEquals(controlThread.get(), blocking.closeThread)
         } finally {
             transferExecutor.shutdownNow()
         }
@@ -642,7 +643,10 @@ class DownloadTransferConcurrencyTest {
     private class BlockingInputStream : InputStream() {
         val entered = CountDownLatch(1)
         private val release = CountDownLatch(1)
+        @Volatile private var transportCancelled: Boolean = false
         @Volatile var closed: Boolean = false
+            private set
+        @Volatile var closeThread: Thread? = null
             private set
 
         override fun read(): Int {
@@ -654,11 +658,17 @@ class DownloadTransferConcurrencyTest {
         override fun read(b: ByteArray, off: Int, len: Int): Int {
             entered.countDown()
             release.await(2, TimeUnit.SECONDS)
-            if (closed) throw IOException("cancelled")
+            if (transportCancelled || closed) throw IOException("cancelled")
             return -1
         }
 
+        fun cancelTransport() {
+            transportCancelled = true
+            release.countDown()
+        }
+
         override fun close() {
+            closeThread = Thread.currentThread()
             closed = true
             release.countDown()
         }
@@ -668,6 +678,7 @@ class DownloadTransferConcurrencyTest {
         private val firstChunk = "abcd".toByteArray()
         private var firstDelivered = false
         private val release = CountDownLatch(1)
+        @Volatile private var transportCancelled = false
         @Volatile private var closed = false
 
         override fun read(): Int {
@@ -684,8 +695,13 @@ class DownloadTransferConcurrencyTest {
                 return count
             }
             release.await(2, TimeUnit.SECONDS)
-            if (closed) throw IOException("cancelled")
+            if (transportCancelled || closed) throw IOException("cancelled")
             return -1
+        }
+
+        fun cancelTransport() {
+            transportCancelled = true
+            release.countDown()
         }
 
         override fun close() {
@@ -733,7 +749,12 @@ class DownloadTransferConcurrencyTest {
     private fun response(
         input: InputStream,
         length: Long,
-        cancelAction: () -> Unit = {},
+        cancelAction: () -> Unit = {
+            when (input) {
+                is BlockingInputStream -> input.cancelTransport()
+                is FirstChunkThenBlockInputStream -> input.cancelTransport()
+            }
+        },
     ) = DownloadTransferResponse(
         statusCode = 200,
         input = input,

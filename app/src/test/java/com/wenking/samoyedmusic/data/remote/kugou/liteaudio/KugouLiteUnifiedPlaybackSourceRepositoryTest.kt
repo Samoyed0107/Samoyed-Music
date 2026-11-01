@@ -189,6 +189,28 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         assertEquals(1, shortCalls)
     }
 
+    @Test fun providerFreeListenOverridesStaleLocalVipRequiredLabel() = runBlocking {
+        var shortCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired)
+            },
+            vip = { error("Provider FreeListen should use the authenticated short path") },
+            shortVip = {
+                shortCalls++
+                assertTrue(it.allowProviderFreeListenAuthorization)
+                vipSuccess(AudioQuality.Standard)
+            },
+        )
+
+        assertTrue(
+            repository.resolve(
+                request(AudioQuality.Standard, access = PlaybackAccess.VipRequired),
+            ) is RemotePlaybackSourceResult.Success,
+        )
+        assertEquals(1, shortCalls)
+    }
+
     @Test fun vipLabelledStandardRedirectNeverUsesFreeListenAuthorizationMode() = runBlocking {
         var shortCalls = 0
         val repository = KugouLiteUnifiedPlaybackSourceRepository(
@@ -541,6 +563,30 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         assertEquals(
             RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.VipRequired),
             repository.resolve(request(AudioQuality.HiRes)),
+        )
+    }
+
+    @Test fun unentitledPreferenceFallsBackToRealFreeStandardWhenAvailable() = runBlocking {
+        val invoked = mutableListOf<String>()
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository { request ->
+                invoked += "free:" + request.requestedQuality
+                RemotePlaybackSourceResult.Success(
+                    RemotePlayableSource("https://fsandroid.kugou.com/free.mp3", AudioQuality.Standard),
+                )
+            },
+            vip = {
+                invoked += "vip:" + it.playback.requestedQuality
+                LiteVipSourceResult.Failure(LiteVipSourceFailure.InsufficientEntitlement)
+            },
+        )
+
+        val result = repository.resolve(request(AudioQuality.HiRes))
+
+        assertEquals(listOf("vip:HiRes", "free:Standard"), invoked)
+        assertEquals(
+            AudioQuality.Standard,
+            (result as RemotePlaybackSourceResult.Success).source.resolvedQuality,
         )
     }
 

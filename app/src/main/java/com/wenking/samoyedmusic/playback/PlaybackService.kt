@@ -23,6 +23,7 @@ import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.purchased.KugouPurchasedPlaybackEvidenceSource
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteUnifiedPlaybackSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteVipSourceResolver
 import com.wenking.samoyedmusic.feature.recent.AudioRecentPlaybackRecorder
@@ -269,6 +270,8 @@ class PlaybackService : MediaSessionService() {
             if (providerNetworkAllowed) ProductionAuthRuntimes.production(application) else null,
         )
         val productionAuthRuntime = playbackAuthRuntimes?.standard
+        val liteProductionAuthRuntime = playbackAuthRuntimes?.lite
+        val litePurchasedPlaybackEvidenceSource = liteProductionAuthRuntime?.let(::KugouPurchasedPlaybackEvidenceSource)
         val remoteSourceStateMachine = RemotePlaybackSourceStateMachine(
             scope = serviceScope,
             repository = BackendBoundAudioSourceRepository(
@@ -279,15 +282,18 @@ class PlaybackService : MediaSessionService() {
                     authenticatedSourceDataSource = KugouAuthenticatedSourceRemoteDataSource(
                         KugouAuthenticatedTrackerClient(productionAuthRuntime),
                     ),
+                    purchasedPlaybackEvidenceSource = KugouPurchasedPlaybackEvidenceSource(productionAuthRuntime),
                 ),
                 lite = if (providerNetworkAllowed) {
                     KugouLiteUnifiedPlaybackSourceRepository(
                         freeStandard = KugouLitePlaybackSourceRepository.production(this),
                         vip = KugouLiteVipSourceResolver.production(
-                            requireNotNull(playbackAuthRuntimes).lite,
+                            requireNotNull(liteProductionAuthRuntime),
+                            purchasedPlaybackEvidenceSource = litePurchasedPlaybackEvidenceSource,
                         )::resolve,
                         shortVip = KugouLiteVipShortPathResolver.production(
-                            requireNotNull(playbackAuthRuntimes).lite,
+                            requireNotNull(liteProductionAuthRuntime),
+                            purchasedPlaybackEvidenceSource = litePurchasedPlaybackEvidenceSource,
                         )::resolve,
                         // The canonical generation clock survives transient UI/Auth availability
                         // changes. Never use the nullable availability projection as a fence.

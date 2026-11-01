@@ -75,12 +75,99 @@ class StandardAccountDownloadAuthorityR20FTest {
         assertEquals(456L, result.descriptor.expectedFileSize)
     }
 
-    @Test fun currentAccountUnavailableAndPurchaseOnlyNeverCallSource() = runBlocking {
-        for (tuple in listOf("0,2,4,1", "0,99,4,3")) {
-            val session = Session().apply { privilege = privilegeBody(tuple) }
-            val result = sourceRepository(session.authority()) { _, _ -> error("Denied source must not run") }.resolve(request())
-            assertTrue((result as DownloadSourceResult.Failure).failure is DownloadSourceFailure.AccessRestricted)
+    @Test fun currentAccountPurchaseOnlyStillNeverCallsSourceWithoutPurchasedEvidence() = runBlocking {
+        val session = Session().apply { privilege = privilegeBody("0,2,4,1") }
+        val result = sourceRepository(session.authority()) { _, _ ->
+            error("Purchase-only source must not run without Purchased evidence")
+        }.resolve(request())
+        assertTrue((result as DownloadSourceResult.Failure).failure is DownloadSourceFailure.AccessRestricted)
+    }
+
+    @Test fun currentAccountUnknownTupleIsUnresolvedAndProviderSourceRemainsAuthority() = runBlocking {
+        val session = Session().apply { privilege = privilegeBody("0,99,4,3") }
+        val snapshot = (session.authority().fetch(query) as RemoteDataResult.Success).value
+        assertEquals(
+            DownloadAccess.Unresolved,
+            snapshot.evidence.capabilities.getValue(AudioQuality.Standard).access,
+        )
+        var sourceCalls = 0
+        val success = sourceRepository(session.authority()) { hash, quality ->
+            sourceCalls++
+            assertEquals(HASH, hash)
+            assertEquals(AudioQuality.Standard, quality)
+            source()
+        }.resolve(request())
+        assertTrue(success is DownloadSourceResult.Success)
+        assertEquals(1, sourceCalls)
+
+        val denied = sourceRepository(session.authority()) { _, _ ->
+            source(status = 2, fail = listOf("pkg"))
+        }.resolve(request())
+        assertTrue(denied is DownloadSourceResult.Failure)
+    }
+
+    @Test fun currentAccountUnknownTupleSurvivesSupportedProductionConfirmationGuard() = runBlocking {
+        val session = Session().apply { privilege = privilegeBody("0,99,4,3") }
+        val preparationAuthority = VipPreparationAuthority("a".repeat(64), "b".repeat(64))
+        var sourceCalls = 0
+        val exactSources = sourceRepository(session.authority()) { hash, quality ->
+            sourceCalls++
+            assertEquals(HASH, hash)
+            assertEquals(AudioQuality.Standard, quality)
+            source()
         }
+        var preparationCalls = 0
+        val graph = StandardVipProductionAssembly(
+            privilege = session.authority(),
+            sources = exactSources,
+            ledger = object : VipPreparationLedger {
+                override fun read(key: String): VipPreparationRecord? = null
+                override fun reserve(key: String, sessionFence: String): VipPreparationReservation =
+                    error("Unresolved exact-source success must not reserve preparation")
+                override fun finish(key: String, sessionFence: String, state: VipPreparationState) =
+                    error("Unresolved exact-source success must not finish preparation")
+            },
+            authority = { preparationAuthority },
+            port = object : StandardVipPreparationPort {
+                override val supported = true
+                override suspend fun prepare(binding: VipPreparationBinding): VipPreparationOperationResult {
+                    preparationCalls++
+                    error("Unresolved exact-source success must not prepare")
+                }
+            },
+        )
+        val song = Song(
+            id = ref.canonicalId(),
+            hash = HASH,
+            title = "Fixture",
+            artist = "Fixture",
+            album = null,
+            artworkUrl = null,
+            durationMs = 1000,
+            quality = AudioQuality.Standard,
+            playbackAccess = PlaybackAccess.Free,
+            providerAlbumAudioId = "222",
+            providerAlbumId = "444",
+        )
+        val generation = StandardDownloadAuthorityGeneration(
+            KugouBackend.STANDARD,
+            SessionGeneration(session.generation, KugouSessionNamespace.STANDARD),
+        )
+        val result = graph.confirmation.confirm(
+            songs = listOf(song),
+            quality = AudioQuality.Standard,
+            authorityGeneration = generation,
+            isAuthorityCurrent = { candidate -> candidate == generation && session.current },
+        ) { songs, quality ->
+            assertEquals(AudioQuality.Standard, quality)
+            ManagedDownloadBatchResult(songs.size, songs.size, 0, 0, 0, 0)
+        }
+
+        val diagnostic = "result=$result sourceCalls=$sourceCalls preparationCalls=$preparationCalls"
+        assertEquals(diagnostic, 1, result.newlyAdmittedCount)
+        assertEquals(diagnostic, 0, result.admissionFailedCount)
+        assertEquals(0, preparationCalls)
+        assertTrue("initial verification + prepared-source revalidation must both reach Provider Source", sourceCalls >= 2)
     }
 
     @Test fun r20hAuthenticatedR20GTupleContinuesToExactSourceButIsNotAuthorizedOnDenial() = runBlocking {

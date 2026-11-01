@@ -125,6 +125,21 @@ class KugouPlaybackResponseParserTest {
         assertEquals(listOf("https://b.example/b", "https://c.example/c"), result.value.backupUrls)
     }
 
+
+
+    @Test
+    fun sourceParser_surfacesHashOffsetAsRestrictedSourceEvidence() {
+        val withOffset = sourceParser.parse(
+            """{"status":1,"url":["https://fsandroid.kugou.com/a.mp3"],"hash_offset":{"start_byte":1,"end_byte":99}}""",
+        ) as RemoteDataResult.Success<KugouSourceEvidence>
+        val withoutOffset = sourceParser.parse(
+            """{"status":1,"url":["https://fsandroid.kugou.com/a.mp3"],"hash_offset":{}}""",
+        ) as RemoteDataResult.Success<KugouSourceEvidence>
+
+        assertTrue(withOffset.value.hasHashOffset)
+        assertTrue(!withoutOffset.value.hasHashOffset)
+    }
+
     private fun privilegeFixture(
         status: Int,
         privilege: Int,

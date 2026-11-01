@@ -300,7 +300,9 @@ internal object KugouLiteAudioSourceAdmission {
                 return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_FAIL_PROCESS_INVALID)
             }
             val fail = root.array("fail_process")!!.values.map { (it as LiteJson.StringValue).value }
-            return if (fail.size == 2 && fail.toSet() == setOf("pkg", "buy")) {
+            val knownPurchaseRestriction =
+                "buy" in fail && fail.all { it == "pkg" || it == "buy" }
+            return if (knownPurchaseRestriction) {
                 finish(
                     KugouLiteAudioSourceOutcome.Paywall,
                     KugouLiteFreeAdmissionClass.FINAL_PAYWALL,

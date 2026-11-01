@@ -59,7 +59,9 @@ class KugouLiteDownloadStandardRebindR08Test {
         val result = fixture.authority.prepareSong(song(), AudioQuality.Standard)
 
         assertTrue("$result", result is LiteDownloadAdmission.Rejected)
-        assertEquals(listOf(STALE), fixture.privilegeHashes)
+        // Canonical rebind now performs the fresh privilege requery before rejecting
+        // the changed AlbumAudioID. The security invariant is unchanged: no source runs.
+        assertEquals(listOf(STALE, FRESH), fixture.privilegeHashes)
         assertTrue(fixture.sourceHashes.isEmpty())
     }
 

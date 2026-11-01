@@ -33,6 +33,7 @@ internal data class LiteVipSelectedEvidence(
 internal fun LitePrivilegeEvidence.selectLiteVipRenditionEvidence(
     requested: AudioQuality,
     intent: LiteVipQualityIntent,
+    allowUnresolvedProviderAttempt: Boolean = false,
     permits: (LiteVipRendition) -> Boolean,
 ): LiteVipSelectedEvidence? {
     val descending = listOf(
@@ -55,7 +56,7 @@ internal fun LitePrivilegeEvidence.selectLiteVipRenditionEvidence(
             val hash = normalizedRenditionHash(evidence.hash) ?: continue
             if (!hash.matches(Regex("[a-f0-9]{32}"))) continue
             val access = evidence.playbackAccess
-            if (access == PlaybackAccess.Unresolved) continue
+            if (access == PlaybackAccess.Unresolved && !allowUnresolvedProviderAttempt) continue
             val rendition = LiteVipRendition(quality, hash, access)
             if (permits(rendition)) return LiteVipSelectedEvidence(rendition, evidence)
         }

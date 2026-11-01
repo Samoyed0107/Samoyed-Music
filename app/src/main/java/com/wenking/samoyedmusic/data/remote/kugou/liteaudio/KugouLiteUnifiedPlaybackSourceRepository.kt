@@ -109,8 +109,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                     RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK -> LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK
                 },
                 allowProviderFreeListenAuthorization =
-                    freeFailure == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired &&
-                        request.playbackAccess != PlaybackAccess.VipRequired,
+                    freeFailure == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
             )
             val shortResolver = shortVip
             val vipResult = if (shortResolver != null) shortResolver(sourceRequest) else vip(sourceRequest)

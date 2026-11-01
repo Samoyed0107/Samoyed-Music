@@ -30,6 +30,8 @@ import com.wenking.samoyedmusic.feature.account.auth.QrPollResult
 import com.wenking.samoyedmusic.feature.account.auth.SecureSessionValidator
 import com.wenking.samoyedmusic.feature.account.auth.SmsSendReceipt
 import com.wenking.samoyedmusic.feature.account.library.remote.ACCOUNT_READ_PURPOSE
+import com.wenking.samoyedmusic.feature.account.purchased.PURCHASED_READ_PURPOSE
+import com.wenking.samoyedmusic.feature.account.purchased.purchasedTidFor
 import com.wenking.samoyedmusic.feature.cloud.provider.remote.CLOUD_READ_PURPOSE
 import java.nio.charset.StandardCharsets
 import java.security.KeyFactory
@@ -300,6 +302,68 @@ internal class KugouLiteAuthRequestFactory(
         return builder.build().also { request ->
             check(request.url.isHttps && request.url.host == "gateway.kugou.com")
         }
+    }
+
+    /** Concept 5.2.9 current-account Purchased songs/albums read. */
+    fun purchasedRead(
+        logicalRequest: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): Request {
+        require(logicalRequest.backend == KugouBackend.LITE)
+        require(logicalRequest.purpose == PURCHASED_READ_PURPOSE)
+        require(logicalRequest.method == "POST")
+        require(logicalRequest.query.isEmpty() && logicalRequest.binaryBody == null)
+        require(logicalRequest.endpoint == com.wenking.samoyedmusic.feature.account.purchased.PURCHASED_SONGS_PATH ||
+            logicalRequest.endpoint == com.wenking.samoyedmusic.feature.account.purchased.PURCHASED_ALBUMS_PATH)
+        require(credential.protocolProfile == LITE_CREDENTIAL_PROFILE)
+        require(credential.accountIdentity.provider == AccountProvider.KUGOU)
+
+        val uid = credential.accountIdentity.nativeUserId.toLongOrNull()?.takeIf { it > 0L }
+            ?: error("Invalid Lite Purchased native user id.")
+        val token = credential.token.requireExactP3Token()
+        val feature = parsePurchasedFeatureBody(logicalRequest.body)
+        val body = purchasedProviderBody(
+            request = logicalRequest,
+            feature = feature,
+            appId = LITE_APP_ID,
+            clientVersion = LITE_PAIR_CLIENT_VERSION,
+            userId = uid,
+            token = token,
+        )
+        val now = clockMillis().also { require(it >= 0L) } / 1_000L
+        val query = linkedMapOf(
+            "dfid" to (device.dfid ?: "-"),
+            "mid" to liteMid(device),
+            "uuid" to device.uuid,
+            "appid" to LITE_APP_ID,
+            "clientver" to LITE_PAIR_CLIENT_VERSION,
+            "clienttime" to now.toString(),
+            "token" to token,
+            "userid" to uid.toString(),
+        )
+        query["signature"] = KugouSigningProfile.LITE_ANDROID.sign(query, body)
+        val url = "https://gateway.kugou.com".toHttpUrl().newBuilder()
+            .encodedPath(logicalRequest.endpoint)
+            .apply { query.forEach { (name, value) -> addQueryParameter(name, value) } }
+            .build()
+        return Request.Builder()
+            .url(url)
+            .post(body.toRequestBody(JSON))
+            .header("Content-Type", "application/json; charset=UTF-8")
+            .header("Accept", "application/json")
+            .header("User-Agent", LITE_QR_USER_AGENT)
+            .header("dfid", device.dfid ?: "-")
+            .header("clienttime", now.toString())
+            .header("mid", liteMid(device))
+            .header("kg-rc", "1")
+            .header("kg-thash", "5d816a0")
+            .header("kg-rec", "1")
+            .header("kg-rf", "B9EDA08A64250DEFFBCADDEE00F8F25F")
+            .header("KG-TID", purchasedTidFor(logicalRequest.endpoint))
+            .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(PURCHASED_MAX_RESPONSE_BYTES))
+            .build()
+            .also { request -> check(request.url.isHttps && request.url.host == "gateway.kugou.com") }
     }
 
     /** Official Concept 5.2.9 current-account Listening Rank read. */
@@ -755,6 +819,7 @@ internal class KugouLiteAuthProviderGateway(
         if (
             request.purpose != PROFILE_READ_AUTHENTICATED_PURPOSE &&
             request.purpose != ACCOUNT_READ_PURPOSE &&
+            request.purpose != PURCHASED_READ_PURPOSE &&
             request.purpose != LISTENING_RANK_READ_AUTHENTICATED_PURPOSE &&
             request.purpose != CLOUD_SOURCE_RESOLVE_PURPOSE &&
             request.purpose != LITE_VIP_ENTITLEMENT_PURPOSE &&
@@ -776,6 +841,7 @@ internal class KugouLiteAuthProviderGateway(
             when (request.purpose) {
                 PROFILE_READ_AUTHENTICATED_PURPOSE -> requestFactory.profileRead(request, credential, device)
                 ACCOUNT_READ_PURPOSE -> requestFactory.accountCollectionRead(request, credential, device)
+                PURCHASED_READ_PURPOSE -> requestFactory.purchasedRead(request, credential, device)
                 LISTENING_RANK_READ_AUTHENTICATED_PURPOSE -> requestFactory.listeningRankRead(request, credential, device)
                 CLOUD_SOURCE_RESOLVE_PURPOSE -> cloudPlaybackPolicy.prepare(request, credential, device).request
                 LITE_VIP_ENTITLEMENT_PURPOSE,
