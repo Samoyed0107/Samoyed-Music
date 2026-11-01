@@ -537,7 +537,18 @@ private fun validateDeleteBody(body: String) {
     val row = data[0].takeIf(JsonElement::isJsonObject)?.asJsonObject
         ?: rejectCloudWrite("Cloud-W del_files row must be an object.")
     if (row.keySet() != setOf("kv_id", "album_audio_id")) rejectCloudWrite("Cloud-W del_files row contains missing or unexpected keys.")
-    row.requireJsonString("kv_id", nonblank = true)
+    val kvId = row.get("kv_id")?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive
+        ?: rejectCloudWrite("Cloud-W del_files kv_id must be a provider scalar.")
+    when {
+        kvId.isString -> row.requireJsonString("kv_id", nonblank = true)
+        kvId.isNumber -> {
+            val raw = kvId.asString
+            val numeric = raw.toLongOrNull()?.takeIf { it > 0L }
+                ?: rejectCloudWrite("Cloud-W del_files numeric kv_id must be a positive provider integer.")
+            if (numeric.toString() != raw) rejectCloudWrite("Cloud-W del_files numeric kv_id must use canonical integer syntax.")
+        }
+        else -> rejectCloudWrite("Cloud-W del_files kv_id must be a string or positive integer.")
+    }
     row.requireNonnegativeJsonLong("album_audio_id", "Cloud-W del_files album_audio_id")
 }
 

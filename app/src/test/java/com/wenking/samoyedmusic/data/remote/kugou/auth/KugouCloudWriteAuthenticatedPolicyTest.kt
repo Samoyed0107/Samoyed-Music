@@ -392,8 +392,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         assertFalse(requireNotNull(transformed).contains("Deleted"))
         assertNull(prepared.responseBodyTransformer(KugouAuthHttpResponse(500, "ciphertext", encryptedAck)))
 
-        assertRejected(
-            policy,
+        val numericPrepared = policy.prepare(
             AuthenticatedRequest(
                 backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
                 purpose = CLOUD_WRITE_DELETE_PURPOSE,
@@ -401,7 +400,16 @@ class KugouCloudWriteAuthenticatedPolicyTest {
                 method = "POST",
                 body = """{"data":[{"kv_id":123,"album_audio_id":0}]}""",
             ),
+            credential,
+            device,
         )
+        val numericBody = String(
+            requireNotNull(standardCloudAesDecrypt(numericPrepared.request.bodyBytes(), "abcdef")),
+            StandardCharsets.UTF_8,
+        )
+        val numericRow = JsonParser.parseString(numericBody).asJsonObject["data"].asJsonArray.single().asJsonObject
+        assertTrue(numericRow["kv_id"].asJsonPrimitive.isNumber)
+        assertEquals(123L, numericRow["kv_id"].asLong)
     }
 
     @Test

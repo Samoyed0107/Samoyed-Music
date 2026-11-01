@@ -51,9 +51,40 @@ class CloudWriteDeleteRepositoryStateTest {
         assertEquals("https://mcloudservice.kugou.com/v1/del_files", request.endpoint)
         assertEquals("POST", request.method)
         val row = JsonParser.parseString(requireNotNull(request.body)).asJsonObject["data"].asJsonArray.single().asJsonObject
-        assertTrue(row["kv_id"].asJsonPrimitive.isString)
-        assertEquals("000123", row["kv_id"].asString)
+        assertTrue(row["kv_id"].asJsonPrimitive.isNumber)
+        assertEquals(123L, row["kv_id"].asLong)
         assertEquals(77L, row["album_audio_id"].asLong)
+    }
+
+    @Test
+    fun standardDelete_preservesTrulyOpaqueKvIdAsString() = runBlocking {
+        val context = context()
+        val target = CloudMembershipId(context.accountIdentity, "000123opaque")
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val repo = KugouCloudWriteRepository(
+            recordingReadRepository(
+                ArrayDeque(
+                    listOf(
+                        success(context, listOf(item(target, albumAudioId = "0"))),
+                        success(context, emptyList()),
+                    ),
+                ),
+            ),
+        )
+
+        val result = repo.delete(
+            context.withExecutor { request ->
+                requests += request
+                AuthenticatedResponse(200, """{"provider_commit_accepted":true}""")
+            },
+            target,
+        )
+
+        assertEquals(CloudDeleteOutcome.Succeeded(target), result)
+        val row = JsonParser.parseString(requireNotNull(requests.single().body))
+            .asJsonObject["data"].asJsonArray.single().asJsonObject
+        assertTrue(row["kv_id"].asJsonPrimitive.isString)
+        assertEquals("000123opaque", row["kv_id"].asString)
     }
 
     @Test
@@ -376,10 +407,13 @@ class CloudWriteDeleteRepositoryStateTest {
     }
 
     @Test
-    fun opaqueKvId_isPreservedExactly_andAlbumAudioIdFallsBackToZero() = runBlocking {
+    fun standardKvId_representationPreservesProviderSemantics_andAlbumAudioIdFallsBackToZero() = runBlocking {
         val context = context()
-        val ids = listOf("000123", "922337203685477580812345")
-        for (id in ids) {
+        val cases = listOf(
+            "000123" to 123L,
+            "922337203685477580812345" to null,
+        )
+        for ((id, numericExpected) in cases) {
             val target = CloudMembershipId(context.accountIdentity, id)
             val requests = mutableListOf<AuthenticatedRequest>()
             val reads = recordingReadRepository(
@@ -394,8 +428,13 @@ class CloudWriteDeleteRepositoryStateTest {
             )
             assertEquals(CloudDeleteOutcome.Succeeded(target), outcome)
             val row = JsonParser.parseString(requireNotNull(requests.single().body)).asJsonObject["data"].asJsonArray.single().asJsonObject
-            assertTrue(row["kv_id"].asJsonPrimitive.isString)
-            assertEquals(id, row["kv_id"].asString)
+            if (numericExpected != null) {
+                assertTrue(row["kv_id"].asJsonPrimitive.isNumber)
+                assertEquals(numericExpected, row["kv_id"].asLong)
+            } else {
+                assertTrue(row["kv_id"].asJsonPrimitive.isString)
+                assertEquals(id, row["kv_id"].asString)
+            }
             assertEquals(0L, row["album_audio_id"].asLong)
         }
     }

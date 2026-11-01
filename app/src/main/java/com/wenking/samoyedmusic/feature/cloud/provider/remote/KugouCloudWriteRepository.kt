@@ -196,7 +196,17 @@ internal class KugouCloudWriteRepository(
         item: CloudProviderItem,
     ): AuthenticatedRequest {
         val row = JsonObject().apply {
-            addProperty("kv_id", item.membershipId.providerKvId)
+            val providerKvId = item.membershipId.providerKvId
+            val numericKvId = providerKvId
+                .takeIf { context.sessionNamespace.backend == com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD }
+                ?.takeIf { value -> value.all(Char::isDigit) }
+                ?.toLongOrNull()
+                ?.takeIf { it > 0L }
+            if (numericKvId != null) {
+                addProperty("kv_id", numericKvId)
+            } else {
+                addProperty("kv_id", providerKvId)
+            }
             addProperty("album_audio_id", item.albumAudioId.toNonnegativeLongOrZero())
         }
         val body = JsonObject().apply {
