@@ -11,11 +11,13 @@ import com.google.gson.stream.JsonToken
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_CLIENT_VERSION
 import com.wenking.samoyedmusic.data.remote.kugou.standardAndroidSignature
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
+import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
 import java.io.StringReader
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -114,7 +116,10 @@ internal class KugouCloudWriteUploadInitiatePolicy(
                 .post(EMPTY_REQUEST_BODY)
                 .build(),
             responseBodyTransformer = { response ->
-                response.takeIf(KugouAuthHttpResponse::isSuccessfulHttp)?.body?.let(::parseInitiateCapability)
+                response.takeIf(KugouAuthHttpResponse::isSuccessfulHttp)?.body?.let { body ->
+                    RuntimeClosureDiagnostics.cloudWriteInitiateWireShape(KugouBackend.STANDARD, response.statusCode, body)
+                    parseInitiateCapability(body)
+                }
             },
         )
     }

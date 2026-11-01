@@ -4,6 +4,7 @@ import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_APP_ID
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_CLIENT_VERSION
 import com.wenking.samoyedmusic.data.remote.kugou.standardAndroidSignature
+import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -152,12 +153,22 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         assertEquals("provider-capability", provider.url.queryParameter("authorization"))
         assertEquals("provider-capability", provider.header("Authorization"))
 
-        val accepted = prepared.responseBodyTransformer(
-            KugouAuthHttpResponse(
-                200,
-                """{"status":1,"data":{"upload_id":123,"external_host":"upload.example.com:443","x-bss-filename":"provider-hash","receipt":"r1"}}""",
-            ),
-        )
+        val diagnosticLines = mutableListOf<String>()
+        RuntimeClosureDiagnostics.setObserverForTesting(diagnosticLines::add)
+        val accepted = try {
+            prepared.responseBodyTransformer(
+                KugouAuthHttpResponse(
+                    200,
+                    """{"status":1,"data":{"upload_id":123,"external_host":"upload.example.com:443","x-bss-filename":"provider-hash","receipt":"r1"}}""",
+                ),
+            )
+        } finally {
+            RuntimeClosureDiagnostics.setObserverForTesting(null)
+        }
+        val initiateWire = diagnosticLines.single { it.startsWith("event=CLOUD_WRITE_INITIATE_WIRE") }
+        assertTrue(initiateWire.contains("backend=STANDARD"))
+        assertTrue(initiateWire.contains("upload_id_type=NUMBER"))
+        assertTrue(initiateWire.contains("external_host_shape=AUTHORITY"))
         val acceptedJson = JsonParser.parseString(requireNotNull(accepted)).asJsonObject
         assertEquals(123L, acceptedJson["upload_id"].asLong)
         assertEquals("upload.example.com:443", acceptedJson["external_host"].asString)
