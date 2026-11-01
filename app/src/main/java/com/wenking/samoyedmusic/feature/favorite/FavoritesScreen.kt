@@ -64,6 +64,8 @@ import com.wenking.samoyedmusic.feature.library.components.collectionPickerPrese
 import com.wenking.samoyedmusic.feature.library.components.canonicalResponsiveSongColumnPolicy
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
+import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
+import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
@@ -422,7 +424,7 @@ private fun LazyListScope.favoriteSongRows(
                     val result = searchResults.items.first { it.item.id == song.id }
                     LibrarySongRow(
                         rowNumber = index + 1,
-                        title = song.title,
+                        title = metadataTitleLabel(song.title),
                         titleMatchRanges = result.titleMatchRanges,
                         isCurrentSong = playback.isCurrent,
                         isPlaying = playback.isPlaying,
@@ -454,12 +456,12 @@ private fun LazyListScope.favoriteSongRows(
                         },
                         artwork = { FavoriteArtwork(song) },
                         titleTrailing = {
-                            if (columnPolicy.showQualityInTitle) LibraryQualityBadge(song.quality)
+                            if (columnPolicy.showQualityInTitle) LibraryQualityBadge(song.quality, showStandard = false)
                         },
                         metadata = {
                             if (columnPolicy.showArtistColumn) {
                                 LibraryHighlightedMatchText(
-                                    text = song.artist,
+                                    text = metadataArtistLabel(song.artist),
                                     matchRanges = result.artistMatchRanges,
                                     modifier = Modifier.weight(CanonicalSongColumnMetrics.artistWeight).padding(horizontal = KcpSpacing.xs),
                                     color = KcpTheme.colors.textSecondary,
@@ -467,7 +469,7 @@ private fun LazyListScope.favoriteSongRows(
                                 )
                             }
                             if (columnPolicy.showQualityColumn) {
-                                LibraryQualityCell(song.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+                                LibraryQualityCell(song.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight), showStandard = false)
                             }
                             if (columnPolicy.showDurationColumn) {
                                 LibraryMetadataCell(

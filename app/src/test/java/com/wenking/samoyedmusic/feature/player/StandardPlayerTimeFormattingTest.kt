@@ -9,4 +9,11 @@ class StandardPlayerTimeFormattingTest {
         assertEquals("0:00", formatPlayerTime(0L))
         assertEquals("2:03", formatPlayerTime(123_000L))
     }
+
+    @Test
+    fun unknownTotalDurationDoesNotPretendToBeZeroLength() {
+        assertEquals("--:--", formatPlayerDurationTime(0L))
+        assertEquals("--:--", formatPlayerDurationTime(-1L))
+        assertEquals("2:03", formatPlayerDurationTime(123_000L))
+    }
 }

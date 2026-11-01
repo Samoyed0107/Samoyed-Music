@@ -8,12 +8,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.design.KcpDimensions
@@ -21,6 +23,10 @@ import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.library.components.*
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkIdentity
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
+import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
+import coil3.compose.AsyncImage
 
 @Composable
 internal fun FavoritesHeader(
@@ -79,11 +85,23 @@ internal fun FavoriteArtwork(song: Song) {
         listOf(Color(0xFF4B607B), Color(0xFF7994B0), Color(0xFFC8D8E8)),
     )
     val index = song.id.lastOrNull()?.digitToIntOrNull()?.minus(1) ?: 0
+    val artworkModel = metadataArtworkModel(song.artworkUrl)
+    val artworkIdentity = metadataArtworkIdentity(song.id, song.artworkUrl)
     Box(
         Modifier.size(LibraryDensity.songArtworkSize).clip(RoundedCornerShape(8.dp))
             .background(Brush.linearGradient(palettes[index.mod(palettes.size)])),
         contentAlignment = Alignment.Center,
     ) {
-        Text(song.title.take(1), style = MaterialTheme.typography.titleMedium, color = Color.White.copy(alpha = .92f), fontWeight = FontWeight.SemiBold)
+        Text(metadataTitleLabel(song.title).take(1), style = MaterialTheme.typography.titleMedium, color = Color.White.copy(alpha = .92f), fontWeight = FontWeight.SemiBold)
+        if (artworkModel != null) {
+            key(artworkIdentity) {
+                AsyncImage(
+                    model = artworkModel,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+        }
     }
 }

@@ -335,7 +335,7 @@ class PlayerMoreContractTest {
         val more = File("src/main/java/com/wenking/samoyedmusic/feature/player/PlayerMoreSurfaces.kt").readText()
         val unresolvedLine = more.lineSequence().single { "PlaybackAccess.Unresolved ->" in it }
 
-        assertTrue(standard.contains("song.playbackAccess is PlaybackAccess.VipRequired"))
+        assertTrue(standard.contains("metadataVipBadgeLabel(song.playbackAccess)"))
         assertFalse(standard.contains("song.playbackAccess is PlaybackAccess.Unresolved"))
         assertTrue(unresolvedLine.contains("可尝试播放"))
         assertFalse(unresolvedLine.contains("VIP"))

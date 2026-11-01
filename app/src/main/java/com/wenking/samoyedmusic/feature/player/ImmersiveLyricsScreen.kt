@@ -63,6 +63,8 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
+import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
+import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
 import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.playback.PlayerUiState
@@ -229,7 +231,7 @@ private fun ImmersiveLyricsHeader(
                         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
                     ) {
                         Text(
-                            text = song.title,
+                            text = metadataTitleLabel(song.title),
                             style = if (isCompact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                             color = KcpTheme.colors.textPrimary,
                             fontWeight = FontWeight.SemiBold,
@@ -240,7 +242,7 @@ private fun ImmersiveLyricsHeader(
                         QualityBadge(currentQuality)
                     }
                     Text(
-                        song.artist,
+                        metadataArtistLabel(song.artist),
                         style = MaterialTheme.typography.bodyLarge,
                         color = KcpTheme.colors.textSecondary,
                         maxLines = 1,
