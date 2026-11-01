@@ -196,6 +196,38 @@ class KugouLiteCloudWriteAuthenticatedPolicyTest {
     }
 
     @Test
+    fun liteUploadInitiate_acceptsOfficialSecondUpload_withoutMultipartCapability() {
+        val prepared = KugouLiteCloudWriteUploadInitiatePolicy(clockSeconds = { 1_700_000_000L }).prepare(
+            AuthenticatedRequest(
+                backend = KugouBackend.LITE,
+                purpose = CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE,
+                endpoint = CLOUD_WRITE_UPLOAD_INITIATE_URL,
+                method = "POST",
+                query = mapOf(
+                    "filename" to FILE_MD5,
+                    "extendname" to "mp3",
+                    "filesize" to "123456",
+                    "authorization" to "provider-capability",
+                ),
+                binaryBody = byteArrayOf(1, 2, 3),
+            ),
+            credential,
+            device,
+        )
+        val accepted = prepared.responseBodyTransformer(
+            KugouAuthHttpResponse(
+                200,
+                """{"status":1,"error_code":0,"data":{"upload_id":"","external_host":"","x-bss-filename":"$FILE_MD5","x-bss-hash":"server-hash","receipt":"r-second"}}""",
+            ),
+        )
+        val json = JsonParser.parseString(requireNotNull(accepted)).asJsonObject
+        assertEquals(false, json["multipart_required"].asBoolean)
+        assertEquals(FILE_MD5, json["x-bss-filename"].asString)
+        assertEquals("server-hash", json["x-bss-hash"].asString)
+        assertEquals("r-second", json["receipt"].asString)
+    }
+
+    @Test
     fun liteUploadInitiate_acceptsProviderNumericStringUploadIdLikeOfficialOptLong() {
         val prepared = KugouLiteCloudWriteUploadInitiatePolicy(clockSeconds = { 1_700_000_000L }).prepare(
             AuthenticatedRequest(

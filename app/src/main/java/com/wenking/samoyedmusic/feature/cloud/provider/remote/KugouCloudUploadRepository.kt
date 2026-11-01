@@ -91,74 +91,89 @@ internal class KugouCloudUploadRepository(
                 ),
                 binaryBody = fingerprint.tail64KiB,
             ),
-        ) ?: return CloudUploadOutcome.Failed("Provider 未建立上传事务。", fingerprint)
-        val uploadId = initiate.providerCapability("upload_id")
-            ?: return CloudUploadOutcome.Failed("Provider 上传事务缺少 upload_id。", fingerprint)
-        val externalHost = initiate.string("external_host")
-            ?: return CloudUploadOutcome.Failed("Provider 上传事务缺少上传主机。", fingerprint)
+        ) ?: return CloudUploadOutcome.Failed("Provider 未确认上传初始化结果。", fingerprint)
+        val multipartRequired = initiate.boolean("multipart_required") ?: true
+        val initiateReceipt = initiate.string("receipt")
+        var finalReceipt = initiateReceipt
 
-        onProgress(CloudUploadProgress(CloudUploadPhase.Uploading, 0L, fingerprint.sizeBytes))
-        var lastPart = 0
-        val streamed = try {
-            assetReader.streamParts(asset, CLOUD_WRITE_CLIENT_PART_SIZE_BYTES) { partNumber, bytes, totalBytes ->
-                val ack = executeJson(
-                    context,
-                    AuthenticatedRequest(
-                        backend = context.sessionNamespace.backend,
-                        purpose = CLOUD_WRITE_UPLOAD_PART_PURPOSE,
-                        endpoint = CLOUD_WRITE_UPLOAD_PART_LOGICAL_ENDPOINT,
-                        method = "POST",
-                        query = mapOf(
-                            "external_host" to externalHost,
-                            "authorization" to authorization,
-                            "filename" to fingerprint.md5,
-                            "partnumber" to partNumber.toString(),
-                            "upload_id" to uploadId,
+        if (multipartRequired) {
+            val uploadId = initiate.providerCapability("upload_id")
+                ?: return CloudUploadOutcome.Failed("Provider 上传事务缺少 upload_id。", fingerprint)
+            val externalHost = initiate.string("external_host")
+                ?: return CloudUploadOutcome.Failed("Provider 上传事务缺少上传主机。", fingerprint)
+
+            onProgress(CloudUploadProgress(CloudUploadPhase.Uploading, 0L, fingerprint.sizeBytes))
+            var lastPart = 0
+            val streamed = try {
+                assetReader.streamParts(asset, CLOUD_WRITE_CLIENT_PART_SIZE_BYTES) { partNumber, bytes, totalBytes ->
+                    val ack = executeJson(
+                        context,
+                        AuthenticatedRequest(
+                            backend = context.sessionNamespace.backend,
+                            purpose = CLOUD_WRITE_UPLOAD_PART_PURPOSE,
+                            endpoint = CLOUD_WRITE_UPLOAD_PART_LOGICAL_ENDPOINT,
+                            method = "POST",
+                            query = mapOf(
+                                "external_host" to externalHost,
+                                "authorization" to authorization,
+                                "filename" to fingerprint.md5,
+                                "partnumber" to partNumber.toString(),
+                                "upload_id" to uploadId,
+                            ),
+                            binaryBody = bytes,
                         ),
-                        binaryBody = bytes,
-                    ),
-                )
-                if (ack?.boolean("provider_part_accepted") != true) {
-                    throw UploadProtocolFailure("Provider 未确认上传分片。")
+                    )
+                    if (ack?.boolean("provider_part_accepted") != true) {
+                        throw UploadProtocolFailure("Provider 未确认上传分片。")
+                    }
+                    ack.positiveLong("partnumber")?.let { acknowledged ->
+                        if (acknowledged != partNumber.toLong()) throw UploadProtocolFailure("Provider 分片序号不一致。")
+                    }
+                    lastPart = partNumber
+                    onProgress(CloudUploadProgress(CloudUploadPhase.Uploading, totalBytes, fingerprint.sizeBytes))
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    return CloudUploadOutcome.Failed(error.message ?: "上传音频数据失败。", fingerprint)
                 }
-                ack.positiveLong("partnumber")?.let { acknowledged ->
-                    if (acknowledged != partNumber.toLong()) throw UploadProtocolFailure("Provider 分片序号不一致。")
-                }
-                lastPart = partNumber
-                onProgress(CloudUploadProgress(CloudUploadPhase.Uploading, totalBytes, fingerprint.sizeBytes))
-            }.getOrElse { error ->
-                if (error is CancellationException) throw error
-                return CloudUploadOutcome.Failed(error.message ?: "上传音频数据失败。", fingerprint)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: UploadProtocolFailure) {
+                return CloudUploadOutcome.Failed(failure.message ?: "上传音频数据失败。", fingerprint)
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: UploadProtocolFailure) {
-            return CloudUploadOutcome.Failed(failure.message ?: "上传音频数据失败。", fingerprint)
-        }
-        if (streamed.md5 != fingerprint.md5 || streamed.sizeBytes != fingerprint.sizeBytes) {
-            return CloudUploadOutcome.Failed("本地文件在上传期间发生了变化，未提交云盘成员关系。", fingerprint)
-        }
-        if (lastPart <= 0) return CloudUploadOutcome.Failed("未上传任何音频分片。", fingerprint)
+            if (streamed.md5 != fingerprint.md5 || streamed.sizeBytes != fingerprint.sizeBytes) {
+                return CloudUploadOutcome.Failed("本地文件在上传期间发生了变化，未提交云盘成员关系。", fingerprint)
+            }
+            if (lastPart <= 0) return CloudUploadOutcome.Failed("未上传任何音频分片。", fingerprint)
 
-        onProgress(CloudUploadProgress(CloudUploadPhase.Finalizing, fingerprint.sizeBytes, fingerprint.sizeBytes))
-        val complete = executeJson(
-            context,
-            AuthenticatedRequest(
-                backend = context.sessionNamespace.backend,
-                purpose = CLOUD_WRITE_UPLOAD_COMPLETE_PURPOSE,
-                endpoint = CLOUD_WRITE_UPLOAD_COMPLETE_LOGICAL_ENDPOINT,
-                method = "POST",
-                query = mapOf(
-                    "external_host" to externalHost,
-                    "authorization" to authorization,
-                    "filename" to fingerprint.md5,
-                    "partnumber" to lastPart.toString(),
-                    "upload_id" to uploadId,
+            onProgress(CloudUploadProgress(CloudUploadPhase.Finalizing, fingerprint.sizeBytes, fingerprint.sizeBytes))
+            val complete = executeJson(
+                context,
+                AuthenticatedRequest(
+                    backend = context.sessionNamespace.backend,
+                    purpose = CLOUD_WRITE_UPLOAD_COMPLETE_PURPOSE,
+                    endpoint = CLOUD_WRITE_UPLOAD_COMPLETE_LOGICAL_ENDPOINT,
+                    method = "POST",
+                    query = mapOf(
+                        "external_host" to externalHost,
+                        "authorization" to authorization,
+                        "filename" to fingerprint.md5,
+                        "partnumber" to lastPart.toString(),
+                        "upload_id" to uploadId,
+                    ),
                 ),
-            ),
-        )
-        if (complete?.boolean("provider_complete_accepted") != true) {
-            return CloudUploadOutcome.Failed("Provider 未确认文件传输完成。", fingerprint)
+            )
+            if (complete?.boolean("provider_complete_accepted") != true) {
+                return CloudUploadOutcome.Failed("Provider 未确认文件传输完成。", fingerprint)
+            }
+            finalReceipt = complete.string("receipt") ?: initiateReceipt
+        } else {
+            val providerFilename = initiate.string("x-bss-filename")
+                ?: return CloudUploadOutcome.Failed("Provider 秒传结果缺少文件标识。", fingerprint)
+            if (context.sessionNamespace.backend == com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD &&
+                !providerFilename.equals(fingerprint.md5, ignoreCase = true)
+            ) {
+                return CloudUploadOutcome.Failed("Provider 秒传文件标识与当前文件不一致。", fingerprint)
+            }
         }
 
         if (!onMutationBoundary(fingerprint)) {
@@ -177,7 +192,7 @@ internal class KugouCloudUploadRepository(
                     purpose = CLOUD_WRITE_ADD_FILES_PURPOSE,
                     endpoint = CLOUD_WRITE_ADD_FILES_URL,
                     method = "POST",
-                    body = buildAddFilesBody(asset, fingerprint, listVersion, complete.string("receipt")),
+                    body = buildAddFilesBody(asset, fingerprint, listVersion, finalReceipt),
                 ),
             )
         } catch (_: CancellationException) {

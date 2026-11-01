@@ -69,6 +69,51 @@ class CloudUploadRepositoryStateTest {
     }
 
     @Test
+    fun providerSecondUpload_skipsPartAndComplete_thenCommitsMembership() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val uploaded = item(context, fingerprint)
+        val reads = RecordingReadRepository(
+            ArrayDeque(
+                listOf(
+                    success(context, emptyList(), listVersion = 7),
+                    success(context, listOf(uploaded), listVersion = 8),
+                ),
+            ),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val phases = mutableListOf<CloudUploadPhase>()
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+
+        val outcome = repository.upload(
+            context.withExecutor { request ->
+                requests += request
+                when (request.purpose) {
+                    CLOUD_WRITE_UPLOAD_AUTH_PURPOSE -> AuthenticatedResponse(200, """{"authorization":"auth-capability"}""")
+                    CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE -> AuthenticatedResponse(
+                        200,
+                        """{"multipart_required":false,"x-bss-filename":"${fingerprint.md5}","x-bss-hash":"server-hash","receipt":"receipt-second"}""",
+                    )
+                    CLOUD_WRITE_ADD_FILES_PURPOSE -> AuthenticatedResponse(200, """{"provider_commit_accepted":true}""")
+                    else -> error("second-upload path must not dispatch ${request.purpose.value}")
+                }
+            },
+            asset(),
+        ) { phases += it.phase }
+
+        assertTrue(outcome is CloudUploadOutcome.Succeeded)
+        assertEquals(0, requests.count { it.purpose == CLOUD_WRITE_UPLOAD_PART_PURPOSE })
+        assertEquals(0, requests.count { it.purpose == CLOUD_WRITE_UPLOAD_COMPLETE_PURPOSE })
+        assertEquals(1, requests.count { it.purpose == CLOUD_WRITE_ADD_FILES_PURPOSE })
+        val addFilesBody = requireNotNull(requests.single { it.purpose == CLOUD_WRITE_ADD_FILES_PURPOSE }.body)
+        assertTrue(addFilesBody.contains("\"hash\":\"${fingerprint.md5}\""))
+        assertTrue(addFilesBody.contains("\"receipt\":\"receipt-second\""))
+        assertTrue(CloudUploadPhase.Uploading !in phases)
+        assertTrue(CloudUploadPhase.Finalizing !in phases)
+        assertTrue(CloudUploadPhase.AddingFiles in phases)
+    }
+
+    @Test
     fun cancellationAtMembershipMutation_doesNonCancellableReadbackInsteadOfReportingPlainCancel() = runBlocking {
         val context = context()
         val fingerprint = fingerprint()

@@ -419,8 +419,26 @@ private fun parseInitiateCapability(body: String): String? {
     val root = parseProviderObject(body) ?: return null
     if (!providerSucceeded(root)) return null
     val data = root.objectOrNull("data") ?: return null
-    val uploadId = data.providerCapabilityTokenOrNull("upload_id")
+    val rawUploadId = data.providerPrimitiveTextOrNull("upload_id")
     val rawHost = data.strictStringOrNull("external_host")
+    val providerFilename = data.strictStringOrNull("x-bss-filename")?.trim().orEmpty()
+    val secondUpload = rawUploadId.orEmpty().trim().isEmpty() && rawHost.orEmpty().trim().isEmpty() && providerFilename.isNotEmpty()
+    if (secondUpload) {
+        RuntimeClosureDiagnostics.cloudWriteInitiateParser(
+            backend = KugouBackend.STANDARD,
+            uploadIdAccepted = true,
+            externalHostPresent = rawHost != null,
+            externalHostAccepted = true,
+        )
+        val result = linkedMapOf<String, Any>(
+            "multipart_required" to false,
+            "x-bss-filename" to providerFilename,
+        )
+        data.strictStringOrNull("x-bss-hash")?.takeIf(String::isNotBlank)?.let { result["x-bss-hash"] = it }
+        data.strictStringOrNull("receipt")?.takeIf(String::isNotBlank)?.let { result["receipt"] = it }
+        return CLOUD_WRITE_GSON.toJson(result)
+    }
+    val uploadId = data.providerCapabilityTokenOrNull("upload_id")
     val externalHost = rawHost?.let { runCatching { requireProviderHostCapability(it) }.getOrNull() }
     RuntimeClosureDiagnostics.cloudWriteInitiateParser(
         backend = KugouBackend.STANDARD,
@@ -430,10 +448,12 @@ private fun parseInitiateCapability(body: String): String? {
     )
     if (uploadId == null || externalHost == null) return null
     val result = linkedMapOf<String, Any>(
+        "multipart_required" to true,
         "upload_id" to uploadId,
         "external_host" to externalHost,
     )
-    data.strictStringOrNull("x-bss-filename")?.takeIf(String::isNotBlank)?.let { result["x-bss-filename"] = it }
+    providerFilename.takeIf(String::isNotEmpty)?.let { result["x-bss-filename"] = it }
+    data.strictStringOrNull("x-bss-hash")?.takeIf(String::isNotBlank)?.let { result["x-bss-hash"] = it }
     data.strictStringOrNull("receipt")?.takeIf(String::isNotBlank)?.let { result["receipt"] = it }
     return CLOUD_WRITE_GSON.toJson(result)
 }
@@ -538,6 +558,12 @@ private fun JsonObject.objectOrNull(name: String): JsonObject? =
 private fun JsonObject.strictStringOrNull(name: String): String? {
     val primitive = get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive ?: return null
     return primitive.takeIf { it.isString }?.asString
+}
+
+private fun JsonObject.providerPrimitiveTextOrNull(name: String): String? {
+    val primitive = get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive ?: return null
+    if (!primitive.isNumber && !primitive.isString) return null
+    return primitive.asString
 }
 
 private fun JsonObject.providerCapabilityTokenOrNull(name: String): String? {

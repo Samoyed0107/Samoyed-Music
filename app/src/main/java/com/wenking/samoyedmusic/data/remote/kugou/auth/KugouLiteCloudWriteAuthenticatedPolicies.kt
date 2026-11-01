@@ -552,8 +552,27 @@ private fun liteParseInitiateCapability(body: String): String? {
     val root = liteProviderObject(body) ?: return null
     if (!root.liteProviderSucceeded()) return null
     val data = root["data"]?.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return null
-    val uploadId = data.liteProviderCapability("upload_id")
+    val rawUploadId = data.liteProviderPrimitiveText("upload_id")
     val rawHost = data.liteProviderString("external_host")
+    val providerFilename = data.liteProviderString("x-bss-filename")?.trim().orEmpty()
+    val uploadIdZeroOrBlank = rawUploadId.orEmpty().trim().let { it.isEmpty() || it == "0" }
+    val secondUpload = uploadIdZeroOrBlank && providerFilename.isNotEmpty()
+    if (secondUpload) {
+        RuntimeClosureDiagnostics.cloudWriteInitiateParser(
+            backend = KugouBackend.LITE,
+            uploadIdAccepted = true,
+            externalHostPresent = rawHost != null,
+            externalHostAccepted = true,
+        )
+        val result = linkedMapOf<String, Any>(
+            "multipart_required" to false,
+            "x-bss-filename" to providerFilename,
+        )
+        data.liteProviderString("x-bss-hash")?.takeIf(String::isNotBlank)?.let { result["x-bss-hash"] = it }
+        data.liteProviderString("receipt")?.takeIf(String::isNotBlank)?.let { result["receipt"] = it }
+        return LITE_CLOUD_WRITE_GSON.toJson(result)
+    }
+    val uploadId = data.liteProviderCapability("upload_id")
     val host = rawHost?.let { runCatching { liteRequireExternalHost(it) }.getOrNull() }
     RuntimeClosureDiagnostics.cloudWriteInitiateParser(
         backend = KugouBackend.LITE,
@@ -562,8 +581,13 @@ private fun liteParseInitiateCapability(body: String): String? {
         externalHostAccepted = host != null,
     )
     if (uploadId == null || host == null) return null
-    val result = linkedMapOf<String, Any>("upload_id" to uploadId, "external_host" to host)
-    data.liteProviderString("x-bss-filename")?.takeIf(String::isNotBlank)?.let { result["x-bss-filename"] = it }
+    val result = linkedMapOf<String, Any>(
+        "multipart_required" to true,
+        "upload_id" to uploadId,
+        "external_host" to host,
+    )
+    providerFilename.takeIf(String::isNotEmpty)?.let { result["x-bss-filename"] = it }
+    data.liteProviderString("x-bss-hash")?.takeIf(String::isNotBlank)?.let { result["x-bss-hash"] = it }
     data.liteProviderString("receipt")?.takeIf(String::isNotBlank)?.let { result["receipt"] = it }
     return LITE_CLOUD_WRITE_GSON.toJson(result)
 }
@@ -613,6 +637,12 @@ private fun JsonObject.liteProviderSucceeded(): Boolean {
 
 private fun JsonObject.liteProviderString(name: String): String? =
     get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive?.takeIf { it.isString }?.asString
+
+private fun JsonObject.liteProviderPrimitiveText(name: String): String? {
+    val primitive = get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive ?: return null
+    if (!primitive.isNumber && !primitive.isString) return null
+    return primitive.asString
+}
 
 private fun JsonObject.liteProviderCapability(name: String): String? {
     val primitive = get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive ?: return null
