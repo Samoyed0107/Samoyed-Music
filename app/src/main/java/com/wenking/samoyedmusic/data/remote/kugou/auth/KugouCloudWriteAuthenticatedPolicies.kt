@@ -88,7 +88,7 @@ internal class KugouCloudWriteUploadInitiatePolicy(
         device: InstallDeviceIdentity,
     ): KugouPreparedAuthenticatedRequest {
         requireClosedRequest(request, CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE, CLOUD_WRITE_UPLOAD_INITIATE_URL, "POST")
-        requireNoTextOrBinaryBody(request, "Cloud-W upload-initiate")
+        if (request.body != null) rejectCloudWrite("Cloud-W upload-initiate accepts binary tail only.")
         requireExactQueryKeys(
             request.query,
             required = setOf("filename", "extendname", "filesize", "authorization"),
@@ -100,20 +100,25 @@ internal class KugouCloudWriteUploadInitiatePolicy(
         val fileSize = requirePositiveDecimal(request.query.getValue("filesize"), "Cloud-W upload-initiate filesize")
         val authorization = requireCapability(request.query.getValue("authorization"))
         val sourceHash = request.query["source_hash"]?.also { requireBoundedValue(it, "source_hash") }
+        val tail = request.binaryBody?.takeIf(ByteArray::isNotEmpty)
+            ?: rejectCloudWrite("Cloud-W upload-initiate requires the Standard V4 file-tail body.")
+        if (tail.size > STANDARD_CLOUD_INITIATE_TAIL_BYTES) {
+            rejectCloudWrite("Cloud-W upload-initiate file-tail body exceeds 64 KiB.")
+        }
         val query = bssBaseQuery(credential, device, clockSeconds()).apply {
+            remove("uuid")
             put("bucket", CLOUD_BUCKET)
             put("filename", filename)
-            put("ssl", "1")
             put("extendname", extension)
             put("filesize", fileSize)
+            put("body_empty", "1")
             sourceHash?.let { put("source_hash", it) }
-            put("authorization", authorization)
         }.signed()
         val providerUrl = CLOUD_WRITE_UPLOAD_INITIATE_URL.withQuery(query)
         return KugouPreparedAuthenticatedRequest(
             request = mutationRequestBuilder(providerUrl)
                 .header("Authorization", authorization)
-                .post(EMPTY_REQUEST_BODY)
+                .post(tail.toRequestBody())
                 .build(),
             responseBodyTransformer = { response ->
                 response.takeIf(KugouAuthHttpResponse::isSuccessfulHttp)?.body?.let { body ->
@@ -405,7 +410,7 @@ private fun parseInitiateCapability(body: String): String? {
     val root = parseProviderObject(body) ?: return null
     if (!providerSucceeded(root)) return null
     val data = root.objectOrNull("data") ?: return null
-    val uploadId = data.strictPositiveJsonLongOrNull("upload_id") ?: return null
+    val uploadId = data.providerPositiveLongOrNull("upload_id") ?: return null
     val externalHost = data.strictStringOrNull("external_host")?.let { runCatching { requireExternalHost(it) }.getOrNull() }
         ?: return null
     val result = linkedMapOf<String, Any>(
@@ -519,6 +524,14 @@ private fun JsonObject.strictStringOrNull(name: String): String? {
     return primitive.takeIf { it.isString }?.asString
 }
 
+private fun JsonObject.providerPositiveLongOrNull(name: String): Long? {
+    val primitive = get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive ?: return null
+    if (!primitive.isNumber && !primitive.isString) return null
+    val raw = primitive.asString
+    if (!POSITIVE_DECIMAL.matches(raw)) return null
+    return raw.toLongOrNull()?.takeIf { it > 0L }
+}
+
 private fun JsonObject.strictPositiveJsonLongOrNull(name: String): Long? =
     strictJsonLongOrNull(name)?.takeIf { it > 0L }
 
@@ -550,6 +563,7 @@ private fun md5Hex(value: String): String = MessageDigest.getInstance("MD5")
 
 private fun rejectCloudWrite(message: String): Nothing = throw UnacceptedAuthProviderWireException(message)
 
+private const val STANDARD_CLOUD_INITIATE_TAIL_BYTES = 64 * 1024
 private const val CLOUD_BUCKET = "musicclound"
 private const val BSS_VERIFY_SALT = "8ae10344e9738dcb"
 private const val UPLOAD_PART_PATH = "/v4/multipart/musicclound/upload_part"

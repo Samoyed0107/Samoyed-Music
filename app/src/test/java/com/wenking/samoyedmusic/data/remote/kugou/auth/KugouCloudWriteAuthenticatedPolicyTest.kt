@@ -136,7 +136,8 @@ class KugouCloudWriteAuthenticatedPolicyTest {
     @Test
     fun initiate_usesOnlySecureV4_andRequiresExplicitMultipartCapability() {
         val policy = KugouCloudWriteUploadInitiatePolicy(clockSeconds = { 1_700_000_000L })
-        val prepared = policy.prepare(initiateLogical(), credential, device)
+        val tail = byteArrayOf(1, 2, 3, 4, 5, 6)
+        val prepared = policy.prepare(initiateLogical(tail), credential, device)
         val provider = prepared.request
 
         assertEquals("POST", provider.method)
@@ -146,12 +147,15 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         assertFalse(provider.url.toString().contains("bssulbig.kugou.com/v2"))
         assertEquals("musicclound", provider.url.queryParameter("bucket"))
         assertEquals(FILE_MD5, provider.url.queryParameter("filename"))
-        assertEquals("1", provider.url.queryParameter("ssl"))
+        assertNull(provider.url.queryParameter("ssl"))
+        assertNull(provider.url.queryParameter("uuid"))
         assertEquals("m4a", provider.url.queryParameter("extendname"))
         assertEquals("123456", provider.url.queryParameter("filesize"))
+        assertEquals("1", provider.url.queryParameter("body_empty"))
         assertEquals("source-hash", provider.url.queryParameter("source_hash"))
-        assertEquals("provider-capability", provider.url.queryParameter("authorization"))
+        assertNull(provider.url.queryParameter("authorization"))
         assertEquals("provider-capability", provider.header("Authorization"))
+        assertArrayEquals(tail, provider.bodyBytes())
 
         val diagnosticLines = mutableListOf<String>()
         RuntimeClosureDiagnostics.setObserverForTesting(diagnosticLines::add)
@@ -159,7 +163,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
             prepared.responseBodyTransformer(
                 KugouAuthHttpResponse(
                     200,
-                    """{"status":1,"data":{"upload_id":123,"external_host":"upload.example.com:443","x-bss-filename":"provider-hash","receipt":"r1"}}""",
+                    """{"status":1,"data":{"upload_id":"123","external_host":"upload.example.com:443","x-bss-filename":"provider-hash","receipt":"r1"}}""",
                 ),
             )
         } finally {
@@ -167,7 +171,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         }
         val initiateWire = diagnosticLines.single { it.startsWith("event=CLOUD_WRITE_INITIATE_WIRE") }
         assertTrue(initiateWire.contains("backend=STANDARD"))
-        assertTrue(initiateWire.contains("upload_id_type=NUMBER"))
+        assertTrue(initiateWire.contains("upload_id_type=STRING"))
         assertTrue(initiateWire.contains("external_host_shape=AUTHORITY"))
         val acceptedJson = JsonParser.parseString(requireNotNull(accepted)).asJsonObject
         assertEquals(123L, acceptedJson["upload_id"].asLong)
@@ -182,6 +186,8 @@ class KugouCloudWriteAuthenticatedPolicyTest {
             """{"status":1,"data":{"upload_id":1,"external_host":"upload.example.com/path"}}""",
             """{"status":1,"data":{"upload_id":1,"external_host":"u:p@upload.example.com"}}""",
         ).forEach { body -> assertNull(prepared.responseBodyTransformer(KugouAuthHttpResponse(200, body))) }
+        assertRejected(policy, initiateLogical())
+        assertRejected(policy, initiateLogical(ByteArray(65_537)))
         assertNull(
             prepared.responseBodyTransformer(
                 KugouAuthHttpResponse(
@@ -341,7 +347,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
         query = query,
     )
 
-    private fun initiateLogical() = AuthenticatedRequest(
+    private fun initiateLogical(tail: ByteArray? = null) = AuthenticatedRequest(
         backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
         purpose = CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE,
         endpoint = CLOUD_WRITE_UPLOAD_INITIATE_URL,
@@ -353,6 +359,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
             "source_hash" to "source-hash",
             "authorization" to "provider-capability",
         ),
+        binaryBody = tail,
     )
 
     private fun partLogical(

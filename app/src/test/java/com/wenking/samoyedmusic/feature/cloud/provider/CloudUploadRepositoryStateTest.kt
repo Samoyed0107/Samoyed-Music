@@ -18,6 +18,7 @@ import java.util.ArrayDeque
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -56,6 +57,8 @@ class CloudUploadRepositoryStateTest {
         assertEquals(fingerprint, checkpointed)
         assertEquals(2, reads.loadCount)
         assertEquals(1, requests.count { it.purpose == CLOUD_WRITE_ADD_FILES_PURPOSE })
+        val initiate = requests.single { it.purpose == CLOUD_WRITE_UPLOAD_INITIATE_PURPOSE }
+        assertArrayEquals(fingerprint.tail64KiB, requireNotNull(initiate.binaryBody))
         val addFiles = requests.single { it.purpose == CLOUD_WRITE_ADD_FILES_PURPOSE }
         assertTrue(requireNotNull(addFiles.body).contains("\"name\":\"Artist - Upload song.mp3\""))
         assertTrue(requireNotNull(addFiles.body).contains("\"list_ver\":9"))

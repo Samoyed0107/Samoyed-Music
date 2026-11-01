@@ -89,7 +89,7 @@ internal class KugouCloudUploadRepository(
                     "filesize" to fingerprint.sizeBytes.toString(),
                     "authorization" to authorization,
                 ),
-                binaryBody = fingerprint.tail64KiB.takeIf { context.sessionNamespace == KugouSessionNamespace.LITE },
+                binaryBody = fingerprint.tail64KiB,
             ),
         ) ?: return CloudUploadOutcome.Failed("Provider 未建立上传事务。", fingerprint)
         val uploadId = initiate.positiveLong("upload_id")
