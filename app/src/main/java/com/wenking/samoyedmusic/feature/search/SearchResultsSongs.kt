@@ -55,8 +55,12 @@ import com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnosti
 import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
+import com.wenking.samoyedmusic.feature.library.components.LibraryVipBadge
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
-import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
+import com.wenking.samoyedmusic.feature.metadata.metadataCatalogQualityLabel
+import com.wenking.samoyedmusic.feature.metadata.MetadataQualityEvidence
+import com.wenking.samoyedmusic.feature.metadata.songMetadataPresentation
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongTableHeader
 import com.wenking.samoyedmusic.feature.library.components.LibraryTableHeaderCell
 import com.wenking.samoyedmusic.playback.PlayerUiState
@@ -65,7 +69,6 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
 internal fun SearchResultTabs(
@@ -373,9 +376,17 @@ private fun SearchSongRow(
     onArtistClick: (ArtistRef) -> Unit,
     playbackEnabled: Boolean,
 ) {
+    val presentation = songMetadataPresentation(
+        result.song,
+        qualityEvidence = if (result.qualityLabel != null) {
+            MetadataQualityEvidence.Catalog
+        } else {
+            MetadataQualityEvidence.Unavailable
+        },
+    )
     LibrarySongRow(
         rowNumber = rowNumber,
-        title = debugSearchFavoriteIdentityTitle(metadataTitleLabel(result.song.title), routedResult),
+        title = debugSearchFavoriteIdentityTitle(presentation.title, routedResult),
         isCurrentSong = isCurrentSong,
         isPlaying = isPlaying,
         onRowPlayback = onPlayPause,
@@ -384,6 +395,9 @@ private fun SearchSongRow(
         playbackEnabled = playbackEnabled,
         artwork = {
             SearchSongArtwork(result)
+        },
+        titleTrailing = {
+            presentation.vipLabel?.let { LibraryVipBadge(it) }
         },
         metadata = {
             SearchArtistMetadataCell(
@@ -399,9 +413,11 @@ private fun SearchSongRow(
                     .padding(horizontal = KcpSpacing.xs),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                result.qualityLabel?.let { label -> SearchQualityBadge(label) }
+                metadataCatalogQualityLabel(presentation.highestKnownQuality)?.let { label ->
+                    SearchQualityBadge(label)
+                }
             }
-            LibraryMetadataCell(formatSearchDuration(result.song.durationMs), Modifier.weight(0.72f))
+            LibraryMetadataCell(presentation.durationLabel, Modifier.weight(0.72f))
         },
     )
 }
@@ -448,8 +464,7 @@ internal fun searchSongArtworkModel(
     loadFailed: Boolean = false,
 ): String? {
     if (loadFailed) return null
-    val candidate = artworkUrl?.trim()?.takeIf(String::isNotEmpty) ?: return null
-    return candidate.takeIf { it.toHttpUrlOrNull() != null }
+    return metadataArtworkModel(artworkUrl)
 }
 
 @Composable

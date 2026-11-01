@@ -59,7 +59,10 @@ class SongMetadataPresentationContractTest {
         }
         assertEquals(true, cloud.contains("artworkUrl = song?.artworkUrl"))
         assertEquals(true, cloud.contains("metadataArtworkModel(artworkUrl)"))
-        assertEquals(true, favorites.contains("LibraryQualityBadge(song.quality, showStandard = false)"))
-        assertEquals(true, favorites.contains("showStandard = false"))
+        assertEquals(
+            true,
+            favorites.contains("MetadataQualityEvidence.CatalogWithoutDefaultStandard"),
+        )
+        assertEquals(true, favorites.contains("LibraryQualityBadge(presentation.highestKnownQuality)"))
     }
 }

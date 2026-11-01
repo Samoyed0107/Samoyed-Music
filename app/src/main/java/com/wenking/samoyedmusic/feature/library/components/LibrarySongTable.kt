@@ -435,6 +435,26 @@ fun LibraryQualityBadge(
     }
 }
 
+@Composable
+fun LibraryVipBadge(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .border(1.dp, Color(0xFFB66E18).copy(alpha = 0.62f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFFB66E18),
+            maxLines = 1,
+        )
+    }
+}
+
 internal fun libraryQualityBadgeLabel(
     quality: AudioQuality,
     showStandard: Boolean = true,

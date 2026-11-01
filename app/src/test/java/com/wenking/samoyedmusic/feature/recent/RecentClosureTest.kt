@@ -138,7 +138,8 @@ class RecentClosureTest {
         assertFalse(browse.contains("FakeRecentPlaybackData"))
         assertFalse(screen.contains("FakeEntityDetailCatalog"))
         assertTrue(screen.contains("onMv = null"))
-        assertEquals(2, Regex("showStandard = false").findAll(screen).count())
+        assertTrue(screen.contains("qualityEvidence = MetadataQualityEvidence.Unavailable"))
+        assertFalse(screen.contains("entry.song.quality, showStandard = false"))
         listOf(
             "GlobalPlaybackQualityPreference",
             "OccurrencePlaybackQualityOverride",

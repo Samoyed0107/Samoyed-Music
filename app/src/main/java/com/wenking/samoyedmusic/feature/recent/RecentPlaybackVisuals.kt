@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.recent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
@@ -16,12 +17,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 
 @Composable
 internal fun RecentHeader(onBack: () -> Unit) {
@@ -52,7 +56,10 @@ internal fun RecentBackground(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun RecentArtwork(identity: String) {
+internal fun RecentArtwork(
+    identity: String,
+    artworkUrl: String? = null,
+) {
     val palettes = listOf(
         listOf(Color(0xFF557C9D), Color(0xFFE3B7A6)),
         listOf(Color(0xFF6D568E), Color(0xFFE79AB7)),
@@ -67,5 +74,13 @@ internal fun RecentArtwork(identity: String) {
         contentAlignment = Alignment.Center,
     ) {
         Text("♪", color = Color.White.copy(alpha = .82f), fontWeight = FontWeight.SemiBold)
+        metadataArtworkModel(artworkUrl)?.let { artworkModel ->
+            AsyncImage(
+                model = artworkModel,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
     }
 }

@@ -56,6 +56,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.library.components.LibraryListToolbar
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
 import com.wenking.samoyedmusic.feature.library.components.LibraryQualityCell
+import com.wenking.samoyedmusic.feature.library.components.LibraryVipBadge
 import com.wenking.samoyedmusic.feature.library.components.LibraryScopedSearchBar
 import com.wenking.samoyedmusic.feature.library.components.LibrarySearchNoResults
 import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionActionBar
@@ -69,8 +70,10 @@ import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSon
 import com.wenking.samoyedmusic.feature.library.components.isCurrentCollectionSongRow
 import com.wenking.samoyedmusic.feature.library.components.filterCollectionSearchItems
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
-import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
-import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
+import com.wenking.samoyedmusic.feature.metadata.metadataArtistPresentation
+import com.wenking.samoyedmusic.feature.metadata.MetadataQualityEvidence
+import com.wenking.samoyedmusic.feature.metadata.metadataTitlePresentation
+import com.wenking.samoyedmusic.feature.metadata.songMetadataPresentation
 import com.wenking.samoyedmusic.feature.library.components.songIndexColumnWidthForTotal
 import com.wenking.samoyedmusic.feature.library.components.sortCollectionItems
 import com.wenking.samoyedmusic.playback.PlayerUiState
@@ -343,10 +346,18 @@ fun PlaylistDetailScreen(
                             val collectionIndex = row.queueIndex
                             val current = catalogActionsEnabled &&
                                 isCurrentCollectionSongRow(playerState, track, collectionIndex, qualifiedRows)
+                            val qualityEvidence = if (detail.playlist.origin == PlaylistOrigin.RemoteCatalog) {
+                                MetadataQualityEvidence.CatalogWithoutDefaultStandard
+                            } else {
+                                MetadataQualityEvidence.Catalog
+                            }
+                            val presentation = songMetadataPresentation(track, qualityEvidence)
+                            val titlePresentation = metadataTitlePresentation(track.title, result.titleMatchRanges)
+                            val artistPresentation = metadataArtistPresentation(track.artist, result.artistMatchRanges)
                             LibrarySongRow(
                                 rowNumber = playlistDisplayedIndex(collectionIndex),
                                 indexWidth = playlistIndexWidth,
-                                title = track.title,
+                                title = titlePresentation.label,
                                 isCurrentSong = current,
                                 isPlaying = current && playerState.isPlaying,
                                 playbackEnabled = catalogActionsEnabled,
@@ -406,27 +417,32 @@ fun PlaylistDetailScreen(
                                 },
                                 titleContent = {
                                     LibraryHighlightedMatchText(
-                                        text = metadataTitleLabel(track.title),
-                                        matchRanges = result.titleMatchRanges,
+                                        text = titlePresentation.label,
+                                        matchRanges = titlePresentation.matchRanges,
                                         modifier = Modifier.weight(1f, fill = false),
                                         color = KcpTheme.colors.textPrimary,
                                         fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium,
                                     )
                                 },
+                                titleTrailing = {
+                                    presentation.vipLabel?.let { LibraryVipBadge(it) }
+                                },
                                 metadata = {
                                     LibraryHighlightedMatchText(
-                                        text = metadataArtistLabel(track.artist),
-                                        matchRanges = result.artistMatchRanges,
+                                        text = artistPresentation.label,
+                                        matchRanges = artistPresentation.matchRanges,
                                         modifier = Modifier.weight(CanonicalSongColumnMetrics.artistWeight).padding(horizontal = KcpSpacing.xs),
                                         color = KcpTheme.colors.textSecondary,
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
                                     LibraryQualityCell(
-                                        track.quality,
+                                        presentation.highestKnownQuality,
                                         Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
-                                        showStandard = detail.playlist.origin != PlaylistOrigin.RemoteCatalog,
                                     )
-                                    LibraryMetadataCell(formatLibraryDuration(track.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
+                                    LibraryMetadataCell(
+                                        presentation.durationLabel,
+                                        Modifier.weight(CanonicalSongColumnMetrics.durationWeight),
+                                    )
                                 },
                             )
                         }

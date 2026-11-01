@@ -50,6 +50,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryListToolbar
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
 import com.wenking.samoyedmusic.feature.library.components.LibraryQualityBadge
 import com.wenking.samoyedmusic.feature.library.components.LibraryQualityCell
+import com.wenking.samoyedmusic.feature.library.components.LibraryVipBadge
 import com.wenking.samoyedmusic.feature.library.components.LibraryScopedSearchBar
 import com.wenking.samoyedmusic.feature.library.components.LibrarySearchNoResults
 import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionActionBar
@@ -61,9 +62,11 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySortPicker
 import com.wenking.samoyedmusic.feature.library.components.LibraryToolbarAction
 import com.wenking.samoyedmusic.feature.library.components.collectionPickerPresentation
 import com.wenking.samoyedmusic.feature.library.components.canonicalResponsiveSongColumnPolicy
-import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
-import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
-import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
+import com.wenking.samoyedmusic.feature.metadata.metadataArtistPresentation
+import com.wenking.samoyedmusic.feature.metadata.metadataDurationLabel
+import com.wenking.samoyedmusic.feature.metadata.MetadataQualityEvidence
+import com.wenking.samoyedmusic.feature.metadata.metadataTitlePresentation
+import com.wenking.samoyedmusic.feature.metadata.songMetadataPresentation
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import kotlinx.coroutines.launch
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
@@ -379,10 +382,16 @@ private fun LazyListScope.recentSongRows(
                     val production = productionByKey[entry.historyEntryId]
                     val current = selectsCurrentRecentPlayback(playerState.currentOccurrence, production)
                     val result = searchResults.items.first { it.item.id == entry.historyEntryId }
+                    val presentation = songMetadataPresentation(
+                        entry.song,
+                        qualityEvidence = MetadataQualityEvidence.Unavailable,
+                    )
+                    val titlePresentation = metadataTitlePresentation(entry.song.title, result.titleMatchRanges)
+                    val artistPresentation = metadataArtistPresentation(entry.song.artist, result.artistMatchRanges)
                     LibrarySongRow(
                         rowNumber = index + 1,
-                        title = metadataTitleLabel(entry.song.title),
-                        titleMatchRanges = result.titleMatchRanges,
+                        title = titlePresentation.label,
+                        titleMatchRanges = titlePresentation.matchRanges,
                         isCurrentSong = current,
                         isPlaying = current && playerState.isPlaying,
                         onRowPlayback = {
@@ -400,17 +409,23 @@ private fun LazyListScope.recentSongRows(
                                 onToggle = { onStateChange(state.toggleSelection(entry.historyEntryId)) },
                             )
                         },
-                        artwork = { RecentArtwork(entry.artworkIdentity) },
+                        artwork = {
+                            RecentArtwork(
+                                identity = entry.artworkIdentity,
+                                artworkUrl = presentation.artworkUrl,
+                            )
+                        },
                         titleTrailing = {
                             if (columnPolicy.showQualityInTitle) {
-                                LibraryQualityBadge(entry.song.quality, showStandard = false)
+                                LibraryQualityBadge(presentation.highestKnownQuality)
                             }
+                            presentation.vipLabel?.let { LibraryVipBadge(it) }
                         },
                         metadata = {
                             if (columnPolicy.showArtistColumn) {
                                 LibraryHighlightedMatchText(
-                                    text = metadataArtistLabel(entry.song.artist),
-                                    matchRanges = result.artistMatchRanges,
+                                    text = artistPresentation.label,
+                                    matchRanges = artistPresentation.matchRanges,
                                     modifier = Modifier.weight(CanonicalSongColumnMetrics.artistWeight).padding(horizontal = KcpSpacing.xs),
                                     color = KcpTheme.colors.textSecondary,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -418,13 +433,12 @@ private fun LazyListScope.recentSongRows(
                             }
                             if (columnPolicy.showQualityColumn) {
                                 LibraryQualityCell(
-                                    entry.song.quality,
+                                    presentation.highestKnownQuality,
                                     Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
-                                    showStandard = false,
                                 )
                             }
                             LibraryMetadataCell(
-                                formatLibraryDuration(entry.song.durationMs),
+                                presentation.durationLabel,
                                 Modifier.weight(CanonicalSongColumnMetrics.durationWeight),
                             )
                         },
@@ -432,4 +446,4 @@ private fun LazyListScope.recentSongRows(
     }
 }
 
-internal fun formatRecentDuration(durationMs: Long?): String = formatLibraryDuration(durationMs)
+internal fun formatRecentDuration(durationMs: Long?): String = metadataDurationLabel(durationMs)

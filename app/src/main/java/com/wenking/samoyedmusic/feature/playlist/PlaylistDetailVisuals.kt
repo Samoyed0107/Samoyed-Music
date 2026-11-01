@@ -34,6 +34,7 @@ import com.wenking.samoyedmusic.core.model.PlaylistOrigin
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryIcon
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 import coil3.compose.AsyncImage
 
 @Composable
@@ -273,7 +274,7 @@ internal fun PlaylistArtwork(
             color = if (neutralFallback) KcpTheme.colors.textSecondary else Color.White.copy(alpha = .84f),
             fontWeight = FontWeight.SemiBold,
         )
-        artworkUrl?.let { url ->
+        metadataArtworkModel(artworkUrl)?.let { url ->
             AsyncImage(
                 model = url,
                 contentDescription = title,

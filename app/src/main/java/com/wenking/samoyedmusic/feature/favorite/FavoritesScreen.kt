@@ -52,6 +52,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryListToolbar
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
 import com.wenking.samoyedmusic.feature.library.components.LibraryQualityBadge
 import com.wenking.samoyedmusic.feature.library.components.LibraryQualityCell
+import com.wenking.samoyedmusic.feature.library.components.LibraryVipBadge
 import com.wenking.samoyedmusic.feature.library.components.LibraryScopedSearchBar
 import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionActionBar
 import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionHeader
@@ -63,9 +64,10 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryToolbarAction
 import com.wenking.samoyedmusic.feature.library.components.collectionPickerPresentation
 import com.wenking.samoyedmusic.feature.library.components.canonicalResponsiveSongColumnPolicy
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
-import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
-import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
-import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
+import com.wenking.samoyedmusic.feature.metadata.MetadataQualityEvidence
+import com.wenking.samoyedmusic.feature.metadata.metadataArtistPresentation
+import com.wenking.samoyedmusic.feature.metadata.metadataTitlePresentation
+import com.wenking.samoyedmusic.feature.metadata.songMetadataPresentation
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
@@ -422,10 +424,16 @@ private fun LazyListScope.favoriteSongRows(
     itemsIndexed(displayedSongs, key = { _, song -> song.id }) { index, song ->
                     val playback = favoriteSongPlaybackState(song, playerState)
                     val result = searchResults.items.first { it.item.id == song.id }
+                    val presentation = songMetadataPresentation(
+                        song,
+                        MetadataQualityEvidence.CatalogWithoutDefaultStandard,
+                    )
+                    val titlePresentation = metadataTitlePresentation(song.title, result.titleMatchRanges)
+                    val artistPresentation = metadataArtistPresentation(song.artist, result.artistMatchRanges)
                     LibrarySongRow(
                         rowNumber = index + 1,
-                        title = metadataTitleLabel(song.title),
-                        titleMatchRanges = result.titleMatchRanges,
+                        title = titlePresentation.label,
+                        titleMatchRanges = titlePresentation.matchRanges,
                         isCurrentSong = playback.isCurrent,
                         isPlaying = playback.isPlaying,
                         onRowPlayback = {
@@ -456,24 +464,30 @@ private fun LazyListScope.favoriteSongRows(
                         },
                         artwork = { FavoriteArtwork(song) },
                         titleTrailing = {
-                            if (columnPolicy.showQualityInTitle) LibraryQualityBadge(song.quality, showStandard = false)
+                            if (columnPolicy.showQualityInTitle) {
+                                LibraryQualityBadge(presentation.highestKnownQuality)
+                            }
+                            presentation.vipLabel?.let { LibraryVipBadge(it) }
                         },
                         metadata = {
                             if (columnPolicy.showArtistColumn) {
                                 LibraryHighlightedMatchText(
-                                    text = metadataArtistLabel(song.artist),
-                                    matchRanges = result.artistMatchRanges,
+                                    text = artistPresentation.label,
+                                    matchRanges = artistPresentation.matchRanges,
                                     modifier = Modifier.weight(CanonicalSongColumnMetrics.artistWeight).padding(horizontal = KcpSpacing.xs),
                                     color = KcpTheme.colors.textSecondary,
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
                             if (columnPolicy.showQualityColumn) {
-                                LibraryQualityCell(song.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight), showStandard = false)
+                                LibraryQualityCell(
+                                    presentation.highestKnownQuality,
+                                    Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                                )
                             }
                             if (columnPolicy.showDurationColumn) {
                                 LibraryMetadataCell(
-                                    formatLibraryDuration(song.durationMs),
+                                    presentation.durationLabel,
                                     Modifier.weight(CanonicalSongColumnMetrics.durationWeight),
                                 )
                             }
