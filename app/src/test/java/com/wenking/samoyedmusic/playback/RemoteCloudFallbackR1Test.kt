@@ -208,6 +208,41 @@ class RemoteCloudFallbackOrchestratorR1Test {
             assertEquals(0, h.cloudResolveCalls)
         } finally { h.close() }
     }
+
+    @Test fun retiredAuthorityRequiresNewRemoteAttemptBeforeFallbackCanBindAgain() = runBlocking {
+        val h = FallbackHarness()
+        try {
+            h.reconcile(RemotePlaybackSourceState.Failed(RemotePlaybackSourceFailure.SourceMissing), 21)
+            yield()
+            h.cloudFailure!!.complete(
+                CloudPlaybackSourceResult.Success(RemotePlayableSource("https://cloud/old-generation.mp3", null)),
+            )
+            yield()
+            assertTrue(h.cloud.hasEphemeralAlternate(h.remote.occurrenceId))
+            assertEquals(1, h.lookupCalls)
+
+            h.context = fallbackContext(generation = 2)
+            h.orchestrator.onAuthorityChanged()
+            h.cloud.onAuthChanged()
+            yield()
+            assertFalse(h.cloud.hasEphemeralAlternate(h.remote.occurrenceId))
+
+            h.reconcile(RemotePlaybackSourceState.Failed(RemotePlaybackSourceFailure.SourceMissing), 21)
+            yield()
+            assertEquals(1, h.lookupCalls)
+
+            h.cloudFailure = null
+            h.reconcile(RemotePlaybackSourceState.Failed(RemotePlaybackSourceFailure.SourceMissing), 22)
+            yield()
+            assertEquals(2, h.lookupCalls)
+            assertEquals(2, h.cloudResolveCalls)
+            h.cloudFailure!!.complete(
+                CloudPlaybackSourceResult.Success(RemotePlayableSource("https://cloud/new-generation.mp3", null)),
+            )
+            yield()
+            assertTrue(h.cloud.hasEphemeralAlternate(h.remote.occurrenceId))
+        } finally { h.close() }
+    }
 }
 
 class RemoteCloudFallbackCoordinatorR1Test {
@@ -270,6 +305,95 @@ class RemoteCloudFallbackCoordinatorR1Test {
         }
     }
 
+    @Test fun authorityChangeRetiresMaterializedCloudFallbackAndRejectsOldGenerationHandles() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        var context: AuthenticatedRequestContext? = fallbackContext()
+        val remote = fallbackRemoteEntry()
+        val matched = CloudFallbackCandidateResult.Matched(
+            fallbackCloudItem(requireNotNull(context)).toCloudPlaybackQueueEntryOrNull()!!.sourceContext
+                as PlaybackSourceContext.PrivateMusicCloudResolution,
+        )
+        val remoteOwner = RemotePlaybackSourceStateMachine(
+            scope,
+            com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository {
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing)
+            },
+        )
+        val cloudOwner = CloudPlaybackSourceStateMachine(
+            scope,
+            CloudPlaybackSourceRepository { _, _ ->
+                CloudPlaybackSourceResult.Success(RemotePlayableSource("https://cloud/account-a.mp3", null))
+            },
+            { context },
+        )
+        val orchestrator = RemoteCloudFallbackOrchestrator(
+            scope,
+            CloudFallbackCandidateRepository { _, _ -> matched },
+            { context },
+            cloudOwner,
+        )
+        val engine = FallbackRecordingEngine()
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val coordinator = ServicePlaybackCoordinator(
+            engine = engine,
+            remoteSourceStateMachine = remoteOwner,
+            remoteMaterializationRegistry = registry,
+            cloudSourceStateMachine = cloudOwner,
+            remoteCloudFallbackOrchestrator = orchestrator,
+        )
+        try {
+            assertTrue(coordinator.replaceQueue(listOf(remote), 0, true))
+            yield()
+            yield()
+            val occurrenceId = requireNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
+            val oldGeneration = requireNotNull(registry.generationFor(occurrenceId))
+            assertEquals(1, registry.acceptedDeliveryCount())
+            assertEquals(oldGeneration, engine.currentDeferredGeneration)
+            assertTrue(engine.isPlaying)
+
+            val existingHandle = FallbackDeferredHandle(occurrenceId, oldGeneration)
+            registry.register(existingHandle)
+            assertEquals(listOf("https://cloud/account-a.mp3"), existingHandle.deliveries)
+            assertFalse(existingHandle.invalidated)
+
+            context = null
+            orchestrator.onAuthorityChanged()
+            cloudOwner.onAuthChanged()
+            yield()
+
+            val retiredGeneration = requireNotNull(registry.generationFor(occurrenceId))
+            assertTrue(retiredGeneration > oldGeneration)
+            assertEquals(0, registry.acceptedDeliveryCount())
+            assertTrue(existingHandle.invalidated)
+            assertFalse(engine.isPlaying)
+            assertEquals(retiredGeneration, engine.currentDeferredGeneration)
+            assertFalse(cloudOwner.hasEphemeralAlternate(occurrenceId))
+            assertEquals(PlaybackQueueSource.RemoteCatalog, coordinator.snapshot.currentOccurrence!!.source)
+            assertEquals(PlaybackSourceContext.RemoteResolution, coordinator.snapshot.currentOccurrence!!.sourceContext)
+
+            val lateOldGenerationHandle = FallbackDeferredHandle(occurrenceId, oldGeneration)
+            registry.register(lateOldGenerationHandle)
+            assertTrue(lateOldGenerationHandle.invalidated)
+            assertTrue(lateOldGenerationHandle.deliveries.isEmpty())
+        } finally {
+            coordinator.release()
+            orchestrator.release()
+            cloudOwner.release()
+            remoteOwner.release()
+            scope.cancel()
+        }
+    }
+
+    @Test fun accountSessionAndRuntimeAuthorityChangesRetireInstalledFallback() = runBlocking {
+        listOf(
+            fallbackContext(accountId = "18"),
+            fallbackContext(generation = 2),
+            fallbackContext(runtimeIncarnation = RuntimeSessionIncarnation(7L)),
+        ).forEach { replacement ->
+            assertAuthorityReplacementRetiresInstalledFallback(replacement)
+        }
+    }
+
     @Test fun failedCloudFallbackRestoresOriginalRemoteTerminalWithoutRecursiveRetry() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val context = fallbackContext()
@@ -325,6 +449,70 @@ class RemoteCloudFallbackCoordinatorR1Test {
             scope.cancel()
         }
     }
+    private suspend fun assertAuthorityReplacementRetiresInstalledFallback(
+        replacement: AuthenticatedRequestContext,
+    ) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        var context: AuthenticatedRequestContext? = fallbackContext()
+        val remote = fallbackRemoteEntry()
+        val matched = CloudFallbackCandidateResult.Matched(
+            fallbackCloudItem(requireNotNull(context)).toCloudPlaybackQueueEntryOrNull()!!.sourceContext
+                as PlaybackSourceContext.PrivateMusicCloudResolution,
+        )
+        val remoteOwner = RemotePlaybackSourceStateMachine(
+            scope,
+            com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository {
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing)
+            },
+        )
+        val cloudOwner = CloudPlaybackSourceStateMachine(
+            scope,
+            CloudPlaybackSourceRepository { _, _ ->
+                CloudPlaybackSourceResult.Success(RemotePlayableSource("https://cloud/authority-a.mp3", null))
+            },
+            { context },
+        )
+        val orchestrator = RemoteCloudFallbackOrchestrator(
+            scope,
+            CloudFallbackCandidateRepository { _, _ -> matched },
+            { context },
+            cloudOwner,
+        )
+        val engine = FallbackRecordingEngine()
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val coordinator = ServicePlaybackCoordinator(
+            engine = engine,
+            remoteSourceStateMachine = remoteOwner,
+            remoteMaterializationRegistry = registry,
+            cloudSourceStateMachine = cloudOwner,
+            remoteCloudFallbackOrchestrator = orchestrator,
+        )
+        try {
+            assertTrue(coordinator.replaceQueue(listOf(remote), 0, true))
+            yield()
+            yield()
+            val id = requireNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
+            val oldGeneration = requireNotNull(registry.generationFor(id))
+            assertEquals(1, registry.acceptedDeliveryCount())
+
+            context = replacement
+            orchestrator.onAuthorityChanged()
+            cloudOwner.onAuthChanged()
+            yield()
+
+            assertEquals(0, registry.acceptedDeliveryCount())
+            assertNotEquals(oldGeneration, registry.generationFor(id))
+            assertFalse(engine.isPlaying)
+            assertFalse(cloudOwner.hasEphemeralAlternate(id))
+            assertEquals(PlaybackQueueSource.RemoteCatalog, coordinator.snapshot.currentOccurrence!!.source)
+        } finally {
+            coordinator.release()
+            orchestrator.release()
+            cloudOwner.release()
+            remoteOwner.release()
+            scope.cancel()
+        }
+    }
 }
 
 private class FallbackRecordingEngine : PlaybackEngine {
@@ -340,6 +528,8 @@ private class FallbackRecordingEngine : PlaybackEngine {
     override val bufferedPositionMs = 0L
     override val phase get() = if (items.isEmpty()) PlaybackPhase.Idle else PlaybackPhase.Ready
     override val error: PlaybackError.EngineFailure? = null
+    val currentDeferredGeneration: Long?
+        get() = items.getOrNull(index)?.deferredGeneration
     override fun setObserver(observer: (() -> Unit)?) { this.observer = observer }
     override fun preflightItems(items: List<MediaItemDescriptor>) = Unit
     override fun setQueue(items: List<MediaItemDescriptor>, startIndex: Int) {
@@ -352,6 +542,25 @@ private class FallbackRecordingEngine : PlaybackEngine {
     override fun applyTimelinePolicy(policy: Media3TimelinePolicy) = Unit
     override fun prepare(playWhenReady: Boolean) { playing = playWhenReady }
     override fun seekToItem(index: Int, playWhenReady: Boolean) { this.index = index; playing = playWhenReady }
+}
+
+private class FallbackDeferredHandle(
+    override val occurrenceId: PlaybackQueueEntryId,
+    override val generation: Long,
+) : DeferredRemoteMediaSourceHandle {
+    val deliveries = mutableListOf<String>()
+    var invalidated = false
+        private set
+
+    override fun materialize(source: RemotePlayableSource): Boolean {
+        if (invalidated) return false
+        deliveries += source.uri
+        return true
+    }
+
+    override fun invalidate() {
+        invalidated = true
+    }
 }
 
 private class FallbackHarness(private val deferLookup: Boolean = false) {
@@ -398,10 +607,15 @@ private class FallbackHarness(private val deferLookup: Boolean = false) {
 private const val HASH_A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 private const val HASH_B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
-private fun fallbackContext(generation: Long = 1, namespace: KugouSessionNamespace = KugouSessionNamespace.STANDARD) =
+private fun fallbackContext(
+    generation: Long = 1,
+    namespace: KugouSessionNamespace = KugouSessionNamespace.STANDARD,
+    accountId: String = "17",
+    runtimeIncarnation: RuntimeSessionIncarnation = RuntimeSessionIncarnation.LEGACY,
+) =
     AuthenticatedRequestContext(
-        AccountIdentity(AccountProvider.KUGOU, "17"),
-        SessionGeneration(generation, namespace),
+        AccountIdentity(AccountProvider.KUGOU, accountId),
+        SessionGeneration(generation, namespace, runtimeIncarnation),
         AccountProvider.KUGOU,
         AuthenticatedDeviceContext("mid", "uuid", "dfid", "device"),
         AuthenticatedRequestExecutor { AuthenticatedResponse(200, "") },

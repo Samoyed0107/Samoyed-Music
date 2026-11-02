@@ -22,6 +22,11 @@ internal sealed interface CloudFallbackCandidateResult {
     data class Unavailable(val failure: CloudReadFailure) : CloudFallbackCandidateResult
 }
 
+internal data class RetiredCloudFallbackSource(
+    val occurrenceId: PlaybackQueueEntryId,
+    val generation: Long,
+)
+
 internal fun interface CloudFallbackCandidateRepository {
     suspend fun find(
         context: AuthenticatedRequestContext,
@@ -58,9 +63,15 @@ internal class RemoteCloudFallbackOrchestrator(
     private var state: State = State.Idle
     private var lookupJob: Job? = null
     private var observer: (() -> Unit)? = null
+    private val retiredSources = mutableListOf<RetiredCloudFallbackSource>()
 
     fun setStateObserver(observer: (() -> Unit)?) {
         this.observer = observer
+    }
+
+    fun takeRetiredSources(): List<RetiredCloudFallbackSource> {
+        if (retiredSources.isEmpty()) return emptyList()
+        return retiredSources.toList().also { retiredSources.clear() }
     }
 
     fun reconcile(
@@ -162,6 +173,7 @@ internal class RemoteCloudFallbackOrchestrator(
         currentOccurrenceId = null
         currentRemoteAttemptId = null
         attempted.clear()
+        retiredSources.clear()
         state = State.Idle
         observer = null
     }
@@ -185,7 +197,12 @@ internal class RemoteCloudFallbackOrchestrator(
             is State.Finished -> current.key.occurrenceId
             State.Idle -> null
         }
-        if (boundId != null) cloudSourceStateMachine.clearEphemeralAlternate(boundId)
+        if (boundId != null && cloudSourceStateMachine.hasEphemeralAlternate(boundId)) {
+            cloudSourceStateMachine.generationFor(boundId)?.let { generation ->
+                retiredSources += RetiredCloudFallbackSource(boundId, generation)
+            }
+            cloudSourceStateMachine.clearEphemeralAlternate(boundId)
+        }
     }
 
     private fun sameAuthority(

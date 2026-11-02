@@ -438,10 +438,12 @@ internal class ServicePlaybackCoordinator(
             if (!coordinatorMutationInProgress) publishSnapshot()
         }
         cloudSourceStateMachine?.setStateObserver {
+            retireRevokedCloudFallbackSources()
             deliverAcceptedCloudSource()
             if (!coordinatorMutationInProgress) publishSnapshot()
         }
         remoteCloudFallbackOrchestrator?.setStateObserver {
+            retireRevokedCloudFallbackSources()
             if (!coordinatorMutationInProgress) publishSnapshot()
         }
         publishSnapshot()
@@ -1353,6 +1355,42 @@ internal class ServicePlaybackCoordinator(
                 engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, generation + 1))
                 if (id == currentOccurrenceId) engine.prepare(false)
             }
+        } finally {
+            coordinatorMutationInProgress = wasMutating
+        }
+    }
+
+    private fun retireRevokedCloudFallbackSources() {
+        val retired = remoteCloudFallbackOrchestrator?.takeRetiredSources().orEmpty()
+        if (retired.isEmpty()) return
+        val registry = remoteMaterializationRegistry ?: return
+        val wasMutating = coordinatorMutationInProgress
+        coordinatorMutationInProgress = true
+        try {
+            retired.forEach { source ->
+                val id = source.occurrenceId
+                val index = queueEntries.indexOfFirst { it.occurrenceId == id }
+                val entry = queueEntries.getOrNull(index)
+                    ?.takeIf(PlaybackQueueEntry::requiresRemoteSourceResolution)
+                    ?: return@forEach
+                val activeGeneration = registry.generationFor(id) ?: return@forEach
+                if (activeGeneration != source.generation) {
+                    installedCloudGenerations.remove(id)
+                    return@forEach
+                }
+                val nextGeneration = if (activeGeneration == Long.MAX_VALUE) 0L else activeGeneration + 1L
+                val previousGeneration = registry.resetGeneration(id, nextGeneration) ?: return@forEach
+                check(previousGeneration == activeGeneration) {
+                    "Cloud fallback generation changed during retirement"
+                }
+                engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, nextGeneration))
+                installedCloudGenerations.remove(id)
+                if (pendingCloudSourceRecovery?.occurrenceId == id) pendingCloudSourceRecovery = null
+                if (cloudRecoveryIntent?.occurrenceId == id) cloudRecoveryIntent = null
+                if (id == currentOccurrenceId) engine.prepare(false)
+            }
+        } catch (_: Exception) {
+            stableError = PlaybackError.EngineFailure("Cloud fallback source retirement failed")
         } finally {
             coordinatorMutationInProgress = wasMutating
         }
