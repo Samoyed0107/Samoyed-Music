@@ -240,8 +240,8 @@ internal fun LiteVipSourceFailure.toRemoteFailure(): RemotePlaybackSourceFailure
     LiteVipSourceFailure.AccessDenied, LiteVipSourceFailure.StaleSession ->
         RemotePlaybackSourceFailure.AccessDenied
     is LiteVipSourceFailure.TransientAuthFailure -> RemotePlaybackSourceFailure.AuthRequired
-    LiteVipSourceFailure.InsufficientEntitlement, LiteVipSourceFailure.MissingContentAuthorization ->
-        RemotePlaybackSourceFailure.VipRequired
+    LiteVipSourceFailure.InsufficientEntitlement -> RemotePlaybackSourceFailure.VipRequired
+    LiteVipSourceFailure.MissingContentAuthorization -> RemotePlaybackSourceFailure.CatalogRestricted
     LiteVipSourceFailure.UnsupportedPageAuthorization ->
         RemotePlaybackSourceFailure.InvalidSource("Lite page authorization is unsupported.")
     LiteVipSourceFailure.IdentityHydrationFailed ->

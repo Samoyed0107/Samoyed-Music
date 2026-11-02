@@ -419,6 +419,7 @@ internal class KugouRemotePlaybackSourceRepository(
                         RemotePlaybackSourceFailure.SourceMissing -> fallbackAfterSourceMissing()
                         RemotePlaybackSourceFailure.VipRequired,
                         RemotePlaybackSourceFailure.AccessDenied,
+                        RemotePlaybackSourceFailure.CatalogRestricted,
                         -> purchasedFallbackAfterRestrictedFailure(sourceFailure)
                         else -> failure(sourceFailure)
                     }
@@ -450,6 +451,7 @@ internal class KugouRemotePlaybackSourceRepository(
                 RemotePlaybackSourceFailure.SourceMissing -> fallbackAfterSourceMissing()
                 RemotePlaybackSourceFailure.VipRequired,
                 RemotePlaybackSourceFailure.AccessDenied,
+                RemotePlaybackSourceFailure.CatalogRestricted,
                 -> purchasedFallbackAfterRestrictedFailure(it)
                 else -> failure(it)
             }
@@ -705,11 +707,7 @@ private fun mapProviderFailure(
         return RemotePlaybackSourceFailure.ProtocolFailure(source.error ?: "Invalid source request signature/key.")
     }
     if (source.status == 2 && source.failProcess.any { it == "pkg" || it == "buy" }) {
-        return if (privilegeAccess is PlaybackAccess.VipRequired) {
-            RemotePlaybackSourceFailure.VipRequired
-        } else {
-            RemotePlaybackSourceFailure.AccessDenied
-        }
+        return RemotePlaybackSourceFailure.CatalogRestricted
     }
     return null
 }
@@ -765,6 +763,7 @@ private fun RemotePlaybackSourceFailure.toDiagnosticFailureClass(): PlaybackDiag
     RemotePlaybackSourceFailure.AuthRequired -> PlaybackDiagnosticFailureClass.AUTH_REQUIRED
     RemotePlaybackSourceFailure.VipRequired -> PlaybackDiagnosticFailureClass.ACCESS_DENIED
     RemotePlaybackSourceFailure.AccessDenied -> PlaybackDiagnosticFailureClass.ACCESS_DENIED
+    RemotePlaybackSourceFailure.CatalogRestricted -> PlaybackDiagnosticFailureClass.ACCESS_DENIED
     is RemotePlaybackSourceFailure.Unavailable -> PlaybackDiagnosticFailureClass.ACCESS_DENIED
     RemotePlaybackSourceFailure.SourceMissing -> PlaybackDiagnosticFailureClass.SOURCE_MISSING
     RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired -> PlaybackDiagnosticFailureClass.ACCESS_DENIED

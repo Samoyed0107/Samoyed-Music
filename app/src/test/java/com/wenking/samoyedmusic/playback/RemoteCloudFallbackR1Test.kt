@@ -12,8 +12,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RemoteCloudFallbackTriggerR1Test {
-    @Test fun onlyTerminalSourceMissingIsEligible() {
+    @Test fun onlyProviderConfirmedTerminalSourceUnavailabilityIsEligible() {
         assertTrue(RemotePlaybackSourceFailure.SourceMissing.isAutomaticCloudFallbackEligibleR1())
+        assertTrue(RemotePlaybackSourceFailure.CatalogRestricted.isAutomaticCloudFallbackEligibleR1())
         listOf(
             RemotePlaybackSourceFailure.Transport(RemoteDataError.Network),
             RemotePlaybackSourceFailure.Transport(RemoteDataError.Timeout),
@@ -106,6 +107,66 @@ class KugouCloudFallbackCandidateRepositoryR1Test {
         assertEquals(
             CloudFallbackCandidateResult.NoMatch,
             fallbackRepository(fallbackSnapshot(c, listOf(wordsOnly.copy(providerHash = HASH_A)))).find(c, remote),
+        )
+    }
+
+    @Test fun uniqueTitleArtistDurationCanMatchPersonalCloudAcrossDifferentRenditionHashes() = runBlocking {
+        val c = fallbackContext()
+        val remote = fallbackRemoteEntry(albumAudioId = null, audioId = null, hash = HASH_A)
+        val item = fallbackCloudItem(
+            c,
+            albumAudioId = "274190350",
+            audioId = "82050440",
+            providerHash = HASH_B,
+            providerStandardHash = HASH_B,
+            title = "Same artist - Same title.mp3",
+            artist = "Same artist",
+            fileName = "Same artist - Same title.mp3",
+            durationMs = 123_376,
+        )
+
+        assertTrue(
+            fallbackRepository(fallbackSnapshot(c, listOf(item))).find(c, remote) is CloudFallbackCandidateResult.Matched,
+        )
+    }
+
+    @Test fun duplicateTitleArtistDurationEvidenceIsAmbiguous() = runBlocking {
+        val c = fallbackContext()
+        val remote = fallbackRemoteEntry(albumAudioId = null, audioId = null, hash = HASH_A)
+        val first = fallbackCloudItem(
+            c,
+            kv = "kv-1",
+            albumAudioId = null,
+            audioId = null,
+            providerStandardHash = HASH_B,
+            title = "Same artist - Same title.mp3",
+            artist = "Same artist",
+            fileName = "Same artist - Same title.mp3",
+            durationMs = 123_250,
+        )
+        val second = first.copy(membershipId = first.membershipId.copy(providerKvId = "kv-2"))
+        assertEquals(
+            CloudFallbackCandidateResult.Ambiguous,
+            fallbackRepository(fallbackSnapshot(c, listOf(first, second))).find(c, remote),
+        )
+    }
+
+    @Test fun explicitKnownProviderIdConflictStillRejectsMetadataMatch() = runBlocking {
+        val c = fallbackContext()
+        val remote = fallbackRemoteEntry(albumAudioId = "601", audioId = "501", hash = HASH_A)
+        val conflicting = fallbackCloudItem(
+            c,
+            albumAudioId = "999",
+            audioId = "888",
+            providerStandardHash = HASH_B,
+            title = "Same artist - Same title.mp3",
+            artist = "Same artist",
+            fileName = "Same artist - Same title.mp3",
+            durationMs = 123_100,
+        )
+        assertEquals(
+            CloudFallbackCandidateResult.NoMatch,
+            fallbackRepository(fallbackSnapshot(c, listOf(conflicting))).find(c, remote),
         )
     }
 
@@ -655,9 +716,10 @@ private fun fallbackCloudItem(
     albumAudioId: String? = "601", audioId: String? = "501",
     providerHash: String = HASH_B, providerStandardHash: String? = HASH_A,
     title: String = "Cloud title", artist: String = "Cloud artist",
+    fileName: String = "$kv.mp3", album: String? = null, durationMs: Long? = null,
 ) = CloudProviderItem(
     CloudMembershipId(account, kv, namespace), null, providerHash, providerStandardHash, audioId, albumAudioId,
-    null, 1_000, "$kv.mp3", title, artist,
+    null, 1_000, fileName, title, artist, album, durationMs,
 )
 
 private fun fallbackSnapshot(context: AuthenticatedRequestContext, items: List<CloudProviderItem>): CloudReadResult =

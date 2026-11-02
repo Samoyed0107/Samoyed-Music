@@ -34,11 +34,13 @@ internal class KugouCloudFallbackCandidateRepository(
 
         val snapshot = when (val read = readRepository.load(context)) {
             is CloudReadResult.Success -> read.snapshot
-            is CloudReadResult.Failure -> return when (read.failure) {
-                CloudReadFailure.Stale,
-                CloudReadFailure.SessionExpired,
-                -> CloudFallbackCandidateResult.Stale
-                else -> CloudFallbackCandidateResult.Unavailable(read.failure)
+            is CloudReadResult.Failure -> {
+                return when (read.failure) {
+                    CloudReadFailure.Stale,
+                    CloudReadFailure.SessionExpired,
+                    -> CloudFallbackCandidateResult.Stale
+                    else -> CloudFallbackCandidateResult.Unavailable(read.failure)
+                }
             }
         }
         if (
@@ -47,7 +49,6 @@ internal class KugouCloudFallbackCandidateRepository(
         ) {
             return CloudFallbackCandidateResult.Stale
         }
-
         val evidence = RemoteEvidence.from(entry)
         val qualified = snapshot.orderedItems.mapNotNull { item ->
             if (
@@ -62,11 +63,18 @@ internal class KugouCloudFallbackCandidateRepository(
                 ?: return@mapNotNull null
             Qualified(strength, source)
         }
-        if (qualified.isEmpty()) return CloudFallbackCandidateResult.NoMatch
-        val bestStrength = qualified.maxOf(Qualified::strength)
-        val best = qualified.filter { it.strength == bestStrength }
-        if (best.size != 1) return CloudFallbackCandidateResult.Ambiguous
-        return CloudFallbackCandidateResult.Matched(best.single().source)
+        val result = if (qualified.isEmpty()) {
+            CloudFallbackCandidateResult.NoMatch
+        } else {
+            val bestStrength = qualified.maxOf(Qualified::strength)
+            val best = qualified.filter { it.strength == bestStrength }
+            if (best.size != 1) {
+                CloudFallbackCandidateResult.Ambiguous
+            } else {
+                CloudFallbackCandidateResult.Matched(best.single().source)
+            }
+        }
+        return result
     }
 
     private data class Qualified(
@@ -78,6 +86,10 @@ internal class KugouCloudFallbackCandidateRepository(
         val albumAudioId: String?,
         val audioId: String?,
         val standardHash: String?,
+        val title: String?,
+        val artist: String?,
+        val album: String?,
+        val durationMs: Long?,
     ) {
         fun matchStrength(item: CloudProviderItem): Int? {
             val candidateAlbumAudioId = item.albumAudioId.normalizedOpaque()
@@ -86,17 +98,48 @@ internal class KugouCloudFallbackCandidateRepository(
 
             if (albumAudioId != null && candidateAlbumAudioId != null && albumAudioId != candidateAlbumAudioId) return null
             if (audioId != null && candidateAudioId != null && audioId != candidateAudioId) return null
-            if (standardHash != null && candidateStandardHash != null && standardHash != candidateStandardHash) return null
 
             return when {
-                albumAudioId != null && albumAudioId == candidateAlbumAudioId -> 3
-                audioId != null && audioId == candidateAudioId -> 2
-                standardHash != null && standardHash == candidateStandardHash -> 1
+                albumAudioId != null && albumAudioId == candidateAlbumAudioId -> 30
+                audioId != null && audioId == candidateAudioId -> 20
+                standardHash != null && standardHash == candidateStandardHash -> 10
+                matchesUniqueMetadataTier(item) -> 5
                 else -> null
             }
         }
 
+        private fun matchesUniqueMetadataTier(item: CloudProviderItem): Boolean {
+            val remoteTitle = title.normalizedMetadata() ?: return false
+            val remoteArtist = artist.normalizedMetadata() ?: return false
+            val remoteDurationMs = durationMs?.takeIf { it > 0L } ?: return false
+            val candidateDurationMs = item.providerDurationMs?.takeIf { it > 0L } ?: return false
+            if (kotlin.math.abs(remoteDurationMs - candidateDurationMs) > METADATA_DURATION_TOLERANCE_MS) return false
+
+            val titleMatches = sequenceOf(
+                item.providerTitle,
+                item.canonicalSong?.title,
+                item.fileName,
+            ).mapNotNull(String?::normalizedMetadata)
+                .any { it.contains(remoteTitle) }
+            if (!titleMatches) return false
+
+            val artistMatches = sequenceOf(
+                item.providerArtist,
+                item.canonicalSong?.artist,
+                item.fileName,
+            ).mapNotNull(String?::normalizedMetadata)
+                .any { it.contains(remoteArtist) }
+            if (!artistMatches) return false
+
+            val remoteAlbum = album.normalizedMetadata()
+            val candidateAlbum = (item.providerAlbum ?: item.canonicalSong?.album).normalizedMetadata()
+            if (remoteAlbum != null && candidateAlbum != null && remoteAlbum != candidateAlbum) return false
+            return true
+        }
+
         companion object {
+            private const val METADATA_DURATION_TOLERANCE_MS = 2_000L
+
             fun from(entry: PlaybackQueueEntry): RemoteEvidence {
                 val providerNative = entry.sourceContext as? PlaybackSourceContext.KugouProviderNativeResolution
                 val binding = entry.remoteBinding?.nativeIdentity
@@ -111,7 +154,16 @@ internal class KugouCloudFallbackCandidateRepository(
                 } else {
                     null
                 }
-                return RemoteEvidence(albumAudioId, audioId, standardHash)
+                val song = entry.song
+                return RemoteEvidence(
+                    albumAudioId = albumAudioId,
+                    audioId = audioId,
+                    standardHash = standardHash,
+                    title = song?.title,
+                    artist = song?.artist,
+                    album = song?.album,
+                    durationMs = song?.durationMs,
+                )
             }
         }
     }
@@ -127,3 +179,9 @@ private fun String?.normalizedOpaque(): String? = this?.trim()?.takeIf(String::i
 
 private fun String?.normalizedHash(): String? =
     this?.trim()?.takeIf { it.matches(Regex("[0-9a-fA-F]{32}")) }?.lowercase()
+
+private fun String?.normalizedMetadata(): String? =
+    this
+        ?.lowercase()
+        ?.replace(Regex("[\\s\\p{P}\\p{S}]+"), "")
+        ?.takeIf(String::isNotEmpty)

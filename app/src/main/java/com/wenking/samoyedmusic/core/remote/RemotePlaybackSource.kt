@@ -131,6 +131,11 @@ sealed interface RemotePlaybackSourceFailure {
     data object AuthRequired : RemotePlaybackSourceFailure
     data object VipRequired : RemotePlaybackSourceFailure
     data object AccessDenied : RemotePlaybackSourceFailure
+    /**
+     * Provider-confirmed catalog source restriction (for example status=2 + BUY/PKG).
+     * This is not account/auth denial and must not revoke independently owned personal Cloud media.
+     */
+    data object CatalogRestricted : RemotePlaybackSourceFailure
     data class Unavailable(val reason: String? = null) : RemotePlaybackSourceFailure
     data object SourceMissing : RemotePlaybackSourceFailure
     data object AuthenticatedFreeListenRequired : RemotePlaybackSourceFailure

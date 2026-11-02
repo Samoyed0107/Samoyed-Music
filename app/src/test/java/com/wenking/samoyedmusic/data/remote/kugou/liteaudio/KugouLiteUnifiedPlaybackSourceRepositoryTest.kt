@@ -15,6 +15,7 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
+import com.wenking.samoyedmusic.playback.isAutomaticCloudFallbackEligibleR1
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -551,6 +552,16 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
             repository.resolve(request(AudioQuality.HiRes, RemotePlaybackQualityIntent.EXACT_MANUAL)),
         )
         assertEquals(0, freeCalls)
+    }
+
+    @Test fun missingContentAuthorizationIsCatalogRestrictedButInsufficientEntitlementStaysVipRequired() {
+        val missingContent = LiteVipSourceFailure.MissingContentAuthorization.toRemoteFailure()
+        assertEquals(RemotePlaybackSourceFailure.CatalogRestricted, missingContent)
+        assertTrue(missingContent.isAutomaticCloudFallbackEligibleR1())
+
+        val insufficient = LiteVipSourceFailure.InsufficientEntitlement.toRemoteFailure()
+        assertEquals(RemotePlaybackSourceFailure.VipRequired, insufficient)
+        assertFalse(insufficient.isAutomaticCloudFallbackEligibleR1())
     }
 
     @Test fun unentitledPreferenceCannotBecomeSuccessWhenFreeStandardIsUnavailable() = runBlocking {

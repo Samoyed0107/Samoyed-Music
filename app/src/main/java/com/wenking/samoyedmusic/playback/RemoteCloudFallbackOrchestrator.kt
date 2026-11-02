@@ -9,7 +9,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 internal fun RemotePlaybackSourceFailure.isAutomaticCloudFallbackEligibleR1(): Boolean =
-    this == RemotePlaybackSourceFailure.SourceMissing
+    this == RemotePlaybackSourceFailure.SourceMissing ||
+        this == RemotePlaybackSourceFailure.CatalogRestricted
 
 internal sealed interface CloudFallbackCandidateResult {
     data class Matched(

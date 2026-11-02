@@ -671,6 +671,7 @@ internal fun RemotePlaybackSourceFailure.toPlaybackError(): PlaybackError = when
     RemotePlaybackSourceFailure.AuthRequired -> PlaybackError.SourceUnavailable("Remote playback source requires authentication.")
     RemotePlaybackSourceFailure.VipRequired -> PlaybackError.SourceUnavailable("Remote playback requires VIP access.")
     RemotePlaybackSourceFailure.AccessDenied -> PlaybackError.SourceUnavailable("Remote playback access was denied.")
+    RemotePlaybackSourceFailure.CatalogRestricted -> PlaybackError.SourceUnavailable("Remote catalog source is restricted.")
     is RemotePlaybackSourceFailure.Unavailable -> PlaybackError.SourceUnavailable("Remote playback source is unavailable.")
     RemotePlaybackSourceFailure.SourceMissing -> PlaybackError.SourceUnavailable("Remote playback source is unavailable.")
     RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired ->

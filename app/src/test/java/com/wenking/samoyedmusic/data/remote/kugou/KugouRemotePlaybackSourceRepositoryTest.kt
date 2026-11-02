@@ -16,6 +16,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTracker
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerFailure
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
+import com.wenking.samoyedmusic.playback.isAutomaticCloudFallbackEligibleR1
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -722,6 +723,26 @@ class KugouRemotePlaybackSourceRepositoryTest {
         assertEquals(0, sourceCalls)
     }
 
+    @Test
+    fun providerBuyRestriction_remainsDistinctFromGenericAccessDeniedAndCanEnterPersonalCloudFallback() = runBlocking {
+        val repo = repository(
+            privilege = freePrivilege(mapOf(AudioQuality.Standard to BASE_HASH)),
+            source = source(
+                status = 2,
+                urls = emptyList(),
+                failProcess = listOf("buy"),
+            ),
+        )
+
+        val result = repo.resolve(request(AudioQuality.Standard)) as RemotePlaybackSourceResult.Failure
+
+        assertTrue(
+            "Provider BUY/PKG is catalog-source unavailability, not a generic account AccessDenied.",
+            result.failure.isAutomaticCloudFallbackEligibleR1(),
+        )
+        assertFalse(result.failure == RemotePlaybackSourceFailure.AccessDenied)
+    }
+
     private fun repository(
         privilege: KugouPrivilegeEvidence,
         source: KugouSourceEvidence,
@@ -840,6 +861,7 @@ class KugouRemotePlaybackSourceRepositoryTest {
         hash: String? = BASE_HASH,
         timeLength: Long? = 60,
         fileSize: Long? = 1_000_000,
+        failProcess: List<String> = emptyList(),
     ) = KugouSourceEvidence(
         status = status,
         errcode = errcode,
@@ -854,7 +876,7 @@ class KugouRemotePlaybackSourceRepositoryTest {
         hash = hash,
         privilegeStatus = null,
         qualityMarker = null,
-        failProcess = emptyList(),
+        failProcess = failProcess,
     )
 
     private companion object {
