@@ -30,6 +30,7 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadLocalAsset
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadOutcome
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadProgress
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadProviderCommitHint
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadReconciliationBaseline
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadRepository
 import com.wenking.samoyedmusic.feature.cloud.provider.cloudUploadAuthorityBinding
@@ -50,6 +51,7 @@ internal class KugouCloudUploadRepository(
         context: AuthenticatedRequestContext,
         asset: CloudUploadLocalAsset,
         onMutationBoundary: (CloudUploadFingerprint, CloudUploadReconciliationBaseline) -> Boolean,
+        onProviderCommitHint: (CloudUploadProviderCommitHint) -> Boolean,
         onProgress: (CloudUploadProgress) -> Unit,
     ): CloudUploadOutcome {
         if (context.sessionGeneration.namespace != context.sessionNamespace) {
@@ -214,11 +216,14 @@ internal class KugouCloudUploadRepository(
         val commitHint = addAck
             ?.takeIf { it.boolean("provider_commit_accepted") == true }
             ?.let {
-                ProviderCommitHint(
+                CloudUploadProviderCommitHint(
                     providerKvId = it.string("provider_kv_id"),
                     providerListVersion = it.nonnegativeLong("provider_list_ver"),
                 )
             }
+        if (commitHint != null) {
+            onProviderCommitHint(commitHint)
+        }
         val reconciled = if (cancelledAfterMembershipMutation) {
             withContext(NonCancellable) {
                 reconcileAfterMutation(context, asset, fingerprint, reconciliationBaseline, commitHint)
@@ -236,10 +241,12 @@ internal class KugouCloudUploadRepository(
                     "文件数据已完成上传；Provider 提交响应不确定，回读后仍无法确认成员状态。"
                 },
                 fingerprint,
+                commitHint,
             )
             is CloudUploadOutcome.Failed -> CloudUploadOutcome.Ambiguous(
                 "文件数据已完成上传；Provider 提交结果不确定且云盘回读未能确认。",
                 fingerprint,
+                commitHint,
             )
             is CloudUploadOutcome.AlreadyPresent -> CloudUploadOutcome.Succeeded(reconciled.membership, fingerprint)
             is CloudUploadOutcome.Succeeded -> reconciled
@@ -251,14 +258,15 @@ internal class KugouCloudUploadRepository(
         asset: CloudUploadLocalAsset,
         fingerprint: CloudUploadFingerprint,
         baseline: CloudUploadReconciliationBaseline?,
-    ): CloudUploadOutcome = reconcileOnce(context, asset, fingerprint, baseline, null).outcome
+        providerCommitHint: CloudUploadProviderCommitHint?,
+    ): CloudUploadOutcome = reconcileOnce(context, asset, fingerprint, baseline, providerCommitHint).outcome
 
     private suspend fun reconcileAfterMutation(
         context: AuthenticatedRequestContext,
         asset: CloudUploadLocalAsset,
         fingerprint: CloudUploadFingerprint,
         baseline: CloudUploadReconciliationBaseline?,
-        commitHint: ProviderCommitHint?,
+        commitHint: CloudUploadProviderCommitHint?,
     ): CloudUploadOutcome {
         var last = reconcileOnce(context, asset, fingerprint, baseline, commitHint)
         if (!last.retryable) return last.outcome
@@ -275,10 +283,10 @@ internal class KugouCloudUploadRepository(
         asset: CloudUploadLocalAsset,
         fingerprint: CloudUploadFingerprint,
         baseline: CloudUploadReconciliationBaseline?,
-        commitHint: ProviderCommitHint?,
+        commitHint: CloudUploadProviderCommitHint?,
     ): ReconcileProbe = when (val read = readRepository.load(context)) {
         is CloudReadResult.Failure -> ReconcileProbe(
-            outcome = CloudUploadOutcome.Ambiguous("云盘回读失败，上传结果待确认。", fingerprint),
+            outcome = CloudUploadOutcome.Ambiguous("云盘回读失败，上传结果待确认。", fingerprint, commitHint),
             retryable = read.failure in POST_MUTATION_RETRYABLE_READ_FAILURES,
         )
         is CloudReadResult.Success -> {
@@ -288,7 +296,7 @@ internal class KugouCloudUploadRepository(
                 snapshot.sessionGeneration != context.sessionGeneration
             ) {
                 ReconcileProbe(
-                    CloudUploadOutcome.Ambiguous("云盘回读不属于当前上传会话，结果待确认。", fingerprint),
+                    CloudUploadOutcome.Ambiguous("云盘回读不属于当前上传会话，结果待确认。", fingerprint, commitHint),
                     retryable = false,
                 )
             } else {
@@ -304,7 +312,7 @@ internal class KugouCloudUploadRepository(
                 }
                 if (commitHint?.providerKvId != null && hintedMembership == null) {
                     ReconcileProbe(
-                        CloudUploadOutcome.Ambiguous("Provider 尚未在云盘回读中确认该文件。", fingerprint),
+                        CloudUploadOutcome.Ambiguous("Provider 尚未在云盘回读中确认该文件。", fingerprint, commitHint),
                         retryable = true,
                     )
                 } else {
@@ -320,7 +328,7 @@ internal class KugouCloudUploadRepository(
                         ReconcileProbe(CloudUploadOutcome.Succeeded(membership, fingerprint), retryable = false)
                     } else {
                         ReconcileProbe(
-                            CloudUploadOutcome.Ambiguous("Provider 尚未在云盘回读中确认该文件。", fingerprint),
+                            CloudUploadOutcome.Ambiguous("Provider 尚未在云盘回读中确认该文件。", fingerprint, commitHint),
                             retryable = true,
                         )
                     }
@@ -520,11 +528,6 @@ internal class KugouCloudUploadRepository(
         get(name)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean
 
     private class UploadProtocolFailure(message: String) : RuntimeException(message)
-
-    private data class ProviderCommitHint(
-        val providerKvId: String?,
-        val providerListVersion: Long?,
-    )
 
     private data class ReconcileProbe(
         val outcome: CloudUploadOutcome,

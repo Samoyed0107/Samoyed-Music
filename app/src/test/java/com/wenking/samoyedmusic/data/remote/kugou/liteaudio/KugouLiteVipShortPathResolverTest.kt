@@ -714,7 +714,7 @@ class KugouLiteVipShortPathResolverTest {
             ),
         )
         assertEquals(
-            LiteVipSourceResult.Failure(LiteVipSourceFailure.MissingContentAuthorization),
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse),
             run(
                 """{"status":1,"error_code":0,"data":{"userid":42,"auth":"user-auth"}}""",
                 """{"status":1,"error_code":0,"data":{"userid":42,"album_audio_id":333,"hash":"$STD","auth":"song-auth","open_time":1787673734,"module_id":51}}""",
@@ -765,7 +765,7 @@ class KugouLiteVipShortPathResolverTest {
             """{"status":1,"error_code":{},"data":{"userid":{"unexpected":999},"album_audio_id":[],"hash":{},"auth":"song-auth","open_time":1}}""",
         )
         assertEquals(
-            LiteVipSourceResult.Failure(LiteVipSourceFailure.MissingContentAuthorization),
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse),
             malformedSong.first,
         )
         assertFalse(malformedSong.second.contains(LITE_VIP_CHARGED_SOURCE_PURPOSE))
@@ -775,7 +775,7 @@ class KugouLiteVipShortPathResolverTest {
             """{"status":1,"error_code":0,"data":{"userid":999,"userid":42,"auth":"song-auth","open_time":1}}""",
         )
         assertEquals(
-            LiteVipSourceResult.Failure(LiteVipSourceFailure.MissingContentAuthorization),
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.InvalidProviderResponse),
             duplicateIdentity.first,
         )
         assertFalse(duplicateIdentity.second.contains(LITE_VIP_CHARGED_SOURCE_PURPOSE))

@@ -840,7 +840,7 @@ class StandardPurchasedPlaybackTest {
     )
 
     private fun vipFailure() =
-        RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.VipRequired)
+        RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.CatalogRestricted)
 
     private companion object {
         val ACCOUNT = AccountIdentity(AccountProvider.KUGOU, "101")

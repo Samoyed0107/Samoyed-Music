@@ -104,11 +104,20 @@ data class CloudUploadProgress(
     val totalBytes: Long? = null,
 )
 
+data class CloudUploadProviderCommitHint(
+    val providerKvId: String?,
+    val providerListVersion: Long?,
+)
+
 sealed interface CloudUploadOutcome {
     data class Succeeded(val membership: CloudProviderItem, val fingerprint: CloudUploadFingerprint) : CloudUploadOutcome
     data class AlreadyPresent(val membership: CloudProviderItem, val fingerprint: CloudUploadFingerprint) : CloudUploadOutcome
     data class Failed(val message: String, val fingerprint: CloudUploadFingerprint? = null) : CloudUploadOutcome
-    data class Ambiguous(val message: String, val fingerprint: CloudUploadFingerprint) : CloudUploadOutcome
+    data class Ambiguous(
+        val message: String,
+        val fingerprint: CloudUploadFingerprint,
+        val providerCommitHint: CloudUploadProviderCommitHint? = null,
+    ) : CloudUploadOutcome
 }
 
 interface CloudUploadRepository {
@@ -116,6 +125,7 @@ interface CloudUploadRepository {
         context: AuthenticatedRequestContext,
         asset: CloudUploadLocalAsset,
         onMutationBoundary: (CloudUploadFingerprint, CloudUploadReconciliationBaseline) -> Boolean = { _, _ -> true },
+        onProviderCommitHint: (CloudUploadProviderCommitHint) -> Boolean = { true },
         onProgress: (CloudUploadProgress) -> Unit,
     ): CloudUploadOutcome
 
@@ -124,5 +134,6 @@ interface CloudUploadRepository {
         asset: CloudUploadLocalAsset,
         fingerprint: CloudUploadFingerprint,
         baseline: CloudUploadReconciliationBaseline? = null,
+        providerCommitHint: CloudUploadProviderCommitHint? = null,
     ): CloudUploadOutcome
 }

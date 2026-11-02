@@ -246,6 +246,33 @@ class CloudUploadRepositoryStateTest {
     }
 
     @Test
+    fun recheckWithPersistedProviderKvIdCannotAcceptDifferentSameNameSizeCandidate() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val wrongCandidate = item(context, fingerprint).copy(
+            membershipId = CloudMembershipId(context.accountIdentity, "kv-other", context.sessionNamespace),
+            providerHash = "11111111111111111111111111111111",
+            providerStandardHash = "22222222222222222222222222222222",
+            fileName = "Artist - Upload song.mp3",
+            sizeBytes = fingerprint.sizeBytes,
+        )
+        val reads = RecordingReadRepository(
+            ArrayDeque(listOf(success(context, listOf(wrongCandidate), listVersion = 10))),
+        )
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+
+        val outcome = repository.reconcile(
+            context,
+            asset(),
+            fingerprint,
+            baseline(context),
+            CloudUploadProviderCommitHint(providerKvId = "kv-upload", providerListVersion = 10),
+        )
+
+        assertTrue(outcome is CloudUploadOutcome.Ambiguous)
+    }
+
+    @Test
     fun reconcileAfterMutation_acceptsUniqueFilenameAndCompatibleSize_whenProviderHashDiffers() = runBlocking {
         val context = context()
         val fingerprint = fingerprint()

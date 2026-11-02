@@ -10,6 +10,7 @@ import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadLocalAsset
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadMutationBoundary
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadProviderCommitHint
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadReconciliationBaseline
 import com.wenking.samoyedmusic.feature.cloud.provider.cloudUploadAuthorityBinding
 import org.junit.Assert.assertEquals
@@ -41,6 +42,8 @@ class CloudUploadAttributionPersistenceTest {
         assertEquals("abcdef0123456789abcdef0123456789", restoredBaseline.fingerprintMd5)
         assertEquals(4L, restoredBaseline.fingerprintSizeBytes)
         assertEquals(CloudUploadMutationBoundary.PossiblyCommitted, restored.mutationBoundary)
+        assertEquals("kv-upload", restored.providerCommitHint?.providerKvId)
+        assertEquals(10L, restored.providerCommitHint?.providerListVersion)
     }
 
     @Test
@@ -48,6 +51,7 @@ class CloudUploadAttributionPersistenceTest {
         val restored = Gson().fromJson(Gson().toJson(task(null)), CloudUploadTask::class.java)
 
         assertNull(restored.reconciliationBaseline)
+        assertNull(restored.providerCommitHint)
         assertEquals(CloudUploadPhase.Ambiguous, restored.phase)
     }
 
@@ -73,6 +77,7 @@ class CloudUploadAttributionPersistenceTest {
         fingerprintSizeBytes = 4L,
         mutationBoundary = CloudUploadMutationBoundary.PossiblyCommitted,
         reconciliationBaseline = baseline,
+        providerCommitHint = baseline?.let { CloudUploadProviderCommitHint("kv-upload", 10L) },
     )
 
     private fun context() = AuthenticatedRequestContext(

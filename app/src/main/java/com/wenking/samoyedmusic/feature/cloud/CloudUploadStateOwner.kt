@@ -23,6 +23,7 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadLocalAsset
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadMutationBoundary
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadOutcome
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadProviderCommitHint
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadReconciliationBaseline
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadRepository
 import com.wenking.samoyedmusic.feature.cloud.provider.cloudUploadAuthorityBinding
@@ -51,6 +52,7 @@ data class CloudUploadTask(
     val fingerprintSizeBytes: Long? = null,
     val mutationBoundary: CloudUploadMutationBoundary? = null,
     val reconciliationBaseline: CloudUploadReconciliationBaseline? = null,
+    val providerCommitHint: CloudUploadProviderCommitHint? = null,
     val failureCount: Int = 0,
     val message: String? = null,
 ) {
@@ -220,6 +222,7 @@ class CloudUploadStateOwner private constructor(
             fingerprintSizeBytes = null,
             mutationBoundary = null,
             reconciliationBaseline = null,
+            providerCommitHint = null,
             message = null,
         )
         mutate { current -> current.map { task -> if (task.taskId == old.taskId) replacement else task } }
@@ -253,11 +256,32 @@ class CloudUploadStateOwner private constructor(
         jobs[taskId] = viewModelScope.launch {
             update(taskId) { it.copy(phase = CloudUploadPhase.Reconciling, message = "正在确认上传结果") }
             val fingerprint = CloudUploadFingerprint(task.md5, task.fingerprintSizeBytes, byteArrayOf())
-            when (val outcome = repository.reconcile(context, task.asset, fingerprint, task.reconciliationBaseline)) {
+            when (
+                val outcome = repository.reconcile(
+                    context,
+                    task.asset,
+                    fingerprint,
+                    task.reconciliationBaseline,
+                    task.providerCommitHint,
+                )
+            ) {
                 is CloudUploadOutcome.Succeeded,
                 is CloudUploadOutcome.AlreadyPresent,
-                -> update(taskId) { it.copy(phase = CloudUploadPhase.Succeeded, message = "上传成功 · 已在云盘中确认") }
-                is CloudUploadOutcome.Ambiguous -> update(taskId) { it.copy(phase = CloudUploadPhase.Ambiguous, message = outcome.message) }
+                -> update(taskId) {
+                    it.copy(
+                        phase = CloudUploadPhase.Succeeded,
+                        reconciliationBaseline = null,
+                        providerCommitHint = null,
+                        message = "上传成功 · 已在云盘中确认",
+                    )
+                }
+                is CloudUploadOutcome.Ambiguous -> update(taskId) {
+                    it.copy(
+                        phase = CloudUploadPhase.Ambiguous,
+                        providerCommitHint = outcome.providerCommitHint ?: it.providerCommitHint,
+                        message = outcome.message,
+                    )
+                }
                 is CloudUploadOutcome.Failed -> update(taskId) { it.copy(phase = CloudUploadPhase.Failed, message = outcome.message) }
             }
             jobs.remove(taskId)
@@ -289,6 +313,9 @@ class CloudUploadStateOwner private constructor(
                     onMutationBoundary = { fingerprint, baseline ->
                         persistMutationCheckpoint(taskId, fingerprint, baseline)
                     },
+                    onProviderCommitHint = { hint ->
+                        persistProviderCommitHint(taskId, hint)
+                    },
                 ) { progress ->
                     update(taskId) {
                         it.copy(
@@ -318,6 +345,7 @@ class CloudUploadStateOwner private constructor(
                             fingerprintSizeBytes = outcome.fingerprint.sizeBytes,
                             bytesUploaded = outcome.fingerprint.sizeBytes,
                             totalBytes = outcome.fingerprint.sizeBytes,
+                            providerCommitHint = outcome.providerCommitHint ?: it.providerCommitHint,
                             failureCount = it.failureCount + 1,
                             message = outcome.message,
                         )
@@ -369,6 +397,18 @@ class CloudUploadStateOwner private constructor(
         return true
     }
 
+    private fun persistProviderCommitHint(
+        taskId: String,
+        providerCommitHint: CloudUploadProviderCommitHint,
+    ): Boolean {
+        val next = tasks.map { task ->
+            if (task.taskId == taskId) task.copy(providerCommitHint = providerCommitHint) else task
+        }
+        if (!store.saveStrict(next)) return false
+        tasks = next
+        return true
+    }
+
     private fun finishSuccess(
         taskId: String,
         fingerprint: CloudUploadFingerprint,
@@ -382,6 +422,7 @@ class CloudUploadStateOwner private constructor(
                 bytesUploaded = fingerprint.sizeBytes,
                 totalBytes = fingerprint.sizeBytes,
                 reconciliationBaseline = null,
+                providerCommitHint = null,
                 message = message,
             )
         }

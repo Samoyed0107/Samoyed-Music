@@ -244,7 +244,8 @@ internal class KugouRemotePlaybackSourceRepository(
                 return failure(originalFailure)
             }
             if (originalFailure != RemotePlaybackSourceFailure.VipRequired &&
-                originalFailure != RemotePlaybackSourceFailure.AccessDenied
+                originalFailure != RemotePlaybackSourceFailure.AccessDenied &&
+                originalFailure != RemotePlaybackSourceFailure.CatalogRestricted
             ) {
                 return failure(originalFailure)
             }

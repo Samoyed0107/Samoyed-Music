@@ -276,14 +276,23 @@ internal class KugouLiteVipShortPathResolver(
             trace(LiteAudioPlaybackDiagnostics.Stage.SONG_AUTH_RESULT, "FAILURE", songAuth.statusCode)
             return fail(it)
         }
-        val grant = parseLiteVipSongAuthorization(
-            songAuth.body,
-            context.accountIdentity.nativeUserId,
-            albumAudioId,
-            baseHash,
-        ) ?: run {
-            trace(LiteAudioPlaybackDiagnostics.Stage.SONG_AUTH_RESULT, "PARSE_ERROR", songAuth.statusCode)
-            return fail(LiteVipSourceFailure.MissingContentAuthorization)
+        val grant = when (
+            val authorization = parseLiteVipSongAuthorizationResult(
+                songAuth.body,
+                context.accountIdentity.nativeUserId,
+                albumAudioId,
+                baseHash,
+            )
+        ) {
+            is LiteVipSongAuthorizationParseResult.Success -> authorization.grant
+            LiteVipSongAuthorizationParseResult.MissingGrant -> {
+                trace(LiteAudioPlaybackDiagnostics.Stage.SONG_AUTH_RESULT, "MISSING_GRANT", songAuth.statusCode)
+                return fail(LiteVipSourceFailure.MissingContentAuthorization)
+            }
+            LiteVipSongAuthorizationParseResult.InvalidResponse -> {
+                trace(LiteAudioPlaybackDiagnostics.Stage.SONG_AUTH_RESULT, "PARSE_ERROR", songAuth.statusCode)
+                return fail(LiteVipSourceFailure.InvalidProviderResponse)
+            }
         }
         trace(LiteAudioPlaybackDiagnostics.Stage.SONG_AUTH_RESULT, "SUCCESS", songAuth.statusCode)
 
@@ -494,6 +503,12 @@ private fun LiteVipSourceFailure.toShortPathDiagnosticCategory(): String = when 
 
 internal data class LiteVipSongAuthorizationGrant(val auth: String, val openTime: String)
 
+private sealed interface LiteVipSongAuthorizationParseResult {
+    data class Success(val grant: LiteVipSongAuthorizationGrant) : LiteVipSongAuthorizationParseResult
+    data object MissingGrant : LiteVipSongAuthorizationParseResult
+    data object InvalidResponse : LiteVipSongAuthorizationParseResult
+}
+
 internal fun parseLiteVipUserAuthorization(body: String, expectedUserId: String): String? {
     val data = parseShortGrantData(body) ?: return null
     if (!data.validShortDataFields("userid", "module_id", "auth")) return null
@@ -507,16 +522,54 @@ internal fun parseLiteVipSongAuthorization(
     expectedUserId: String,
     expectedAlbumAudioId: String,
     expectedHash: String,
-): LiteVipSongAuthorizationGrant? {
-    val data = parseShortGrantData(body) ?: return null
-    if (!data.validShortDataFields("userid", "module_id", "album_audio_id", "hash", "auth", "open_time")) return null
-    data.shortText("userid")?.let { if (it != expectedUserId.trim()) return null }
-    data.shortText("module_id")?.let { if (it != KugouLiteVipShortPathResolver.SHORT_MODULE_ID.toString()) return null }
-    data.shortText("album_audio_id")?.let { if (it != expectedAlbumAudioId) return null }
-    data.shortText("hash")?.let { if (!it.equals(expectedHash, ignoreCase = true)) return null }
-    val auth = data.shortText("auth") ?: return null
-    val openTime = data.shortText("open_time")?.takeIf { it != "0" } ?: return null
-    return LiteVipSongAuthorizationGrant(auth, openTime)
+): LiteVipSongAuthorizationGrant? =
+    (parseLiteVipSongAuthorizationResult(body, expectedUserId, expectedAlbumAudioId, expectedHash)
+        as? LiteVipSongAuthorizationParseResult.Success)?.grant
+
+private fun parseLiteVipSongAuthorizationResult(
+    body: String,
+    expectedUserId: String,
+    expectedAlbumAudioId: String,
+    expectedHash: String,
+): LiteVipSongAuthorizationParseResult {
+    if (!hasUniqueProtectedShortFields(body)) return LiteVipSongAuthorizationParseResult.InvalidResponse
+    val root = runCatching { JsonParser.parseString(body) }.getOrNull()
+        ?.takeIf { it.isJsonObject }?.asJsonObject
+        ?: return LiteVipSongAuthorizationParseResult.InvalidResponse
+    if (!root.validShortRootFields("status", "error_code", "errcode")) {
+        return LiteVipSongAuthorizationParseResult.InvalidResponse
+    }
+    if (root.shortText("status") != "1") return LiteVipSongAuthorizationParseResult.InvalidResponse
+    for (name in listOf("error_code", "errcode")) {
+        if (root.has(name) && root.shortText(name) != "0") {
+            return LiteVipSongAuthorizationParseResult.InvalidResponse
+        }
+    }
+    val data = root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+        ?: return LiteVipSongAuthorizationParseResult.InvalidResponse
+    if (!data.validShortDataFields("userid", "module_id", "album_audio_id", "hash", "auth", "open_time")) {
+        return LiteVipSongAuthorizationParseResult.InvalidResponse
+    }
+    data.shortText("userid")?.let {
+        if (it != expectedUserId.trim()) return LiteVipSongAuthorizationParseResult.InvalidResponse
+    }
+    data.shortText("module_id")?.let {
+        if (it != KugouLiteVipShortPathResolver.SHORT_MODULE_ID.toString()) {
+            return LiteVipSongAuthorizationParseResult.InvalidResponse
+        }
+    }
+    data.shortText("album_audio_id")?.let {
+        if (it != expectedAlbumAudioId) return LiteVipSongAuthorizationParseResult.InvalidResponse
+    }
+    data.shortText("hash")?.let {
+        if (!it.equals(expectedHash, ignoreCase = true)) {
+            return LiteVipSongAuthorizationParseResult.InvalidResponse
+        }
+    }
+    val auth = data.shortText("auth") ?: return LiteVipSongAuthorizationParseResult.MissingGrant
+    val openTime = data.shortText("open_time")?.takeIf { it != "0" }
+        ?: return LiteVipSongAuthorizationParseResult.MissingGrant
+    return LiteVipSongAuthorizationParseResult.Success(LiteVipSongAuthorizationGrant(auth, openTime))
 }
 
 private fun hasStructurallySafeShortMembershipEnvelope(body: String): Boolean = runCatching {
