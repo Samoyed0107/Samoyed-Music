@@ -221,8 +221,12 @@ internal class KugouCloudUploadRepository(
                     providerListVersion = it.nonnegativeLong("provider_list_ver"),
                 )
             }
-        if (commitHint != null) {
-            onProviderCommitHint(commitHint)
+        if (commitHint != null && !onProviderCommitHint(commitHint)) {
+            return CloudUploadOutcome.Ambiguous(
+                "Provider 已返回上传成员标识，但本地待确认状态暂未完成持久化；请重新检查。",
+                fingerprint,
+                commitHint,
+            )
         }
         val reconciled = if (cancelledAfterMembershipMutation) {
             withContext(NonCancellable) {

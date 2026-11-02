@@ -246,6 +246,44 @@ class CloudUploadRepositoryStateTest {
     }
 
     @Test
+    fun rejectedProviderHintCheckpoint_returnsHintedAmbiguousBeforeReadbackCanSuspend() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val reads = RecordingReadRepository(
+            ArrayDeque(listOf(success(context, emptyList(), listVersion = 9))),
+        )
+        val repository = KugouCloudUploadRepository(
+            FakeAssetReader(fingerprint),
+            reads,
+            postMutationDelay = { error("checkpoint failure must stop before delayed readback") },
+        )
+        var capturedHint: CloudUploadProviderCommitHint? = null
+
+        val outcome = repository.upload(
+            context.withExecutor { request ->
+                providerResponse(
+                    request,
+                    addFilesResponse = AuthenticatedResponse(
+                        200,
+                        """{"provider_commit_accepted":true,"provider_list_ver":10,"provider_kv_id":"kv-upload"}""",
+                    ),
+                )
+            },
+            asset(),
+            onProviderCommitHint = { hint ->
+                capturedHint = hint
+                false
+            },
+        ) {}
+
+        assertTrue(outcome is CloudUploadOutcome.Ambiguous)
+        assertEquals("kv-upload", capturedHint?.providerKvId)
+        assertEquals(10L, capturedHint?.providerListVersion)
+        assertEquals(capturedHint, (outcome as CloudUploadOutcome.Ambiguous).providerCommitHint)
+        assertEquals(1, reads.loadCount)
+    }
+
+    @Test
     fun recheckWithPersistedProviderKvIdCannotAcceptDifferentSameNameSizeCandidate() = runBlocking {
         val context = context()
         val fingerprint = fingerprint()

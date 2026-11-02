@@ -404,9 +404,8 @@ class CloudUploadStateOwner private constructor(
         val next = tasks.map { task ->
             if (task.taskId == taskId) task.copy(providerCommitHint = providerCommitHint) else task
         }
-        if (!store.saveStrict(next)) return false
         tasks = next
-        return true
+        return store.saveStrict(next)
     }
 
     private fun finishSuccess(
