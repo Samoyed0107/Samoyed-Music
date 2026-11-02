@@ -16,7 +16,9 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAuthenticatedSourceRemoteDataSource
+import com.wenking.samoyedmusic.data.remote.kugou.KugouCloudFallbackCandidateRepository
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
@@ -24,6 +26,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.purchased.KugouPurchasedPlaybackEvidenceSource
+import com.wenking.samoyedmusic.feature.cloud.provider.remote.BackendCloudReadRepository
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteUnifiedPlaybackSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteVipSourceResolver
 import com.wenking.samoyedmusic.feature.recent.AudioRecentPlaybackRecorder
@@ -82,6 +85,27 @@ internal fun playbackServiceCloudContext(
     return candidate?.takeIf { context ->
         context.accountIdentity == source.membershipId.accountIdentity &&
             context.sessionNamespace == namespace &&
+            context.sessionGeneration.namespace == namespace
+    }
+}
+
+internal fun playbackServiceCloudFallbackContext(
+    entry: PlaybackQueueEntry,
+    standardContext: AuthenticatedRequestContext?,
+    liteContext: AuthenticatedRequestContext?,
+): AuthenticatedRequestContext? {
+    val namespace = when (entry.remoteBinding?.provenance?.backendOrNull) {
+        KugouBackend.STANDARD -> KugouSessionNamespace.STANDARD
+        KugouBackend.LITE -> KugouSessionNamespace.LITE
+        null -> return null
+    }
+    val candidate = when (namespace) {
+        KugouSessionNamespace.STANDARD -> standardContext
+        KugouSessionNamespace.LITE -> liteContext
+        else -> null
+    }
+    return candidate?.takeIf { context ->
+        context.sessionNamespace == namespace &&
             context.sessionGeneration.namespace == namespace
     }
 }
@@ -339,15 +363,38 @@ class PlaybackService : MediaSessionService() {
                 )
             },
         )
+        val remoteCloudFallbackOrchestrator = RemoteCloudFallbackOrchestrator(
+            scope = serviceScope,
+            candidateRepository = KugouCloudFallbackCandidateRepository(BackendCloudReadRepository()),
+            contextProvider = { entry ->
+                playbackServiceCloudFallbackContext(
+                    entry = entry,
+                    standardContext = playbackAuthRuntimes?.standard?.authenticatedRequestContext,
+                    liteContext = playbackAuthRuntimes?.lite?.authenticatedRequestContext,
+                )
+            },
+            cloudSourceStateMachine = cloudSourceStateMachine,
+        )
         playbackAuthRuntimes?.let { runtimes ->
-            serviceScope.launch { runtimes.standard.state.collect { cloudSourceStateMachine.onAuthChanged() } }
-            serviceScope.launch { runtimes.lite.state.collect { cloudSourceStateMachine.onAuthChanged() } }
+            serviceScope.launch {
+                runtimes.standard.state.collect {
+                    remoteCloudFallbackOrchestrator.onAuthorityChanged()
+                    cloudSourceStateMachine.onAuthChanged()
+                }
+            }
+            serviceScope.launch {
+                runtimes.lite.state.collect {
+                    remoteCloudFallbackOrchestrator.onAuthorityChanged()
+                    cloudSourceStateMachine.onAuthChanged()
+                }
+            }
         }
         val serviceCoordinator = ServicePlaybackCoordinator(
             engine = Media3PlaybackEngine(servicePlayer),
             remoteSourceStateMachine = remoteSourceStateMachine,
             remoteMaterializationRegistry = remoteMaterializationRegistry,
             cloudSourceStateMachine = cloudSourceStateMachine,
+            remoteCloudFallbackOrchestrator = remoteCloudFallbackOrchestrator,
             publishDestructiveAuthority = PlaybackServiceOccurrenceAuthority::publish,
         )
         val sessionCallback = PlaybackMediaSessionCallback(

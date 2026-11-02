@@ -44,7 +44,9 @@ internal class CloudPlaybackSourceStateMachine(
     private val sourceContextProvider: ((PlaybackSourceContext.PrivateMusicCloudResolution) -> AuthenticatedRequestContext?)? = null,
 ) {
     private var queue = emptyMap<PlaybackQueueEntryId, PlaybackQueueEntry>()
+    private var reconciledCurrent: PlaybackQueueEntryId? = null
     private var current: PlaybackQueueEntryId? = null
+    private var ephemeralAlternate: Pair<PlaybackQueueEntryId, PlaybackSourceContext.PrivateMusicCloudResolution>? = null
     private var boundContext: AuthenticatedRequestContext? = null
     private var state: CloudPlaybackSourceState? = null
     private var attemptId = 0L
@@ -56,14 +58,61 @@ internal class CloudPlaybackSourceStateMachine(
     fun stateFor(id: PlaybackQueueEntryId): CloudPlaybackSourceState? = state.takeIf { id == current }
     fun attemptIdFor(id: PlaybackQueueEntryId): Long? = attemptId.takeIf { id == current }
     fun generationFor(id: PlaybackQueueEntryId): Long? = generations[id]
+    fun hasEphemeralAlternate(id: PlaybackQueueEntryId): Boolean = ephemeralAlternate?.first == id
+
+    fun bindEphemeralAlternate(
+        id: PlaybackQueueEntryId,
+        source: PlaybackSourceContext.PrivateMusicCloudResolution,
+    ): Boolean {
+        val entry = queue[id]?.takeIf(PlaybackQueueEntry::requiresRemoteSourceResolution) ?: return false
+        if (reconciledCurrent != id || entry.occurrenceId != id) return false
+        if (ephemeralAlternate == id to source && current == id) return true
+        ephemeralAlternate = id to source
+        invalidate()
+        current = id
+        state = CloudPlaybackSourceState.Unresolved
+        generations.putIfAbsent(id, 0L)
+        startResolution()
+        observer?.invoke()
+        return true
+    }
+
+    fun clearEphemeralAlternate(id: PlaybackQueueEntryId): Boolean {
+        if (ephemeralAlternate?.first != id) return false
+        ephemeralAlternate = null
+        if (current == id && queue[id]?.requiresPrivateMusicCloudResolution() != true) {
+            invalidate()
+            current = null
+            state = null
+            generations.remove(id)
+        }
+        observer?.invoke()
+        return true
+    }
 
     fun reconcile(entries: List<PlaybackQueueEntry>, currentOccurrenceId: PlaybackQueueEntryId?) {
         val next = entries.associateBy(PlaybackQueueEntry::occurrenceId)
-        val selected = currentOccurrenceId?.takeIf { next[it]?.requiresPrivateMusicCloudResolution() == true }
-        val changed = selected != current || next[selected]?.sourceContext != queue[current]?.sourceContext
-        if (changed) current?.let { generations[it] = ++attemptId }
+        val authoritativeCurrent = currentOccurrenceId?.takeIf(next::containsKey)
+        if (
+            ephemeralAlternate?.first != authoritativeCurrent ||
+            ephemeralAlternate?.first?.let { next[it]?.requiresRemoteSourceResolution() != true } == true
+        ) {
+            ephemeralAlternate = null
+        }
+        val selected = authoritativeCurrent?.takeIf {
+            next[it]?.requiresPrivateMusicCloudResolution() == true || ephemeralAlternate?.first == it
+        }
+        val oldSource = selectedSource()
         queue = next
-        val cloudIds = entries.filter(PlaybackQueueEntry::requiresPrivateMusicCloudResolution).map { it.occurrenceId }.toSet()
+        reconciledCurrent = authoritativeCurrent
+        val newSource = selected?.let { id ->
+            (next[id]?.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)
+                ?: ephemeralAlternate?.takeIf { it.first == id }?.second
+        }
+        val changed = selected != current || newSource != oldSource
+        if (changed) current?.let { generations[it] = ++attemptId }
+        val cloudIds = entries.filter(PlaybackQueueEntry::requiresPrivateMusicCloudResolution).map { it.occurrenceId }.toMutableSet()
+        ephemeralAlternate?.first?.let(cloudIds::add)
         generations.keys.retainAll(cloudIds)
         cloudIds.forEach { generations.putIfAbsent(it, 0L) }
         if (changed) {
@@ -105,7 +154,7 @@ internal class CloudPlaybackSourceStateMachine(
 
     private fun startResolution(): Boolean {
         val id = current ?: return false
-        val source = queue[id]?.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution ?: return false
+        val source = selectedSource() ?: return false
         val context = contextForSource(source)
         boundContext = context
         val attempt = ++attemptId
@@ -131,7 +180,7 @@ internal class CloudPlaybackSourceStateMachine(
             } catch (_: Exception) {
                 CloudPlaybackSourceResult.Failure(CloudPlaybackSourceFailure.Network)
             }
-            if (current != id || attemptId != attempt || queue[id]?.sourceContext != source) return@launch
+            if (current != id || attemptId != attempt || selectedSource() != source) return@launch
             if (!sameAuthority(contextForSource(source), context)) {
                 state = CloudPlaybackSourceState.Failed(CloudPlaybackSourceFailure.StaleSession)
             } else {
@@ -151,7 +200,10 @@ internal class CloudPlaybackSourceStateMachine(
     }
 
     private fun selectedSource(): PlaybackSourceContext.PrivateMusicCloudResolution? =
-        current?.let(queue::get)?.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution
+        current?.let { id ->
+            (queue[id]?.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)
+                ?: ephemeralAlternate?.takeIf { it.first == id }?.second
+        }
 
     private fun contextForSource(source: PlaybackSourceContext.PrivateMusicCloudResolution): AuthenticatedRequestContext? =
         sourceContextProvider?.invoke(source) ?: if (sourceContextProvider == null) contextProvider() else null
@@ -166,6 +218,8 @@ internal class CloudPlaybackSourceStateMachine(
     fun release() {
         invalidate()
         queue = emptyMap()
+        reconciledCurrent = null
+        ephemeralAlternate = null
         generations.clear()
         current = null
         boundContext = null
