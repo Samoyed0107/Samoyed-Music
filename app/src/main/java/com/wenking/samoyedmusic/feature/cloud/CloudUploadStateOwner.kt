@@ -128,7 +128,9 @@ class CloudUploadStateOwner private constructor(
                 stableAssetId = asset.stableAssetId,
             )
         }
-        if (duplicate) return CloudUploadAdmissionResult.Rejected("所选文件已存在于上传队列中。")
+        if (duplicate) {
+            return CloudUploadAdmissionResult.Rejected("同一文件仍有待确认的上传任务，请先在上传管理中重新检查或移除该任务。")
+        }
         val binding = context.cloudUploadAuthorityBinding()
         val created = assets.map { asset ->
             CloudUploadTask(
@@ -173,7 +175,14 @@ class CloudUploadStateOwner private constructor(
 
     fun dismiss(taskId: String) {
         val current = tasks.firstOrNull { it.taskId == taskId } ?: return
-        if (current.phase !in setOf(CloudUploadPhase.Failed, CloudUploadPhase.Cancelled, CloudUploadPhase.Succeeded)) return
+        if (
+            current.phase !in setOf(
+                CloudUploadPhase.Failed,
+                CloudUploadPhase.Cancelled,
+                CloudUploadPhase.Succeeded,
+                CloudUploadPhase.Ambiguous,
+            )
+        ) return
         jobs.remove(taskId)?.cancel()
         mutate { existing -> existing.filterNot { it.taskId == taskId } }
     }

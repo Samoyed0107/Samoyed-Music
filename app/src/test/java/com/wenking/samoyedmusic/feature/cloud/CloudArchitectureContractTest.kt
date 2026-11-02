@@ -75,7 +75,10 @@ class CloudArchitectureContractTest {
         assertTrue(owner.contains("val failureCount: Int = 0"))
         assertFalse(owner.contains("taskId = UUID.randomUUID().toString(),\n            admittedGeneration = context.sessionGeneration.value,\n            phase = CloudUploadPhase.Preparing"))
         assertTrue(owner.contains("current.map { task -> if (task.taskId == old.taskId) replacement else task }"))
-        assertTrue(screens.contains("tasks.sumOf(CloudUploadTask::failureCount)"))
+        assertFalse(screens.contains("tasks.sumOf(CloudUploadTask::failureCount)"))
+        assertTrue(screens.contains("CloudUploadPhase.Ambiguous"))
+        assertTrue(screens.contains("待确认 \$confirming"))
+        assertTrue(screens.contains("CloudUploadPhase.Failed"))
     }
 
     @Test
@@ -97,7 +100,10 @@ class CloudArchitectureContractTest {
         val nav = source("KcpNavHost.kt")
 
         assertTrue(owner.contains("fun dismiss(taskId: String)"))
+        assertTrue(owner.contains("CloudUploadPhase.Ambiguous"))
         assertTrue(screens.contains("Text(\"取消\")"))
+        assertTrue(screens.contains("Text(\"移除任务\")"))
+        assertTrue(screens.contains("Text(\"重新检查\")"))
         assertTrue(nav.contains("onDismiss = cloudUploadStateOwner::dismiss"))
         assertTrue(nav.contains("onCloudRefresh()"))
     }
@@ -132,7 +138,8 @@ class CloudArchitectureContractTest {
         assertTrue(screens.contains("容量信息暂不可用"))
         assertTrue(screens.contains("item.membershipId"))
         assertTrue(screens.contains("item.canonicalSong"))
-        assertTrue(screens.contains("cloudProviderDisplayName(item)"))
+        assertTrue(screens.contains("cloudMetadataPresentation(item)"))
+        assertTrue(screens.contains("val displayName = metadataPresentation.title"))
         assertFalse(screens.contains("Fake"))
         assertFalse(screens.contains("Mock"))
         assertFalse(models.contains("endpoint"))

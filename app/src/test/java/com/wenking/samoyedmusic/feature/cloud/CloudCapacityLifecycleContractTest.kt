@@ -36,12 +36,12 @@ class CloudCapacityLifecycleContractTest {
         val deleteEffect = app.substringAfter("LaunchedEffect(cloudWriteStateOwner.state, cloudDeleteAuthBinding)")
             .substringBefore("var wasAuthenticated")
         assertTrue(deleteEffect.contains("refreshCloudReadIfCurrent"))
-        assertTrue(deleteEffect.contains("cloudCapacityStateOwner.refresh()"))
+        assertTrue(deleteEffect.contains("cloudCapacityStateOwner.refreshAfterConfirmedMutation()"))
 
         val uploadRefresh = nav.substringAfter("val confirmedUploadTaskIds")
             .substringBefore("val capacityForegroundRefresh")
         assertTrue(uploadRefresh.contains("CloudUploadPhase.Succeeded"))
-        assertTrue(uploadRefresh.contains("onCloudCapacityRefresh()"))
+        assertTrue(uploadRefresh.contains("onCloudCapacityMutationRefresh()"))
         assertFalse(uploadRefresh.contains("CloudUploadPhase.Ambiguous"))
         assertFalse(uploadRefresh.contains("bytesUploaded"))
     }

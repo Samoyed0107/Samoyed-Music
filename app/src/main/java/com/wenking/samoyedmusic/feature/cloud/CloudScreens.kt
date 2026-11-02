@@ -644,12 +644,17 @@ fun CloudUploadManagerScreen(
     }
     val active = visibleTasks.count { !it.terminal }
     val completed = tasks.count { it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded }
-    val failed = tasks.sumOf(CloudUploadTask::failureCount)
+    val confirming = visibleTasks.count {
+        it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Ambiguous
+    }
+    val failed = visibleTasks.count {
+        it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Failed
+    }
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
         Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
             CloudHeader(
                 "上传管理",
-                "上传中 $active · 已完成 $completed · 失败 $failed",
+                "上传中 $active · 已完成 $completed · 待确认 $confirming · 失败 $failed",
                 onBack,
                 null,
                 "返回私人音乐云盘",
@@ -747,8 +752,11 @@ private fun CloudUploadTaskRow(
                     }
                     com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Cancelled ->
                         OutlinedButton(onClick = { onDismiss(task.taskId) }) { Text("移除") }
-                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Ambiguous,
-                    -> OutlinedButton(onClick = { onRecheck(task.taskId) }) { Text("重新检查") }
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Ambiguous -> {
+                        OutlinedButton(onClick = { onDismiss(task.taskId) }) { Text("移除任务") }
+                        Spacer(Modifier.width(KcpSpacing.sm))
+                        OutlinedButton(onClick = { onRecheck(task.taskId) }) { Text("重新检查") }
+                    }
                     com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded -> Unit
                     else -> OutlinedButton(onClick = { onCancel(task.taskId) }) { Text("取消") }
                 }

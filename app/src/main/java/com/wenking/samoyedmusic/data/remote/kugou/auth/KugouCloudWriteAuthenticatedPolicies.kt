@@ -240,7 +240,7 @@ internal class KugouCloudWriteAddFilesPolicy(
             responseBodyTransformer = { response ->
                 response.takeIf(KugouAuthHttpResponse::isSuccessfulHttp)
                     ?.let(prepared.responseBodyTransformer)
-                    ?.let(::parseProviderCommitAccepted)
+                    ?.let(::parseProviderAddFilesCommit)
             },
         )
     }
@@ -488,6 +488,26 @@ private fun parseProviderCommitAccepted(body: String): String? {
     val root = parseProviderObject(body) ?: return null
     if (!providerSucceeded(root)) return null
     return PROVIDER_COMMIT_ACCEPTED_JSON
+}
+
+private fun parseProviderAddFilesCommit(body: String): String? {
+    val root = parseProviderObject(body) ?: return null
+    if (!providerSucceeded(root)) return null
+    val result = linkedMapOf<String, Any>("provider_commit_accepted" to true)
+    val data = root.objectOrNull("data")
+    data?.providerNonnegativeLongOrNull("list_ver")?.let { result["provider_list_ver"] = it }
+    data?.providerNonnegativeLongOrNull("list_count")?.let { result["provider_list_count"] = it }
+    val providerKvId = data
+        ?.get("list")
+        ?.takeIf(JsonElement::isJsonArray)
+        ?.asJsonArray
+        ?.takeIf { it.size() == 1 }
+        ?.get(0)
+        ?.takeIf(JsonElement::isJsonObject)
+        ?.asJsonObject
+        ?.providerCapabilityTokenOrNull("kv_id")
+    providerKvId?.let { result["provider_kv_id"] = it }
+    return CLOUD_WRITE_GSON.toJson(result)
 }
 
 private fun providerSucceeded(root: JsonObject): Boolean {

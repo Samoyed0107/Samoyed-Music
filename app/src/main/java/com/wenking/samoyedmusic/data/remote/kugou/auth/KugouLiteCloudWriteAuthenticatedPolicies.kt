@@ -248,7 +248,7 @@ internal class KugouLiteCloudWriteAddFilesPolicy(
                 .post(providerBody.toRequestBody(LITE_JSON_MEDIA_TYPE))
                 .build(),
             responseBodyTransformer = { response ->
-                response.takeIf(KugouAuthHttpResponse::liteSuccessfulHttp)?.body?.let(::liteProviderCommitAck)
+                response.takeIf(KugouAuthHttpResponse::liteSuccessfulHttp)?.body?.let(::liteProviderAddFilesCommitAck)
             },
         )
     }
@@ -616,6 +616,26 @@ private fun liteParseCompleteAck(body: String): String? {
 private fun liteProviderCommitAck(body: String): String? {
     val root = liteProviderObject(body) ?: return null
     return if (root.liteProviderSucceeded()) LITE_PROVIDER_COMMIT_ACK else null
+}
+
+private fun liteProviderAddFilesCommitAck(body: String): String? {
+    val root = liteProviderObject(body) ?: return null
+    if (!root.liteProviderSucceeded()) return null
+    val result = linkedMapOf<String, Any>("provider_commit_accepted" to true)
+    val data = root["data"]?.takeIf(JsonElement::isJsonObject)?.asJsonObject
+    data?.liteProviderNonnegativeLong("list_ver")?.let { result["provider_list_ver"] = it }
+    data?.liteProviderNonnegativeLong("list_count")?.let { result["provider_list_count"] = it }
+    val providerKvId = data
+        ?.get("list")
+        ?.takeIf(JsonElement::isJsonArray)
+        ?.asJsonArray
+        ?.takeIf { it.size() == 1 }
+        ?.get(0)
+        ?.takeIf(JsonElement::isJsonObject)
+        ?.asJsonObject
+        ?.liteProviderCapability("kv_id")
+    providerKvId?.let { result["provider_kv_id"] = it }
+    return LITE_CLOUD_WRITE_GSON.toJson(result)
 }
 
 private fun liteProviderObject(body: String): JsonObject? = runCatching {

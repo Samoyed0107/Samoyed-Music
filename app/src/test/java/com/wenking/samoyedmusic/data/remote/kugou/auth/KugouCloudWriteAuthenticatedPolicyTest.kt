@@ -367,6 +367,32 @@ class KugouCloudWriteAuthenticatedPolicyTest {
     }
 
     @Test
+    fun addFiles_preservesProviderMembershipAndListVersionForAuthoritativeReadback() {
+        val logicalBody = """{"data":[{"name":"Track","ext":"m4a","author_name":"Artist","hash":"provider-hash","hash_std":"std-hash","audio_id":0,"bitrate":4,"album_audio_id":0,"size":123456,"timelen":210000}],"list_ver":9}"""
+        val policy = KugouCloudWriteAddFilesPolicy(cloudWireFactory = deterministicCloudWireFactory())
+        val prepared = policy.prepare(
+            AuthenticatedRequest(
+                backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD,
+                purpose = CLOUD_WRITE_ADD_FILES_PURPOSE,
+                endpoint = CLOUD_WRITE_ADD_FILES_URL,
+                method = "POST",
+                body = logicalBody,
+            ),
+            credential,
+            device,
+        )
+        val providerBody = """{"status":1,"error_code":0,"data":{"list_ver":10,"list_count":1,"list":[{"kv_id":12345,"name":"Track","hash":"server-hash","hash_std":"server-std"}]}}"""
+        val encryptedAck = standardCloudAesEncrypt(providerBody.toByteArray(), "abcdef")
+        val transformed = JsonParser.parseString(
+            requireNotNull(prepared.responseBodyTransformer(KugouAuthHttpResponse(200, "ciphertext", encryptedAck))),
+        ).asJsonObject
+
+        assertTrue(transformed["provider_commit_accepted"].asBoolean)
+        assertEquals(10L, transformed["provider_list_ver"].asLong)
+        assertEquals("12345", transformed["provider_kv_id"].asString)
+    }
+
+    @Test
     fun delete_keepsKvIdOpaqueString_usesZeroAlbumFallback_andReturnsProviderCommitAcceptedOnly() {
         val logicalBody = """{"data":[{"kv_id":"000123opaque","album_audio_id":0}]}"""
         val policy = KugouCloudWriteDeletePolicy(cloudWireFactory = deterministicCloudWireFactory())

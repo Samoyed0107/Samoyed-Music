@@ -361,6 +361,36 @@ class KugouLiteCloudWriteAuthenticatedPolicyTest {
     }
 
     @Test
+    fun liteAddFiles_preservesProviderMembershipAndListVersionForAuthoritativeReadback() {
+        val logicalBody = """{"data":[{"name":"song.flac","ext":"flac","author_name":"artist","hash":"$FILE_MD5","hash_std":"$FILE_MD5","audio_id":0,"bitrate":0,"album_audio_id":0,"size":123456,"timelen":180000,"receipt":"r-1"}],"list_ver":9}"""
+        val prepared = KugouLiteCloudWriteAddFilesPolicy(clockSeconds = { 1_700_000_000L }).prepare(
+            AuthenticatedRequest(
+                backend = KugouBackend.LITE,
+                purpose = CLOUD_WRITE_ADD_FILES_PURPOSE,
+                endpoint = CLOUD_WRITE_ADD_FILES_URL,
+                method = "POST",
+                body = logicalBody,
+            ),
+            credential,
+            device,
+        )
+        val transformed = JsonParser.parseString(
+            requireNotNull(
+                prepared.responseBodyTransformer(
+                    KugouAuthHttpResponse(
+                        200,
+                        """{"status":1,"error_code":0,"data":{"list_ver":10,"list_count":1,"list":[{"kv_id":67890,"name":"song.flac"}]}}""",
+                    ),
+                ),
+            ),
+        ).asJsonObject
+
+        assertTrue(transformed["provider_commit_accepted"].asBoolean)
+        assertEquals(10L, transformed["provider_list_ver"].asLong)
+        assertEquals("67890", transformed["provider_kv_id"].asString)
+    }
+
+    @Test
     fun litePoliciesRejectStandardCredentialsAndCrossBackendRequests() {
         val policy = KugouLiteCloudWriteUploadAuthPolicy(clockSeconds = { 1_700_000_000L })
         val logical = AuthenticatedRequest(

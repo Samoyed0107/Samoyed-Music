@@ -186,10 +186,14 @@ class CloudUploadRepositoryStateTest {
                 listOf(
                     success(context, listOf(oldMembership), listVersion = 21),
                     success(context, listOf(oldMembership), listVersion = 21),
+                    success(context, listOf(oldMembership), listVersion = 21),
+                    success(context, listOf(oldMembership), listVersion = 21),
+                    success(context, listOf(oldMembership), listVersion = 21),
+                    success(context, listOf(oldMembership), listVersion = 21),
                 ),
             ),
         )
-        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads)
+        val repository = KugouCloudUploadRepository(FakeAssetReader(fingerprint), reads, postMutationDelay = {})
 
         val outcome = repository.upload(
             context.withExecutor { request ->
@@ -199,7 +203,46 @@ class CloudUploadRepositoryStateTest {
         ) {}
 
         assertTrue(outcome is CloudUploadOutcome.Ambiguous)
-        assertEquals(2, reads.loadCount)
+        assertEquals(6, reads.loadCount)
+    }
+
+    @Test
+    fun providerReturnedKvIdCannotBeReplacedByDifferentSameNameSizeCandidate() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val wrongCandidate = item(context, fingerprint).copy(
+            membershipId = CloudMembershipId(context.accountIdentity, "kv-other", context.sessionNamespace),
+            providerHash = "11111111111111111111111111111111",
+            providerStandardHash = "22222222222222222222222222222222",
+            fileName = "Artist - Upload song.mp3",
+            sizeBytes = fingerprint.sizeBytes,
+        )
+        val pre = success(context, emptyList(), listVersion = 9)
+        val wrongPost = success(context, listOf(wrongCandidate), listVersion = 10)
+        val reads = RecordingReadRepository(
+            ArrayDeque(listOf(pre, wrongPost, wrongPost, wrongPost, wrongPost, wrongPost)),
+        )
+        val repository = KugouCloudUploadRepository(
+            FakeAssetReader(fingerprint),
+            reads,
+            postMutationDelay = {},
+        )
+
+        val outcome = repository.upload(
+            context.withExecutor { request ->
+                providerResponse(
+                    request,
+                    addFilesResponse = AuthenticatedResponse(
+                        200,
+                        """{"provider_commit_accepted":true,"provider_list_ver":10,"provider_kv_id":"kv-upload"}""",
+                    ),
+                )
+            },
+            asset(),
+        ) {}
+
+        assertTrue(outcome is CloudUploadOutcome.Ambiguous)
+        assertEquals(6, reads.loadCount)
     }
 
     @Test
@@ -220,6 +263,49 @@ class CloudUploadRepositoryStateTest {
         val outcome = repository.reconcile(context, asset(), fingerprint, baseline(context))
 
         assertTrue(outcome is CloudUploadOutcome.Succeeded)
+    }
+
+    @Test
+    fun uploadWaitsForEventualReadbackAndConfirmsProviderReturnedKvId() = runBlocking {
+        val context = context()
+        val fingerprint = fingerprint()
+        val uploaded = item(context, fingerprint).copy(
+            providerHash = "11111111111111111111111111111111",
+            providerStandardHash = "22222222222222222222222222222222",
+            fileName = "Provider canonicalized name.mp3",
+            sizeBytes = fingerprint.sizeBytes,
+        )
+        val reads = RecordingReadRepository(
+            ArrayDeque(
+                listOf(
+                    success(context, emptyList(), listVersion = 9),
+                    success(context, emptyList(), listVersion = 9),
+                    success(context, listOf(uploaded), listVersion = 10),
+                ),
+            ),
+        )
+        val repository = KugouCloudUploadRepository(
+            FakeAssetReader(fingerprint),
+            reads,
+            postMutationDelay = {},
+        )
+
+        val outcome = repository.upload(
+            context.withExecutor { request ->
+                providerResponse(
+                    request,
+                    addFilesResponse = AuthenticatedResponse(
+                        200,
+                        """{"provider_commit_accepted":true,"provider_list_ver":10,"provider_kv_id":"kv-upload"}""",
+                    ),
+                )
+            },
+            asset(),
+        ) {}
+
+        assertTrue(outcome is CloudUploadOutcome.Succeeded)
+        assertEquals("kv-upload", (outcome as CloudUploadOutcome.Succeeded).membership.membershipId.providerKvId)
+        assertEquals(3, reads.loadCount)
     }
 
     @Test
