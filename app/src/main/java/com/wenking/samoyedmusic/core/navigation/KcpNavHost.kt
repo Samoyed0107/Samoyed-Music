@@ -52,6 +52,7 @@ import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.auth.accountPrivateAuthorityAvailable
@@ -267,6 +268,7 @@ fun KcpNavHost(
     navController: NavHostController,
     searchHistoryStateOwner: SearchHistoryStateOwner,
     selectedAccountBackend: KugouBackend,
+    cloudUploadCurrentContext: () -> AuthenticatedRequestContext? = { null },
     accountSessionState: AccountSessionState,
     authState: ProductionAuthState,
     accountLibraryState: AccountLibraryState = AccountLibraryState.Idle,
@@ -408,10 +410,10 @@ fun KcpNavHost(
     val privateCloudReadState = projectCloudReadStateForAuthority(cloudReadState, cloudReadAuthorityBinding)
     val cloudWriteAuthorityAvailable = cloudReadAuthorityBinding != null && selectedAuthContext != null
     val privateCloudWriteState = if (cloudWriteAuthorityAvailable) cloudWriteState else CloudWriteState.Idle
-    val cloudUploadContextState = rememberUpdatedState(selectedAuthContext?.takeIf { cloudWriteAuthorityAvailable })
+
     val cloudUploadStateOwner: CloudUploadStateOwner = viewModel(
-        factory = remember(context.applicationContext) {
-            CloudUploadStateOwner.productionFactory(context.applicationContext) { cloudUploadContextState.value }
+        factory = remember(context.applicationContext, cloudUploadCurrentContext) {
+            CloudUploadStateOwner.productionFactory(context.applicationContext, cloudUploadCurrentContext)
         },
     )
     LaunchedEffect(

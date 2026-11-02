@@ -535,6 +535,15 @@ fun SamoyedMusicApp(
         selectedBackend,
         authRootViewModel.authenticatedRequestContext(selectedBackend),
     )
+    val cloudUploadCurrentContext = remember(authRootViewModel, backendPreferenceOwner) {
+        {
+            val backend = backendPreferenceOwner.state.value.backend
+            accountCloudWriteAuthorityOrNull(
+                backend,
+                authRootViewModel.authenticatedRequestContext(backend),
+            )
+        }
+    }
     val cloudDeleteAuthBinding = cloudWriteAuthenticatedRequestContext?.cloudDeleteAuthBinding()
     val cloudReadStateOwner: CloudReadStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
@@ -1085,6 +1094,7 @@ fun SamoyedMusicApp(
                     navController = navController,
                     searchHistoryStateOwner = searchHistoryStateOwner,
                     selectedAccountBackend = selectedBackend,
+                    cloudUploadCurrentContext = cloudUploadCurrentContext,
                     accountSessionState = accountSessionState,
                     authState = authState,
                     accountLibraryState = presentedAccountLibraryState,

@@ -68,6 +68,20 @@ class CloudArchitectureContractTest {
     }
 
     @Test
+    fun uploadAuthorityProviderReadsCurrentBackendRuntimeOutsideComposeSnapshot() {
+        val app = source("SamoyedMusicApp.kt")
+        val nav = source("KcpNavHost.kt")
+
+        assertTrue(app.contains("val cloudUploadCurrentContext = remember(authRootViewModel, backendPreferenceOwner)"))
+        assertTrue(app.contains("val backend = backendPreferenceOwner.state.value.backend"))
+        assertTrue(app.contains("authRootViewModel.authenticatedRequestContext(backend)"))
+        assertTrue(app.contains("cloudUploadCurrentContext = cloudUploadCurrentContext"))
+        assertTrue(nav.contains("cloudUploadCurrentContext: () -> AuthenticatedRequestContext?"))
+        assertTrue(nav.contains("CloudUploadStateOwner.productionFactory(context.applicationContext, cloudUploadCurrentContext)"))
+        assertFalse(nav.contains("rememberUpdatedState(selectedAuthContext?.takeIf { cloudWriteAuthorityAvailable })"))
+    }
+
+    @Test
     fun uploadRetryReusesOneLogicalRowAndTracksFailureAttemptsSeparately() {
         val owner = source("CloudUploadStateOwner.kt")
         val screens = source("CloudScreens.kt")
