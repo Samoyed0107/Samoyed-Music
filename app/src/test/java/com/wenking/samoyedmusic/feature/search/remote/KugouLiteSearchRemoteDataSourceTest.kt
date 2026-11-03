@@ -102,13 +102,14 @@ class KugouLiteSearchRemoteDataSourceTest {
         assertEquals("周杰伦", song.artist)
         assertEquals(269_000L, song.durationMs)
         assertEquals("0123456789abcdef0123456789abcdef", song.hash)
-        assertEquals(AudioQuality.Unknown, song.quality)
+        assertEquals(AudioQuality.SuperQuality, song.quality)
+        assertEquals("https://imge.kugou.com/stdmusic/400/lite-cover.jpg", song.artworkUrl)
         assertEquals(PlaybackAccess.Unresolved, song.playbackAccess)
         assertEquals("966846", song.providerAlbumId)
         assertNull(song.providerAlbumAudioId)
         assertNull(song.providerAudioId)
         assertNull(row.albumTitle)
-        assertNull(row.qualityLabel)
+        assertEquals("SQ", row.qualityLabel)
 
         val metadata = requireNotNull(row.providerMetadata)
         assertEquals("32100650", metadata.mixSongId)
@@ -124,6 +125,28 @@ class KugouLiteSearchRemoteDataSourceTest {
                 .snapshotForTesting("32100650")
                 ?.searchFileHash,
         )
+    }
+
+    @Test
+    fun qualityProjectionUsesOnlyObservedSqOrHqHashes_andBaseHashAloneStaysUnknown() = runBlocking {
+        val sq = repository(KugouHttpResponse(200, SUCCESS_BODY)).searchSongs("Q") as RemoteDataResult.Success
+        val hqBody = SUCCESS_BODY.replace(
+            "\"SQFileHash\": \"22222222222222222222222222222222\",\n",
+            "",
+        )
+        val baseBody = hqBody.replace(
+            "\"HQFileHash\": \"11111111111111111111111111111111\",\n",
+            "",
+        )
+        val hq = repository(KugouHttpResponse(200, hqBody)).searchSongs("Q") as RemoteDataResult.Success
+        val baseOnly = repository(KugouHttpResponse(200, baseBody)).searchSongs("Q") as RemoteDataResult.Success
+
+        assertEquals(AudioQuality.SuperQuality, sq.value.songs.single().song.quality)
+        assertEquals("SQ", sq.value.songs.single().qualityLabel)
+        assertEquals(AudioQuality.HighQuality, hq.value.songs.single().song.quality)
+        assertEquals("HQ", hq.value.songs.single().qualityLabel)
+        assertEquals(AudioQuality.Unknown, baseOnly.value.songs.single().song.quality)
+        assertNull(baseOnly.value.songs.single().qualityLabel)
     }
 
     @Test
@@ -261,6 +284,10 @@ class KugouLiteSearchRemoteDataSourceTest {
               "error_code": 0,
               "error_msg": "",
               "data": {
+                "page": 1,
+                "pagesize": 30,
+                "from": 0,
+                "size": 30,
                 "total": 1,
                 "lists": [
                   {
@@ -270,6 +297,7 @@ class KugouLiteSearchRemoteDataSourceTest {
                     "FileHash": "0123456789abcdef0123456789abcdef",
                     "HQFileHash": "11111111111111111111111111111111",
                     "SQFileHash": "22222222222222222222222222222222",
+                    "AlbumImage": "http://imge.kugou.com/stdmusic/{size}/lite-cover.jpg",
                     "SongName": "<em>晴天</em>",
                     "OriSongName": "晴天",
                     "SingerName": "周杰伦",

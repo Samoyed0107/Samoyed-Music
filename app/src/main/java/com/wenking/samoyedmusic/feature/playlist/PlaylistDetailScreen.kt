@@ -36,7 +36,6 @@ import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.PlaylistOrigin
 import com.wenking.samoyedmusic.core.model.Song
-import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadBatchResult
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityRepository
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadQualityCapabilityRepository
@@ -395,8 +394,7 @@ fun PlaylistDetailScreen(
                                         ),
                                     )
                                 },
-                                onMv = FakeEntityDetailCatalog.videoForSong(track.id).takeIf { catalogActionsEnabled }
-                                    ?.let { video -> ({ onVideoClick(video.id) }) },
+                                onMv = null,
                                 selection = if (selectionState.isActive) {
                                     LibrarySongRowSelection(
                                         selected = track.id in selectionState.selectedIds,

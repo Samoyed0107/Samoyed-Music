@@ -135,7 +135,7 @@ fun AlbumDetailScreen(
                         titleTrailing = {
                             presentation.vipLabel?.let { LibraryVipBadge(it) }
                         },
-                        onMv = FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) },
+                        onMv = null,
                         selection = if (selectionState.isActive) {
                             LibrarySongRowSelection(
                                 selected = song.id in selectionState.selectedIds,

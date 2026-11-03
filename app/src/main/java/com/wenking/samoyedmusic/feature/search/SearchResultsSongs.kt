@@ -475,7 +475,7 @@ private fun SearchArtistMetadataCell(
     modifier: Modifier = Modifier,
 ) {
     Text(
-        text = artistTarget?.name ?: metadataArtistLabel(artist),
+        text = metadataArtistLabel(artist),
         modifier = modifier
             .padding(horizontal = KcpSpacing.xs)
             .then(

@@ -50,11 +50,14 @@ internal data class KugouLiteSearchSongDto(
     @SerializedName("FileHash") val fileHash: String?,
     @SerializedName("HQFileHash") val highQualityFileHash: String?,
     @SerializedName("SQFileHash") val superQualityFileHash: String?,
+    @SerializedName("AlbumImage") val albumImage: String?,
+    @SerializedName("Image") val image: String?,
     @SerializedName("SongName") val songName: String?,
     @SerializedName("OriSongName") val originalSongName: String?,
     @SerializedName("SingerName") val singerName: String?,
     @SerializedName("Duration") val durationSeconds: Long?,
     @SerializedName("Privilege") val privilege: Int?,
+    @SerializedName("trans_param") val transParam: KugouTransParamDto?,
 )
 
 internal data class KugouLiteSearchPage(
@@ -197,7 +200,16 @@ private fun validateLiteEnvelope(root: JsonObject) {
         require(mixId != null && mixId.isJsonPrimitive)
         require(mixId.asJsonPrimitive.isString || mixId.asJsonPrimitive.isNumber)
         require(mixId.asString.positiveDecimalOrNull() != null)
-        listOf("SongName", "OriSongName", "SingerName", "FileHash", "HQFileHash", "SQFileHash")
+        listOf(
+            "SongName",
+            "OriSongName",
+            "SingerName",
+            "FileHash",
+            "HQFileHash",
+            "SQFileHash",
+            "AlbumImage",
+            "Image",
+        )
             .forEach(row::validateLiteText)
         listOf("ID", "AlbumID").forEach { name ->
             row.get(name)?.takeUnless(JsonElement::isJsonNull)?.let { value ->
@@ -206,6 +218,10 @@ private fun validateLiteEnvelope(root: JsonObject) {
         }
         row.get("Duration")?.takeUnless(JsonElement::isJsonNull)?.liteInteger()?.longValueExact()
         row.get("Privilege")?.takeUnless(JsonElement::isJsonNull)?.liteInteger()?.intValueExact()
+        row.get("trans_param")?.takeUnless(JsonElement::isJsonNull)?.let { transParam ->
+            require(transParam.isJsonObject)
+            transParam.asJsonObject.validateLiteText("union_cover")
+        }
     }
 }
 
@@ -257,6 +273,21 @@ internal class KugouLiteSearchAdapter {
         val fileHash = dto.fileHash.providerHashOrNull()
         val highQualityFileHash = dto.highQualityFileHash.providerHashOrNull()
         val superQualityFileHash = dto.superQualityFileHash.providerHashOrNull()
+        val artworkUrl = normalizeKugouArtwork(
+            dto.albumImage?.takeIf(String::isNotBlank)
+                ?: dto.image?.takeIf(String::isNotBlank)
+                ?: dto.transParam?.unionCover?.takeIf(String::isNotBlank),
+        )
+        val quality = when {
+            superQualityFileHash != null -> AudioQuality.SuperQuality
+            highQualityFileHash != null -> AudioQuality.HighQuality
+            else -> AudioQuality.Unknown
+        }
+        val qualityLabel = when (quality) {
+            AudioQuality.SuperQuality -> "SQ"
+            AudioQuality.HighQuality -> "HQ"
+            else -> null
+        }
         val songRef = RemoteCatalogRef(
             provider = RemoteCatalogProvider.Kugou,
             entityKind = RemoteCatalogEntityKind.Song,
@@ -268,9 +299,9 @@ internal class KugouLiteSearchAdapter {
             title = title,
             artist = artist,
             album = null,
-            artworkUrl = null,
+            artworkUrl = artworkUrl,
             durationMs = durationMs,
-            quality = AudioQuality.Unknown,
+            quality = quality,
             playbackAccess = PlaybackAccess.Unresolved,
             providerAlbumId = albumId,
         )
@@ -279,8 +310,8 @@ internal class KugouLiteSearchAdapter {
             id = song.id,
             song = song,
             albumTitle = null,
-            qualityLabel = null,
-            artworkIdentity = song.id,
+            qualityLabel = qualityLabel,
+            artworkIdentity = artworkUrl ?: song.id,
             providerMetadata = SearchSongProviderMetadata(
                 mixSongId = mixSongId,
                 providerSongId = providerSongId,

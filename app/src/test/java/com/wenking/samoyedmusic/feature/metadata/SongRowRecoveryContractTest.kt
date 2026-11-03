@@ -1,0 +1,58 @@
+package com.wenking.samoyedmusic.feature.metadata
+
+import java.io.File
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SongRowRecoveryContractTest {
+    @Test
+    fun searchDisplayIdentityIsNotTruncatedBySingleNavigationArtistRef() {
+        val source = source("feature/search/SearchResultsSongs.kt")
+
+        assertTrue(source.contains("text = metadataArtistLabel(artist)"))
+        assertFalse(source.contains("text = artistTarget?.name ?: metadataArtistLabel(artist)"))
+    }
+
+    @Test
+    fun liteRankingUsesProviderArtworkAndNeverProjectsBackendNameAsQuality() {
+        val source = source("feature/discover/LitePublicRankingScreen.kt")
+
+        assertTrue(source.contains("artwork = { PublicRankArtwork(song) }"))
+        assertTrue(source.contains("metadataArtworkModel(song.artworkUrl)"))
+        assertTrue(source.contains("LibraryQualityCell("))
+        assertTrue(source.contains("AudioQuality.Unknown"))
+        assertFalse(source.contains("else \"Lite\""))
+        assertFalse(source.contains("Text((index + 1).toString()"))
+    }
+
+    @Test
+    fun realProductionRowsDoNotUseFakeEntityCatalogForMv() {
+        listOf(
+            "feature/playlist/PlaylistDetailScreen.kt",
+            "feature/entitydetail/AlbumDetailScreen.kt",
+            "feature/entitydetail/ArtistDetailScreen.kt",
+            "feature/listeningrank/ListeningRankScreen.kt",
+            "feature/recent/RecentPlaybackScreen.kt",
+            "feature/search/SearchResultsSongs.kt",
+        ).forEach { path ->
+            assertFalse(path, source(path).contains("FakeEntityDetailCatalog.videoForSong"))
+        }
+        assertTrue(source("feature/recent/RecentPlaybackScreen.kt").contains("rememberSongRowMvTargets("))
+        assertTrue(source("feature/video/SongRowMvPresentation.kt").contains("ids.chunked(batchSize)"))
+    }
+
+    @Test
+    fun searchAndMvRecoveryDoNotIntroducePerRowIdentityHydration() {
+        val search = source("feature/search/SearchResultsSongs.kt")
+        val mv = source("feature/video/SongRowMvPresentation.kt")
+
+        assertFalse(search.contains("/kmr/v2/audio"))
+        assertFalse(mv.contains("/kmr/v2/audio"))
+        assertFalse(mv.contains("KugouAudioIdentityRepository"))
+    }
+
+    private fun source(relativePath: String): String = File(
+        "src/main/java/com/wenking/samoyedmusic/$relativePath",
+    ).readText()
+}

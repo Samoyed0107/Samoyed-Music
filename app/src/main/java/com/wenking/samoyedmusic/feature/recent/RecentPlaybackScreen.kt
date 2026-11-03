@@ -67,6 +67,8 @@ import com.wenking.samoyedmusic.feature.metadata.metadataDurationLabel
 import com.wenking.samoyedmusic.feature.metadata.MetadataQualityEvidence
 import com.wenking.samoyedmusic.feature.metadata.metadataTitlePresentation
 import com.wenking.samoyedmusic.feature.metadata.songMetadataPresentation
+import com.wenking.samoyedmusic.feature.video.SongRowMvTarget
+import com.wenking.samoyedmusic.feature.video.rememberSongRowMvTargets
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import kotlinx.coroutines.launch
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
@@ -176,6 +178,7 @@ fun RecentPlaybackScreen(
                         productionByKey = productionByKey,
                         downloadLibrary = downloadLibrary,
                         onAddToPlaylist = onAddToPlaylist,
+                        onVideoSelected = onVideoSelected,
                     header = header,
                     categoryTabs = categoryTabs,
                     modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
@@ -211,6 +214,7 @@ private fun RecentSongsContent(
     productionByKey: Map<String, ProductionRecentSongEntry>,
     downloadLibrary: ProductionDownloadLibrary,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
+    onVideoSelected: ((ProductionRecentVideoEntry) -> Unit)?,
     header: @Composable () -> Unit,
     categoryTabs: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -228,6 +232,9 @@ private fun RecentSongsContent(
             .filter { it.historyEntryId in selectedIds }
             .map(RecentSongEntry::song)
         val downloadPlan = downloadLibrary.planDownloads(selectedSongs)
+        val mvTargets = rememberSongRowMvTargets(
+            if (onVideoSelected == null) emptyList() else entries.map { it.song.providerAlbumAudioId },
+        )
 
         pendingDownloadPlan?.let { pendingPlan ->
             StandardManagedBatchDownloadQualitySurface(
@@ -334,6 +341,8 @@ private fun RecentSongsContent(
                         onPlayPause = onPlayPause,
                         onSongOverflow = onSongOverflow,
                         productionByKey = productionByKey,
+                        mvTargets = mvTargets,
+                        onVideoSelected = onVideoSelected,
                     )
                 }
             }
@@ -380,6 +389,8 @@ private fun LazyListScope.recentSongRows(
     onPlayPause: () -> Unit,
     onSongOverflow: (ProductionRecentSongEntry, SongOverflowAnchor?) -> Unit,
     productionByKey: Map<String, ProductionRecentSongEntry>,
+    mvTargets: Map<String, SongRowMvTarget>,
+    onVideoSelected: ((ProductionRecentVideoEntry) -> Unit)?,
 ) {
     val queue = entries.mapNotNull { productionByKey[it.historyEntryId] }
     itemsIndexed(entries, key = { _, entry -> entry.historyEntryId }) { index, entry ->
@@ -389,6 +400,11 @@ private fun LazyListScope.recentSongRows(
                     val presentation = songMetadataPresentation(
                         entry.song,
                         qualityEvidence = MetadataQualityEvidence.Unavailable,
+                    )
+                    val mvEntry = recentSongRowMvEntry(
+                        song = entry.song,
+                        production = production,
+                        target = entry.song.providerAlbumAudioId?.let(mvTargets::get),
                     )
                     val titlePresentation = metadataTitlePresentation(entry.song.title, result.titleMatchRanges)
                     val artistPresentation = metadataArtistPresentation(entry.song.artist, result.artistMatchRanges)
@@ -406,7 +422,9 @@ private fun LazyListScope.recentSongRows(
                                 onSongOverflow(production, anchor)
                             }
                         },
-                        onMv = null,
+                        onMv = mvEntry?.takeIf { onVideoSelected != null }?.let { videoEntry ->
+                            { onVideoSelected?.invoke(videoEntry) }
+                        },
                         selection = state.selection.takeIf { it.isActive }?.let { selection ->
                             LibrarySongRowSelection(
                                 selected = entry.historyEntryId in selection.selectedIds,
@@ -448,6 +466,26 @@ private fun LazyListScope.recentSongRows(
                         },
                     )
     }
+}
+
+internal fun recentSongRowMvEntry(
+    song: Song,
+    production: ProductionRecentSongEntry?,
+    target: SongRowMvTarget?,
+): ProductionRecentVideoEntry? {
+    val recent = production ?: return null
+    val mvTarget = target ?: return null
+    if (song.providerAlbumAudioId?.trim() != mvTarget.songRef.nativeId) return null
+    val video = mvTarget.video ?: return null
+    return ProductionRecentVideoEntry(
+        key = mvTarget.videoRef.canonicalId(),
+        relationSongKey = mvTarget.songRef.canonicalId(),
+        title = video.title,
+        artistDisplayName = video.artistDisplayNames.joinToString("、"),
+        artworkUrl = null,
+        durationMs = video.durationMs,
+        lastPlayedSequence = recent.lastPlayedSequence,
+    )
 }
 
 internal fun formatRecentDuration(durationMs: Long?): String = metadataDurationLabel(durationMs)

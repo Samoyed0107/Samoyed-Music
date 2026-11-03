@@ -207,23 +207,20 @@ class Task22xArchitectureTest {
     }
 
     @Test
-    fun everyNormalCanonicalSongRowCallerUsesTheSharedMvResolver() {
+    fun productionRemoteSongRowsNeverUseTheFakeMvResolver() {
         listOf(
-            "DiscoverCollectionScreen.kt",
-            "FavoritesScreen.kt",
             "RecentPlaybackScreen.kt",
             "ListeningRankScreen.kt",
             "ArtistDetailScreen.kt",
             "AlbumDetailScreen.kt",
             "PlaylistDetailScreen.kt",
-            "LocalDownloadScreen.kt",
-            "LocalEntityDetailScreens.kt",
         ).forEach { fileName ->
-            assertTrue(fileName, source(fileName).contains("FakeEntityDetailCatalog.videoForSong"))
+            assertFalse(fileName, source(fileName).contains("FakeEntityDetailCatalog.videoForSong"))
         }
         val realRemoteSearch = source("SearchResultsSongs.kt")
         assertFalse(realRemoteSearch.contains("FakeEntityDetailCatalog.videoForSong"))
         assertTrue(realRemoteSearch.contains("onMv = null"))
+        assertTrue(source("RecentPlaybackScreen.kt").contains("rememberSongRowMvTargets("))
         assertEquals(
             1,
             Regex("fun videoForSong\\(").findAll(source("FakeEntityDetailCatalog.kt")).count(),

@@ -28,13 +28,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.data.remote.kugou.KugouLitePublicRankRef
 import com.wenking.samoyedmusic.data.remote.kugou.KugouLitePublicRankSong
 import com.wenking.samoyedmusic.data.remote.kugou.toPlaybackQueueEntryOrNull
@@ -53,6 +56,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.library.components.LibraryListToolbar
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
+import com.wenking.samoyedmusic.feature.library.components.LibraryQualityCell
 import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionActionBar
 import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionHeader
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
@@ -60,6 +64,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowSelecti
 import com.wenking.samoyedmusic.feature.library.components.LibraryToolbarAction
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 import com.wenking.samoyedmusic.feature.songaction.ProviderNativeSongActionHandlers
 import com.wenking.samoyedmusic.feature.songaction.ProviderNativeSongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.ProviderNativeSongOverflowSurface
@@ -355,20 +360,11 @@ private fun PublicRankContent(
                     selection = if (selection.isActive && key != null) {
                         LibrarySongRowSelection(key in selection.selectedIds) { selection = selection.toggle(key) }
                     } else null,
-                    artwork = {
-                        Box(
-                            Modifier.size(LibraryDensity.songArtworkSize)
-                                .clip(RoundedCornerShape(KcpRadii.sm))
-                                .background(KcpTheme.colors.surface),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text((index + 1).toString(), color = KcpTheme.colors.textSecondary)
-                        }
-                    },
+                    artwork = { PublicRankArtwork(song) },
                     metadata = {
                         LibraryMetadataCell(song.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
-                        LibraryMetadataCell(
-                            if (entry == null) "不可播放" else "Lite",
+                        LibraryQualityCell(
+                            AudioQuality.Unknown,
                             Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
                         )
                         LibraryMetadataCell(
@@ -411,6 +407,30 @@ private fun PublicRankContent(
                 },
             )
         }
+    }
+}
+
+@Composable
+private fun PublicRankArtwork(song: KugouLitePublicRankSong) {
+    var artworkLoadFailed by remember(song.artworkUrl) { mutableStateOf(false) }
+    val artworkModel = metadataArtworkModel(song.artworkUrl).takeUnless { artworkLoadFailed }
+    if (artworkModel != null) {
+        AsyncImage(
+            model = artworkModel,
+            contentDescription = null,
+            modifier = Modifier
+                .size(LibraryDensity.songArtworkSize)
+                .clip(RoundedCornerShape(KcpRadii.sm)),
+            contentScale = ContentScale.Crop,
+            onError = { artworkLoadFailed = true },
+        )
+    } else {
+        Box(
+            Modifier
+                .size(LibraryDensity.songArtworkSize)
+                .clip(RoundedCornerShape(KcpRadii.sm))
+                .background(KcpTheme.colors.surface),
+        )
     }
 }
 

@@ -53,7 +53,6 @@ import com.wenking.samoyedmusic.feature.account.rank.ListeningRankPeriod as Prov
 import com.wenking.samoyedmusic.feature.account.session.AccountCapabilityGate
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
-import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.entitydetail.LiteAlbumDownloadConfirmation
 import com.wenking.samoyedmusic.feature.download.LiteAlbumDownloadCandidate
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
@@ -353,8 +352,7 @@ private fun ListeningRankContent(
                                 }
                             },
                             artwork = { ListeningRankArtwork(entry.providerListeningRankStableKey(), entry.artworkUrl) },
-                            onMv = canonicalSong?.let { FakeEntityDetailCatalog.videoForSong(it.id) }
-                                ?.let { video -> ({ onVideoClick(video.id) }) },
+                            onMv = null,
                             metadata = {
                                 LibraryMetadataCell(metadataArtistLabel(entry.artist), Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
                                 LibraryQualityCell(entry.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))

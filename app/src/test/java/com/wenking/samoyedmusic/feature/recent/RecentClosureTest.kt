@@ -137,7 +137,8 @@ class RecentClosureTest {
         assertFalse(screen.contains("FakeRecentPlaybackData"))
         assertFalse(browse.contains("FakeRecentPlaybackData"))
         assertFalse(screen.contains("FakeEntityDetailCatalog"))
-        assertTrue(screen.contains("onMv = null"))
+        assertTrue(screen.contains("rememberSongRowMvTargets("))
+        assertTrue(screen.contains("recentSongRowMvEntry("))
         assertTrue(screen.contains("qualityEvidence = MetadataQualityEvidence.Unavailable"))
         assertFalse(screen.contains("entry.song.quality, showStandard = false"))
         listOf(
