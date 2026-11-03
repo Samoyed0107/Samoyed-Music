@@ -196,9 +196,12 @@ internal fun SearchResultsSongs(
                 )
             }
         } else {
+            val visibleSongs = results.songs.takeWhile { result ->
+                rowProviderTruth.containsKey(result.song.id)
+            }
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 itemsIndexed(
-                    items = results.songs,
+                    items = visibleSongs,
                     key = { index, result ->
                         routedResults?.songs?.getOrNull(index)?.qualifiedRowKey ?: result.id
                     },

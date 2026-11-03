@@ -8,6 +8,9 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.data.remote.kugou.KugouPrivilegeEvidence
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
+import com.wenking.samoyedmusic.data.remote.kugou.KugouSearchMvIdentityDataSource
+import com.wenking.samoyedmusic.data.remote.kugou.KugouSearchMvIdentityRemoteDataSource
 import com.wenking.samoyedmusic.feature.metadata.ProviderSongRowLookup
 import com.wenking.samoyedmusic.feature.metadata.ProviderSongRowTruth
 import com.wenking.samoyedmusic.feature.metadata.ProviderSongRowTruthState
@@ -29,12 +32,16 @@ internal suspend fun loadSearchSongRowProviderTruth(
     results: SearchSongResults,
     loadPrivileges: suspend (List<String>) -> RemoteDataResult<Map<String, KugouPrivilegeEvidence>>,
     videoRepository: VideoRelationRepository,
+    resolveAlbumAudioIds: suspend (List<KugouAudioIdentityLookup>) -> RemoteDataResult<Map<String, String>>,
     privilegeBatchSize: Int = 30,
 ): Map<String, SearchSongRowProviderTruth> =
     loadProviderSongRowTruth(
         lookups = searchSongRowLookups(results),
         loadPrivileges = loadPrivileges,
         videoRepository = videoRepository,
+        resolveRelationSongIds = { lookups ->
+            resolveSearchRelationSongIds(lookups, resolveAlbumAudioIds)
+        },
         privilegeBatchSize = privilegeBatchSize,
     )
 
@@ -43,7 +50,23 @@ internal fun rememberSearchSongRowProviderTruth(
     results: SearchSongResults,
 ): ProviderSongRowTruthState {
     val lookups = remember(results.songs) { searchSongRowLookups(results) }
-    return rememberProviderSongRowTruth(lookups)
+    val identitySource: KugouSearchMvIdentityDataSource = remember {
+        KugouSearchMvIdentityRemoteDataSource()
+    }
+    val relationResolver: suspend (List<ProviderSongRowLookup>) -> Map<String, String?> =
+        remember(identitySource) {
+            { providerLookups ->
+                resolveSearchRelationSongIds(
+                    providerLookups,
+                    identitySource::resolveAlbumAudioIds,
+                )
+            }
+        }
+    return rememberProviderSongRowTruth(
+        lookups = lookups,
+        resolveRelationSongIds = relationResolver,
+        incrementalAppendOnly = true,
+    )
 }
 
 private fun searchSongRowLookups(results: SearchSongResults): List<ProviderSongRowLookup> =
@@ -72,3 +95,27 @@ private fun searchMixSongId(result: SearchSongResult): String? =
             }
             ?.nativeId
             ?.takeIf(POSITIVE_PROVIDER_ID::matches)
+
+
+private suspend fun resolveSearchRelationSongIds(
+    lookups: List<ProviderSongRowLookup>,
+    resolveAlbumAudioIds: suspend (List<KugouAudioIdentityLookup>) -> RemoteDataResult<Map<String, String>>,
+): Map<String, String?> {
+    val identityLookups = lookups.mapNotNull { lookup ->
+        val mixSongId = lookup.relationSongId?.takeIf(POSITIVE_PROVIDER_ID::matches) ?: return@mapNotNull null
+        KugouAudioIdentityLookup(
+            mixSongId = mixSongId,
+            expectedStandardHash = lookup.baseHash,
+            knownAlbumId = null,
+        )
+    }.distinctBy(KugouAudioIdentityLookup::mixSongId)
+    if (identityLookups.isEmpty()) return lookups.associate { it.rowKey to null }
+
+    val resolved = when (val result = resolveAlbumAudioIds(identityLookups)) {
+        is RemoteDataResult.Failure -> emptyMap()
+        is RemoteDataResult.Success -> result.value
+    }
+    return lookups.associate { lookup ->
+        lookup.rowKey to lookup.relationSongId?.let(resolved::get)
+    }
+}

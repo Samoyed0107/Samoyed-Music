@@ -52,6 +52,34 @@ internal data class ProviderSongRowTruthState(
     val rows: Map<String, ProviderSongRowTruth>,
 )
 
+
+internal data class ProviderSongRowLoadPlan(
+    val preserveExisting: Boolean,
+    val pendingLookups: List<ProviderSongRowLookup>,
+)
+
+internal fun providerSongRowLoadPlan(
+    previousLookups: List<ProviderSongRowLookup>,
+    nextLookups: List<ProviderSongRowLookup>,
+    resolvedRowKeys: Set<String>,
+    incrementalAppendOnly: Boolean,
+): ProviderSongRowLoadPlan {
+    if (!incrementalAppendOnly) {
+        return ProviderSongRowLoadPlan(
+            preserveExisting = false,
+            pendingLookups = nextLookups,
+        )
+    }
+    val appendOnly = previousLookups.isNotEmpty() &&
+        nextLookups.size >= previousLookups.size &&
+        nextLookups.take(previousLookups.size) == previousLookups &&
+        previousLookups.all { it.rowKey in resolvedRowKeys }
+    return ProviderSongRowLoadPlan(
+        preserveExisting = appendOnly,
+        pendingLookups = if (appendOnly) nextLookups.drop(previousLookups.size) else nextLookups,
+    )
+}
+
 private data class ProviderHighestRenditionTruth(
     val quality: AudioQuality,
     val playbackAccess: PlaybackAccess,
@@ -90,6 +118,7 @@ internal suspend fun loadProviderSongRowTruth(
     loadPrivileges: suspend (List<String>) -> RemoteDataResult<Map<String, KugouPrivilegeEvidence>>,
     videoRepository: VideoRelationRepository,
     loadDurations: (suspend (List<String>) -> RemoteDataResult<Map<String, Long>>)? = null,
+    resolveRelationSongIds: (suspend (List<ProviderSongRowLookup>) -> Map<String, String?>)? = null,
     privilegeBatchSize: Int = PROVIDER_PRIVILEGE_BATCH_SIZE,
     durationBatchSize: Int = 50,
 ): Map<String, ProviderSongRowTruth> = coroutineScope {
@@ -109,17 +138,23 @@ internal suspend fun loadProviderSongRowTruth(
         }
         privilegeByHash
     }
+    val relationIdsDeferred = async {
+        resolveRelationSongIds?.invoke(normalized)
+            ?: normalized.associate { it.rowKey to it.relationSongId }
+    }
     val mvDeferred = async {
+        val relationIds = relationIdsDeferred.await()
         loadSongRowMvTargets(
-            providerAlbumAudioIds = normalized.map(ProviderSongRowLookup::relationSongId),
+            providerAlbumAudioIds = normalized.map { relationIds[it.rowKey] },
             repository = videoRepository,
         )
     }
     val durationDeferred = async {
         val loader = loadDurations ?: return@async emptyMap()
+        val relationIds = relationIdsDeferred.await()
         val requestedIds = normalized
             .filter { it.fallbackDurationMs == null }
-            .mapNotNull(ProviderSongRowLookup::relationSongId)
+            .mapNotNull { relationIds[it.rowKey] }
             .distinct()
         val durations = linkedMapOf<String, Long>()
         requestedIds.chunked(durationBatchSize).forEach { chunk ->
@@ -132,6 +167,7 @@ internal suspend fun loadProviderSongRowTruth(
     }
 
     val privilegeByHash = privilegeDeferred.await()
+    val relationIds = relationIdsDeferred.await()
     val mvTargets = mvDeferred.await()
     val durations = durationDeferred.await()
     normalized.associate { lookup ->
@@ -142,8 +178,8 @@ internal suspend fun loadProviderSongRowTruth(
             playbackAccess = highest?.playbackAccess
                 ?: evidence?.playbackAccess
                 ?: lookup.fallbackPlaybackAccess,
-            mvTarget = lookup.relationSongId?.let(mvTargets::get),
-            durationMs = lookup.fallbackDurationMs ?: lookup.relationSongId?.let(durations::get),
+            mvTarget = relationIds[lookup.rowKey]?.let(mvTargets::get),
+            durationMs = lookup.fallbackDurationMs ?: relationIds[lookup.rowKey]?.let(durations::get),
         )
     }
 }
@@ -209,6 +245,8 @@ internal fun providerNativeSongRowLookup(
 internal fun rememberProviderSongRowTruth(
     lookups: List<ProviderSongRowLookup>,
     enrichMissingDuration: Boolean = false,
+    resolveRelationSongIds: (suspend (List<ProviderSongRowLookup>) -> Map<String, String?>)? = null,
+    incrementalAppendOnly: Boolean = false,
 ): ProviderSongRowTruthState {
     val normalized = remember(lookups) {
         lookups.distinctBy(ProviderSongRowLookup::rowKey)
@@ -236,7 +274,8 @@ internal fun rememberProviderSongRowTruth(
     val audioMetadataSource: KugouAudioMetadataDataSource? = remember(enrichMissingDuration) {
         if (enrichMissingDuration) defaultKugouAudioMetadataDataSource() else null
     }
-    var state by remember(fingerprint) {
+    val stateKey: Any = if (incrementalAppendOnly) Unit else fingerprint
+    var state by remember(stateKey) {
         mutableStateOf(
             ProviderSongRowTruthState(
                 loading = normalized.isNotEmpty(),
@@ -244,21 +283,52 @@ internal fun rememberProviderSongRowTruth(
             ),
         )
     }
-    LaunchedEffect(fingerprint, privilegeSource, videoRepository, audioMetadataSource) {
+    var completedLookups by remember(stateKey) {
+        mutableStateOf(emptyList<ProviderSongRowLookup>())
+    }
+    LaunchedEffect(
+        fingerprint,
+        privilegeSource,
+        videoRepository,
+        audioMetadataSource,
+        resolveRelationSongIds,
+        incrementalAppendOnly,
+    ) {
         if (normalized.isEmpty()) {
+            completedLookups = emptyList()
             state = ProviderSongRowTruthState(loading = false, rows = emptyMap())
-        } else {
-            state = ProviderSongRowTruthState(loading = true, rows = emptyMap())
-            state = ProviderSongRowTruthState(
-                loading = false,
-                rows = loadProviderSongRowTruth(
-                    lookups = normalized,
-                    loadPrivileges = privilegeSource::fetchBatch,
-                    videoRepository = videoRepository,
-                    loadDurations = audioMetadataSource?.let { source -> source::fetchBatch },
-                ),
-            )
+            return@LaunchedEffect
         }
+
+        val plan = providerSongRowLoadPlan(
+            previousLookups = completedLookups,
+            nextLookups = normalized,
+            resolvedRowKeys = state.rows.keys,
+            incrementalAppendOnly = incrementalAppendOnly,
+        )
+        if (!plan.preserveExisting) {
+            state = ProviderSongRowTruthState(loading = true, rows = emptyMap())
+        }
+        if (plan.pendingLookups.isEmpty()) {
+            completedLookups = normalized
+            if (state.loading) {
+                state = ProviderSongRowTruthState(loading = false, rows = state.rows)
+            }
+            return@LaunchedEffect
+        }
+
+        val loadedRows = loadProviderSongRowTruth(
+            lookups = plan.pendingLookups,
+            loadPrivileges = privilegeSource::fetchBatch,
+            videoRepository = videoRepository,
+            loadDurations = audioMetadataSource?.let { source -> source::fetchBatch },
+            resolveRelationSongIds = resolveRelationSongIds,
+        )
+        state = ProviderSongRowTruthState(
+            loading = false,
+            rows = if (plan.preserveExisting) state.rows + loadedRows else loadedRows,
+        )
+        completedLookups = normalized
     }
     return state
 }
