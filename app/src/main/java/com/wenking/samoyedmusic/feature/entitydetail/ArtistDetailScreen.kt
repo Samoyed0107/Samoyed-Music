@@ -23,6 +23,8 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.feature.library.components.*
 import com.wenking.samoyedmusic.feature.metadata.MetadataQualityEvidence
 import com.wenking.samoyedmusic.feature.metadata.songMetadataPresentation
+import com.wenking.samoyedmusic.feature.metadata.rememberProviderSongTruthForSongs
+import com.wenking.samoyedmusic.feature.video.SongRowMvTarget
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
@@ -53,6 +55,7 @@ fun ArtistDetailScreen(
     onSongActionRequest: (SongActionRequest) -> Unit,
     onAlbumClick: (String) -> Unit,
     onVideoClick: (String) -> Unit,
+    onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
     isFavorite: Boolean,
     onFavoriteToggle: () -> Unit,
     modifier: Modifier = Modifier,
@@ -73,6 +76,7 @@ fun ArtistDetailScreen(
     var tab by rememberSaveable(detail.id) { mutableStateOf(ArtistDetailTab.Songs) }
     var introductionExpanded by rememberSaveable(detail.id) { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    val providerTruthState = rememberProviderSongTruthForSongs(detail.songs)
     KcpPage(modifier, KcpContentLane.Library) {
         DetailAtmosphere(Modifier.matchParentSize())
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = KcpSpacing.xs)) {
@@ -150,10 +154,24 @@ fun ArtistDetailScreen(
             }
             when (tab) {
                 ArtistDetailTab.Songs -> {
+                    if (providerTruthState.loading) {
+                        item("artist-provider-metadata-loading") {
+                            Text(
+                                "正在加载歌曲详情…",
+                                modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
+                                color = KcpTheme.colors.textSecondary,
+                            )
+                        }
+                    } else {
                     itemsIndexed(detail.songs, key = { index, song -> "${song.id}#$index" }) { index, song ->
                         val current = playerState.currentSong?.id == song.id
+                        val providerTruth = providerTruthState.rows[song.id]
+                        val truthfulSong = song.copy(
+                            quality = providerTruth?.highestKnownQuality ?: song.quality,
+                            playbackAccess = providerTruth?.playbackAccess ?: song.playbackAccess,
+                        )
                         val presentation = songMetadataPresentation(
-                            song,
+                            truthfulSong,
                             MetadataQualityEvidence.CatalogWithoutDefaultStandard,
                         )
                         LibrarySongRow(
@@ -169,15 +187,15 @@ fun ArtistDetailScreen(
                                 )
                             },
                             { EntityArtwork(song.id, presentation.title, LibraryDensity.songArtworkSize) },
-                            onMv = null,
-                            titleTrailing = {
-                                presentation.vipLabel?.let { LibraryVipBadge(it) }
-                            },
+                            onMv = providerTruth?.mvTarget
+                                ?.takeIf { it.video != null && onRemoteVideoClick != null }
+                                ?.let { target -> { onRemoteVideoClick?.invoke(target) } },
                             metadata = {
                                 LibraryMetadataCell(presentation.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
-                                LibraryQualityCell(
-                                    presentation.highestKnownQuality,
-                                    Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                                LibraryQualityVipCell(
+                                    quality = presentation.highestKnownQuality,
+                                    vipLabel = presentation.vipLabel,
+                                    modifier = Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
                                     showStandard = false,
                                 )
                                 LibraryMetadataCell(
@@ -186,6 +204,7 @@ fun ArtistDetailScreen(
                                 )
                             },
                         )
+                    }
                     }
                     if (songsHasMore || songLoadMoreError != null) {
                         item("artist-songs-pagination") {

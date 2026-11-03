@@ -54,8 +54,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryHighlightedMat
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.library.components.LibraryListToolbar
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
-import com.wenking.samoyedmusic.feature.library.components.LibraryQualityCell
-import com.wenking.samoyedmusic.feature.library.components.LibraryVipBadge
+import com.wenking.samoyedmusic.feature.library.components.LibraryQualityVipCell
 import com.wenking.samoyedmusic.feature.library.components.LibraryScopedSearchBar
 import com.wenking.samoyedmusic.feature.library.components.LibrarySearchNoResults
 import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionActionBar
@@ -73,6 +72,8 @@ import com.wenking.samoyedmusic.feature.metadata.metadataArtistPresentation
 import com.wenking.samoyedmusic.feature.metadata.MetadataQualityEvidence
 import com.wenking.samoyedmusic.feature.metadata.metadataTitlePresentation
 import com.wenking.samoyedmusic.feature.metadata.songMetadataPresentation
+import com.wenking.samoyedmusic.feature.metadata.rememberProviderSongTruthForSongs
+import com.wenking.samoyedmusic.feature.video.SongRowMvTarget
 import com.wenking.samoyedmusic.feature.library.components.songIndexColumnWidthForTotal
 import com.wenking.samoyedmusic.feature.library.components.sortCollectionItems
 import com.wenking.samoyedmusic.playback.PlayerUiState
@@ -96,6 +97,7 @@ fun PlaylistDetailScreen(
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
+    onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
     modifier: Modifier = Modifier,
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     isSaved: Boolean = false,
@@ -144,6 +146,10 @@ fun PlaylistDetailScreen(
         )
     }
     val displayedTracks = detail.tracks
+    val providerTruthState = rememberProviderSongTruthForSongs(
+        displayedTracks,
+        enrichMissingDuration = downloadQualityPolicy != PlaylistDownloadQualityPolicy.LiteSingleTruthful,
+    )
     val playlistIndexWidth = remember(detail.sourceTrackCount, displayedTracks.size) {
         songIndexColumnWidthForTotal(maxOf(detail.sourceTrackCount, displayedTracks.size))
     }
@@ -338,6 +344,15 @@ fun PlaylistDetailScreen(
                         LibrarySearchNoResults(searchResults.query, Modifier.fillMaxWidth())
                     }
                     }
+                } else if (providerTruthState.loading) {
+                    item("playlist-provider-metadata-loading") {
+                        Text(
+                            "正在加载歌曲详情…",
+                            modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
+                            color = KcpTheme.colors.textSecondary,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
                 } else {
                         itemsIndexed(visibleResults, key = { _, result -> result.item.id }) { _, result ->
                             val row = result.item.value
@@ -350,7 +365,13 @@ fun PlaylistDetailScreen(
                             } else {
                                 MetadataQualityEvidence.Catalog
                             }
-                            val presentation = songMetadataPresentation(track, qualityEvidence)
+                            val providerTruth = providerTruthState.rows[track.id]
+                            val truthfulTrack = track.copy(
+                                quality = providerTruth?.highestKnownQuality ?: track.quality,
+                                playbackAccess = providerTruth?.playbackAccess ?: track.playbackAccess,
+                                durationMs = providerTruth?.durationMs ?: track.durationMs,
+                            )
+                            val presentation = songMetadataPresentation(truthfulTrack, qualityEvidence)
                             val titlePresentation = metadataTitlePresentation(track.title, result.titleMatchRanges)
                             val artistPresentation = metadataArtistPresentation(track.artist, result.artistMatchRanges)
                             LibrarySongRow(
@@ -394,7 +415,9 @@ fun PlaylistDetailScreen(
                                         ),
                                     )
                                 },
-                                onMv = null,
+                                onMv = providerTruth?.mvTarget
+                                    ?.takeIf { it.video != null && onRemoteVideoClick != null }
+                                    ?.let { target -> { onRemoteVideoClick?.invoke(target) } },
                                 selection = if (selectionState.isActive) {
                                     LibrarySongRowSelection(
                                         selected = track.id in selectionState.selectedIds,
@@ -422,9 +445,6 @@ fun PlaylistDetailScreen(
                                         fontWeight = if (current) FontWeight.SemiBold else FontWeight.Medium,
                                     )
                                 },
-                                titleTrailing = {
-                                    presentation.vipLabel?.let { LibraryVipBadge(it) }
-                                },
                                 metadata = {
                                     LibraryHighlightedMatchText(
                                         text = artistPresentation.label,
@@ -433,9 +453,11 @@ fun PlaylistDetailScreen(
                                         color = KcpTheme.colors.textSecondary,
                                         style = MaterialTheme.typography.bodyMedium,
                                     )
-                                    LibraryQualityCell(
-                                        presentation.highestKnownQuality,
-                                        Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                                    LibraryQualityVipCell(
+                                        quality = presentation.highestKnownQuality,
+                                        vipLabel = presentation.vipLabel,
+                                        modifier = Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                                        showStandard = false,
                                     )
                                     LibraryMetadataCell(
                                         presentation.durationLabel,

@@ -766,6 +766,14 @@ fun KcpNavHost(
                     )
                 },
                 onShowInformation = onProviderNativeSongInformation,
+                onRemoteVideoClick = { target ->
+                    navController.navigate(
+                        AppDestination.RemoteVideoGraph.liteRouteFor(
+                            videoRef = target.videoRef.canonicalId(),
+                            relationSongRef = target.songRef.canonicalId(),
+                        ),
+                    )
+                },
             )
         }
         composable(AppDestination.DiscoverPlaylistRecommendations.route) {
@@ -1058,6 +1066,21 @@ fun KcpNavHost(
                                     }
                                 },
                                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                                onRemoteVideoClick = { target ->
+                                    navController.navigate(
+                                        if (selectedAccountBackend == KugouBackend.LITE) {
+                                            AppDestination.RemoteVideoGraph.liteRouteFor(
+                                                videoRef = target.videoRef.canonicalId(),
+                                                relationSongRef = target.songRef.canonicalId(),
+                                            )
+                                        } else {
+                                            AppDestination.RemoteVideoGraph.routeFor(
+                                                videoRef = target.videoRef.canonicalId(),
+                                                relationSongRef = target.songRef.canonicalId(),
+                                            )
+                                        },
+                                    )
+                                },
                                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                                 onAddToPlaylist = {},
                                 canAddToPlaylist = false,
@@ -1408,6 +1431,21 @@ fun KcpNavHost(
                     },
                     onProviderNativeSongInformation = onProviderNativeSongInformation,
                     onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                    onRemoteVideoClick = { target ->
+                        navController.navigate(
+                            if (selectedAccountBackend == KugouBackend.LITE) {
+                                AppDestination.RemoteVideoGraph.liteRouteFor(
+                                    videoRef = target.videoRef.canonicalId(),
+                                    relationSongRef = target.songRef.canonicalId(),
+                                )
+                            } else {
+                                AppDestination.RemoteVideoGraph.routeFor(
+                                    videoRef = target.videoRef.canonicalId(),
+                                    relationSongRef = target.songRef.canonicalId(),
+                                )
+                            },
+                        )
+                    },
                 )
             }
         }
@@ -1559,6 +1597,14 @@ fun KcpNavHost(
                     onPlayPause = onPlayerPlayPause,
                     onSongActionRequest = resolvedSongActionRequest,
                     onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                    onRemoteVideoClick = { target ->
+                        navController.navigate(
+                            AppDestination.RemoteVideoGraph.routeFor(
+                                videoRef = target.videoRef.canonicalId(),
+                                relationSongRef = target.songRef.canonicalId(),
+                            ),
+                        )
+                    },
                     onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                     onAddToPlaylist = onAddToPlaylist,
                     onRemoveFromPlaylist = { trackIds -> playlistLibrary.removeFromPlaylist(detail.id, trackIds) },
@@ -1639,6 +1685,21 @@ fun KcpNavHost(
                                 }
                             },
                             onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                            onRemoteVideoClick = { target ->
+                                navController.navigate(
+                                    if (selectedAccountBackend == KugouBackend.LITE) {
+                                        AppDestination.RemoteVideoGraph.liteRouteFor(
+                                            videoRef = target.videoRef.canonicalId(),
+                                            relationSongRef = target.songRef.canonicalId(),
+                                        )
+                                    } else {
+                                        AppDestination.RemoteVideoGraph.routeFor(
+                                            videoRef = target.videoRef.canonicalId(),
+                                            relationSongRef = target.songRef.canonicalId(),
+                                        )
+                                    },
+                                )
+                            },
                             onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                             onAddToPlaylist = onAddToPlaylist,
                             canAddToPlaylist = canAddAccountTracks,
@@ -1837,6 +1898,14 @@ fun KcpNavHost(
                     onPlayPause = onPlayerPlayPause,
                     onSongActionRequest = resolvedSongActionRequest,
                     onAlbumClick = { navController.navigate(AppDestination.AlbumDetail.routeFor(it)) },
+                    onRemoteVideoClick = { target ->
+                        navController.navigate(
+                            AppDestination.RemoteVideoGraph.routeFor(
+                                videoRef = target.videoRef.canonicalId(),
+                                relationSongRef = target.songRef.canonicalId(),
+                            ),
+                        )
+                    },
                     isFavorite = favoriteState.isArtistFavorite(source.canonicalArtistId),
                     onFavoriteToggle = { detail -> favoriteState.toggleArtist(detail.asFavoriteArtist()) },
                 )
@@ -1905,6 +1974,14 @@ fun KcpNavHost(
                     onPlayPause = onPlayerPlayPause,
                     onSongActionRequest = resolvedSongActionRequest,
                     onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                    onRemoteVideoClick = { target ->
+                        navController.navigate(
+                            AppDestination.RemoteVideoGraph.routeFor(
+                                videoRef = target.videoRef.canonicalId(),
+                                relationSongRef = target.songRef.canonicalId(),
+                            ),
+                        )
+                    },
                     isFavorite = favoriteState.isAlbumFavorite(source.canonicalAlbumId),
                     onFavoriteToggle = { detail -> favoriteState.toggleAlbum(detail.asFavoriteAlbum()) },
                     onArtistClick = { artistRef ->

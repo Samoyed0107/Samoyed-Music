@@ -120,6 +120,7 @@ fun RankingScreen(
     onPlayPause: () -> Unit,
     onShareEntry: (PlaybackQueueEntry) -> Unit,
     onShowInformation: (SongInformation) -> Unit,
+    onRemoteVideoClick: ((com.wenking.samoyedmusic.feature.video.SongRowMvTarget) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     LitePublicRankingScreen(
@@ -131,6 +132,7 @@ fun RankingScreen(
         onPlayPause = onPlayPause,
         onShareEntry = onShareEntry,
         onShowInformation = onShowInformation,
+        onRemoteVideoClick = onRemoteVideoClick,
         modifier = modifier,
     )
 }

@@ -102,14 +102,14 @@ class KugouLiteSearchRemoteDataSourceTest {
         assertEquals("周杰伦", song.artist)
         assertEquals(269_000L, song.durationMs)
         assertEquals("0123456789abcdef0123456789abcdef", song.hash)
-        assertEquals(AudioQuality.SuperQuality, song.quality)
+        assertEquals(AudioQuality.Unknown, song.quality)
         assertEquals("https://imge.kugou.com/stdmusic/400/lite-cover.jpg", song.artworkUrl)
         assertEquals(PlaybackAccess.Unresolved, song.playbackAccess)
         assertEquals("966846", song.providerAlbumId)
         assertNull(song.providerAlbumAudioId)
         assertNull(song.providerAudioId)
         assertNull(row.albumTitle)
-        assertEquals("SQ", row.qualityLabel)
+        assertNull(row.qualityLabel)
 
         val metadata = requireNotNull(row.providerMetadata)
         assertEquals("32100650", metadata.mixSongId)
@@ -128,7 +128,7 @@ class KugouLiteSearchRemoteDataSourceTest {
     }
 
     @Test
-    fun qualityProjectionUsesOnlyObservedSqOrHqHashes_andBaseHashAloneStaysUnknown() = runBlocking {
+    fun rawSearchQualityHashes_areCandidatesOnly_andNeverBecomeHighestKnownRowQuality() = runBlocking {
         val sq = repository(KugouHttpResponse(200, SUCCESS_BODY)).searchSongs("Q") as RemoteDataResult.Success
         val hqBody = SUCCESS_BODY.replace(
             "\"SQFileHash\": \"22222222222222222222222222222222\",\n",
@@ -141,12 +141,18 @@ class KugouLiteSearchRemoteDataSourceTest {
         val hq = repository(KugouHttpResponse(200, hqBody)).searchSongs("Q") as RemoteDataResult.Success
         val baseOnly = repository(KugouHttpResponse(200, baseBody)).searchSongs("Q") as RemoteDataResult.Success
 
-        assertEquals(AudioQuality.SuperQuality, sq.value.songs.single().song.quality)
-        assertEquals("SQ", sq.value.songs.single().qualityLabel)
-        assertEquals(AudioQuality.HighQuality, hq.value.songs.single().song.quality)
-        assertEquals("HQ", hq.value.songs.single().qualityLabel)
-        assertEquals(AudioQuality.Unknown, baseOnly.value.songs.single().song.quality)
-        assertNull(baseOnly.value.songs.single().qualityLabel)
+        listOf(sq, hq, baseOnly).forEach { result ->
+            assertEquals(AudioQuality.Unknown, result.value.songs.single().song.quality)
+            assertNull(result.value.songs.single().qualityLabel)
+        }
+        assertEquals(
+            "22222222222222222222222222222222",
+            sq.value.songs.single().providerMetadata?.superQualityFileHash,
+        )
+        assertEquals(
+            "11111111111111111111111111111111",
+            hq.value.songs.single().providerMetadata?.highQualityFileHash,
+        )
     }
 
     @Test

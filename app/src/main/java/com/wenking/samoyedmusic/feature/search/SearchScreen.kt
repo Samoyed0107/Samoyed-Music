@@ -310,6 +310,11 @@ internal fun SearchScreen(
                                             }
                                         }
                                     },
+                                    onMvResult = if (binding?.actualBackend == KugouBackend.LITE) {
+                                        onLiteCanonicalVideoClick
+                                    } else {
+                                        onCanonicalVideoClick
+                                    },
                                     onArtistClick = { artist ->
                                         binding?.let { routeBinding ->
                                             dispatchSearchProviderAction(

@@ -104,6 +104,52 @@ class KugouPlaybackProtocolTest {
         assertTrue(body.contains("\"qualities\":[\"128\",\"320\",\"flac\",\"high\"]"))
     }
 
+    @Test
+    fun privilegeBatchRequestAndParser_keepRowsCorrelatedByBaseHash() {
+        val secondHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        val request = KugouPrivilegeRequestFactory(
+            context = context,
+            clockSeconds = { 1_760_000_000L },
+        ).createBatch(listOf(FIXED_HASH, secondHash))
+        val buffer = Buffer()
+        requireNotNull(request.body).writeTo(buffer)
+        val body = buffer.readUtf8()
+        assertEquals(2, Regex("\\\"type\\\":\\\"audio\\\"").findAll(body).count())
+        assertTrue(body.contains("\"hash\":\"$FIXED_HASH\""))
+        assertTrue(body.contains("\"hash\":\"$secondHash\""))
+
+        val hiResHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        val hqHash = "cccccccccccccccccccccccccccccccc"
+        val parsed = KugouPrivilegeResponseParser().parseBatch(
+            """
+            {
+              "status":1,"error_code":0,"data":[
+                {
+                  "hash":"$FIXED_HASH","quality":"128",
+                  "status":0,"privilege":10,"fail_process":12,"pay_type":3,
+                  "relate_goods":[
+                    {"quality":"high","hash":"$hiResHash","status":0,"privilege":10,"fail_process":12,"pay_type":3}
+                  ]
+                },
+                {
+                  "hash":"$secondHash","quality":"128",
+                  "status":1,"privilege":0,"fail_process":0,"pay_type":0,
+                  "relate_goods":[
+                    {"quality":"320","hash":"$hqHash","status":1,"privilege":0,"fail_process":0,"pay_type":0}
+                  ]
+                }
+              ]
+            }
+            """.trimIndent(),
+            listOf(FIXED_HASH, secondHash),
+        ) as com.wenking.samoyedmusic.core.remote.RemoteDataResult.Success
+
+        assertEquals(com.wenking.samoyedmusic.core.model.PlaybackAccess.VipRequired, parsed.value.getValue(FIXED_HASH).playbackAccess)
+        assertEquals(hiResHash, parsed.value.getValue(FIXED_HASH).qualityHashes[AudioQuality.HiRes])
+        assertEquals(com.wenking.samoyedmusic.core.model.PlaybackAccess.Free, parsed.value.getValue(secondHash).playbackAccess)
+        assertEquals(hqHash, parsed.value.getValue(secondHash).qualityHashes[AudioQuality.HighQuality])
+    }
+
     private fun sourceFactory(clockSeconds: () -> Long) = KugouSourceRequestFactory(
         context = context,
         clockSeconds = clockSeconds,

@@ -38,6 +38,7 @@ import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.data.remote.kugou.KugouLitePublicRankRef
 import com.wenking.samoyedmusic.data.remote.kugou.KugouLitePublicRankSong
 import com.wenking.samoyedmusic.data.remote.kugou.toPlaybackQueueEntryOrNull
@@ -57,6 +58,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.library.components.LibraryListToolbar
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
 import com.wenking.samoyedmusic.feature.library.components.LibraryQualityCell
+import com.wenking.samoyedmusic.feature.library.components.LibraryQualityVipCell
 import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionActionBar
 import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionHeader
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
@@ -65,6 +67,9 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryToolbarAction
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
+import com.wenking.samoyedmusic.feature.metadata.providerNativeSongRowLookup
+import com.wenking.samoyedmusic.feature.metadata.rememberProviderSongRowTruth
+import com.wenking.samoyedmusic.feature.video.SongRowMvTarget
 import com.wenking.samoyedmusic.feature.songaction.ProviderNativeSongActionHandlers
 import com.wenking.samoyedmusic.feature.songaction.ProviderNativeSongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.ProviderNativeSongOverflowSurface
@@ -110,6 +115,7 @@ internal fun LitePublicRankingScreen(
     onPlayPause: () -> Unit,
     onShareEntry: (PlaybackQueueEntry) -> Unit,
     onShowInformation: (SongInformation) -> Unit,
+    onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val owner: LitePublicRankStateOwner = viewModel()
@@ -154,6 +160,7 @@ internal fun LitePublicRankingScreen(
                     onPlayPause = onPlayPause,
                     onShareEntry = onShareEntry,
                     onShowInformation = onShowInformation,
+                    onRemoteVideoClick = onRemoteVideoClick,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -173,9 +180,22 @@ private fun PublicRankContent(
     onPlayPause: () -> Unit,
     onShareEntry: (PlaybackQueueEntry) -> Unit,
     onShowInformation: (SongInformation) -> Unit,
+    onRemoteVideoClick: ((SongRowMvTarget) -> Unit)?,
     modifier: Modifier,
 ) {
     val snapshot = state.snapshot
+    val providerTruthLookups = remember(snapshot) {
+        snapshot.songs.mapIndexedNotNull { index, song ->
+            providerNativeSongRowLookup(
+                rowKey = publicRankTruthKey(snapshot, index, song),
+                baseHash = song.providerHash,
+                relationSongId = song.providerAlbumAudioId,
+                fallbackQuality = AudioQuality.Unknown,
+                fallbackPlaybackAccess = PlaybackAccess.Unresolved,
+            )
+        }
+    }
+    val providerTruthState = rememberProviderSongRowTruth(providerTruthLookups)
     val rowEntries = remember(snapshot) {
         snapshot.songs.mapIndexed { index, song ->
             song.toPlaybackQueueEntryOrNull(
@@ -312,12 +332,22 @@ private fun PublicRankContent(
                     CanonicalCollectionSongTableHeader()
                 }
             }
+            if (providerTruthState.loading) {
+                item("rank-provider-metadata-loading") {
+                    Text(
+                        "正在加载歌曲详情…",
+                        modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
+                        color = KcpTheme.colors.textSecondary,
+                    )
+                }
+            } else {
             itemsIndexed(snapshot.songs, key = { index, song ->
                 rowEntries[index]?.rankIdentityKey ?: "rank-unqualified:" + index + ":" + song.providerAlbumAudioId.orEmpty()
             }) { index, song ->
                 val entry = rowEntries[index]
                 val key = entry?.rankIdentityKey
                 val isCurrent = entry != null && playerState.currentOccurrence?.rankIdentityKey == entry.rankIdentityKey
+                val providerTruth = providerTruthState.rows[publicRankTruthKey(snapshot, index, song)]
                 LibrarySongRow(
                     rowNumber = index + 1,
                     title = song.title,
@@ -361,11 +391,19 @@ private fun PublicRankContent(
                         LibrarySongRowSelection(key in selection.selectedIds) { selection = selection.toggle(key) }
                     } else null,
                     artwork = { PublicRankArtwork(song) },
+                    onMv = providerTruth?.mvTarget
+                        ?.takeIf { it.video != null && onRemoteVideoClick != null }
+                        ?.let { target -> { onRemoteVideoClick?.invoke(target) } },
                     metadata = {
                         LibraryMetadataCell(song.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
-                        LibraryQualityCell(
-                            AudioQuality.Unknown,
-                            Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                        LibraryQualityVipCell(
+                            quality = providerTruth?.highestKnownQuality ?: AudioQuality.Unknown,
+                            vipLabel = when (providerTruth?.playbackAccess) {
+                                PlaybackAccess.VipRequired -> "VIP"
+                                else -> null
+                            },
+                            modifier = Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                            showStandard = false,
                         )
                         LibraryMetadataCell(
                             formatLibraryDuration(song.durationMs),
@@ -375,6 +413,7 @@ private fun PublicRankContent(
                 )
             }
             if (!snapshot.endReached) {
+            }
                 item("rank-load-more") {
                     Text(
                         if (state.loadingNextPage) "正在加载更多…" else "加载更多",
@@ -432,6 +471,20 @@ private fun PublicRankArtwork(song: KugouLitePublicRankSong) {
                 .background(KcpTheme.colors.surface),
         )
     }
+}
+
+private fun publicRankTruthKey(
+    snapshot: LitePublicRankSnapshot,
+    index: Int,
+    song: KugouLitePublicRankSong,
+): String = buildString {
+    append(snapshot.selectedRank.rankId)
+    append(':')
+    append(snapshot.selectedRank.rankCid.orEmpty())
+    append(':')
+    append(index)
+    append(':')
+    append(song.providerAlbumAudioId.orEmpty())
 }
 
 private fun publicRankSongInformation(song: KugouLitePublicRankSong): SongInformation = SongInformation(

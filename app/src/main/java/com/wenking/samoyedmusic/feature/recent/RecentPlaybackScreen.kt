@@ -49,7 +49,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.library.components.LibraryListToolbar
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
 import com.wenking.samoyedmusic.feature.library.components.LibraryQualityBadge
-import com.wenking.samoyedmusic.feature.library.components.LibraryQualityCell
+import com.wenking.samoyedmusic.feature.library.components.LibraryQualityVipCell
 import com.wenking.samoyedmusic.feature.library.components.LibraryVipBadge
 import com.wenking.samoyedmusic.feature.library.components.LibraryScopedSearchBar
 import com.wenking.samoyedmusic.feature.library.components.LibrarySearchNoResults
@@ -66,9 +66,11 @@ import com.wenking.samoyedmusic.feature.metadata.metadataArtistPresentation
 import com.wenking.samoyedmusic.feature.metadata.metadataDurationLabel
 import com.wenking.samoyedmusic.feature.metadata.MetadataQualityEvidence
 import com.wenking.samoyedmusic.feature.metadata.metadataTitlePresentation
+import com.wenking.samoyedmusic.feature.metadata.ProviderSongRowTruth
+import com.wenking.samoyedmusic.feature.metadata.providerSongRowLookup
+import com.wenking.samoyedmusic.feature.metadata.rememberProviderSongTruthForSongs
 import com.wenking.samoyedmusic.feature.metadata.songMetadataPresentation
 import com.wenking.samoyedmusic.feature.video.SongRowMvTarget
-import com.wenking.samoyedmusic.feature.video.rememberSongRowMvTargets
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import kotlinx.coroutines.launch
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
@@ -232,9 +234,7 @@ private fun RecentSongsContent(
             .filter { it.historyEntryId in selectedIds }
             .map(RecentSongEntry::song)
         val downloadPlan = downloadLibrary.planDownloads(selectedSongs)
-        val mvTargets = rememberSongRowMvTargets(
-            if (onVideoSelected == null) emptyList() else entries.map { it.song.providerAlbumAudioId },
-        )
+        val providerTruthState = rememberProviderSongTruthForSongs(entries.map(RecentSongEntry::song))
 
         pendingDownloadPlan?.let { pendingPlan ->
             StandardManagedBatchDownloadQualitySurface(
@@ -330,20 +330,30 @@ private fun RecentSongsContent(
                         LibrarySearchNoResults(query = results.query, modifier = Modifier.fillMaxWidth())
                     }
 
-                    else -> recentSongRows(
-                        state = state,
-                        entries = displayedEntries,
-                        searchResults = results,
-                        playerState = playerState,
-                        columnPolicy = columnPolicy,
-                        onStateChange = onStateChange,
-                        onPlayQueue = onPlayQueue,
-                        onPlayPause = onPlayPause,
-                        onSongOverflow = onSongOverflow,
-                        productionByKey = productionByKey,
-                        mvTargets = mvTargets,
-                        onVideoSelected = onVideoSelected,
-                    )
+                    else -> if (providerTruthState.loading) {
+                        item("recent-provider-metadata-loading") {
+                            Text(
+                                "正在加载歌曲详情…",
+                                modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
+                                color = KcpTheme.colors.textSecondary,
+                            )
+                        }
+                    } else {
+                        recentSongRows(
+                            state = state,
+                            entries = displayedEntries,
+                            searchResults = results,
+                            playerState = playerState,
+                            columnPolicy = columnPolicy,
+                            onStateChange = onStateChange,
+                            onPlayQueue = onPlayQueue,
+                            onPlayPause = onPlayPause,
+                            onSongOverflow = onSongOverflow,
+                            productionByKey = productionByKey,
+                            providerTruth = providerTruthState.rows,
+                            onVideoSelected = onVideoSelected,
+                        )
+                    }
                 }
             }
 
@@ -389,7 +399,7 @@ private fun LazyListScope.recentSongRows(
     onPlayPause: () -> Unit,
     onSongOverflow: (ProductionRecentSongEntry, SongOverflowAnchor?) -> Unit,
     productionByKey: Map<String, ProductionRecentSongEntry>,
-    mvTargets: Map<String, SongRowMvTarget>,
+    providerTruth: Map<String, ProviderSongRowTruth>,
     onVideoSelected: ((ProductionRecentVideoEntry) -> Unit)?,
 ) {
     val queue = entries.mapNotNull { productionByKey[it.historyEntryId] }
@@ -397,14 +407,19 @@ private fun LazyListScope.recentSongRows(
                     val production = productionByKey[entry.historyEntryId]
                     val current = selectsCurrentRecentPlayback(playerState.currentOccurrence, production)
                     val result = searchResults.items.first { it.item.id == entry.historyEntryId }
+                    val truth = providerTruth[entry.song.id]
+                    val truthfulSong = entry.song.copy(
+                        quality = truth?.highestKnownQuality ?: entry.song.quality,
+                        playbackAccess = truth?.playbackAccess ?: entry.song.playbackAccess,
+                    )
                     val presentation = songMetadataPresentation(
-                        entry.song,
-                        qualityEvidence = MetadataQualityEvidence.Unavailable,
+                        truthfulSong,
+                        qualityEvidence = MetadataQualityEvidence.CatalogWithoutDefaultStandard,
                     )
                     val mvEntry = recentSongRowMvEntry(
                         song = entry.song,
                         production = production,
-                        target = entry.song.providerAlbumAudioId?.let(mvTargets::get),
+                        target = truth?.mvTarget,
                     )
                     val titlePresentation = metadataTitlePresentation(entry.song.title, result.titleMatchRanges)
                     val artistPresentation = metadataArtistPresentation(entry.song.artist, result.artistMatchRanges)
@@ -440,8 +455,8 @@ private fun LazyListScope.recentSongRows(
                         titleTrailing = {
                             if (columnPolicy.showQualityInTitle) {
                                 LibraryQualityBadge(presentation.highestKnownQuality)
+                                presentation.vipLabel?.let { LibraryVipBadge(it) }
                             }
-                            presentation.vipLabel?.let { LibraryVipBadge(it) }
                         },
                         metadata = {
                             if (columnPolicy.showArtistColumn) {
@@ -454,9 +469,11 @@ private fun LazyListScope.recentSongRows(
                                 )
                             }
                             if (columnPolicy.showQualityColumn) {
-                                LibraryQualityCell(
-                                    presentation.highestKnownQuality,
-                                    Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                                LibraryQualityVipCell(
+                                    quality = presentation.highestKnownQuality,
+                                    vipLabel = presentation.vipLabel,
+                                    modifier = Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                                    showStandard = false,
                                 )
                             }
                             LibraryMetadataCell(
@@ -475,7 +492,7 @@ internal fun recentSongRowMvEntry(
 ): ProductionRecentVideoEntry? {
     val recent = production ?: return null
     val mvTarget = target ?: return null
-    if (song.providerAlbumAudioId?.trim() != mvTarget.songRef.nativeId) return null
+    if (providerSongRowLookup(song)?.relationSongId != mvTarget.songRef.nativeId) return null
     val video = mvTarget.video ?: return null
     return ProductionRecentVideoEntry(
         key = mvTarget.videoRef.canonicalId(),

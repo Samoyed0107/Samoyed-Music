@@ -19,6 +19,8 @@ import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.feature.library.components.*
 import com.wenking.samoyedmusic.feature.metadata.MetadataQualityEvidence
 import com.wenking.samoyedmusic.feature.metadata.songMetadataPresentation
+import com.wenking.samoyedmusic.feature.metadata.rememberProviderSongTruthForSongs
+import com.wenking.samoyedmusic.feature.video.SongRowMvTarget
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
@@ -36,6 +38,7 @@ fun AlbumDetailScreen(
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
+    onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
     isFavorite: Boolean,
     onFavoriteToggle: () -> Unit,
     onArtistClick: (ArtistRef) -> Unit,
@@ -47,6 +50,7 @@ fun AlbumDetailScreen(
     val capabilities = remoteAlbumCollectionCapabilities()
     val selectionPolicy = CollectionSelectionPolicies.readOnlyDetail
     val selectedSongs = detail.songs.filter { it.id in selectionState.selectedIds }
+    val providerTruthState = rememberProviderSongTruthForSongs(detail.songs)
 
     LibraryCollectionBackHandler(
         searchActive = false,
@@ -103,10 +107,24 @@ fun AlbumDetailScreen(
             null
         },
         rows = {
+            if (providerTruthState.loading) {
+                item("album-provider-metadata-loading") {
+                    Text(
+                        "正在加载歌曲详情…",
+                        modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
+                        color = KcpTheme.colors.textSecondary,
+                    )
+                }
+            } else {
                 itemsIndexed(detail.songs, key = { _, song -> song.id }) { index, song ->
                     val current = playerState.currentSong?.id == song.id
+                    val providerTruth = providerTruthState.rows[song.id]
+                    val truthfulSong = song.copy(
+                        quality = providerTruth?.highestKnownQuality ?: song.quality,
+                        playbackAccess = providerTruth?.playbackAccess ?: song.playbackAccess,
+                    )
                     val presentation = songMetadataPresentation(
-                        song,
+                        truthfulSong,
                         MetadataQualityEvidence.CatalogWithoutDefaultStandard,
                     )
                     LibrarySongRow(
@@ -132,10 +150,9 @@ fun AlbumDetailScreen(
                                 artworkUrl = presentation.artworkUrl,
                             )
                         },
-                        titleTrailing = {
-                            presentation.vipLabel?.let { LibraryVipBadge(it) }
-                        },
-                        onMv = null,
+                        onMv = providerTruth?.mvTarget
+                            ?.takeIf { it.video != null && onRemoteVideoClick != null }
+                            ?.let { target -> { onRemoteVideoClick?.invoke(target) } },
                         selection = if (selectionState.isActive) {
                             LibrarySongRowSelection(
                                 selected = song.id in selectionState.selectedIds,
@@ -146,15 +163,17 @@ fun AlbumDetailScreen(
                         },
                         metadata = {
                             LibraryMetadataCell(presentation.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
-                            LibraryQualityCell(
-                                presentation.highestKnownQuality,
-                                Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                            LibraryQualityVipCell(
+                                quality = presentation.highestKnownQuality,
+                                vipLabel = presentation.vipLabel,
+                                modifier = Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
                                 showStandard = false,
                             )
                             LibraryMetadataCell(presentation.durationLabel, Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                         },
                     )
                 }
+            }
         },
         bottomBar = {
             if (capabilities.canMultiSelect && selectionState.isActive) {

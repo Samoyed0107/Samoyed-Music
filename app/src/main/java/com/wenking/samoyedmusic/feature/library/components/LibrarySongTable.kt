@@ -242,6 +242,23 @@ fun RowScope.LibraryQualityCell(
 }
 
 @Composable
+fun RowScope.LibraryQualityVipCell(
+    quality: AudioQuality,
+    vipLabel: String?,
+    modifier: Modifier,
+    showStandard: Boolean = true,
+) {
+    Row(
+        modifier = modifier.padding(horizontal = KcpSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+    ) {
+        LibraryQualityBadge(quality = quality, showStandard = showStandard)
+        vipLabel?.takeIf(String::isNotBlank)?.let { LibraryVipBadge(it) }
+    }
+}
+
+@Composable
 fun LibrarySongRow(
     rowNumber: Int,
     title: String,

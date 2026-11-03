@@ -54,11 +54,10 @@ import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
 import com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics
 import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
+import com.wenking.samoyedmusic.feature.library.components.LibraryQualityVipCell
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
-import com.wenking.samoyedmusic.feature.library.components.LibraryVipBadge
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
-import com.wenking.samoyedmusic.feature.metadata.metadataCatalogQualityLabel
 import com.wenking.samoyedmusic.feature.metadata.MetadataQualityEvidence
 import com.wenking.samoyedmusic.feature.metadata.songMetadataPresentation
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongTableHeader
@@ -157,6 +156,7 @@ internal fun SearchResultsSongs(
     onPlayResult: (Int) -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onArtistClick: (ArtistRef) -> Unit,
+    onMvResult: ((SearchVideoResult) -> Unit)? = null,
     pagination: SearchPaginationState? = null,
     onLoadMore: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -168,6 +168,9 @@ internal fun SearchResultsSongs(
         )
         return
     }
+
+    val rowProviderTruthState = rememberSearchSongRowProviderTruth(results)
+    val rowProviderTruth = rowProviderTruthState.rows
 
     Column(
         modifier = modifier
@@ -181,51 +184,76 @@ internal fun SearchResultsSongs(
         )
         Spacer(modifier = Modifier.height(KcpSpacing.sm))
         SearchSongTableHeader()
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            itemsIndexed(
-                items = results.songs,
-                key = { index, result ->
-                    routedResults?.songs?.getOrNull(index)?.qualifiedRowKey ?: result.id
-                },
-            ) { index, result ->
-                val isCurrentSong = isSearchResultCurrentSong(
-                    currentSongId = playerState.currentSong?.id,
-                    resultSongId = result.song.id,
-                    routedResult = routedResults?.songs?.getOrNull(index),
-                )
-                val artistTarget = remoteArtistTargetFor(result).takeIf { providerActionsEnabled }
-                SearchSongRow(
-                    rowNumber = index + 1,
-                    result = result,
-                    routedResult = routedResults?.songs?.getOrNull(index),
-                    isCurrentSong = isCurrentSong,
-                    isPlaying = isCurrentSong && playerState.isPlaying,
-                    onPlayPause = { onPlayResult(index) },
-                    onOverflow = if (songActionsEnabled) {
-                        { anchor ->
-                            onSongActionRequest(
-                                remoteSongActionRequest(
-                                    song = result.song,
-                                    context = SongActionContext.Search,
-                                    anchor = anchor,
-                                ),
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                    onMv = null,
-                    artistTarget = artistTarget,
-                    onArtistClick = onArtistClick,
-                    playbackEnabled = audioPlaybackEnabled,
+        if (rowProviderTruthState.loading) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "正在加载歌曲详情…",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = KcpTheme.colors.textSecondary,
                 )
             }
-            if (pagination != null && onLoadMore != null) {
-                item(key = "search-songs-pagination-footer") {
-                    SearchPaginationFooter(
-                        pagination = pagination,
-                        onLoadMore = onLoadMore,
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                itemsIndexed(
+                    items = results.songs,
+                    key = { index, result ->
+                        routedResults?.songs?.getOrNull(index)?.qualifiedRowKey ?: result.id
+                    },
+                ) { index, result ->
+                    val isCurrentSong = isSearchResultCurrentSong(
+                        currentSongId = playerState.currentSong?.id,
+                        resultSongId = result.song.id,
+                        routedResult = routedResults?.songs?.getOrNull(index),
                     )
+                    val artistTarget = remoteArtistTargetFor(result).takeIf { providerActionsEnabled }
+                    SearchSongRow(
+                        rowNumber = index + 1,
+                        result = result,
+                        routedResult = routedResults?.songs?.getOrNull(index),
+                        isCurrentSong = isCurrentSong,
+                        isPlaying = isCurrentSong && playerState.isPlaying,
+                        onPlayPause = { onPlayResult(index) },
+                        onOverflow = if (songActionsEnabled) {
+                            { anchor ->
+                                onSongActionRequest(
+                                    remoteSongActionRequest(
+                                        song = result.song,
+                                        context = SongActionContext.Search,
+                                        anchor = anchor,
+                                    ),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                        onMv = rowProviderTruth[result.song.id]?.mvTarget
+                            ?.takeIf { it.video != null && onMvResult != null }
+                            ?.let { target ->
+                                {
+                                    onMvResult?.invoke(
+                                        SearchVideoResult(
+                                            video = requireNotNull(target.video),
+                                            relatedSongRef = target.songRef,
+                                        ),
+                                    )
+                                }
+                            },
+                        artistTarget = artistTarget,
+                        onArtistClick = onArtistClick,
+                        playbackEnabled = audioPlaybackEnabled,
+                        providerTruth = rowProviderTruth[result.song.id],
+                    )
+                }
+                if (pagination != null && onLoadMore != null) {
+                    item(key = "search-songs-pagination-footer") {
+                        SearchPaginationFooter(
+                            pagination = pagination,
+                            onLoadMore = onLoadMore,
+                        )
+                    }
                 }
             }
         }
@@ -355,7 +383,6 @@ private fun SearchSongTableHeader() {
         LibraryTableHeaderCell(text = "#", modifier = Modifier.width(LibraryDensity.indexColumnWidth))
         LibraryTableHeaderCell(text = "歌曲", modifier = Modifier.weight(2.2f))
         LibraryTableHeaderCell(text = "歌手", modifier = Modifier.weight(1.2f))
-        LibraryTableHeaderCell(text = "专辑", modifier = Modifier.weight(1.5f))
         LibraryTableHeaderCell(text = "音质", modifier = Modifier.weight(0.72f))
         LibraryTableHeaderCell(text = "时长", modifier = Modifier.weight(0.72f))
         LibraryTableHeaderCell(text = "操作", modifier = Modifier.width(LibraryDensity.actionsColumnWidth))
@@ -375,14 +402,15 @@ private fun SearchSongRow(
     artistTarget: ArtistRef?,
     onArtistClick: (ArtistRef) -> Unit,
     playbackEnabled: Boolean,
+    providerTruth: SearchSongRowProviderTruth?,
 ) {
+    val truthfulSong = result.song.copy(
+        quality = providerTruth?.highestKnownQuality ?: com.wenking.samoyedmusic.core.model.AudioQuality.Unknown,
+        playbackAccess = providerTruth?.playbackAccess ?: com.wenking.samoyedmusic.core.model.PlaybackAccess.Unresolved,
+    )
     val presentation = songMetadataPresentation(
-        result.song,
-        qualityEvidence = if (result.qualityLabel != null) {
-            MetadataQualityEvidence.Catalog
-        } else {
-            MetadataQualityEvidence.Unavailable
-        },
+        truthfulSong,
+        qualityEvidence = MetadataQualityEvidence.CatalogWithoutDefaultStandard,
     )
     LibrarySongRow(
         rowNumber = rowNumber,
@@ -396,9 +424,6 @@ private fun SearchSongRow(
         artwork = {
             SearchSongArtwork(result)
         },
-        titleTrailing = {
-            presentation.vipLabel?.let { LibraryVipBadge(it) }
-        },
         metadata = {
             SearchArtistMetadataCell(
                 artist = result.song.artist,
@@ -406,17 +431,12 @@ private fun SearchSongRow(
                 onArtistClick = onArtistClick,
                 modifier = Modifier.weight(1.2f),
             )
-            LibraryMetadataCell(result.albumTitle.orEmpty(), Modifier.weight(1.5f))
-            Box(
-                modifier = Modifier
-                    .weight(0.72f)
-                    .padding(horizontal = KcpSpacing.xs),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                metadataCatalogQualityLabel(presentation.highestKnownQuality)?.let { label ->
-                    SearchQualityBadge(label)
-                }
-            }
+            LibraryQualityVipCell(
+                quality = presentation.highestKnownQuality,
+                vipLabel = presentation.vipLabel,
+                modifier = Modifier.weight(0.72f),
+                showStandard = false,
+            )
             LibraryMetadataCell(presentation.durationLabel, Modifier.weight(0.72f))
         },
     )

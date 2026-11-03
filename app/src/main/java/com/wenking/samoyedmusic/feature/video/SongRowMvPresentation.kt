@@ -52,7 +52,7 @@ internal suspend fun loadSongRowMvTargets(
     return resolved
 }
 
-internal data class SongRowMvTarget(
+data class SongRowMvTarget(
     val songRef: RemoteCatalogRef,
     val videoRef: RemoteCatalogRef,
     val video: Video?,

@@ -72,9 +72,16 @@ internal class KugouPrivilegeRequestFactory(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
     private val gson: Gson = Gson(),
 ) {
-    fun create(fileHash: String): Request {
-        val hash = fileHash.trim().takeIf(String::isNotEmpty)
-            ?: throw IllegalArgumentException("Privilege FileHash must be nonblank.")
+    fun create(fileHash: String): Request = createBatch(listOf(fileHash))
+
+    fun createBatch(fileHashes: List<String>): Request {
+        val hashes = fileHashes.map { value ->
+            value.trim().lowercase().takeIf { it.matches(Regex("[0-9a-f]{32}")) }
+                ?: throw IllegalArgumentException("Privilege FileHash must be a 32-character provider hash.")
+        }
+        require(hashes.isNotEmpty() && hashes.size <= 50 && hashes.distinct().size == hashes.size) {
+            "Privilege batch must contain 1..50 distinct hashes."
+        }
         val clientTime = clockSeconds().toString()
         val body = gson.toJson(
             KugouPrivilegeRequestBody(
@@ -85,14 +92,14 @@ internal class KugouPrivilegeRequestFactory(
                 needHashOffset = 1,
                 relate = 1,
                 supportVerify = 1,
-                resource = listOf(
+                resource = hashes.map { hash ->
                     KugouPrivilegeRequestResource(
                         type = "audio",
                         pageId = 0,
                         hash = hash,
                         albumId = 0,
-                    ),
-                ),
+                    )
+                },
                 qualities = listOf("128", "320", "flac", "high"),
             ),
         )
@@ -357,6 +364,22 @@ internal class KugouPrivilegeRemoteDataSource(
             diagnostic.privilegeEmitted = true
         }
         return result
+    }
+
+    suspend fun fetchBatch(
+        fileHashes: List<String>,
+    ): RemoteDataResult<Map<String, KugouPrivilegeEvidence>> {
+        val normalized = fileHashes.map { it.trim().lowercase() }
+        if (normalized.isEmpty() || normalized.size > 50 || normalized.distinct().size != normalized.size) {
+            return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        }
+        val transport = httpClient.execute(requestFactory.createBatch(normalized))
+        return when (transport) {
+            is RemoteDataResult.Failure -> transport
+            is RemoteDataResult.Success -> parseHttp(transport.value) { body ->
+                parser.parseBatch(body, normalized)
+            }
+        }
     }
 }
 

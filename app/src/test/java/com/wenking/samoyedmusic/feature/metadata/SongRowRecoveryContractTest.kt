@@ -15,15 +15,35 @@ class SongRowRecoveryContractTest {
     }
 
     @Test
+    fun referenceSongRowStructureHasNoAlbumColumnAndKeepsVipWithQuality() {
+        val search = source("feature/search/SearchResultsSongs.kt")
+        val shared = source("feature/library/components/LibrarySongTable.kt")
+
+        assertFalse(search.contains("LibraryTableHeaderCell(text = \"专辑\""))
+        assertFalse(search.contains("LibraryMetadataCell(result.albumTitle.orEmpty()"))
+        assertTrue(search.contains("LibraryQualityVipCell("))
+        assertTrue(shared.contains("fun RowScope.LibraryQualityVipCell("))
+        assertTrue(shared.contains("vipLabel?.takeIf(String::isNotBlank)?.let { LibraryVipBadge(it) }"))
+    }
+
+    @Test
     fun liteRankingUsesProviderArtworkAndNeverProjectsBackendNameAsQuality() {
         val source = source("feature/discover/LitePublicRankingScreen.kt")
 
         assertTrue(source.contains("artwork = { PublicRankArtwork(song) }"))
         assertTrue(source.contains("metadataArtworkModel(song.artworkUrl)"))
-        assertTrue(source.contains("LibraryQualityCell("))
+        assertTrue(source.contains("LibraryQualityVipCell("))
         assertTrue(source.contains("AudioQuality.Unknown"))
         assertFalse(source.contains("else \"Lite\""))
         assertFalse(source.contains("Text((index + 1).toString()"))
+    }
+
+    @Test
+    fun standardPlaylistCanProjectBatchProviderDurationWithoutChangingLitePolicy() {
+        val source = source("feature/playlist/PlaylistDetailScreen.kt")
+
+        assertTrue(source.contains("enrichMissingDuration = downloadQualityPolicy != PlaylistDownloadQualityPolicy.LiteSingleTruthful"))
+        assertTrue(source.contains("durationMs = providerTruth?.durationMs ?: track.durationMs"))
     }
 
     @Test
@@ -38,8 +58,10 @@ class SongRowRecoveryContractTest {
         ).forEach { path ->
             assertFalse(path, source(path).contains("FakeEntityDetailCatalog.videoForSong"))
         }
-        assertTrue(source("feature/recent/RecentPlaybackScreen.kt").contains("rememberSongRowMvTargets("))
+        assertTrue(source("feature/recent/RecentPlaybackScreen.kt").contains("rememberProviderSongTruthForSongs("))
         assertTrue(source("feature/video/SongRowMvPresentation.kt").contains("ids.chunked(batchSize)"))
+        assertTrue(source("feature/metadata/ProviderSongRowTruth.kt").contains("val privilegeDeferred = async"))
+        assertTrue(source("feature/metadata/ProviderSongRowTruth.kt").contains("val mvDeferred = async"))
     }
 
     @Test

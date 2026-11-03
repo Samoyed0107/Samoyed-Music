@@ -130,43 +130,80 @@ internal class KugouPrivilegeResponseParser(
     private val gson: Gson = Gson(),
 ) {
     fun parse(body: String): RemoteDataResult<KugouPrivilegeEvidence> {
+        val envelope = when (val decoded = parseEnvelope(body)) {
+            is RemoteDataResult.Failure -> return decoded
+            is RemoteDataResult.Success -> decoded.value
+        }
+        val resource = envelope.data?.singleOrNull() ?: return invalidPrivilege()
+        return RemoteDataResult.Success(resource.toPrivilegeEvidence())
+    }
+
+    fun parseBatch(
+        body: String,
+        expectedBaseHashes: List<String>,
+    ): RemoteDataResult<Map<String, KugouPrivilegeEvidence>> {
+        val expected = expectedBaseHashes.mapNotNull(::normalizedRenditionHash)
+        if (
+            expected.isEmpty() ||
+            expected.size != expectedBaseHashes.size ||
+            expected.distinct().size != expected.size
+        ) return invalidPrivilege()
+
+        val envelope = when (val decoded = parseEnvelope(body)) {
+            is RemoteDataResult.Failure -> return decoded
+            is RemoteDataResult.Success -> decoded.value
+        }
+        val resources = envelope.data ?: return invalidPrivilege()
+        if (resources.size != expected.size) return invalidPrivilege()
+        val expectedSet = expected.toSet()
+        val mapped = linkedMapOf<String, KugouPrivilegeEvidence>()
+        resources.forEach { resource ->
+            val baseHash = normalizedRenditionHash(resource.hash) ?: return invalidPrivilege()
+            if (baseHash !in expectedSet || mapped.containsKey(baseHash)) return invalidPrivilege()
+            mapped[baseHash] = resource.toPrivilegeEvidence()
+        }
+        if (mapped.keys != expectedSet) return invalidPrivilege()
+        return RemoteDataResult.Success(mapped)
+    }
+
+    private fun parseEnvelope(body: String): RemoteDataResult<KugouPrivilegeEnvelopeDto> {
         val envelope = parseJson(gson, body, KugouPrivilegeEnvelopeDto::class.java)
-            ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
-        val errorCode = envelope.errorCode
-            ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+            ?: return invalidPrivilege()
+        val errorCode = envelope.errorCode ?: return invalidPrivilege()
         if (errorCode != 0) {
             return RemoteDataResult.Failure(
                 RemoteDataError.ProviderFailure(errorCode, envelope.errorMessage?.takeIf(String::isNotBlank)),
             )
         }
-        if (envelope.status != 1) return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
-        val resource = envelope.data?.singleOrNull()
-            ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
-        val access = mapPlaybackAccess(resource.status, resource.privilege, resource.failProcess, resource.payType)
+        if (envelope.status != 1) return invalidPrivilege()
+        return RemoteDataResult.Success(envelope)
+    }
+
+    private fun KugouPrivilegeResourceDto.toPrivilegeEvidence(): KugouPrivilegeEvidence {
+        val access = mapPlaybackAccess(status, privilege, failProcess, payType)
         val qualityHashes = linkedMapOf<AudioQuality, String>()
-        val qualityPlaybackAccesses = resource.relateGoods.orEmpty().mapNotNull { good ->
+        val qualityPlaybackAccesses = relateGoods.orEmpty().mapNotNull { good ->
             addQualityHash(qualityHashes, good.quality, good.hash)
-            val quality = kugouAudioQuality(good.quality) ?: return@mapNotNull null
+            val tier = kugouAudioQuality(good.quality) ?: return@mapNotNull null
             KugouQualityPlaybackAccessEvidence(
-                quality = quality,
+                quality = tier,
                 playbackAccess = mapPlaybackAccess(good.status, good.privilege, good.failProcess, good.payType),
                 hash = normalizedRenditionHash(good.hash),
             )
         }
-        // Exact children keep provider order and pair their hash with their access.
-        // The top resource is also independent rendition evidence when no child supplies a hash.
-        addQualityHash(qualityHashes, resource.quality, resource.hash)
-        return RemoteDataResult.Success(
-            KugouPrivilegeEvidence(
-                playbackAccess = access,
-                qualityHashes = qualityHashes,
-                qualityPlaybackAccesses = qualityPlaybackAccesses,
-                topRenditionEvidence = kugouAudioQuality(resource.quality)?.let { quality ->
-                    KugouQualityPlaybackAccessEvidence(quality, access, normalizedRenditionHash(resource.hash))
-                },
-            ),
+        addQualityHash(qualityHashes, quality, hash)
+        return KugouPrivilegeEvidence(
+            playbackAccess = access,
+            qualityHashes = qualityHashes,
+            qualityPlaybackAccesses = qualityPlaybackAccesses,
+            topRenditionEvidence = kugouAudioQuality(quality)?.let { tier ->
+                KugouQualityPlaybackAccessEvidence(tier, access, normalizedRenditionHash(hash))
+            },
         )
     }
+
+    private fun invalidPrivilege(): RemoteDataResult.Failure =
+        RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
 }
 
 internal fun mapPlaybackAccess(

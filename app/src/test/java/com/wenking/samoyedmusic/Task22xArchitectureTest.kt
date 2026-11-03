@@ -219,8 +219,8 @@ class Task22xArchitectureTest {
         }
         val realRemoteSearch = source("SearchResultsSongs.kt")
         assertFalse(realRemoteSearch.contains("FakeEntityDetailCatalog.videoForSong"))
-        assertTrue(realRemoteSearch.contains("onMv = null"))
-        assertTrue(source("RecentPlaybackScreen.kt").contains("rememberSongRowMvTargets("))
+        assertTrue(realRemoteSearch.contains("rememberSearchSongRowProviderTruth(results)"))
+        assertTrue(source("RecentPlaybackScreen.kt").contains("rememberProviderSongTruthForSongs("))
         assertEquals(
             1,
             Regex("fun videoForSong\\(").findAll(source("FakeEntityDetailCatalog.kt")).count(),

@@ -278,16 +278,11 @@ internal class KugouLiteSearchAdapter {
                 ?: dto.image?.takeIf(String::isNotBlank)
                 ?: dto.transParam?.unionCover?.takeIf(String::isNotBlank),
         )
-        val quality = when {
-            superQualityFileHash != null -> AudioQuality.SuperQuality
-            highQualityFileHash != null -> AudioQuality.HighQuality
-            else -> AudioQuality.Unknown
-        }
-        val qualityLabel = when (quality) {
-            AudioQuality.SuperQuality -> "SQ"
-            AudioQuality.HighQuality -> "HQ"
-            else -> null
-        }
+        // Search-provided HQ/SQ hashes are rendition candidates, not authoritative proof of
+        // the highest currently playable Provider tier. Row presentation is qualified later by
+        // the playback privilege endpoint, which also owns the Free/VIP distinction.
+        val quality = AudioQuality.Unknown
+        val qualityLabel: String? = null
         val songRef = RemoteCatalogRef(
             provider = RemoteCatalogProvider.Kugou,
             entityKind = RemoteCatalogEntityKind.Song,

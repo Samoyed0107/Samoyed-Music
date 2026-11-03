@@ -402,13 +402,13 @@ private fun LiteAlbumReadOnlyPresentation(
                                     member.artist.orEmpty(),
                                     Modifier.weight(com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics.artistWeight),
                                 )
-                                LiteAlbumDownloadStatusCell(
-                                    active = active,
-                                    completed = completed,
-                                    onAction = onActiveDownloadAction,
+                                LibraryQualityVipCell(
+                                    quality = AudioQuality.Unknown,
+                                    vipLabel = null,
                                     modifier = Modifier.weight(
                                         com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics.qualityWeight,
                                     ),
+                                    showStandard = false,
                                 )
                                 LibraryMetadataCell(
                                     metadataDurationLabel(member.durationMs),

@@ -20,6 +20,7 @@ import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
+import com.wenking.samoyedmusic.feature.video.SongRowMvTarget
 import com.wenking.samoyedmusic.playback.PlayerUiState
 
 @Composable
@@ -34,6 +35,7 @@ internal fun RemoteAlbumDetailDestination(
     onPlayPause: () -> Unit,
     onSongActionRequest: (SongActionRequest) -> Unit,
     onVideoClick: (String) -> Unit,
+    onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
     isFavorite: Boolean,
     onFavoriteToggle: (AlbumDetail) -> Unit,
     onArtistClick: (ArtistRef) -> Unit,
@@ -69,6 +71,7 @@ internal fun RemoteAlbumDetailDestination(
             onPlayPause = onPlayPause,
             onSongActionRequest = onSongActionRequest,
             onVideoClick = onVideoClick,
+            onRemoteVideoClick = onRemoteVideoClick,
             isFavorite = isFavorite,
             onFavoriteToggle = { onFavoriteToggle(state.album) },
             onArtistClick = onArtistClick,

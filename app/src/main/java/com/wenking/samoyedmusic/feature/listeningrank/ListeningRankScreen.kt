@@ -48,6 +48,7 @@ import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankPeriod as ProviderListeningRankPeriod
 import com.wenking.samoyedmusic.feature.account.session.AccountCapabilityGate
@@ -65,12 +66,16 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
 import com.wenking.samoyedmusic.feature.library.components.LibraryQualityCell
+import com.wenking.samoyedmusic.feature.library.components.LibraryQualityVipCell
 import com.wenking.samoyedmusic.feature.library.components.LibrarySegmentedControl
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
 import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
+import com.wenking.samoyedmusic.feature.metadata.providerNativeSongRowLookup
+import com.wenking.samoyedmusic.feature.metadata.rememberProviderSongRowTruth
+import com.wenking.samoyedmusic.feature.video.SongRowMvTarget
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongAction
@@ -117,6 +122,7 @@ fun ListeningRankScreen(
     onProviderNativeShare: (PlaybackQueueEntry) -> Unit,
     onProviderNativeSongInformation: (SongInformation) -> Unit,
     onVideoClick: (String) -> Unit = {},
+    onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var selectedPeriod by rememberSaveable { mutableStateOf(ListeningRankPeriod.Recent7Days) }
@@ -151,6 +157,7 @@ fun ListeningRankScreen(
                     onProviderNativeShare = onProviderNativeShare,
                     onProviderNativeSongInformation = onProviderNativeSongInformation,
                     onVideoClick = onVideoClick,
+                    onRemoteVideoClick = onRemoteVideoClick,
                     modifier = Modifier.weight(1f),
                 )
 
@@ -209,10 +216,23 @@ private fun ListeningRankContent(
     onProviderNativeShare: (PlaybackQueueEntry) -> Unit,
     onProviderNativeSongInformation: (SongInformation) -> Unit,
     onVideoClick: (String) -> Unit,
+    onRemoteVideoClick: ((SongRowMvTarget) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val providerPeriod = selectedPeriod.toProviderPeriod()
     val entries = state.entriesFor(providerPeriod)
+    val providerTruthLookups = remember(entries) {
+        entries.mapNotNull { entry ->
+            providerNativeSongRowLookup(
+                rowKey = entry.providerListeningRankStableKey(),
+                baseHash = entry.hash,
+                relationSongId = entry.providerAlbumAudioId ?: entry.canonicalMixSongId,
+                fallbackQuality = entry.quality,
+                fallbackPlaybackAccess = entry.canonicalSong?.playbackAccess ?: PlaybackAccess.Unresolved,
+            )
+        }
+    }
+    val providerTruthState = rememberProviderSongRowTruth(providerTruthLookups)
     val queue = providerListeningRankQueue(entries)
     val accountPlayTotal = state.accountPlayTotalFor(providerPeriod)
     val dataDate = state.dataDateFor(providerPeriod)
@@ -299,7 +319,15 @@ private fun ListeningRankContent(
             is ListeningRankState.Content,
             -> Unit
         }
-        if (entries.isNotEmpty()) {
+        if (entries.isNotEmpty() && providerTruthState.loading) {
+            item("listening-rank-provider-metadata-loading") {
+                Text(
+                    "正在加载歌曲详情…",
+                    modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
+                    color = KcpTheme.colors.textSecondary,
+                )
+            }
+        } else if (entries.isNotEmpty()) {
         stickyHeader("listening-rank-columns") {
             Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {
                 CanonicalCollectionSongTableHeader()
@@ -309,6 +337,7 @@ private fun ListeningRankContent(
                         val current = entry.isCurrentListeningRankEntry(playerState)
                         val canonicalSong = entry.canonicalSong
                         val playbackEntry = queue[index]
+                        val providerTruth = providerTruthState.rows[entry.providerListeningRankStableKey()]
                         LibrarySongRow(
                             rowNumber = entry.ordinal,
                             title = metadataTitleLabel(entry.title),
@@ -352,10 +381,20 @@ private fun ListeningRankContent(
                                 }
                             },
                             artwork = { ListeningRankArtwork(entry.providerListeningRankStableKey(), entry.artworkUrl) },
-                            onMv = null,
+                            onMv = providerTruth?.mvTarget
+                                ?.takeIf { it.video != null && onRemoteVideoClick != null }
+                                ?.let { target -> { onRemoteVideoClick?.invoke(target) } },
                             metadata = {
                                 LibraryMetadataCell(metadataArtistLabel(entry.artist), Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
-                                LibraryQualityCell(entry.quality, Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
+                                LibraryQualityVipCell(
+                                    quality = providerTruth?.highestKnownQuality ?: entry.quality,
+                                    vipLabel = when (providerTruth?.playbackAccess) {
+                                        PlaybackAccess.VipRequired -> "VIP"
+                                        else -> null
+                                    },
+                                    modifier = Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                                    showStandard = false,
+                                )
                                 LibraryMetadataCell(formatLibraryDuration(entry.durationMs), Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
                             },
                         )
