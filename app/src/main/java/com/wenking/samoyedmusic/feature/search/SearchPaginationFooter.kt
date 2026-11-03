@@ -13,10 +13,35 @@ import androidx.compose.ui.Modifier
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 
+internal enum class SearchPaginationFooterMode {
+    Loading,
+    Retry,
+    LoadMore,
+    End,
+}
+
+internal fun searchPaginationMetadataPending(
+    visibleLoadedCount: Int,
+    resultCount: Int,
+    appending: Boolean,
+): Boolean = appending || visibleLoadedCount < resultCount
+
+internal fun searchPaginationFooterMode(
+    pagination: SearchPaginationState,
+    metadataAppending: Boolean,
+): SearchPaginationFooterMode = when {
+    pagination.loadingMore || metadataAppending -> SearchPaginationFooterMode.Loading
+    pagination.appendError != null -> SearchPaginationFooterMode.Retry
+    pagination.hasMore -> SearchPaginationFooterMode.LoadMore
+    else -> SearchPaginationFooterMode.End
+}
+
 @Composable
 internal fun SearchPaginationFooter(
     pagination: SearchPaginationState,
     onLoadMore: () -> Unit,
+    metadataAppending: Boolean = false,
+    visibleLoadedCount: Int = pagination.loadedCount,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -31,22 +56,22 @@ internal fun SearchPaginationFooter(
             style = MaterialTheme.typography.bodySmall,
             color = KcpTheme.colors.textSecondary,
         )
-        when {
-            pagination.loadingMore -> Text(
+        when (searchPaginationFooterMode(pagination, metadataAppending)) {
+            SearchPaginationFooterMode.Loading -> Text(
                 text = "正在加载更多…",
                 style = MaterialTheme.typography.bodyMedium,
                 color = KcpTheme.colors.textSecondary,
             )
 
-            pagination.appendError != null -> TextButton(onClick = onLoadMore) {
+            SearchPaginationFooterMode.Retry -> TextButton(onClick = onLoadMore) {
                 Text("加载失败，重试")
             }
 
-            pagination.hasMore -> TextButton(onClick = onLoadMore) {
+            SearchPaginationFooterMode.LoadMore -> TextButton(onClick = onLoadMore) {
                 Text("加载更多")
             }
 
-            else -> Text(
+            SearchPaginationFooterMode.End -> Text(
                 text = when (pagination.terminalReason()) {
                     SearchPaginationEndReason.AllAdvertisedLoaded -> "已全部加载"
                     SearchPaginationEndReason.NoMoreAvailable -> "暂无更多可获取结果"

@@ -255,6 +255,12 @@ internal fun SearchResultsSongs(
                         SearchPaginationFooter(
                             pagination = pagination,
                             onLoadMore = onLoadMore,
+                            metadataAppending = searchPaginationMetadataPending(
+                                visibleLoadedCount = visibleSongs.size,
+                                resultCount = results.songs.size,
+                                appending = rowProviderTruthState.appending,
+                            ),
+                            visibleLoadedCount = visibleSongs.size,
                         )
                     }
                 }

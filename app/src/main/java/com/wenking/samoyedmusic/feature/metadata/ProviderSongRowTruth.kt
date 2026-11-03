@@ -49,6 +49,7 @@ internal data class ProviderSongRowTruth(
 
 internal data class ProviderSongRowTruthState(
     val loading: Boolean,
+    val appending: Boolean = false,
     val rows: Map<String, ProviderSongRowTruth>,
 )
 
@@ -279,6 +280,7 @@ internal fun rememberProviderSongRowTruth(
         mutableStateOf(
             ProviderSongRowTruthState(
                 loading = normalized.isNotEmpty(),
+                appending = false,
                 rows = emptyMap(),
             ),
         )
@@ -296,7 +298,11 @@ internal fun rememberProviderSongRowTruth(
     ) {
         if (normalized.isEmpty()) {
             completedLookups = emptyList()
-            state = ProviderSongRowTruthState(loading = false, rows = emptyMap())
+            state = ProviderSongRowTruthState(
+                loading = false,
+                appending = false,
+                rows = emptyMap(),
+            )
             return@LaunchedEffect
         }
 
@@ -307,12 +313,26 @@ internal fun rememberProviderSongRowTruth(
             incrementalAppendOnly = incrementalAppendOnly,
         )
         if (!plan.preserveExisting) {
-            state = ProviderSongRowTruthState(loading = true, rows = emptyMap())
+            state = ProviderSongRowTruthState(
+                loading = true,
+                appending = false,
+                rows = emptyMap(),
+            )
+        } else if (plan.pendingLookups.isNotEmpty()) {
+            state = ProviderSongRowTruthState(
+                loading = false,
+                appending = true,
+                rows = state.rows,
+            )
         }
         if (plan.pendingLookups.isEmpty()) {
             completedLookups = normalized
-            if (state.loading) {
-                state = ProviderSongRowTruthState(loading = false, rows = state.rows)
+            if (state.loading || state.appending) {
+                state = ProviderSongRowTruthState(
+                    loading = false,
+                    appending = false,
+                    rows = state.rows,
+                )
             }
             return@LaunchedEffect
         }
@@ -326,6 +346,7 @@ internal fun rememberProviderSongRowTruth(
         )
         state = ProviderSongRowTruthState(
             loading = false,
+            appending = false,
             rows = if (plan.preserveExisting) state.rows + loadedRows else loadedRows,
         )
         completedLookups = normalized
