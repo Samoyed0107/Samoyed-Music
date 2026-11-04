@@ -36,6 +36,82 @@ class BackendPrivateAuthorityTest {
     }
 
     @Test
+    fun liteCollectionWriteAuthority_isPurposeEndpointIdentityAndGenerationBound_andProductionGated() {
+        val lite = context(KugouSessionNamespace.LITE, "user-a")
+        val admission = LiteAccountCollectionWriteAdmission(
+            accountIdentity = lite.accountIdentity,
+            sessionGeneration = lite.sessionGeneration,
+            purpose = LiteAccountCollectionWriteOperation.CreateOwned.purpose,
+            endpoint = LiteAccountCollectionWriteOperation.CreateOwned.endpoint,
+        )
+
+        assertEquals(
+            null,
+            accountLiteCollectionWriteAuthorityOrNull(KugouBackend.LITE, lite, admission),
+        )
+        assertEquals(
+            null,
+            accountLiteCollectionWriteAuthorityOrNull(KugouBackend.LITE, null, admission),
+        )
+        val testGate = LiteAccountCollectionWriteProviderGate(
+            liveAcceptedOperations = setOf(LiteAccountCollectionWriteOperation.CreateOwned),
+        )
+        assertTrue(
+            accountLiteCollectionWriteAuthorityOrNull(KugouBackend.LITE, lite, admission, testGate) === lite,
+        )
+        assertEquals(
+            null,
+            accountLiteCollectionWriteAuthorityOrNull(KugouBackend.STANDARD, lite, admission, testGate),
+        )
+        assertEquals(
+            null,
+            accountLiteCollectionWriteAuthorityOrNull(
+                KugouBackend.LITE,
+                lite.copy(sessionNamespace = KugouSessionNamespace.STANDARD),
+                admission,
+                testGate,
+            ),
+        )
+        assertEquals(
+            null,
+            accountLiteCollectionWriteAuthorityOrNull(
+                KugouBackend.LITE,
+                lite,
+                admission.copy(accountIdentity = AccountIdentity(AccountProvider.KUGOU, "user-b")),
+                testGate,
+            ),
+        )
+        assertEquals(
+            null,
+            accountLiteCollectionWriteAuthorityOrNull(
+                KugouBackend.LITE,
+                lite,
+                admission.copy(sessionGeneration = SessionGeneration(2, KugouSessionNamespace.LITE)),
+                testGate,
+            ),
+        )
+        assertEquals(
+            null,
+            accountLiteCollectionWriteAuthorityOrNull(
+                KugouBackend.LITE,
+                lite,
+                admission.copy(purpose = LiteAccountCollectionWriteOperation.SavePlaylist.purpose),
+                testGate,
+            ),
+        )
+        assertEquals(
+            null,
+            accountLiteCollectionWriteAuthorityOrNull(
+                KugouBackend.LITE,
+                lite,
+                admission.copy(endpoint = "/unsupported"),
+                testGate,
+            ),
+        )
+        assertFalse(accountPrivateAuthorityAvailable(KugouBackend.LITE))
+    }
+
+    @Test
     fun listeningRankReadAuthority_admitsOnlyMatchingSelectedNamespace_withoutWideningBroadPrivateAuthority() {
         val standard = context(KugouSessionNamespace.STANDARD, "same-user")
         val lite = context(KugouSessionNamespace.LITE, "same-user")
