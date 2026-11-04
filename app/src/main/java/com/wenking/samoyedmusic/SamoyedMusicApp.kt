@@ -1111,6 +1111,7 @@ fun SamoyedMusicApp(
                     artistFollowOwner = artistFollowOwner,
                     accountLibraryState = presentedAccountLibraryState,
                     accountWritePending = accountWritePending,
+                    accountWriteState = accountWriteStateOwner.state,
                     accountMembershipInvalidationRevision = accountLibraryStateOwner::membershipInvalidationRevision,
                     onAccountMembershipLoad = accountLibraryStateOwner::loadMembership,
                     onAccountMembershipRetry = accountLibraryStateOwner::retryMembership,
@@ -1140,6 +1141,23 @@ fun SamoyedMusicApp(
                             AccountRoutePlaylistWriteAction.DeleteOwned(routeRef)
                         ) {
                             accountWriteStateOwner.deletePlaylist(current, routeRef.providerListId)
+                        }
+                    },
+                    onAccountDeleteOwnedPlaylists = { providerListIds ->
+                        val current = authenticatedRequestContext
+                        val content = currentAccountLibraryPresentation() as? AccountLibraryPresentationState.Content
+                        if (current != null && selectedBackend == KugouBackend.STANDARD &&
+                            accountWriteStateOwner.state !is AccountWriteState.Pending &&
+                            providerListIds.isNotEmpty() && providerListIds.distinct().size == providerListIds.size &&
+                            providerListIds.all { id ->
+                                val presentation = content?.playlist(id)
+                                presentation != null &&
+                                    presentation.routeRef.accountIdentity == current.accountIdentity &&
+                                    accountRoutePlaylistWriteAction(presentation, true, false) ==
+                                        AccountRoutePlaylistWriteAction.DeleteOwned(presentation.routeRef)
+                            }
+                        ) {
+                            accountWriteStateOwner.deleteOwnedPlaylists(current, providerListIds)
                         }
                     },
                     onAccountUnsavePlaylist = { canonicalPlaylist ->

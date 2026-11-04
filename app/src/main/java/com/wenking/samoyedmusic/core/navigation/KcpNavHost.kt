@@ -66,6 +66,7 @@ import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlay
 import com.wenking.samoyedmusic.feature.account.library.presentation.accountPlaylistDetailProjection
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteWriteAction
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
 import com.wenking.samoyedmusic.feature.account.write.AccountRemotePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.AccountRoutePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteWriteAction
@@ -275,11 +276,13 @@ fun KcpNavHost(
     artistFollowOwner: ArtistFollowOwner? = null,
     accountLibraryState: AccountLibraryState = AccountLibraryState.Idle,
     accountWritePending: Boolean = false,
+    accountWriteState: AccountWriteState = AccountWriteState.Idle,
     accountMembershipInvalidationRevision: (String) -> Long = { 0L },
     onAccountMembershipLoad: (String) -> Unit = {},
     onAccountMembershipRetry: (String) -> Unit = {},
     onAccountSavePlaylist: (RemoteCatalogRef, String) -> Unit = { _, _ -> },
     onAccountDeletePlaylist: (AccountPlaylistRouteRef) -> Unit = {},
+    onAccountDeleteOwnedPlaylists: (List<String>) -> Unit = {},
     onAccountUnsavePlaylist: (RemoteCatalogRef) -> Unit = {},
     onAccountFavorite: (Song) -> Unit = {},
     onAccountRemoveFromOwned: (String, List<RemoteCatalogRef>) -> Unit = { _, _ -> },
@@ -847,7 +850,11 @@ fun KcpNavHost(
                 savedPlaylists = accountLibraryContent?.saved?.map { it.summary }.orEmpty(),
                 accountLibraryPresentation = accountLibraryPresentation,
                 allowOwnedPlaylistCreate = standardPrivateAuthoritySelected,
-                allowOwnedPlaylistSort = false,
+                allowOwnedPlaylistSort = true,
+                selectedAccountBackend = selectedAccountBackend,
+                accountWritePending = accountWritePending,
+                accountWriteState = accountWriteState,
+                onDeleteOwnedPlaylists = onAccountDeleteOwnedPlaylists,
                 onCreatePlaylist = onCreatePlaylist,
                 onLoginRequested = onLoginRequested,
             )

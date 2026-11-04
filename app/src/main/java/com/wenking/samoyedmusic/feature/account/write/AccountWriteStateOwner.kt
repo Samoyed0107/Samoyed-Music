@@ -78,6 +78,25 @@ class AccountWriteStateOwner(
     fun deletePlaylist(context: AuthenticatedRequestContext, providerListId: String) =
         launchSingle(context) { repository.deletePlaylist(context, providerListId) }
 
+    /**
+     * One existing single-target operation per exact owned membership. No batch Provider API.
+     * Stop after an ambiguous result to avoid further remote side effects under uncertainty.
+     */
+    fun deleteOwnedPlaylists(context: AuthenticatedRequestContext, providerListIds: List<String>) =
+        launchMulti(context) {
+            val results = mutableListOf<AccountWriteTargetResult>()
+            for (id in providerListIds.distinct()) {
+                if (!isCurrentAuthority(context)) {
+                    results += AccountWriteTargetResult(id, AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession))
+                    break
+                }
+                val outcome = repository.deletePlaylist(context, id)
+                results += AccountWriteTargetResult(id, outcome)
+                if (outcome == AccountWriteOutcome.Ambiguous || outcome == AccountWriteOutcome.AmbiguousCreateOutcome) break
+            }
+            AccountWriteMultiTargetResult(results)
+        }
+
     fun savePlaylist(context: AuthenticatedRequestContext, command: SavePlaylistCommand) =
         launchSingle(context) { repository.savePlaylist(context, command) }
 

@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -59,6 +60,8 @@ import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.PlaylistSummary
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
 import com.wenking.samoyedmusic.core.model.PlaylistWriteOwnership
 import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
@@ -138,16 +141,33 @@ fun LibraryScreen(
     allowOwnedPlaylistSort: Boolean = true,
     ownedPlaylistSort: OwnedPlaylistSort = OwnedPlaylistSort.RecentlyUpdated,
     onOwnedPlaylistSortSelected: (OwnedPlaylistSort) -> Unit = {},
+    selectedAccountBackend: KugouBackend = KugouBackend.STANDARD,
+    accountWritePending: Boolean = false,
+    accountWriteState: AccountWriteState = AccountWriteState.Idle,
+    onDeleteOwnedPlaylists: (List<String>) -> Unit = {},
     onCreatePlaylist: () -> Unit = {},
     onLoginRequested: (LoginRequest) -> Unit = {},
 ) {
-    var sortExpanded by remember { mutableStateOf(false) }
+    var managementOpen by remember(accountIdentity, selectedAccountBackend) { mutableStateOf(false) }
+    val managementAuthority = "${selectedAccountBackend.name}:${accountIdentity?.provider}:${accountIdentity?.nativeUserId}"
     val sortOptions = remember { myOwnedPlaylistSortOptions() }
     val sortState = remember(ownedPlaylistSort) {
         CollectionSortState.create(sortOptions, ownedPlaylistSort.optionId)
     }
     val pickerPresentation = collectionPickerPresentation(LocalConfiguration.current.screenWidthDp)
-    val sections = myPlaylistSections(ownedPlaylists, savedPlaylists)
+    val appContext = LocalContext.current.applicationContext
+    val orderStore = remember(appContext) { OwnedPlaylistLocalOrder(appContext) }
+    var orderRevision by remember(managementAuthority) { mutableStateOf(0) }
+    val contentForOrder = accountLibraryPresentation as? AccountLibraryPresentationState.Content
+    val ownedSource = manageableOwnedPlaylists(contentForOrder)
+    val ownedIds = ownedSource.map { it.routeRef.providerListId }
+    val persistedOrder = remember(managementAuthority, orderRevision, ownedIds) {
+        orderedOwnedIds(ownedIds, orderStore.read(managementAuthority))
+    }
+    val orderedSummaries = persistedOrder.mapNotNull { id ->
+        ownedSource.firstOrNull { it.routeRef.providerListId == id }?.summary
+    } + ownedPlaylists.filterNot { summary -> ownedSource.any { it.summary.id == summary.id } }
+    val sections = myPlaylistSections(orderedSummaries, savedPlaylists)
     val accountPlaylistStatusMessage = when (accountLibraryPresentation) {
         null,
         AccountLibraryPresentationState.Empty,
@@ -264,24 +284,9 @@ fun LibraryScreen(
                                 }
                                 if (allowOwnedPlaylistSort) {
                                     PlaylistAction(
-                                        label = "排序",
+                                        label = "管理",
                                         graphic = MyGraphic.Sort,
-                                        onClick = { sortExpanded = !sortExpanded },
-                                        anchoredContent = {
-                                            LibrarySortPicker(
-                                                expanded = sortExpanded,
-                                                presentation = pickerPresentation,
-                                                state = sortState,
-                                                options = sortOptions,
-                                                onOptionSelected = { option ->
-                                                    OwnedPlaylistSort.entries
-                                                        .firstOrNull { it.optionId == option.id }
-                                                        ?.let(onOwnedPlaylistSortSelected)
-                                                    sortExpanded = false
-                                                },
-                                                onDismissRequest = { sortExpanded = false },
-                                            )
-                                        },
+                                        onClick = { managementOpen = true },
                                     )
                                 }
                             },
@@ -338,6 +343,21 @@ fun LibraryScreen(
                         onLoginRequested = onLoginRequested,
                     )
                 }
+            }
+        }
+        if (managementOpen && sessionState == AccountSessionState.LoggedIn && accountIdentity != null) {
+            val content = accountLibraryPresentation as? AccountLibraryPresentationState.Content
+            if (content != null && content.accountIdentity == accountIdentity) {
+                OwnedPlaylistManagementDialog(
+                    authority = managementAuthority,
+                    content = content,
+                    canDelete = selectedAccountBackend == KugouBackend.STANDARD,
+                    writePending = accountWritePending,
+                    writeState = accountWriteState,
+                    onDelete = onDeleteOwnedPlaylists,
+                    onOrderSaved = { orderRevision += 1 },
+                    onDismiss = { managementOpen = false },
+                )
             }
         }
     }
