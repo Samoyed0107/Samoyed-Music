@@ -15,8 +15,13 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouCapability
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfiles
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 import com.wenking.samoyedmusic.feature.search.RoutedSearchVideoResult
+import com.wenking.samoyedmusic.feature.search.SearchCategoryPortResult
+import com.wenking.samoyedmusic.feature.search.defaultSearchVideosPort
+import com.wenking.samoyedmusic.feature.search.qualifySearchVideoResults
 import com.wenking.samoyedmusic.feature.search.qualifiedSearchRowKey
+import com.wenking.samoyedmusic.feature.video.VideoRelationBatch
 import com.wenking.samoyedmusic.feature.video.VideoRelationRepository
+import com.wenking.samoyedmusic.feature.video.defaultVideoRelationRepository
 
 val MV_COLLECT_READ_PURPOSE = AuthenticatedRequestPurpose("mv-collect-read")
 val MV_COLLECT_MUTATE_PURPOSE = AuthenticatedRequestPurpose("mv-collect")
@@ -58,7 +63,11 @@ sealed interface MvCollectProvenance {
     }
 
     companion object {
-        internal fun fromRoutedSearch(row: RoutedSearchVideoResult): MvCollectProvenance? {
+        internal fun issueFromRoutedSearch(
+            issuer: Any,
+            row: RoutedSearchVideoResult,
+        ): MvCollectProvenance? {
+            if (issuer !== MV_COLLECT_TRUSTED_ISSUER) return null
             if (row.routeBinding.capability != KugouCapability.SEARCH_VIDEOS) return null
             if (row.routeBinding.profileId.backend != row.routeBinding.actualBackend) return null
             val expectedProfile = when (row.routeBinding.actualBackend) {
@@ -84,11 +93,13 @@ sealed interface MvCollectProvenance {
             )
         }
 
-        internal suspend fun fromProviderSongRelation(
-            repository: VideoRelationRepository,
+        internal fun issueFromProviderBatch(
+            issuer: Any,
             songRef: RemoteCatalogRef,
             expectedVideoRef: RemoteCatalogRef,
+            batch: VideoRelationBatch,
         ): MvCollectProvenance? {
+            if (issuer !== MV_COLLECT_TRUSTED_ISSUER) return null
             if (songRef.provider != RemoteCatalogProvider.Kugou ||
                 songRef.entityKind != RemoteCatalogEntityKind.Song ||
                 !songRef.nativeId.matches(POSITIVE_DECIMAL) ||
@@ -96,10 +107,6 @@ sealed interface MvCollectProvenance {
                 expectedVideoRef.entityKind != RemoteCatalogEntityKind.Video ||
                 !expectedVideoRef.nativeId.matches(POSITIVE_DECIMAL)
             ) return null
-            val batch = when (val result = repository.loadRelations(listOf(songRef))) {
-                is RemoteDataResult.Success -> result.value
-                is RemoteDataResult.Failure -> return null
-            }
             val relation = batch.relationsFor(songRef)
                 .filter { it.videoRef == expectedVideoRef }
                 .singleOrNull()
@@ -125,20 +132,50 @@ class MvCollectIdentity private constructor(
     override fun hashCode(): Int = 31 * videoRef.hashCode() + providerMvId.hashCode()
 
     companion object {
-        internal fun fromRoutedSearch(row: RoutedSearchVideoResult): MvCollectIdentity? {
-            val provenance = MvCollectProvenance.fromRoutedSearch(row) ?: return null
+        internal fun fromRoutedSearch(
+            @Suppress("UNUSED_PARAMETER") row: RoutedSearchVideoResult,
+        ): MvCollectIdentity? = null
+
+        internal suspend fun fromProviderSongRelation(
+            @Suppress("UNUSED_PARAMETER") repository: VideoRelationRepository,
+            @Suppress("UNUSED_PARAMETER") songRef: RemoteCatalogRef,
+            @Suppress("UNUSED_PARAMETER") expectedVideoRef: RemoteCatalogRef,
+        ): MvCollectIdentity? = null
+
+        internal suspend fun fromTrustedSearch(
+            query: String,
+            backend: KugouBackend,
+            expectedVideoRef: RemoteCatalogRef,
+        ): MvCollectIdentity? {
+            if (query.isBlank()) return null
+            val routed = defaultSearchVideosPort().search(query, backend)
+                as? SearchCategoryPortResult.Routed
+                ?: return null
+            val remote = routed.result as? RemoteDataResult.Success ?: return null
+            val qualified = runCatching { qualifySearchVideoResults(remote.value, routed.binding) }.getOrNull()
+                ?: return null
+            val row = qualified.videos.singleOrNull { it.result.video.remoteRef == expectedVideoRef }
+                ?: return null
+            val provenance = MvCollectProvenance.issueFromRoutedSearch(
+                issuer = MV_COLLECT_TRUSTED_ISSUER,
+                row = row,
+            ) ?: return null
             return qualifyBound(provenance.evidenceVideoRef, provenance)
         }
 
-        internal suspend fun fromProviderSongRelation(
-            repository: VideoRelationRepository,
+        internal suspend fun fromTrustedProviderSongRelation(
             songRef: RemoteCatalogRef,
             expectedVideoRef: RemoteCatalogRef,
         ): MvCollectIdentity? {
-            val provenance = MvCollectProvenance.fromProviderSongRelation(
-                repository = repository,
+            val batch = when (val result = defaultVideoRelationRepository().loadRelations(listOf(songRef))) {
+                is RemoteDataResult.Success -> result.value
+                is RemoteDataResult.Failure -> return null
+            }
+            val provenance = MvCollectProvenance.issueFromProviderBatch(
+                issuer = MV_COLLECT_TRUSTED_ISSUER,
                 songRef = songRef,
                 expectedVideoRef = expectedVideoRef,
+                batch = batch,
             ) ?: return null
             return qualifyBound(provenance.evidenceVideoRef, provenance)
         }
@@ -157,6 +194,8 @@ class MvCollectIdentity private constructor(
         }
     }
 }
+
+private object MV_COLLECT_TRUSTED_ISSUER
 
 enum class MvCollectRowSubtype {
     Mv,

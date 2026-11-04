@@ -44,6 +44,34 @@ class MvCollectReadRepositoryTest {
     }
 
     @Test
+    fun positiveEvidenceCannotBypassTotalDuplicateMetadataOrSubtypeConflicts() = runBlocking {
+        val contradictoryTotal = queue(
+            KugouBackend.STANDARD,
+            """{"status":1,"error_code":0,"data":{"ver":7,"ctotal":0,"info":[{"video_id":3520,"is_short":0,"provider":"A","video_name":"MV"}]}}""",
+        )
+        assertEquals(MvCollectState.Unknown, repository(KugouBackend.STANDARD).readState(contradictoryTotal.context, target()))
+
+        val metadataConflict = queue(
+            KugouBackend.STANDARD,
+            """{"status":1,"error_code":0,"data":{"ver":7,"ctotal":2,"info":[{"video_id":3520,"is_short":0,"provider":"A","video_name":"A"},{"video_id":3520,"is_short":0,"provider":"A","video_name":"B"}]}}""",
+        )
+        assertEquals(MvCollectState.Unknown, repository(KugouBackend.STANDARD).readState(metadataConflict.context, target()))
+
+        val subtypeConflict = queue(
+            KugouBackend.STANDARD,
+            """{"status":1,"error_code":0,"data":{"ver":7,"ctotal":2,"info":[{"video_id":3520,"is_short":0,"provider":"A","video_name":"MV"},{"video_id":3520,"is_short":1,"provider":"A","video_name":"Short"}]}}""",
+        )
+        assertEquals(MvCollectState.Unknown, repository(KugouBackend.STANDARD).readState(subtypeConflict.context, target()))
+
+        val duplicateAcrossPages = queue(
+            KugouBackend.STANDARD,
+            """{"status":1,"error_code":0,"data":{"ver":7,"ctotal":3,"info":[{"video_id":1,"is_short":0,"provider":"A","video_name":"A"}]}}""",
+            """{"status":1,"error_code":0,"data":{"ver":7,"ctotal":3,"info":[{"video_id":1,"is_short":0,"provider":"A","video_name":"B"}]}}""",
+        )
+        assertEquals(MvCollectState.Unknown, repository(KugouBackend.STANDARD, 1).readState(duplicateAcrossPages.context, target()))
+    }
+
+    @Test
     fun completeEmptySnapshotProvesNotCollected() = runBlocking {
         val fixture = queue(
             KugouBackend.STANDARD,
@@ -187,7 +215,7 @@ class MvCollectReadRepositoryTest {
                 ),
             )
         }
-        return requireNotNull(MvCollectIdentity.fromProviderSongRelation(repository, song, ref))
+        return requireNotNull(MvCollectTrustedTestFixtures.fromProviderRelation(song, ref))
     }
 
     private fun page(total: Int, ver: Long, id: Int?): String {

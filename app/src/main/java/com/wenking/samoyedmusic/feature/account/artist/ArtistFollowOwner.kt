@@ -61,12 +61,24 @@ class ArtistFollowOwner(
         }
     }
 
-    fun follow(target: ArtistFollowTarget) = launch(target) { context ->
-        writeRepository.follow(context, target).toOwnerState(target, ArtistFollowRelationState.Followed)
+    fun follow(target: ArtistFollowTarget) {
+        val captured = currentContext() ?: return
+        if (!sameAuthority(captured, currentContext())) return
+        val token = writeRepository.beginIntent(captured, target)
+        launchCaptured(target, captured) { context ->
+            writeRepository.follow(context, target, token)
+                .toOwnerState(target, ArtistFollowRelationState.Followed)
+        }
     }
 
-    fun unfollow(target: ArtistFollowTarget) = launch(target) { context ->
-        writeRepository.unfollow(context, target).toOwnerState(target, ArtistFollowRelationState.NotFollowed)
+    fun unfollow(target: ArtistFollowTarget) {
+        val captured = currentContext() ?: return
+        if (!sameAuthority(captured, currentContext())) return
+        val token = writeRepository.beginIntent(captured, target)
+        launchCaptured(target, captured) { context ->
+            writeRepository.unfollow(context, target, token)
+                .toOwnerState(target, ArtistFollowRelationState.NotFollowed)
+        }
     }
 
     private fun launch(
@@ -74,6 +86,14 @@ class ArtistFollowOwner(
         operation: suspend (AuthenticatedRequestContext) -> ArtistFollowOwnerState,
     ) {
         val captured = currentContext() ?: return
+        launchCaptured(target, captured, operation)
+    }
+
+    private fun launchCaptured(
+        target: ArtistFollowTarget,
+        captured: AuthenticatedRequestContext,
+        operation: suspend (AuthenticatedRequestContext) -> ArtistFollowOwnerState,
+    ) {
         if (!sameAuthority(captured, currentContext())) return
         val generation = operationGeneration.incrementAndGet()
         bind(captured)

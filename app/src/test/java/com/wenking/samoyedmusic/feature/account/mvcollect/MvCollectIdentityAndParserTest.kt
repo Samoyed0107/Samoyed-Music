@@ -33,11 +33,7 @@ class MvCollectIdentityAndParserTest {
     fun qualification_bindsProviderBatchSongRelationToExactProviderMvId() = runBlocking {
         val song = songRef("7")
         val video = videoRef("3520")
-        val identity = MvCollectIdentity.fromProviderSongRelation(
-            repository = providerRelationRepository(song, video),
-            songRef = song,
-            expectedVideoRef = video,
-        )
+        val identity = MvCollectTrustedTestFixtures.fromProviderRelation(song, video)
         assertNotNull(identity)
         assertEquals(3520L, identity?.providerMvId)
         assertEquals(videoRef("3520"), identity?.videoRef)
@@ -47,20 +43,14 @@ class MvCollectIdentityAndParserTest {
     fun qualification_rejectsWrongProviderOrInvalidProviderIds() = runBlocking {
         val validSong = songRef("7")
         val validVideo = videoRef("3520")
-        val repository = providerRelationRepository(validSong, validVideo)
         assertNull(
-            MvCollectIdentity.fromProviderSongRelation(
-                repository = repository,
-                songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "not-an-id"),
-                expectedVideoRef = validVideo,
+            MvCollectTrustedTestFixtures.fromProviderRelation(
+                RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "not-an-id"),
+                validVideo,
             ),
         )
         assertNull(
-            MvCollectIdentity.fromProviderSongRelation(
-                repository = repository,
-                songRef = validSong,
-                expectedVideoRef = videoRef("0"),
-            ),
+            MvCollectTrustedTestFixtures.fromProviderRelation(validSong, videoRef("0")),
         )
     }
 
@@ -84,27 +74,33 @@ class MvCollectIdentityAndParserTest {
                 expectedVideoRef = callerDeclared.videoRef,
             ),
         )
-    }
 
-    @Test
-    fun routedSearchQualificationRequiresExactBackendProfileAndQualifiedRowBinding() = runBlocking {
-        val standard = routedSearch("3520", KugouBackend.STANDARD)
-        val standardIdentity = requireNotNull(MvCollectIdentity.fromRoutedSearch(standard))
-        assertEquals(3520L, standardIdentity.providerMvId)
-        val song = songRef("7")
-        val video = videoRef("3520")
-        val relationIdentity = requireNotNull(
+        assertNull(
             MvCollectIdentity.fromProviderSongRelation(
                 repository = providerRelationRepository(song, video),
                 songRef = song,
                 expectedVideoRef = video,
             ),
         )
+    }
+
+    @Test
+    fun routedSearchQualificationRequiresExactBackendProfileAndQualifiedRowBinding() = runBlocking {
+        val standard = routedSearch("3520", KugouBackend.STANDARD)
+        val standardIdentity = requireNotNull(MvCollectTrustedTestFixtures.fromRoutedSearch(standard))
+        assertEquals(3520L, standardIdentity.providerMvId)
+        val song = songRef("7")
+        val video = videoRef("3520")
+        val relationIdentity = requireNotNull(
+            MvCollectTrustedTestFixtures.fromProviderRelation(song, video),
+        )
         assertEquals(relationIdentity, standardIdentity)
         assertEquals(relationIdentity.hashCode(), standardIdentity.hashCode())
 
         val lite = routedSearch("3521", KugouBackend.LITE)
-        assertEquals(3521L, MvCollectIdentity.fromRoutedSearch(lite)?.providerMvId)
+        assertEquals(3521L, MvCollectTrustedTestFixtures.fromRoutedSearch(lite)?.providerMvId)
+        assertNull(MvCollectIdentity.fromRoutedSearch(standard))
+        assertNull(MvCollectIdentity.fromRoutedSearch(lite))
 
         assertNull(
             MvCollectIdentity.fromRoutedSearch(

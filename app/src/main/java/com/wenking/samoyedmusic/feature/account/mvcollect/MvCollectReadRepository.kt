@@ -40,7 +40,7 @@ class KugouMvCollectReadRepository(
         var rawCount = 0
         var unresolvedCount = 0
         var duplicate = false
-        val seen = linkedMapOf<Long, MvCollectRowSubtype>()
+        val seen = linkedMapOf<Long, MvCollectRow>()
 
         while (true) {
             if (!isContextCurrent(context)) return MvCollectState.Unknown
@@ -70,6 +70,21 @@ class KugouMvCollectReadRepository(
                 return MvCollectState.Unknown
             }
 
+            val total = requireNotNull(expectedTotal)
+            val projectedRawCount = rawCount + page.rawRowCount
+            val projectedUnresolved = unresolvedCount + page.unresolvedRowCount
+            if (projectedRawCount > total || projectedUnresolved != 0) return MvCollectState.Unknown
+
+            var duplicateConflict = false
+            for (row in page.rows) {
+                val previous = seen.putIfAbsent(row.providerMvId, row)
+                if (previous != null) {
+                    duplicate = true
+                    if (previous != row) duplicateConflict = true
+                }
+            }
+            if (duplicate || duplicateConflict) return MvCollectState.Unknown
+
             val matching = page.rows.filter { it.providerMvId == target.providerMvId }
             if (matching.any { it.subtype == MvCollectRowSubtype.Short }) return MvCollectState.Unknown
             if (matching.any { it.subtype == MvCollectRowSubtype.Mv }) {
@@ -77,14 +92,8 @@ class KugouMvCollectReadRepository(
                 return MvCollectState.Collected
             }
 
-            for (row in page.rows) {
-                val previous = seen.putIfAbsent(row.providerMvId, row.subtype)
-                if (previous != null) duplicate = true
-            }
-            rawCount += page.rawRowCount
-            unresolvedCount += page.unresolvedRowCount
-            val total = requireNotNull(expectedTotal)
-            if (rawCount > total) return MvCollectState.Unknown
+            rawCount = projectedRawCount
+            unresolvedCount = projectedUnresolved
             if (rawCount == total) {
                 if (!isContextCurrent(context)) return MvCollectState.Unknown
                 return if (unresolvedCount == 0 && !duplicate) {

@@ -115,7 +115,7 @@ class MvCollectOwnerTest {
             )
         }
         return runBlocking {
-            requireNotNull(MvCollectIdentity.fromProviderSongRelation(repository, song, video))
+            requireNotNull(MvCollectTrustedTestFixtures.fromProviderRelation(song, video))
         }
     }
 

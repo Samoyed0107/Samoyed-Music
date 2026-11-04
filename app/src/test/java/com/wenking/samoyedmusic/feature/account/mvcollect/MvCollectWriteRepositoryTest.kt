@@ -79,6 +79,38 @@ class MvCollectWriteRepositoryTest {
     }
 
     @Test
+    fun contradictoryPositivePostReadCannotUpgradeCollectToSucceeded() = runBlocking {
+        val responses = ArrayDeque(
+            listOf(
+                """{"status":1,"error_code":0,"data":{"ver":7,"ctotal":0,"info":[]}}""",
+                """{"status":1}""",
+                """{"status":1,"error_code":0,"data":{"ver":7,"ctotal":0,"info":[{"video_id":3520,"is_short":0,"provider":"A","video_name":"MV"}]}}""",
+            ),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val executor = AuthenticatedRequestExecutor { request ->
+            requests += request
+            AuthenticatedResponse(200, responses.removeFirst())
+        }
+        val context = AuthenticatedRequestContext(
+            accountIdentity = AccountIdentity(AccountProvider.KUGOU, "42"),
+            sessionGeneration = SessionGeneration(1, KugouSessionNamespace.STANDARD),
+            provider = AccountProvider.KUGOU,
+            deviceContext = AuthenticatedDeviceContext("mid", "uuid", "dfid", "android"),
+            executor = executor,
+            sessionNamespace = KugouSessionNamespace.STANDARD,
+        )
+        val read = KugouMvCollectReadRepository(
+            profile = MvCollectBackendProfile.Standard1005_20489,
+            gate = openGate(),
+            isContextCurrent = { true },
+        )
+        val outcome = repository(read).collect(context, target())
+        assertTrue(outcome is MvCollectWriteOutcome.Ambiguous)
+        assertEquals(1, requests.count { it.purpose == MV_COLLECT_MUTATE_PURPOSE })
+    }
+
+    @Test
     fun closedProviderGateStopsBeforeReadOrWrite() = runBlocking {
         var reads = 0
         val reader = object : MvCollectReadStateRepository {
@@ -187,6 +219,6 @@ class MvCollectWriteRepositoryTest {
                 ),
             )
         }
-        return requireNotNull(MvCollectIdentity.fromProviderSongRelation(repository, song, ref))
+        return requireNotNull(MvCollectTrustedTestFixtures.fromProviderRelation(song, ref))
     }
 }

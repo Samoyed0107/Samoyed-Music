@@ -59,12 +59,22 @@ class MvCollectOwner(
         }
     }
 
-    fun collect(target: MvCollectIdentity) = launch(target) { context ->
-        writer.collect(context, target).toOwnerState(target, MvCollectState.Collected)
+    fun collect(target: MvCollectIdentity) {
+        val captured = currentContext() ?: return
+        if (!sameAuthority(captured, currentContext())) return
+        val token = writer.beginIntent(captured, target)
+        launchCaptured(target, captured) { context ->
+            writer.collect(context, target, token).toOwnerState(target, MvCollectState.Collected)
+        }
     }
 
-    fun cancel(target: MvCollectIdentity) = launch(target) { context ->
-        writer.cancel(context, target).toOwnerState(target, MvCollectState.NotCollected)
+    fun cancel(target: MvCollectIdentity) {
+        val captured = currentContext() ?: return
+        if (!sameAuthority(captured, currentContext())) return
+        val token = writer.beginIntent(captured, target)
+        launchCaptured(target, captured) { context ->
+            writer.cancel(context, target, token).toOwnerState(target, MvCollectState.NotCollected)
+        }
     }
 
     private fun launch(
@@ -72,6 +82,14 @@ class MvCollectOwner(
         operation: suspend (AuthenticatedRequestContext) -> MvCollectOwnerState,
     ) {
         val captured = currentContext() ?: return
+        launchCaptured(target, captured, operation)
+    }
+
+    private fun launchCaptured(
+        target: MvCollectIdentity,
+        captured: AuthenticatedRequestContext,
+        operation: suspend (AuthenticatedRequestContext) -> MvCollectOwnerState,
+    ) {
         if (!sameAuthority(captured, currentContext())) return
         val generation = operationGeneration.incrementAndGet()
         bind(captured)
