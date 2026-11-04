@@ -72,6 +72,9 @@ class AccountWriteStateOwner(
     fun createPlaylist(context: AuthenticatedRequestContext, command: CreatePlaylistCommand) =
         launchSingle(context) { repository.createPlaylist(context, command) }
 
+    fun renameOwnedPlaylist(context: AuthenticatedRequestContext, command: RenameOwnedPlaylistCommand) =
+        launchSingle(context) { repository.renameOwnedPlaylist(context, command) }
+
     fun deletePlaylist(context: AuthenticatedRequestContext, providerListId: String) =
         launchSingle(context) { repository.deletePlaylist(context, providerListId) }
 

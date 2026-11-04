@@ -44,7 +44,7 @@ internal class KugouAccountReadRepository(
     private val pageSize: Int = 30,
     private val maxPages: Int = 200,
     private val diagnosticSink: AccountMembershipDiagnosticSink = ::logAccountMembershipDiagnostic,
-) : AccountReadRepository {
+) : AccountReadRepository, KugouPlaylistRenameReadRepository {
     private val membershipPageSize: Int = 300
 
     init {
@@ -52,9 +52,39 @@ internal class KugouAccountReadRepository(
         require(maxPages in 1..1_000)
     }
 
-    override suspend fun readPlaylists(context: AuthenticatedRequestContext): AccountReadResult<AccountLibrarySnapshot> {
+    override suspend fun readPlaylists(context: AuthenticatedRequestContext): AccountReadResult<AccountLibrarySnapshot> =
+        when (val result = readPlaylistSync(context, captureRenameMetadata = false)) {
+            is AccountReadResult.Failure -> result
+            is AccountReadResult.Success -> AccountReadResult.Success(result.value.library)
+        }
+
+    override suspend fun readPlaylistsForRename(
+        context: AuthenticatedRequestContext,
+    ): AccountReadResult<KugouAccountPlaylistRenameSnapshot> {
+        if (context.sessionNamespace != KugouSessionNamespace.STANDARD) return invalid()
+        return when (val result = readPlaylistSync(context, captureRenameMetadata = true)) {
+            is AccountReadResult.Failure -> result
+            is AccountReadResult.Success -> AccountReadResult.Success(
+                KugouAccountPlaylistRenameSnapshot(
+                    accountIdentity = context.accountIdentity,
+                    sessionGeneration = context.sessionGeneration,
+                    sessionNamespace = context.sessionNamespace,
+                    backend = KugouBackend.STANDARD,
+                    library = result.value.library,
+                    metadataByProviderListId = result.value.renameMetadata,
+                ),
+            )
+        }
+    }
+
+    private suspend fun readPlaylistSync(
+        context: AuthenticatedRequestContext,
+        captureRenameMetadata: Boolean,
+    ): AccountReadResult<PlaylistSyncEvidence> {
         val backend = context.collectionBackend()
+        if (captureRenameMetadata && backend != KugouBackend.STANDARD) return invalid()
         val playlists = mutableListOf<AccountPlaylistMembership>()
+        val renameMetadata = linkedMapOf<String, KugouPlaylistModifyMetadata>()
         val fingerprints = mutableSetOf<String>()
         val seenProviderListIds = mutableSetOf<String>()
         var expectedTotalVersion: Long? = null
@@ -69,6 +99,7 @@ internal class KugouAccountReadRepository(
                     response = response.value,
                     context = context,
                     lite = backend == KugouBackend.LITE,
+                    captureRenameMetadata = captureRenameMetadata,
                 )
             }
             val pageValue = when (parsed) {
@@ -89,19 +120,28 @@ internal class KugouAccountReadRepository(
                 if (!seenProviderListIds.add(playlist.providerListId)) return invalid()
                 playlists += playlist
             }
+            if (captureRenameMetadata) {
+                pageValue.renameMetadata.forEach { (providerListId, metadata) ->
+                    if (renameMetadata.putIfAbsent(providerListId, metadata) != null) return invalid()
+                }
+            }
             rawRows += pageValue.rawRowCount
             if (rawRows > providerTotal) return invalid()
             if (rawRows < providerTotal && pageValue.rawRowCount < pageSize) return invalid()
             if (rawRows == providerTotal) {
                 val favorites = playlists.filter { it.systemKind == AccountPlaylistSystemKind.Favorites }
                 if (favorites.size > 1) return invalid()
-                return AccountReadResult.Success(
-                    AccountLibrarySnapshot(
+                val library = AccountLibrarySnapshot(
                         accountIdentity = context.accountIdentity,
                         sessionGeneration = context.sessionGeneration,
                         totalVersion = expectedTotalVersion ?: pageValue.totalVersion,
                         playlists = playlists.toList(),
                         favorites = favorites.singleOrNull(),
+                    )
+                return AccountReadResult.Success(
+                    PlaylistSyncEvidence(
+                        library = library,
+                        renameMetadata = renameMetadata.toMap(),
                     ),
                 )
             }
@@ -313,6 +353,7 @@ internal class KugouAccountReadRepository(
         response: AuthenticatedResponse,
         context: AuthenticatedRequestContext,
         lite: Boolean,
+        captureRenameMetadata: Boolean,
     ): AccountReadResult<PlaylistPageEvidence> {
         val data = when (val envelope = if (lite) parseLiteEnvelope(response.body) else parseEnvelope(response.body)) {
             is AccountReadResult.Failure -> return envelope
@@ -321,6 +362,11 @@ internal class KugouAccountReadRepository(
         if (lite) {
             val providerUserId = data.firstString("userid", "user_id") ?: return invalid()
             if (!providerIdentityMatches(context.accountIdentity.nativeUserId, providerUserId)) return invalid()
+        } else if (captureRenameMetadata) {
+            if (data.has("userid")) {
+                val providerUserId = data.rawProviderIdentityOrNull("userid") ?: return invalid()
+                if (!providerIdentityMatches(context.accountIdentity.nativeUserId, providerUserId)) return invalid()
+            }
         }
         val totalVersion = data.longOrNull("total_ver")?.takeIf { it >= 0L } ?: return invalid()
         val listCount = data.intOrNull("list_count")?.takeIf { it >= 0 } ?: return invalid()
@@ -343,9 +389,17 @@ internal class KugouAccountReadRepository(
             playlistArray.toList()
         }
         val mapped = ArrayList<AccountPlaylistMembership>(rows.size)
+        val renameMetadata = linkedMapOf<String, KugouPlaylistModifyMetadata>()
         for (element in rows) {
             val row = element.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return invalid()
-            mapped += mapPlaylist(row, liteCompatibilityFallback = lite) ?: return invalid()
+            val playlist = mapPlaylist(row, liteCompatibilityFallback = lite) ?: return invalid()
+            mapped += playlist
+            if (captureRenameMetadata) {
+                row.toRenameMetadataOrNull()?.let { metadata ->
+                    if (metadata.providerListId != playlist.providerListId) return invalid()
+                    renameMetadata[metadata.providerListId] = metadata
+                }
+            }
         }
         return AccountReadResult.Success(
             PlaylistPageEvidence(
@@ -353,6 +407,7 @@ internal class KugouAccountReadRepository(
                 providerTotalCount = providerTotal,
                 rawRowCount = rows.size,
                 playlists = mapped,
+                renameMetadata = renameMetadata,
                 fingerprint = rows.joinToString("\u001f") { row -> row.toString() },
             ),
         )
@@ -829,7 +884,13 @@ internal class KugouAccountReadRepository(
         val providerTotalCount: Long,
         val rawRowCount: Int,
         val playlists: List<AccountPlaylistMembership>,
+        val renameMetadata: Map<String, KugouPlaylistModifyMetadata>,
         val fingerprint: String,
+    )
+
+    private data class PlaylistSyncEvidence(
+        val library: AccountLibrarySnapshot,
+        val renameMetadata: Map<String, KugouPlaylistModifyMetadata>,
     )
 
     private data class MembershipPageEvidence(
@@ -918,6 +979,68 @@ internal class KugouAccountReadRepository(
 private fun JsonObject.stringOrNull(name: String): String? = runCatching {
     get(name)?.takeUnless(JsonElement::isJsonNull)?.asString?.trim()?.takeIf(String::isNotEmpty)
 }.getOrNull()
+
+private fun JsonObject.rawProviderIdentityOrNull(name: String): String? {
+    val primitive = get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive ?: return null
+    if (!primitive.isString && !primitive.isNumber) return null
+    return primitive.asString.takeIf(String::isNotBlank)
+}
+
+private fun JsonObject.strictRawStringOrNull(name: String): String? {
+    val primitive = get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive ?: return null
+    return primitive.takeIf { it.isString }?.asString
+}
+
+private fun JsonObject.strictRawIntOrNull(name: String): Int? {
+    val primitive = get(name)?.takeIf(JsonElement::isJsonPrimitive)?.asJsonPrimitive ?: return null
+    if (!primitive.isNumber) return null
+    return primitive.asString.toIntOrNull()
+}
+
+private fun JsonObject.toRenameMetadataOrNull(): KugouPlaylistModifyMetadata? {
+    val listId = rawProviderIdentityOrNull("listid")?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+    val providerType = strictRawIntOrNull("type") ?: return null
+    val providerDefaultFlag = strictRawIntOrNull("is_def") ?: return null
+    if (providerDefaultFlag != 0) return null
+    val currentName = strictRawStringOrNull("name")?.takeIf(String::isNotBlank) ?: return null
+    val sort = strictRawIntOrNull("sort") ?: return null
+    val tags = strictRawStringOrNull("tags") ?: return null
+    val intro = strictRawStringOrNull("intro") ?: return null
+    val privateValue = strictRawIntOrNull("is_pri")?.takeIf { it in 0..1 } ?: return null
+    val mutualValue = if (!has("is_mutual")) {
+        0
+    } else {
+        strictRawIntOrNull("is_mutual")?.takeIf { it in 0..1 } ?: return null
+    }
+    val preservation = JsonObject().apply {
+        addProperty("type", providerType)
+        addProperty("sort", sort)
+        addProperty("tags", tags)
+        addProperty("intro", intro)
+        addProperty("is_pri", privateValue == 1)
+        addProperty("is_mutual", mutualValue == 1)
+        RENAME_PRESERVE_RAW_FIELDS.forEach { field ->
+            val present = this@toRenameMetadataOrNull.has(field)
+            add(field, JsonObject().apply {
+                addProperty("present", present)
+                if (present) {
+                    add("value", this@toRenameMetadataOrNull.get(field).deepCopy())
+                }
+            })
+        }
+    }
+    return KugouPlaylistModifyMetadata(
+        providerListId = listId.toString(),
+        providerType = providerType,
+        currentName = currentName,
+        sort = sort,
+        tags = tags,
+        intro = intro,
+        isPrivate = privateValue == 1,
+        isMutual = mutualValue == 1,
+        preservationFingerprint = preservation.toString(),
+    )
+}
 
 private fun JsonObject.firstString(vararg names: String): String? = names.firstNotNullOfOrNull(::stringOrNull)
 
@@ -1024,3 +1147,18 @@ private fun providerIdentityMatches(expected: String, actual: String): Boolean {
     }
     return canonical(expected) == canonical(actual)
 }
+
+private val RENAME_PRESERVE_RAW_FIELDS = listOf(
+    "pic",
+    "list_create_userid",
+    "list_create_listid",
+    "list_create_gid",
+    "list_create_username",
+    "source",
+    "global_collection_id",
+    "ifpublish",
+    "is_publish",
+    "is_def",
+    "count",
+    "list_ver",
+)

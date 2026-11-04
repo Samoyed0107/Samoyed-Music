@@ -21,8 +21,10 @@ internal val ACCOUNT_WRITE_ADD_LIST_PURPOSE = AuthenticatedRequestPurpose("accou
 internal val ACCOUNT_WRITE_DELETE_LIST_PURPOSE = AuthenticatedRequestPurpose("account-write-cloudlist-delete-list")
 internal val ACCOUNT_WRITE_ADD_SONGS_PURPOSE = AuthenticatedRequestPurpose("account-write-cloudlist-add-songs")
 internal val ACCOUNT_WRITE_DELETE_SONGS_PURPOSE = AuthenticatedRequestPurpose("account-write-cloudlist-delete-songs")
+internal val ACCOUNT_WRITE_RENAME_PLAYLIST_PURPOSE = AuthenticatedRequestPurpose("account-write-cloudlist-modify-list-v4-rename")
 internal const val ACCOUNT_WRITE_ADD_SONGS_ENDPOINT = "/cloudlist.service/v7/add_song"
 internal const val ACCOUNT_WRITE_DELETE_SONGS_ENDPOINT = "/cloudlist.service/v5/delete_songs"
+internal const val ACCOUNT_WRITE_RENAME_PLAYLIST_ENDPOINT = "/cloudlist.service/v4/modify_list"
 
 internal data class AccountWriteDestinationContext(
     val providerListId: String,
@@ -44,6 +46,25 @@ internal data class AccountWriteDeleteContext(
         require(providerListId > 0L)
         require(totalVersion >= 0L)
         require(providerType >= 0)
+    }
+}
+
+internal data class AccountWriteRenameContext(
+    val providerListId: Int,
+    val totalVersion: Long,
+    val providerType: Int,
+    val newName: String,
+    val sort: Int,
+    val tags: String,
+    val intro: String,
+    val isPrivate: Boolean,
+    val isMutual: Boolean,
+) {
+    init {
+        require(providerListId > 0)
+        require(totalVersion >= 0L)
+        require(providerType == 0)
+        require(newName.isNotBlank())
     }
 }
 
@@ -83,6 +104,25 @@ internal class KugouAccountWriteRequestFactory(
             providerPrivateFlag = command.providerPrivateFlag,
             sourceGid = command.canonicalPlaylist.nativeId,
         )),
+    )
+
+    fun renamePlaylist(context: AccountWriteRenameContext): AuthenticatedRequest = AuthenticatedRequest(
+        backend = KugouBackend.STANDARD,
+        purpose = ACCOUNT_WRITE_RENAME_PLAYLIST_PURPOSE,
+        endpoint = ACCOUNT_WRITE_RENAME_PLAYLIST_ENDPOINT,
+        method = "POST",
+        body = gson.toJson(JsonObject().apply {
+            addProperty("total_ver", context.totalVersion)
+            addProperty("listid", context.providerListId)
+            addProperty("type", context.providerType)
+            addProperty("name", context.newName)
+            addProperty("sort", context.sort)
+            addProperty("is_pri", context.isPrivate)
+            addProperty("is_mutual", context.isMutual)
+            addProperty("support_pub", 1)
+            addProperty("tags", context.tags)
+            addProperty("intro", context.intro)
+        }),
     )
 
     fun deletePlaylist(target: AccountWriteDeleteContext): AuthenticatedRequest = deleteList(target)
@@ -229,9 +269,40 @@ internal fun deriveAccountAddScene(provenance: AccountWriteSongProvenance?): Str
 internal sealed interface KugouWriteResponseResult {
     data class Accepted(val providerListId: String? = null) : KugouWriteResponseResult
     data class Rejected(val failure: AccountWriteFailure) : KugouWriteResponseResult
+    data object UnknownAcknowledgement : KugouWriteResponseResult
 }
 
 internal class KugouAccountWriteResponseParser {
+    fun parseRenameV4(response: AuthenticatedResponse): KugouWriteResponseResult {
+        if (response.statusCode == AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS) {
+            return KugouWriteResponseResult.Rejected(AccountWriteFailure.StaleSession)
+        }
+        val root = runCatching {
+            JsonParser.parseString(response.body).takeIf(JsonElement::isJsonObject)?.asJsonObject
+        }.getOrNull() ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        val status = root.strictRenameAckIntOrNull("status")
+            ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        if (status != 1) {
+            return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+        val infoCode = root.objectOrNull("data")
+            ?.objectOrNull("info")
+            ?.strictRenameAckIntOrNull("code")
+            ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        if (response.statusCode != 200) {
+            return if (infoCode == 1) {
+                KugouWriteResponseResult.UnknownAcknowledgement
+            } else {
+                KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+            }
+        }
+        return if (infoCode == 1) {
+            KugouWriteResponseResult.Accepted()
+        } else {
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+    }
+
     fun parseAddSongV7(response: AuthenticatedResponse): KugouWriteResponseResult {
         if (response.statusCode == AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS) {
             return KugouWriteResponseResult.Rejected(AccountWriteFailure.StaleSession)
@@ -315,6 +386,20 @@ private fun JsonObject.firstString(vararg names: String): String? = names.firstN
 
 private fun JsonObject.firstInt(vararg names: String): Int? = names.firstNotNullOfOrNull { name -> intOrNull(name) }
 
+private fun JsonObject.strictRenameAckIntOrNull(name: String): Int? {
+    val primitive = get(name)
+        ?.takeUnless(JsonElement::isJsonNull)
+        ?.takeIf(JsonElement::isJsonPrimitive)
+        ?.asJsonPrimitive
+        ?.takeIf { it.isNumber }
+        ?: return null
+    val raw = primitive.asString
+    if (!RENAME_ACK_INTEGER.matches(raw)) return null
+    return raw.toIntOrNull()
+}
+
 private fun JsonObject.intOrNull(name: String): Int? = runCatching {
     get(name)?.takeUnless(JsonElement::isJsonNull)?.asInt
 }.getOrNull()
+
+private val RENAME_ACK_INTEGER = Regex("-?(?:0|[1-9][0-9]*)")

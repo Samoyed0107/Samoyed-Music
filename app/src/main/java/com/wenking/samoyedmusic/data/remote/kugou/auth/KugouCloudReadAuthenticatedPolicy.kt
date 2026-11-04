@@ -21,6 +21,7 @@ import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_ADD_L
 import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_ADD_SONGS_PURPOSE
 import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_DELETE_LIST_PURPOSE
 import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_DELETE_SONGS_PURPOSE
+import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_RENAME_PLAYLIST_PURPOSE
 import java.io.StringReader
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
@@ -51,6 +52,7 @@ internal fun productionAuthenticatedRequestPolicies(): Map<AuthenticatedRequestP
         ACCOUNT_WRITE_ADD_SONGS_PURPOSE to KugouAccountAddSongsAuthenticatedPolicy(),
         ACCOUNT_WRITE_DELETE_SONGS_PURPOSE to KugouAccountDeleteSongsAuthenticatedPolicy(),
         ACCOUNT_WRITE_DELETE_LIST_PURPOSE to KugouAccountDeleteListAuthenticatedPolicy(),
+        ACCOUNT_WRITE_RENAME_PLAYLIST_PURPOSE to KugouAccountModifyListAuthenticatedPolicy(),
         KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE to KugouTrackerAuthenticatedPolicy(),
         STANDARD_DOWNLOAD_PRIVILEGE_PURPOSE to KugouDownloadPrivilegeAuthenticatedPolicy(),
         com.wenking.samoyedmusic.data.remote.kugou.KUGOU_AUDIO_IDENTITY_PURPOSE to KugouAudioIdentityAuthenticatedPolicy(),

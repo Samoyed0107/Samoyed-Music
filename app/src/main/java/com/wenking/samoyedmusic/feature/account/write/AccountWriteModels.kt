@@ -45,6 +45,16 @@ data class CreatePlaylistCommand(
     }
 }
 
+data class RenameOwnedPlaylistCommand(
+    val providerListId: String,
+    val newName: String,
+) {
+    init {
+        require(providerListId.isNotBlank())
+        require(newName.isNotBlank())
+    }
+}
+
 data class SavePlaylistCommand(
     val canonicalPlaylist: RemoteCatalogRef,
     val name: String,

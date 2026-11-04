@@ -183,6 +183,18 @@ internal fun standardAccountDeleteAesDecrypt(input: ByteArray, seed: String): By
     aesCbcDecrypt(input, key, iv)
 }.getOrNull()
 
+internal fun standardV4ModifyListAesEncrypt(input: ByteArray, seed: String): ByteArray {
+    requireV4ModifyListSeed(seed)
+    val (key, iv) = playlistAesMaterial(seed)
+    return aesCbcEncrypt(input, key, iv)
+}
+
+internal fun standardV4ModifyListAesDecrypt(input: ByteArray, seed: String): ByteArray? = runCatching {
+    requireV4ModifyListSeed(seed)
+    val (key, iv) = playlistAesMaterial(seed)
+    aesCbcDecrypt(input, key, iv)
+}.getOrNull()
+
 private fun rsaPkcs1Encrypt(input: ByteArray, publicKey: PublicKey): ByteArray =
     Cipher.getInstance("RSA/ECB/PKCS1Padding").run {
         init(Cipher.ENCRYPT_MODE, publicKey)
@@ -254,6 +266,12 @@ private fun requireCloudAesSeed(value: String) {
 private fun requireAccountDeleteAesSeed(value: String) {
     require(value.length == 6 && value.all { it in '0'..'9' || it in 'a'..'z' || it in 'A'..'Z' }) {
         "Account DELETE_LIST AES seed must be six alphanumeric ASCII characters."
+    }
+}
+
+private fun requireV4ModifyListSeed(value: String) {
+    require(value.length == 6 && value.all { it in '0'..'9' || it in 'a'..'z' || it in 'A'..'Z' }) {
+        "Standard V4 modify_list AES seed must be six alphanumeric ASCII characters."
     }
 }
 

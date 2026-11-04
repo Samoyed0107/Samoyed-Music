@@ -309,6 +309,37 @@ class AccountWriteStateOwnerTest {
         assertEquals(AccountWriteState.Idle, owner.state)
     }
 
+    @Test
+    fun renameFromOldAccountCannotPublishOrRefreshAfterAuthorityChanges() {
+        val scope = TestScope(StandardTestDispatcher())
+        val original = context("user-a", 21)
+        var current: AuthenticatedRequestContext? = original
+        val pending = CompletableDeferred<AccountWriteOutcome>()
+        var refreshes = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> error("unexpected") },
+                rename = { _, _ -> pending.await() },
+            ),
+            currentContext = { current },
+            requestScope = scope,
+            onReconciledSuccess = { refreshes += 1 },
+        )
+
+        owner.renameOwnedPlaylist(original, RenameOwnedPlaylistCommand("3003", "Renamed"))
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountWriteState.Pending)
+
+        current = context("user-b", 22)
+        owner.refreshAuthBinding()
+        assertEquals(AccountWriteState.Idle, owner.state)
+        pending.complete(AccountWriteOutcome.Succeeded(providerListId = "3003"))
+        scope.advanceUntilIdle()
+
+        assertEquals(AccountWriteState.Idle, owner.state)
+        assertEquals(0, refreshes)
+    }
+
     private fun song() = AccountWriteSong(
         canonicalSong = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "song-1"),
         providerHash = "hash",
@@ -333,11 +364,13 @@ class AccountWriteStateOwnerTest {
 
     private class FakeWriteRepository(
         private val favorite: suspend (AuthenticatedRequestContext, AccountWriteSong) -> AccountWriteOutcome,
+        private val rename: suspend (AuthenticatedRequestContext, RenameOwnedPlaylistCommand) -> AccountWriteOutcome = { _, _ -> error("unexpected") },
         private val remove: suspend (AuthenticatedRequestContext, List<String>, List<RemoteCatalogRef>) -> AccountWriteMultiTargetResult = { _, _, _ -> error("unexpected") },
     ) : AccountWriteRepository {
         override suspend fun favoriteSong(context: AuthenticatedRequestContext, song: AccountWriteSong) = favorite(context, song)
         override suspend fun unfavoriteSong(context: AuthenticatedRequestContext, song: RemoteCatalogRef) = unexpected()
         override suspend fun createPlaylist(context: AuthenticatedRequestContext, command: CreatePlaylistCommand) = unexpected()
+        override suspend fun renameOwnedPlaylist(context: AuthenticatedRequestContext, command: RenameOwnedPlaylistCommand) = rename(context, command)
         override suspend fun deletePlaylist(context: AuthenticatedRequestContext, providerListId: String) = unexpected()
         override suspend fun savePlaylist(context: AuthenticatedRequestContext, command: SavePlaylistCommand) = unexpected()
         override suspend fun unsavePlaylist(context: AuthenticatedRequestContext, canonicalPlaylist: RemoteCatalogRef) = unexpected()

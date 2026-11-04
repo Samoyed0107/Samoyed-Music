@@ -3,16 +3,21 @@ package com.wenking.samoyedmusic.feature.account.write.remote
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
 import com.wenking.samoyedmusic.feature.account.library.AccountReadFailure
 import com.wenking.samoyedmusic.feature.account.library.AccountReadRepository
 import com.wenking.samoyedmusic.feature.account.library.AccountReadResult
+import com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountPlaylistRenameSnapshot
 import com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountReadRepository
+import com.wenking.samoyedmusic.feature.account.library.remote.KugouPlaylistRenameReadRepository
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteFailure
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteMultiTargetResult
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteOutcome
@@ -20,6 +25,7 @@ import com.wenking.samoyedmusic.feature.account.write.AccountWriteRepository
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteTargetResult
 import com.wenking.samoyedmusic.feature.account.write.CreatePlaylistCommand
+import com.wenking.samoyedmusic.feature.account.write.RenameOwnedPlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
 import kotlinx.coroutines.CancellationException
 
@@ -115,6 +121,86 @@ internal class KugouAccountWriteRepository(
             AccountWriteOutcome.Succeeded(providerListId = assigned)
         } else {
             AccountWriteOutcome.AmbiguousCreateOutcome
+        }
+    }
+
+    override suspend fun renameOwnedPlaylist(
+        context: AuthenticatedRequestContext,
+        command: RenameOwnedPlaylistCommand,
+    ): AccountWriteOutcome {
+        if (
+            context.sessionNamespace != KugouSessionNamespace.STANDARD ||
+            context.sessionGeneration.namespace != context.sessionNamespace
+        ) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val providerListId = command.providerListId.toIntOrNull()?.takeIf { it > 0 }
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.TargetMissing)
+        val preRead = readRenameSnapshot(context)
+        val pre = preRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(preRead.failure))
+        val preRows = pre.library.playlists.filter { it.providerListId == command.providerListId }
+        if (preRows.isEmpty()) return AccountWriteOutcome.Failed(AccountWriteFailure.TargetMissing)
+        if (preRows.size != 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val preRow = preRows.single()
+        if (preRow.relationship != AccountPlaylistRelationship.Owned) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.TargetNotOwned)
+        }
+        if (preRow.systemKind != AccountPlaylistSystemKind.Regular || preRow.providerType != 0) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val preMetadata = pre.metadataByProviderListId[command.providerListId]
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        if (preMetadata.providerType != 0 || preMetadata.providerListId != command.providerListId) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        if (preMetadata.currentName == command.newName) return AccountWriteOutcome.NoOpAlreadySatisfied
+
+        val request = try {
+            requestFactory.renamePlaylist(
+                AccountWriteRenameContext(
+                    providerListId = providerListId,
+                    totalVersion = pre.library.totalVersion,
+                    providerType = preMetadata.providerType,
+                    newName = command.newName,
+                    sort = preMetadata.sort,
+                    tags = preMetadata.tags,
+                    intro = preMetadata.intro,
+                    isPrivate = preMetadata.isPrivate,
+                    isMutual = preMetadata.isMutual,
+                ),
+            )
+        } catch (_: IllegalArgumentException) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val write = execute(context, request, false)
+
+        val postRead = readRenameSnapshot(context)
+        val post = postRead.value ?: return AccountWriteOutcome.Ambiguous
+        if (post.library.totalVersion < pre.library.totalVersion) return AccountWriteOutcome.Ambiguous
+        val postRows = post.library.playlists.filter { it.providerListId == command.providerListId }
+        if (postRows.size != 1) return AccountWriteOutcome.Ambiguous
+        val postRow = postRows.single()
+        if (
+            postRow.relationship != AccountPlaylistRelationship.Owned ||
+            postRow.systemKind != AccountPlaylistSystemKind.Regular ||
+            postRow.providerType != 0
+        ) {
+            return AccountWriteOutcome.Ambiguous
+        }
+        val postMetadata = post.metadataByProviderListId[command.providerListId]
+            ?: return AccountWriteOutcome.Ambiguous
+        if (
+            postMetadata.providerType != preMetadata.providerType ||
+            postMetadata.preservationFingerprint != preMetadata.preservationFingerprint
+        ) {
+            return AccountWriteOutcome.Ambiguous
+        }
+        return when {
+            postMetadata.currentName == command.newName ->
+                AccountWriteOutcome.Succeeded(providerListId = command.providerListId)
+            postMetadata.currentName == preMetadata.currentName && write is WriteAttempt.Rejected ->
+                AccountWriteOutcome.Failed(write.failure)
+            else -> AccountWriteOutcome.Ambiguous
         }
     }
 
@@ -395,6 +481,31 @@ internal class KugouAccountWriteRepository(
         }
     }
 
+    private suspend fun readRenameSnapshot(
+        context: AuthenticatedRequestContext,
+    ): ReadValue<KugouAccountPlaylistRenameSnapshot> {
+        val renameReadRepository = readRepository as? KugouPlaylistRenameReadRepository
+            ?: return ReadValue(failure = AccountWriteFailure.InvalidAuthoritativeState)
+        return when (val result = renameReadRepository.readPlaylistsForRename(context)) {
+            is AccountReadResult.Failure -> ReadValue(failure = mapReadFailure(result.failure))
+            is AccountReadResult.Success -> {
+                val value = result.value
+                if (
+                    value.accountIdentity != context.accountIdentity ||
+                    value.sessionGeneration != context.sessionGeneration ||
+                    value.sessionNamespace != KugouSessionNamespace.STANDARD ||
+                    value.backend != KugouBackend.STANDARD ||
+                    value.library.accountIdentity != context.accountIdentity ||
+                    value.library.sessionGeneration != context.sessionGeneration
+                ) {
+                    ReadValue(failure = AccountWriteFailure.InvalidAuthoritativeState)
+                } else {
+                    ReadValue(value = value)
+                }
+            }
+        }
+    }
+
     private suspend fun readMembership(
         context: AuthenticatedRequestContext,
         providerListId: String,
@@ -420,11 +531,13 @@ internal class KugouAccountWriteRepository(
             val parsed = when (request.endpoint) {
                 ACCOUNT_WRITE_ADD_SONGS_ENDPOINT -> responseParser.parseAddSongV7(response)
                 ACCOUNT_WRITE_DELETE_SONGS_ENDPOINT -> responseParser.parseDeleteSongsV5(response)
+                ACCOUNT_WRITE_RENAME_PLAYLIST_ENDPOINT -> responseParser.parseRenameV4(response)
                 else -> responseParser.parse(response, requireProviderListId)
             }
             when (parsed) {
                 is KugouWriteResponseResult.Accepted -> WriteAttempt.Accepted(parsed.providerListId)
                 is KugouWriteResponseResult.Rejected -> WriteAttempt.Rejected(parsed.failure)
+                KugouWriteResponseResult.UnknownAcknowledgement -> WriteAttempt.UnknownAcknowledgement
             }
         }
     } catch (cancelled: CancellationException) {
@@ -486,12 +599,14 @@ internal class KugouAccountWriteRepository(
     private sealed interface WriteAttempt {
         data class Accepted(val providerListId: String?) : WriteAttempt
         data class Rejected(val failure: AccountWriteFailure) : WriteAttempt
+        data object UnknownAcknowledgement : WriteAttempt
         data object TransportAmbiguous : WriteAttempt
     }
 
     private fun WriteAttempt.failureWhenNotReconciled(): AccountWriteFailure = when (this) {
         is WriteAttempt.Accepted -> AccountWriteFailure.GenericProviderFailure
         is WriteAttempt.Rejected -> failure
+        WriteAttempt.UnknownAcknowledgement -> AccountWriteFailure.TransportNotConfirmed
         WriteAttempt.TransportAmbiguous -> AccountWriteFailure.TransportNotConfirmed
     }
 }

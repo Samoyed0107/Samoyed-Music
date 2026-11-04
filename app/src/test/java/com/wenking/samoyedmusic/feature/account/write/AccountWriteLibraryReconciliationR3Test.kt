@@ -284,6 +284,7 @@ class AccountWriteLibraryReconciliationR3Test {
         override suspend fun favoriteSong(context: AuthenticatedRequestContext, song: AccountWriteSong) = unexpected()
         override suspend fun unfavoriteSong(context: AuthenticatedRequestContext, song: RemoteCatalogRef) = unexpected()
         override suspend fun createPlaylist(context: AuthenticatedRequestContext, command: CreatePlaylistCommand) = unexpected()
+        override suspend fun renameOwnedPlaylist(context: AuthenticatedRequestContext, command: RenameOwnedPlaylistCommand) = unexpected()
         override suspend fun deletePlaylist(context: AuthenticatedRequestContext, providerListId: String) = unexpected()
         override suspend fun savePlaylist(context: AuthenticatedRequestContext, command: SavePlaylistCommand) = unexpected()
         override suspend fun unsavePlaylist(context: AuthenticatedRequestContext, canonicalPlaylist: RemoteCatalogRef) = unexpected()

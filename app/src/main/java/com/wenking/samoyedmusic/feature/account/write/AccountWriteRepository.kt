@@ -13,6 +13,11 @@ interface AccountWriteRepository {
         command: CreatePlaylistCommand,
     ): AccountWriteOutcome
 
+    suspend fun renameOwnedPlaylist(
+        context: AuthenticatedRequestContext,
+        command: RenameOwnedPlaylistCommand,
+    ): AccountWriteOutcome
+
     suspend fun deletePlaylist(context: AuthenticatedRequestContext, providerListId: String): AccountWriteOutcome
 
     suspend fun savePlaylist(
