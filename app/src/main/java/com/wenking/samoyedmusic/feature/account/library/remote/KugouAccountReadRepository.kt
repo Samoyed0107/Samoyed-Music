@@ -26,6 +26,7 @@ import com.wenking.samoyedmusic.feature.account.library.AccountMembershipListKin
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistCreatorIdentity
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackProviderWriteMetadata
@@ -812,10 +813,23 @@ internal class KugouAccountReadRepository(
         val providerListId = row.firstString("listid", "list_id") ?: return null
         val title = row.stringOrNull("name") ?: return null
         val count = row.intOrNull("count")?.also { if (it < 0) return null }
-        val canonicalPlaylist = row.stringOrNull("global_collection_id")?.let { nativeId ->
-            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, nativeId)
-        }
         val providerType = row.intOrNull("type") ?: return null
+        val providerSource = row.intOrNull("source")
+        val savedResourceKind = when {
+            providerType != 1 -> AccountSavedResourceKind.Unknown
+            providerSource == 1 -> AccountSavedResourceKind.Playlist
+            providerSource == 2 -> AccountSavedResourceKind.Album
+            else -> AccountSavedResourceKind.Unknown
+        }
+        val canProjectGlobalCollectionAsPlaylist =
+            providerType != 1 ||
+                providerSource == null ||
+                savedResourceKind == AccountSavedResourceKind.Playlist
+        val canonicalPlaylist = row.stringOrNull("global_collection_id")
+            ?.takeIf { canProjectGlobalCollectionAsPlaylist }
+            ?.let { nativeId ->
+                RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, nativeId)
+            }
         val providerListVersion = row.intOrNull("list_ver")?.takeIf { it >= 0 } ?: return null
         val relationship = when (providerType) {
             0 -> AccountPlaylistRelationship.Owned
@@ -863,6 +877,8 @@ internal class KugouAccountReadRepository(
             systemKind = systemKind,
             providerDefaultFlag = providerDefaultFlag,
             tags = extractTags(row.get("tags")),
+            providerSource = providerSource,
+            savedResourceKind = savedResourceKind,
         )
     }
 

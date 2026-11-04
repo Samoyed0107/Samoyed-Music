@@ -17,6 +17,12 @@ enum class AccountPlaylistSystemKind {
     Favorites,
 }
 
+enum class AccountSavedResourceKind {
+    Playlist,
+    Album,
+    Unknown,
+}
+
 data class AccountPlaylistCreatorIdentity(
     val providerUserId: String?,
     val displayName: String?,
@@ -43,6 +49,8 @@ data class AccountPlaylistMembership(
     val systemKind: AccountPlaylistSystemKind,
     val providerDefaultFlag: Int?,
     val tags: List<String>,
+    val providerSource: Int? = null,
+    val savedResourceKind: AccountSavedResourceKind = AccountSavedResourceKind.Unknown,
 ) {
     init {
         require(providerListId.isNotBlank())

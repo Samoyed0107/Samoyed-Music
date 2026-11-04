@@ -16,6 +16,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
 import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
 import com.wenking.samoyedmusic.feature.account.library.AccountReadFailure
@@ -30,6 +31,133 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouAccountReadRepositoryTest {
+    @Test
+    fun savedRootSourceKindPreservesPlaylistAndAlbumDistinctionWithoutInventingAlbumIdentity() = runBlocking {
+        val sameTitle = "同名收藏"
+        val responses = ArrayDeque(
+            listOf(
+                AuthenticatedResponse(
+                    200,
+                    playlistEnvelope(
+                        totalVersion = 90,
+                        listCount = 2,
+                        collectCount = 2,
+                        rows = listOf(
+                            playlistRow(
+                                listId = "saved-playlist",
+                                gid = "playlist-global-id",
+                                type = 1,
+                                isDef = 0,
+                                title = sameTitle,
+                                source = 1,
+                            ),
+                            playlistRow(
+                                listId = "saved-album-membership",
+                                gid = "must-not-be-treated-as-playlist",
+                                type = 1,
+                                isDef = 0,
+                                title = sameTitle,
+                                source = 2,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val result = KugouAccountReadRepository(pageSize = 30, maxPages = 2)
+            .readPlaylists(context(responses)) as AccountReadResult.Success
+        val savedPlaylist = result.value.playlists.single { it.providerListId == "saved-playlist" }
+        val savedAlbum = result.value.playlists.single { it.providerListId == "saved-album-membership" }
+
+        assertEquals(1, savedPlaylist.providerSource)
+        assertEquals(AccountSavedResourceKind.Playlist, savedPlaylist.savedResourceKind)
+        assertEquals(
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, "playlist-global-id"),
+            savedPlaylist.canonicalPlaylist,
+        )
+
+        assertEquals(2, savedAlbum.providerSource)
+        assertEquals(AccountSavedResourceKind.Album, savedAlbum.savedResourceKind)
+        assertNull(savedAlbum.canonicalPlaylist)
+        assertEquals("saved-album-membership", savedAlbum.providerListId)
+        assertEquals("creator-list", savedAlbum.creator?.providerListId)
+        assertEquals(sameTitle, savedAlbum.title)
+        assertEquals(sameTitle, savedPlaylist.title)
+    }
+
+    @Test
+    fun explicitUnknownSavedSourceFailsClosedWithoutDestroyingMembershipOrRawSourceEvidence() = runBlocking {
+        val responses = ArrayDeque(
+            listOf(
+                AuthenticatedResponse(
+                    200,
+                    playlistEnvelope(
+                        totalVersion = 92,
+                        listCount = 1,
+                        collectCount = 1,
+                        rows = listOf(
+                            playlistRow(
+                                listId = "unknown-source-membership",
+                                gid = "must-not-be-projected",
+                                type = 1,
+                                isDef = 0,
+                                title = "Unknown Saved Source",
+                                source = 99,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val result = KugouAccountReadRepository(pageSize = 30, maxPages = 2)
+            .readPlaylists(context(responses)) as AccountReadResult.Success
+        val unknown = result.value.playlists.single()
+
+        assertEquals("unknown-source-membership", unknown.providerListId)
+        assertEquals(99, unknown.providerSource)
+        assertEquals(AccountSavedResourceKind.Unknown, unknown.savedResourceKind)
+        assertNull(unknown.canonicalPlaylist)
+        assertEquals("creator-list", unknown.creator?.providerListId)
+    }
+
+    @Test
+    fun missingSavedSourceRemainsUnknownWhilePreservingLegacyPlaylistProjection() = runBlocking {
+        val responses = ArrayDeque(
+            listOf(
+                AuthenticatedResponse(
+                    200,
+                    playlistEnvelope(
+                        totalVersion = 91,
+                        listCount = 1,
+                        collectCount = 1,
+                        rows = listOf(
+                            playlistRow(
+                                listId = "legacy-saved",
+                                gid = "legacy-global",
+                                type = 1,
+                                isDef = 0,
+                                title = "Legacy Saved",
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val result = KugouAccountReadRepository(pageSize = 30, maxPages = 2)
+            .readPlaylists(context(responses)) as AccountReadResult.Success
+        val legacy = result.value.playlists.single()
+
+        assertNull(legacy.providerSource)
+        assertEquals(AccountSavedResourceKind.Unknown, legacy.savedResourceKind)
+        assertEquals(
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, "legacy-global"),
+            legacy.canonicalPlaylist,
+        )
+    }
+
     @Test
     fun playlists_liveV8TotalIncludesSavedRowsAcrossTwoPages() = runBlocking {
         val rows = (1..31).map { id ->
@@ -925,12 +1053,14 @@ class KugouAccountReadRepositoryTest {
         type: Int,
         isDef: Int,
         title: String,
+        source: Int? = null,
     ): String = buildString {
         append("{\"listid\":\"").append(listId).append("\"")
         gid?.let { append(",\"global_collection_id\":\"").append(it).append("\"") }
         append(",\"name\":\"").append(title).append("\"")
         append(",\"intro\":\"Intro\",\"pic\":\"https://example.invalid/cover.jpg\",\"count\":9")
         append(",\"type\":").append(type)
+        source?.let { append(",\"source\":").append(it) }
         append(",\"list_create_userid\":\"owner-42\",\"list_create_username\":\"Creator\"")
         append(",\"list_create_listid\":\"creator-list\",\"list_create_gid\":\"creator-gid\"")
         append(",\"list_ver\":").append(
