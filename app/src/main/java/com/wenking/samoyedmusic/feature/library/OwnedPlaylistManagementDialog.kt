@@ -3,19 +3,24 @@ package com.wenking.samoyedmusic.feature.library
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.wenking.samoyedmusic.core.design.KcpTheme
@@ -49,6 +54,46 @@ internal fun moveOwnedId(ids: List<String>, from: String, to: String): List<Stri
     return result
 }
 
+/**
+ * Real pointer gesture primitive kept separate from list-order arithmetic so
+ * instrumented Compose tests can exercise direct-touch drag admission.
+ */
+@Composable
+internal fun OwnedPlaylistDragHandle(
+    id: String,
+    authority: String,
+    enabled: Boolean,
+    onStart: () -> Unit,
+    onDelta: (Float) -> Unit,
+    onEnd: () -> Unit,
+) {
+    val enabledNow = rememberUpdatedState(enabled)
+    val startNow = rememberUpdatedState(onStart)
+    val deltaNow = rememberUpdatedState(onDelta)
+    val endNow = rememberUpdatedState(onEnd)
+    Text(
+        "☰",
+        modifier = Modifier
+            .size(48.dp)
+            .testTag("owned-playlist-drag-$id")
+            .pointerInput(id, authority) {
+                detectDragGestures(
+                    onDragStart = { if (enabledNow.value) startNow.value() },
+                    onDragEnd = { endNow.value() },
+                    onDragCancel = { endNow.value() },
+                    onDrag = { change, amount ->
+                        if (enabledNow.value) {
+                            change.consume()
+                            deltaNow.value(amount.y)
+                        }
+                    },
+                )
+            }
+            .wrapContentSize(),
+        style = MaterialTheme.typography.titleLarge,
+    )
+}
+
 internal class OwnedPlaylistLocalOrder(private val context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("owned_playlist_local_order_v1", Context.MODE_PRIVATE)
     private fun key(authority: String): String = "order_" + authority.toByteArray(Charsets.UTF_8)
@@ -71,6 +116,7 @@ internal fun OwnedPlaylistManagementDialog(
     onOrderSaved: (List<String>) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val density = LocalDensity.current
     val applicationContext = LocalContext.current.applicationContext
     val store = remember(applicationContext) { OwnedPlaylistLocalOrder(applicationContext) }
     val owned = remember(content) { manageableOwnedPlaylists(content) }
@@ -80,9 +126,13 @@ internal fun OwnedPlaylistManagementDialog(
     var confirm by remember(authority) { mutableStateOf(false) }
     var dragId by remember(authority) { mutableStateOf<String?>(null) }
     var dragDelta by remember(authority) { mutableFloatStateOf(0f) }
+    val listState = rememberLazyListState()
+    val dragScope = rememberCoroutineScope()
     var submitted by remember(authority) { mutableStateOf(false) }
     var lastAvailable by remember(authority) { mutableStateOf(available) }
     val current = remember(order, available) { orderedOwnedIds(available, order) }
+    val currentOrderState = rememberUpdatedState(current)
+    val dragEnabledState = rememberUpdatedState(!writePending && !submitted)
     LaunchedEffect(available) {
         order = orderedOwnedIds(available, order)
         selected = selected.intersect(available.toSet())
@@ -118,11 +168,23 @@ internal fun OwnedPlaylistManagementDialog(
                     ) { Text("删除所选") }
                 }
                 HorizontalDivider()
-                LazyColumn(modifier = Modifier.weight(1f, fill = false).heightIn(min = 100.dp, max = 490.dp)) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.weight(1f, fill = false).heightIn(min = 100.dp, max = 490.dp),
+                ) {
                     items(current, key = { it }) { id ->
                         val row = owned.firstOrNull { it.routeRef.providerListId == id } ?: return@items
                         Row(
-                            modifier = Modifier.fillMaxWidth().height(62.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(62.dp)
+                                .then(
+                                    if (dragId == id) {
+                                        Modifier.background(KcpTheme.colors.surfaceElevated, RoundedCornerShape(10.dp))
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Checkbox(
@@ -139,30 +201,41 @@ internal fun OwnedPlaylistManagementDialog(
                                 Text(row.summary.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${row.summary.songCount ?: 0} 首", style = MaterialTheme.typography.bodySmall)
                             }
-                            Text(
-                                "☰",
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .pointerInput(id, current, writePending) {
-                                        if (!writePending) detectDragGesturesAfterLongPress(
-                                            onDragStart = { dragId = id; dragDelta = 0f },
-                                            onDragEnd = { dragId = null; dragDelta = 0f },
-                                            onDragCancel = { dragId = null; dragDelta = 0f },
-                                            onDrag = { change, amount ->
-                                                change.consume()
-                                                dragDelta += amount.y
-                                                val threshold = 56.dp.toPx()
-                                                if (kotlin.math.abs(dragDelta) >= threshold) {
-                                                    val index = current.indexOf(id)
-                                                    val next = (index + if (dragDelta > 0f) 1 else -1).coerceIn(0, current.lastIndex)
-                                                    order = moveOwnedId(current, id, current[next])
-                                                    dragDelta = 0f
-                                                }
-                                            },
-                                        )
+                            OwnedPlaylistDragHandle(
+                                id = id,
+                                authority = authority,
+                                enabled = !writePending && !submitted,
+                                onStart = { dragId = id; dragDelta = 0f },
+                                onEnd = { dragId = null; dragDelta = 0f },
+                                onDelta = { amountY ->
+                                    if (dragId == id) {
+                                        dragDelta += amountY
+                                        val liveOrder = currentOrderState.value
+                                        val threshold = with(density) { 34.dp.toPx() }
+                                        if (kotlin.math.abs(dragDelta) >= threshold) {
+                                            val index = liveOrder.indexOf(id)
+                                            if (index >= 0) {
+                                                val direction = if (dragDelta > 0f) 1 else -1
+                                                val next = (index + direction).coerceIn(0, liveOrder.lastIndex)
+                                                if (next != index) order = moveOwnedId(liveOrder, id, liveOrder[next])
+                                            }
+                                            dragDelta = 0f
+                                        }
+                                        val visible = listState.layoutInfo.visibleItemsInfo
+                                        if (visible.isNotEmpty()) {
+                                            val index = liveOrder.indexOf(id)
+                                            val first = visible.first().index
+                                            val last = visible.last().index
+                                            val scrollPx = with(density) { 24.dp.toPx() }
+                                            when {
+                                                amountY < 0f && index >= 0 && index <= first + 1 ->
+                                                    dragScope.launch { listState.scrollBy(-scrollPx) }
+                                                amountY > 0f && index >= 0 && index >= last - 1 ->
+                                                    dragScope.launch { listState.scrollBy(scrollPx) }
+                                            }
+                                        }
                                     }
-                                    .wrapContentSize(),
-                                style = MaterialTheme.typography.titleLarge,
+                                },
                             )
                         }
                     }

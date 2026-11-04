@@ -9,6 +9,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -37,7 +38,8 @@ internal fun RemoteAlbumDetailDestination(
     onVideoClick: (String) -> Unit,
     onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
     isFavorite: Boolean,
-    onFavoriteToggle: (AlbumDetail) -> Unit,
+    onFavoriteToggle: ((AlbumDetail) -> Unit)?,
+    accountContext: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext? = null,
     onArtistClick: (ArtistRef) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     modifier: Modifier = Modifier,
@@ -45,6 +47,25 @@ internal fun RemoteAlbumDetailDestination(
 ) {
     LaunchedEffect(canonicalAlbumId) {
         stateOwner.ensureAlbum(canonicalAlbumId)
+    }
+    val catalogAlbum = androidx.compose.runtime.remember(canonicalAlbumId) {
+        com.wenking.samoyedmusic.core.model.RemoteCatalogRef.parseCanonicalId(canonicalAlbumId)
+    }
+    val relation by androidx.compose.runtime.produceState<
+        com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation
+    >(
+        initialValue = com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation.Unknown(
+            com.wenking.samoyedmusic.feature.account.albumcollect.AlbumRelationUnknownReason.SourceIdentityUnverified,
+        ),
+        key1 = catalogAlbum,
+        key2 = accountContext?.accountIdentity,
+        key3 = accountContext?.sessionGeneration,
+    ) {
+        if (accountContext != null && catalogAlbum != null) {
+            value = com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionReadResolver(
+                com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountReadRepository(),
+            ).resolve(accountContext, catalogAlbum)
+        }
     }
 
     when (val state = stateOwner.state) {
@@ -72,8 +93,12 @@ internal fun RemoteAlbumDetailDestination(
             onSongActionRequest = onSongActionRequest,
             onVideoClick = onVideoClick,
             onRemoteVideoClick = onRemoteVideoClick,
-            isFavorite = isFavorite,
-            onFavoriteToggle = { onFavoriteToggle(state.album) },
+            isFavorite = false,
+            onFavoriteToggle = null, // unknown Album Catalog ID <-> Membership mapping: fail closed
+            favoriteStatusLabel = when (relation) {
+                is com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation.Unknown ->
+                    "收藏状态待验证"
+            },
             onArtistClick = onArtistClick,
             onAddToPlaylist = onAddToPlaylist,
             modifier = modifier,

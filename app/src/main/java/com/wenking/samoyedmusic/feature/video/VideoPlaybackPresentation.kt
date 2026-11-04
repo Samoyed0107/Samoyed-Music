@@ -461,11 +461,12 @@ internal fun VideoFullscreenCircleAction(
     contentDescription: String,
     onClick: () -> Unit,
     selected: Boolean = false,
+    enabled: Boolean = true,
 ) {
     Box(
         Modifier.size(48.dp).clip(CircleShape)
             .background(if (selected) KcpTheme.colors.accent.copy(alpha = .32f) else Color.White.copy(alpha = .12f))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { role = Role.Button; this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {

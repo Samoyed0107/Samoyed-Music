@@ -386,7 +386,7 @@ class AccountWriteRepositoryTest {
     @Test
     fun create_requiresNonZeroProviderListId_reconcilesExactId_andNeverUsesSameNameAsProof() = runBlocking {
         val created = playlistRow("created-55", AccountPlaylistRelationship.Owned, null)
-        val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(successLibrary(listOf(created), null))))
+        val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(successLibrary(emptyList(), null, totalVersion = 4L), successLibrary(listOf(created), null, totalVersion = 5L))))
         val requests = mutableListOf<AuthenticatedRequest>()
         val success = KugouAccountWriteRepository(reads).createPlaylist(
             context(requests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope(listId = "created-55"))))),
@@ -394,20 +394,20 @@ class AccountWriteRepositoryTest {
         )
         assertEquals(AccountWriteOutcome.Succeeded(providerListId = "created-55"), success)
 
-        val zero = KugouAccountWriteRepository(FakeReadRepository()).createPlaylist(
+        val zero = KugouAccountWriteRepository(FakeReadRepository(playlistReads = ArrayDeque(listOf(successLibrary(emptyList(), null))))).createPlaylist(
             context(mutableListOf(), ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope(listId = "0"))))),
             CreatePlaylistCommand("Road", 0),
         )
-        assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.InvalidResponse), zero)
+        assertEquals(AccountWriteOutcome.AmbiguousCreateOutcome, zero)
 
-        val missingId = KugouAccountWriteRepository(FakeReadRepository()).createPlaylist(
+        val missingId = KugouAccountWriteRepository(FakeReadRepository(playlistReads = ArrayDeque(listOf(successLibrary(emptyList(), null))))).createPlaylist(
             context(mutableListOf(), ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope())))),
             CreatePlaylistCommand("Road", 0),
         )
-        assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.InvalidResponse), missingId)
+        assertEquals(AccountWriteOutcome.AmbiguousCreateOutcome, missingId)
 
         val sameName = playlistRow("other-id", AccountPlaylistRelationship.Owned, null).copy(title = "Road")
-        val ambiguousReads = FakeReadRepository(playlistReads = ArrayDeque(listOf(successLibrary(listOf(sameName), null))))
+        val ambiguousReads = FakeReadRepository(playlistReads = ArrayDeque(listOf(successLibrary(emptyList(), null), successLibrary(listOf(sameName), null))))
         val ambiguousRequests = mutableListOf<AuthenticatedRequest>()
         val ambiguous = KugouAccountWriteRepository(ambiguousReads).createPlaylist(
             context(ambiguousRequests, throwsTransport = true),
@@ -415,7 +415,7 @@ class AccountWriteRepositoryTest {
         )
         assertEquals(AccountWriteOutcome.AmbiguousCreateOutcome, ambiguous)
         assertEquals(1, ambiguousRequests.size)
-        assertEquals(1, ambiguousReads.playlistReadCount)
+        assertEquals(2, ambiguousReads.playlistReadCount)
     }
 
     @Test

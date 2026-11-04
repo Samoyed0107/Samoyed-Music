@@ -369,8 +369,10 @@ internal class KugouAccountWriteResponseParser {
         val providerListId = root.firstString("listid", "list_id")
             ?: root.objectOrNull("data")?.firstString("listid", "list_id")
         if (requireProviderListId) {
-            val positiveId = providerListId?.takeIf { id -> id.toLongOrNull()?.let { it != 0L } ?: true }
-                ?: return KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse)
+            // Provider may have committed a non-idempotent create despite an ACK
+            // without an assigned id. This is uncertain, not a proven rejection.
+            val positiveId = providerListId?.takeIf { id -> id.toLongOrNull()?.let { it > 0L } ?: true }
+                ?: return KugouWriteResponseResult.UnknownAcknowledgement
             return KugouWriteResponseResult.Accepted(positiveId)
         }
         return KugouWriteResponseResult.Accepted(providerListId)

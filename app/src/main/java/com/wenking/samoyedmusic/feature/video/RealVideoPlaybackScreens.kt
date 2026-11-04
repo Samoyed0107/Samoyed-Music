@@ -139,6 +139,8 @@ fun RemoteSingleVideoPlaybackScreen(
     onFullscreen: () -> Unit,
     isFavorite: Boolean,
     onFavoriteToggle: () -> Unit,
+    favoriteLabel: String? = null,
+    favoriteEnabled: Boolean = true,
     onShare: () -> Unit,
     onVideoDownloadScheduled: () -> Unit,
     modifier: Modifier = Modifier,
@@ -212,6 +214,8 @@ fun RemoteSingleVideoPlaybackScreen(
                             video = displayVideo,
                             isFavorite = isFavorite,
                             onFavoriteToggle = onFavoriteToggle,
+                            favoriteLabel = favoriteLabel,
+                            favoriteEnabled = favoriteEnabled,
                             downloadLabel = downloadAction?.label ?: "下载暂不可用",
                             downloadEnabled = downloadAction?.enabled == true,
                             onDownload = {
@@ -244,6 +248,8 @@ fun RemoteFullscreenVideoPlaybackScreen(
     onBack: () -> Unit,
     isFavorite: Boolean,
     onFavoriteToggle: () -> Unit,
+    favoriteLabel: String? = null,
+    favoriteEnabled: Boolean = true,
     showPlaybackQualityControl: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
@@ -278,12 +284,13 @@ fun RemoteFullscreenVideoPlaybackScreen(
         topActions = { restartControlsInactivity ->
             VideoFullscreenCircleAction(
                 graphic = LibraryIconGraphic.EmptyCollection,
-                contentDescription = if (isFavorite) "已收藏视频" else "收藏视频",
+                contentDescription = favoriteLabel ?: if (isFavorite) "已收藏视频" else "收藏视频",
                 onClick = {
                     restartControlsInactivity()
                     onFavoriteToggle()
                 },
                 selected = isFavorite,
+                enabled = favoriteEnabled,
             )
             if (showPlaybackQualityControl && state.availableRenditions.none {
                     it.backend == com.wenking.samoyedmusic.core.remote.KugouBackend.LITE
@@ -394,6 +401,8 @@ internal fun RemoteVideoMetadataActions(
     video: Video,
     isFavorite: Boolean,
     onFavoriteToggle: () -> Unit,
+    favoriteLabel: String? = null,
+    favoriteEnabled: Boolean = true,
     downloadLabel: String,
     downloadEnabled: Boolean,
     onDownload: () -> Unit,
@@ -449,10 +458,11 @@ internal fun RemoteVideoMetadataActions(
         val actions: @Composable () -> Unit = {
             Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
                 RemoteVideoCompactAction(
-                    label = if (isFavorite) "已收藏" else "收藏",
-                    contentDescription = if (isFavorite) "已收藏视频" else "收藏视频",
+                    label = favoriteLabel ?: if (isFavorite) "已收藏" else "收藏",
+                    contentDescription = favoriteLabel ?: if (isFavorite) "已收藏视频" else "收藏视频",
                     graphic = LibraryIconGraphic.EmptyCollection,
                     emphasized = isFavorite,
+                    enabled = favoriteEnabled,
                     onClick = onFavoriteToggle,
                 )
                 RemoteVideoCompactAction(

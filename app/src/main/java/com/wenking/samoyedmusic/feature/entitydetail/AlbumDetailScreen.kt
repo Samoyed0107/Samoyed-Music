@@ -40,7 +40,8 @@ fun AlbumDetailScreen(
     onVideoClick: (String) -> Unit,
     onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
     isFavorite: Boolean,
-    onFavoriteToggle: () -> Unit,
+    onFavoriteToggle: (() -> Unit)?,
+    favoriteStatusLabel: String? = null,
     onArtistClick: (ArtistRef) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -76,7 +77,7 @@ fun AlbumDetailScreen(
             SharedAlbumAction("播放全部", LibraryIconGraphic.Play, { onPlayQueue(detail.songs, 0) }, emphasized = true),
             SharedAlbumAction("下载", LibraryIconGraphic.Download, { notice = "已选择整张专辑下载" }),
             SharedAlbumAction("分享", LibraryIconGraphic.Share, { notice = "分享面板准备就绪" }),
-            SharedAlbumAction(if (isFavorite) "已收藏" else "收藏", LibraryIconGraphic.EmptyCollection, onFavoriteToggle),
+            SharedAlbumAction(favoriteStatusLabel ?: if (isFavorite) "已收藏" else "收藏", LibraryIconGraphic.EmptyCollection, onFavoriteToggle),
         ),
         headerNotice = notice,
         trailing = {

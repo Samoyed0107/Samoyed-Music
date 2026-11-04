@@ -106,14 +106,23 @@ internal class KugouAccountWriteRepository(
         context: AuthenticatedRequestContext,
         command: CreatePlaylistCommand,
     ): AccountWriteOutcome {
+        // Obtain current authoritative root before writing. A repeated create cannot be
+        // reconciled by title alone; provider listid is still required for success.
+        val pre = readLibrary(context)
+        if (pre.value == null) return AccountWriteOutcome.Failed(requireNotNull(pre.failure))
+        // Historical Standard V5 add_list uses total_ver=0 for Create. Do not replace
+        // it with root totalVersion without an operation-specific live contract.
         val write = execute(context, requestFactory.createPlaylist(command), requireProviderListId = true)
-        if (write is WriteAttempt.TransportAmbiguous) {
-            readRepository.readPlaylists(context)
-            return AccountWriteOutcome.AmbiguousCreateOutcome
+        when (write) {
+            WriteAttempt.TransportAmbiguous, WriteAttempt.UnknownAcknowledgement -> {
+                readRepository.readPlaylists(context)
+                return AccountWriteOutcome.AmbiguousCreateOutcome
+            }
+            is WriteAttempt.Rejected -> return AccountWriteOutcome.Failed(write.failure)
+            is WriteAttempt.Accepted -> Unit
         }
-        if (write is WriteAttempt.Rejected) return AccountWriteOutcome.Failed(write.failure)
         val assigned = (write as WriteAttempt.Accepted).providerListId
-            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidResponse)
+            ?: return AccountWriteOutcome.AmbiguousCreateOutcome
         val post = readLibrary(context)
         val snapshot = post.value ?: return AccountWriteOutcome.AmbiguousCreateOutcome
         val exact = snapshot.playlists.singleOrNull { it.providerListId == assigned }

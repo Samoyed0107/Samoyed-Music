@@ -274,6 +274,7 @@ fun KcpNavHost(
     accountSessionState: AccountSessionState,
     authState: ProductionAuthState,
     artistFollowOwner: ArtistFollowOwner? = null,
+    mvCollectOwner: com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectOwner? = null,
     accountLibraryState: AccountLibraryState = AccountLibraryState.Idle,
     accountWritePending: Boolean = false,
     accountWriteState: AccountWriteState = AccountWriteState.Idle,
@@ -1993,8 +1994,9 @@ fun KcpNavHost(
                             ),
                         )
                     },
-                    isFavorite = favoriteState.isAlbumFavorite(source.canonicalAlbumId),
-                    onFavoriteToggle = { detail -> favoriteState.toggleAlbum(detail.asFavoriteAlbum()) },
+                    isFavorite = false,
+                    onFavoriteToggle = null,
+                    accountContext = artistFollowContext,
                     onArtistClick = { artistRef ->
                         navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
                     },
@@ -2133,6 +2135,15 @@ fun KcpNavHost(
                     null
                 }
                 val remoteVideo = videoOwner.state.video?.takeIf { it.remoteRef == request?.videoRef }
+                val mvCollectUi = mvCollectOwner?.let {
+                    com.wenking.samoyedmusic.feature.video.rememberRealMvCollectUi(
+                        video = remoteVideo,
+                        relationSongRef = request?.relationSongRef,
+                        owner = it,
+                        context = artistFollowContext,
+                        standardSelected = !litePlayback && selectedAccountBackend == KugouBackend.STANDARD,
+                    )
+                }
                 RemoteSingleVideoPlaybackScreen(
                     request = request,
                     owner = videoOwner,
@@ -2143,8 +2154,10 @@ fun KcpNavHost(
                     onFullscreen = {
                         navController.navigate(AppDestination.RemoteFullscreenVideoPlayback.route)
                     },
-                    isFavorite = remoteVideo?.let { favoriteState.isVideoFavorite(it) } == true,
-                    onFavoriteToggle = { remoteVideo?.let { favoriteState.toggleVideo(it) } },
+                    isFavorite = mvCollectUi?.collected == true,
+                    onFavoriteToggle = { mvCollectUi?.onToggle?.invoke() },
+                    favoriteLabel = mvCollectUi?.label ?: "收藏状态未开放",
+                    favoriteEnabled = mvCollectUi?.enabled == true,
                     onShare = {
                         remoteVideo?.let { video ->
                             context.launchSystemShare(remoteVideoSharePayload(video))
@@ -2180,12 +2193,27 @@ fun KcpNavHost(
                 )
                 RemoteVideoActivityStopPolicy(videoOwner)
                 val remoteVideo = videoOwner.state.video
+                val request = parseRemoteVideoRouteRequest(
+                    videoRefCanonicalId = parentEntry.arguments?.getString(AppDestination.RemoteVideoGraph.videoRefArgument),
+                    relationSongRefCanonicalId = parentEntry.arguments?.getString(AppDestination.RemoteVideoGraph.relationSongRefArgument),
+                )
+                val mvCollectUi = mvCollectOwner?.let {
+                    com.wenking.samoyedmusic.feature.video.rememberRealMvCollectUi(
+                        video = remoteVideo,
+                        relationSongRef = request?.relationSongRef,
+                        owner = it,
+                        context = artistFollowContext,
+                        standardSelected = !litePlayback && selectedAccountBackend == KugouBackend.STANDARD,
+                    )
+                }
                 RemoteFullscreenVideoPlaybackScreen(
                     owner = videoOwner,
                     showPlaybackQualityControl = !litePlayback,
                     onBack = navController::navigateUp,
-                    isFavorite = remoteVideo?.let { favoriteState.isVideoFavorite(it) } == true,
-                    onFavoriteToggle = { remoteVideo?.let { favoriteState.toggleVideo(it) } },
+                    isFavorite = mvCollectUi?.collected == true,
+                    onFavoriteToggle = { mvCollectUi?.onToggle?.invoke() },
+                    favoriteLabel = mvCollectUi?.label ?: "收藏状态未开放",
+                    favoriteEnabled = mvCollectUi?.enabled == true,
                 )
             }
         }

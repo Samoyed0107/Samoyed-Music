@@ -237,15 +237,15 @@ class KugouAccountWriteProtocolTest {
             parser.parse(AuthenticatedResponse(200, "{\"status\":0,\"code\":42}"), requireProviderListId = false),
         )
         assertEquals(
-            KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+            KugouWriteResponseResult.UnknownAcknowledgement,
             parser.parse(AuthenticatedResponse(200, "{\"status\":1,\"code\":0}"), requireProviderListId = true),
         )
         assertEquals(
-            KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+            KugouWriteResponseResult.UnknownAcknowledgement,
             parser.parse(AuthenticatedResponse(200, "{\"status\":1,\"code\":0,\"listid\":\"0\"}"), requireProviderListId = true),
         )
         assertEquals(
-            KugouWriteResponseResult.Rejected(AccountWriteFailure.InvalidResponse),
+            KugouWriteResponseResult.UnknownAcknowledgement,
             parser.parse(AuthenticatedResponse(200, "{\"status\":1,\"code\":0,\"listid\":\"00\"}"), requireProviderListId = true),
         )
         assertEquals(

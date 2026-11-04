@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
@@ -104,6 +105,38 @@ class MvCollectOwner(
                 MvCollectOwnerState.Failed(target, MvCollectWriteFailure.UnknownPreRead)
             }
             if (mayPublish(generation, captured)) state = result
+        }
+    }
+
+    companion object {
+        /**
+         * Release: no unaccepted MV relation writes or reads. Debug: an explicit
+         * per-operation candidate gate; the UI must additionally confirm target and intent.
+         */
+        fun productionDebugGatedFactory(
+            currentContext: () -> AuthenticatedRequestContext?,
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                require(modelClass.isAssignableFrom(MvCollectOwner::class.java))
+                val profile = MvCollectBackendProfile.Standard1005_20489
+                val allowed = if (com.wenking.samoyedmusic.BuildConfig.DEBUG) setOf(profile) else emptySet()
+                val gate = MvCollectProviderGate(
+                    readAccepted = allowed,
+                    collectAccepted = allowed,
+                    cancelAccepted = allowed,
+                )
+                val currentCheck: (AuthenticatedRequestContext) -> Boolean = { captured ->
+                    val current = currentContext()
+                    current != null &&
+                        captured.accountIdentity == current.accountIdentity &&
+                        captured.sessionGeneration == current.sessionGeneration &&
+                        captured.sessionNamespace == current.sessionNamespace
+                }
+                val reader = KugouMvCollectReadRepository(profile, gate, currentCheck)
+                val writer = KugouMvCollectWriteRepository(profile, gate, reader, currentCheck)
+                return MvCollectOwner(reader, writer, currentContext) as T
+            }
         }
     }
 

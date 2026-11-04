@@ -100,14 +100,14 @@ class KugouArtistFollowAuthenticatedPolicyTest {
     }
 
     @Test
-    fun allArtistPolicies_areProductionGatedClosed_andRejectWrongAuthorityOrInjectedFields() {
+    fun artistReadPoliciesAreRegisteredAndWritesAreDebugOnly_RejectWrongAuthorityOrInjectedFields() {
         val production = productionAuthenticatedRequestPolicies()
-        listOf(
-            ARTIST_FOLLOW_EXACT_READ_PURPOSE,
-            ARTIST_FOLLOW_LIST_READ_PURPOSE,
-            ARTIST_FOLLOW_SINGER_PURPOSE,
-            ARTIST_UNFOLLOW_SINGER_PURPOSE,
-        ).forEach { assertFalse(production.containsKey(it)) }
+        listOf(ARTIST_FOLLOW_EXACT_READ_PURPOSE, ARTIST_FOLLOW_LIST_READ_PURPOSE).forEach {
+            assertTrue(production.containsKey(it))
+        }
+        listOf(ARTIST_FOLLOW_SINGER_PURPOSE, ARTIST_UNFOLLOW_SINGER_PURPOSE).forEach {
+            assertEquals(com.wenking.samoyedmusic.BuildConfig.DEBUG, production.containsKey(it))
+        }
 
         val follow = KugouArtistFollowSingerAuthenticatedPolicy(
             clockSeconds = { 1_700_000_000L },

@@ -100,10 +100,11 @@ class KugouMvCollectAuthenticatedPoliciesTest {
     }
 
     @Test
-    fun allMvPurposesRemainAbsentFromProductionRegistry() {
+    fun mvReadPolicyRegistered_WritePoliciesAreDebugOnly() {
         val production = productionAuthenticatedRequestPolicies()
-        listOf(MV_COLLECT_READ_PURPOSE, MV_COLLECT_MUTATE_PURPOSE, MV_CANCEL_MUTATE_PURPOSE).forEach {
-            assertFalse(production.containsKey(it))
+        assertTrue(production.containsKey(MV_COLLECT_READ_PURPOSE))
+        listOf(MV_COLLECT_MUTATE_PURPOSE, MV_CANCEL_MUTATE_PURPOSE).forEach {
+            assertEquals(com.wenking.samoyedmusic.BuildConfig.DEBUG, production.containsKey(it))
         }
     }
 

@@ -637,6 +637,16 @@ fun SamoyedMusicApp(
             }
         },
     )
+    val mvCollectOwner: com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectOwner = viewModel(
+        factory = remember(authRootViewModel) {
+            com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectOwner.productionDebugGatedFactory {
+                accountPrivateAuthorityOrNull(
+                    KugouBackend.STANDARD,
+                    authRootViewModel.authenticatedRequestContext(KugouBackend.STANDARD),
+                )
+            }
+        },
+    )
     val profileStateOwner: ProfileStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             ProfileStateOwner.productionFactory {
@@ -755,12 +765,9 @@ fun SamoyedMusicApp(
         playerSidePane = PlayerSidePane.Queue
         onQueueRequested()
     }
-    val favoriteState = rememberFakeFavoriteUiState(
-        initialFavoriteSongs = emptyList(),
-        initialFavoriteArtists = FakeFavoritesData.artists,
-        initialFavoriteAlbums = FakeFavoritesData.albums,
-        initialFavoriteVideos = FakeFavoritesData.videos,
-    )
+    // Never seed production account Favorites with demo artists/albums/videos.
+    // Actual Songs are driven by Account Library; unproven category browse stays empty.
+    val favoriteState = rememberFakeFavoriteUiState()
     var activeSongActionRequest by remember { mutableStateOf<SongActionRequest?>(null) }
     var activePlayerMoreRequest by remember { mutableStateOf<PlayerMoreActionRequest?>(null) }
     var activeSongInformation by remember { mutableStateOf<SongInformation?>(null) }
@@ -1023,7 +1030,19 @@ fun SamoyedMusicApp(
         val message = when (accountWriteStateOwner.state) {
             is AccountWriteState.Succeeded -> "账号操作已完成，正在同步最新状态"
             is AccountWriteState.Partial -> "账号操作部分完成，已同步权威状态"
-            is AccountWriteState.Failed -> "账号操作失败"
+            is AccountWriteState.Failed -> {
+                val failureState = accountWriteStateOwner.state as AccountWriteState.Failed
+                val failure = (failureState.result as? com.wenking.samoyedmusic.feature.account.write.AccountWritePublishedResult.Single)
+                    ?.outcome as? com.wenking.samoyedmusic.feature.account.write.AccountWriteOutcome.Failed
+                val diagnostic = when (val reason = failure?.failure) {
+                    is com.wenking.samoyedmusic.feature.account.write.AccountWriteFailure.ReadFailure ->
+                        "ReadFailure:\${reason.failure.javaClass.simpleName}"
+                    null -> "MultiTargetFailure"
+                    else -> reason.javaClass.simpleName
+                }
+                if (com.wenking.samoyedmusic.BuildConfig.DEBUG) "账号操作失败（$diagnostic）"
+                else "账号操作失败"
+            }
             is AccountWriteState.Ambiguous -> "账号操作结果暂无法确认，请刷新后核对"
             AccountWriteState.Idle,
             is AccountWriteState.Pending,
@@ -1109,6 +1128,7 @@ fun SamoyedMusicApp(
                     accountSessionState = accountSessionState,
                     authState = authState,
                     artistFollowOwner = artistFollowOwner,
+                    mvCollectOwner = mvCollectOwner,
                     accountLibraryState = presentedAccountLibraryState,
                     accountWritePending = accountWritePending,
                     accountWriteState = accountWriteStateOwner.state,
