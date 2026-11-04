@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
@@ -26,7 +27,7 @@ sealed interface ArtistFollowOwnerState {
 @Stable
 class ArtistFollowOwner(
     private val readRepository: ArtistFollowReadRepository,
-    private val writeRepository: KugouArtistFollowRepository,
+    private val writeRepository: KugouArtistFollowRepository?,
     private val currentContext: () -> AuthenticatedRequestContext?,
     private val requestScope: CoroutineScope? = null,
 ) : ViewModel() {
@@ -62,21 +63,23 @@ class ArtistFollowOwner(
     }
 
     fun follow(target: ArtistFollowTarget) {
+        val writer = writeRepository ?: return
         val captured = currentContext() ?: return
         if (!sameAuthority(captured, currentContext())) return
-        val token = writeRepository.beginIntent(captured, target)
+        val token = writer.beginIntent(captured, target)
         launchCaptured(target, captured) { context ->
-            writeRepository.follow(context, target, token)
+            writer.follow(context, target, token)
                 .toOwnerState(target, ArtistFollowRelationState.Followed)
         }
     }
 
     fun unfollow(target: ArtistFollowTarget) {
+        val writer = writeRepository ?: return
         val captured = currentContext() ?: return
         if (!sameAuthority(captured, currentContext())) return
-        val token = writeRepository.beginIntent(captured, target)
+        val token = writer.beginIntent(captured, target)
         launchCaptured(target, captured) { context ->
-            writeRepository.unfollow(context, target, token)
+            writer.unfollow(context, target, token)
                 .toOwnerState(target, ArtistFollowRelationState.NotFollowed)
         }
     }
@@ -127,6 +130,30 @@ class ArtistFollowOwner(
         captured.accountIdentity == current.accountIdentity &&
         captured.sessionGeneration == current.sessionGeneration &&
         captured.sessionNamespace == current.sessionNamespace
+
+    companion object {
+        fun productionReadOnlyFactory(
+            currentContext: () -> AuthenticatedRequestContext?,
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                require(modelClass.isAssignableFrom(ArtistFollowOwner::class.java))
+                val isContextCurrent: (AuthenticatedRequestContext) -> Boolean = { candidate ->
+                    val current = currentContext()
+                    current != null &&
+                        candidate.accountIdentity == current.accountIdentity &&
+                        candidate.sessionGeneration == current.sessionGeneration &&
+                        candidate.sessionNamespace == current.sessionNamespace
+                }
+                val readRepository = KugouArtistFollowReadRepository(isContextCurrent)
+                return ArtistFollowOwner(
+                    readRepository = readRepository,
+                    writeRepository = null,
+                    currentContext = currentContext,
+                ) as T
+            }
+        }
+    }
 }
 
 private fun ArtistFollowWriteOutcome.toOwnerState(

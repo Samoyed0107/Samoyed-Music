@@ -56,6 +56,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.auth.accountPrivateAuthorityAvailable
+import com.wenking.samoyedmusic.feature.account.artist.ArtistFollowOwner
 import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
@@ -271,6 +272,7 @@ fun KcpNavHost(
     cloudUploadCurrentContext: () -> AuthenticatedRequestContext? = { null },
     accountSessionState: AccountSessionState,
     authState: ProductionAuthState,
+    artistFollowOwner: ArtistFollowOwner? = null,
     accountLibraryState: AccountLibraryState = AccountLibraryState.Idle,
     accountWritePending: Boolean = false,
     accountMembershipInvalidationRevision: (String) -> Long = { 0L },
@@ -393,6 +395,8 @@ fun KcpNavHost(
     val privateAccountSessionState =
         if (standardPrivateAuthoritySelected) accountSessionState else AccountSessionState.LoggedOut
     val selectedAuthContext = (authState as? ProductionAuthState.LoggedIn)?.context
+    val artistFollowContext =
+        selectedAuthContext?.takeIf { selectedAccountBackend == KugouBackend.STANDARD }
     val cloudReadAuthorityBinding = cloudReadAuthorityBindingOrNull(
         selectedAccountBackend,
         selectedAuthContext,
@@ -1906,8 +1910,8 @@ fun KcpNavHost(
                             ),
                         )
                     },
-                    isFavorite = favoriteState.isArtistFavorite(source.canonicalArtistId),
-                    onFavoriteToggle = { detail -> favoriteState.toggleArtist(detail.asFavoriteArtist()) },
+                    favoriteOwner = artistFollowOwner,
+                    favoriteContext = artistFollowContext,
                 )
                 is ArtistDetailRouteSource.DeferredFake -> ArtistDetailScreen(
                     detail = source.detail,

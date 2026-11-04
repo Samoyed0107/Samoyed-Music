@@ -57,7 +57,8 @@ fun ArtistDetailScreen(
     onVideoClick: (String) -> Unit,
     onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
     isFavorite: Boolean,
-    onFavoriteToggle: () -> Unit,
+    onFavoriteToggle: (() -> Unit)?,
+    favoriteStatusLabel: String? = null,
     modifier: Modifier = Modifier,
     songTotal: Int = detail.songs.size,
     songsHasMore: Boolean = false,
@@ -104,7 +105,7 @@ fun ArtistDetailScreen(
                             }
                         }
                         DetailAction(
-                            if (isFavorite) "已收藏" else "收藏",
+                            favoriteStatusLabel ?: if (isFavorite) "已收藏" else "收藏",
                             LibraryIconGraphic.EmptyCollection,
                             onFavoriteToggle,
                             emphasized = isFavorite,

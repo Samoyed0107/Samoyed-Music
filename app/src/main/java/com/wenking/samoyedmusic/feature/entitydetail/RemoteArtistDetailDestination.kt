@@ -10,14 +10,21 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.feature.account.artist.ArtistFollowOwner
+import com.wenking.samoyedmusic.feature.account.artist.ArtistFollowOwnerState
+import com.wenking.samoyedmusic.feature.account.artist.ArtistFollowRelationState
+import com.wenking.samoyedmusic.feature.account.artist.ArtistFollowTarget
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.video.SongRowMvTarget
 import com.wenking.samoyedmusic.playback.PlayerUiState
@@ -32,11 +39,30 @@ internal fun RemoteArtistDetailDestination(
     onSongActionRequest: (SongActionRequest) -> Unit,
     onAlbumClick: (String) -> Unit,
     onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
-    isFavorite: Boolean,
-    onFavoriteToggle: (ArtistDetail) -> Unit,
+    favoriteOwner: ArtistFollowOwner?,
+    favoriteContext: AuthenticatedRequestContext?,
     modifier: Modifier = Modifier,
     stateOwner: RemoteArtistStateOwner = viewModel(),
 ) {
+    val favoriteTarget = remember(canonicalArtistId) {
+        RemoteCatalogRef.parseCanonicalId(canonicalArtistId)?.let(ArtistFollowTarget::from)
+    }
+    LaunchedEffect(
+        canonicalArtistId,
+        favoriteContext?.accountIdentity,
+        favoriteContext?.sessionGeneration,
+        favoriteContext?.sessionNamespace,
+    ) {
+        favoriteOwner?.refreshAuthBinding()
+        if (favoriteContext != null && favoriteTarget != null && favoriteOwner != null) {
+            favoriteOwner.refresh(favoriteTarget)
+        }
+    }
+    val favoritePresentation = artistFavoriteReadPresentation(
+        hasReadAuthority = favoriteContext != null && favoriteOwner != null,
+        target = favoriteTarget,
+        ownerState = favoriteOwner?.state ?: ArtistFollowOwnerState.Idle,
+    )
     DisposableEffect(stateOwner, canonicalArtistId) {
         onDispose {
             stateOwner.cancelPlayAllForPresentationExit()
@@ -74,8 +100,16 @@ internal fun RemoteArtistDetailDestination(
             onAlbumClick = onAlbumClick,
             onVideoClick = {},
             onRemoteVideoClick = onRemoteVideoClick,
-            isFavorite = isFavorite,
-            onFavoriteToggle = { onFavoriteToggle(state.artist) },
+            isFavorite = favoritePresentation == ArtistFavoriteReadPresentation.Followed,
+            onFavoriteToggle = null,
+            favoriteStatusLabel = when (favoritePresentation) {
+                ArtistFavoriteReadPresentation.Loading -> "读取中"
+                ArtistFavoriteReadPresentation.Unknown -> "状态未知"
+                ArtistFavoriteReadPresentation.Unavailable -> "状态不可用"
+                ArtistFavoriteReadPresentation.Followed,
+                ArtistFavoriteReadPresentation.NotFollowed,
+                -> null
+            },
             modifier = modifier,
             songTotal = state.songTotal,
             songsHasMore = state.songsHasMore,
@@ -91,6 +125,43 @@ internal fun RemoteArtistDetailDestination(
             onLoadMoreSongs = { stateOwner.loadMoreSongs(canonicalArtistId) },
             onLoadMoreAlbums = { stateOwner.loadMoreAlbums(canonicalArtistId) },
         )
+    }
+}
+
+internal enum class ArtistFavoriteReadPresentation {
+    Loading,
+    Followed,
+    NotFollowed,
+    Unknown,
+    Unavailable,
+}
+
+internal fun artistFavoriteReadPresentation(
+    hasReadAuthority: Boolean,
+    target: ArtistFollowTarget?,
+    ownerState: ArtistFollowOwnerState,
+): ArtistFavoriteReadPresentation {
+    if (!hasReadAuthority || target == null) return ArtistFavoriteReadPresentation.Unavailable
+    return when (ownerState) {
+        ArtistFollowOwnerState.Idle -> ArtistFavoriteReadPresentation.Loading
+        is ArtistFollowOwnerState.Pending -> ArtistFavoriteReadPresentation.Loading
+        is ArtistFollowOwnerState.Relation -> {
+            if (ownerState.target != target) {
+                ArtistFavoriteReadPresentation.Loading
+            } else {
+                when (ownerState.state) {
+                    ArtistFollowRelationState.Followed -> ArtistFavoriteReadPresentation.Followed
+                    ArtistFollowRelationState.NotFollowed -> ArtistFavoriteReadPresentation.NotFollowed
+                    ArtistFollowRelationState.Unknown -> ArtistFavoriteReadPresentation.Unknown
+                }
+            }
+        }
+        is ArtistFollowOwnerState.Failed ->
+            if (ownerState.target == target) ArtistFavoriteReadPresentation.Unknown
+            else ArtistFavoriteReadPresentation.Loading
+        is ArtistFollowOwnerState.Ambiguous ->
+            if (ownerState.target == target) ArtistFavoriteReadPresentation.Unknown
+            else ArtistFavoriteReadPresentation.Loading
     }
 }
 

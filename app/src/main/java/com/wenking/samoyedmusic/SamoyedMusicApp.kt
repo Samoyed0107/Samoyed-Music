@@ -69,6 +69,7 @@ import com.wenking.samoyedmusic.feature.account.auth.accountCollectionReadAuthor
 import com.wenking.samoyedmusic.feature.account.auth.accountListeningRankReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountProfileReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountPrivateAuthorityOrNull
+import com.wenking.samoyedmusic.feature.account.artist.ArtistFollowOwner
 import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
 import com.wenking.samoyedmusic.feature.account.library.AccountLibraryStateOwner
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
@@ -626,6 +627,16 @@ fun SamoyedMusicApp(
             )
         },
     )
+    val artistFollowOwner: ArtistFollowOwner = viewModel(
+        factory = remember(authRootViewModel) {
+            ArtistFollowOwner.productionReadOnlyFactory {
+                accountPrivateAuthorityOrNull(
+                    KugouBackend.STANDARD,
+                    authRootViewModel.authenticatedRequestContext(KugouBackend.STANDARD),
+                )
+            }
+        },
+    )
     val profileStateOwner: ProfileStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             ProfileStateOwner.productionFactory {
@@ -1097,6 +1108,7 @@ fun SamoyedMusicApp(
                     cloudUploadCurrentContext = cloudUploadCurrentContext,
                     accountSessionState = accountSessionState,
                     authState = authState,
+                    artistFollowOwner = artistFollowOwner,
                     accountLibraryState = presentedAccountLibraryState,
                     accountWritePending = accountWritePending,
                     accountMembershipInvalidationRevision = accountLibraryStateOwner::membershipInvalidationRevision,
