@@ -8,8 +8,6 @@ import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountReadRepository
 import com.wenking.samoyedmusic.feature.account.library.AccountReadResult
-import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
-import com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind
 
 /**
  * Source=2 distinguishes Album from Playlist, but current evidence does not yet prove
@@ -71,36 +69,30 @@ internal suspend fun reconcileAlbumSource2Relations(
     accountTotalVersion: Long,
     verifyCatalogSource: suspend (RemoteCatalogRef, String) -> Boolean,
 ): AlbumCollectionRelation {
-    val source2 = playlists.filter {
-        it.relationship == AccountPlaylistRelationship.Saved && it.providerType == 1 &&
-            it.savedResourceKind == AccountSavedResourceKind.Album && it.providerSource == 2
-    }
+    val truth = validateAlbumRelationshipTruth(playlists)
+    val source2 = (truth as? AlbumRelationshipTruthValidation.Complete)?.albums
+        ?: return AlbumCollectionRelation.Unknown(
+            AlbumRelationUnknownReason.SourceIdentityUnverified,
+            playlists.count { it.providerSource == 2 },
+        )
     fun unknown() = AlbumCollectionRelation.Unknown(
         AlbumRelationUnknownReason.SourceIdentityUnverified, source2.size,
     )
-    if (source2.isEmpty() || source2.size > 100) return unknown()
-    val catalogRefs = source2.map { row ->
-        val id = row.creator?.providerListId?.toLongOrNull()
-            ?.takeIf { it > 0L }?.toString() ?: return unknown()
-        RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, id)
-    }
-    if (catalogRefs.distinct().size != catalogRefs.size ||
-        source2.map { it.providerListId }.distinct().size != source2.size
-    ) return unknown()
+    val catalogRefs = source2.map { it.catalogAlbum }
     val matchingIndices = catalogRefs.indices.filter { catalogRefs[it] == catalogAlbum }
     if (matchingIndices.size > 1) return unknown()
     if (matchingIndices.size == 1) {
-        val row = source2[matchingIndices.single()]
+        val row = source2[matchingIndices.single()].membership
         return if (verifyCatalogSource(catalogAlbum, row.title)) {
             AlbumCollectionRelation.Collected(row.providerListId)
         } else unknown()
     }
     val anchorIndex = catalogRefs.indices.take(3).firstOrNull { index ->
-        verifyCatalogSource(catalogRefs[index], source2[index].title)
+        verifyCatalogSource(catalogRefs[index], source2[index].membership.title)
     } ?: return unknown()
     return AlbumCollectionRelation.NotCollected(
         accountTotalVersion,
-        source2[anchorIndex].providerListId,
+        source2[anchorIndex].membership.providerListId,
         catalogRefs[anchorIndex].nativeId,
     )
 }

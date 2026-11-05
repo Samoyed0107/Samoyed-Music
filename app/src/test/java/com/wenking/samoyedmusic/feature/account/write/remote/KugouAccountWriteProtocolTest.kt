@@ -288,6 +288,39 @@ class KugouAccountWriteProtocolTest {
     }
 
     @Test
+    fun createResponseParser_distinguishesNativeRejectFromUndecidableAcknowledgement() {
+        val parser = KugouAccountWriteResponseParser()
+
+        assertEquals(
+            KugouWriteResponseResult.Accepted("123"),
+            parser.parseCreate(AuthenticatedResponse(200, """{"status":1,"code":0,"listid":"123"}""")),
+        )
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure),
+            parser.parseCreate(AuthenticatedResponse(200, """{"status":0,"code":42}""")),
+        )
+        listOf(
+            """{"status":1}""",
+            "not-json",
+            """{"code":0,"listid":"123"}""",
+            """{"status":1,"code":0}""",
+            """{"status":1.5,"code":0,"listid":"123"}""",
+            """{"status":1,"code":0.5,"listid":"123"}""",
+            """{"status":"1","code":0,"listid":"123"}""",
+        ).forEach { body ->
+            assertEquals(
+                body,
+                KugouWriteResponseResult.UnknownAcknowledgement,
+                parser.parseCreate(AuthenticatedResponse(200, body)),
+            )
+        }
+        assertEquals(
+            KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure),
+            parser.parseCreate(AuthenticatedResponse(503, """{"status":1,"code":0,"listid":"123"}""")),
+        )
+    }
+
+    @Test
     fun addSongV7ResponseParser_usesOfficialProtobufStatusContract() {
         val parser = KugouAccountWriteResponseParser()
 

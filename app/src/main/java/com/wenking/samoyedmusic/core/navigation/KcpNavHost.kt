@@ -293,6 +293,7 @@ fun KcpNavHost(
     onAccountSavePlaylist: (RemoteCatalogRef, String) -> Unit = { _, _ -> },
     onAccountDeletePlaylist: (AccountPlaylistRouteRef) -> Unit = {},
     onAccountDeleteOwnedPlaylists: (List<String>) -> Unit = {},
+    onAccountRenameOwnedPlaylist: (String, String) -> Unit = { _, _ -> },
     onAccountUnsavePlaylist: (RemoteCatalogRef) -> Unit = {},
     onAccountFavorite: (Song) -> Unit = {},
     onAccountRemoveFromOwned: (String, List<RemoteCatalogRef>) -> Unit = { _, _ -> },
@@ -878,6 +879,7 @@ fun KcpNavHost(
                 accountWritePending = accountWritePending,
                 accountWriteState = accountWriteState,
                 onDeleteOwnedPlaylists = onAccountDeleteOwnedPlaylists,
+                onRenameOwnedPlaylist = onAccountRenameOwnedPlaylist,
                 onCreatePlaylist = onCreatePlaylist,
                 onRefreshPlaylists = onAccountPlaylistsRefresh,
                 onLoginRequested = onLoginRequested,
@@ -2071,6 +2073,7 @@ fun KcpNavHost(
                     accountWritePending = accountWritePending,
                     accountWriteState = accountWriteState,
                     accountContext = artistFollowContext,
+                    accountBackend = selectedAccountBackend,
                     onArtistClick = { artistRef ->
                         navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
                     },

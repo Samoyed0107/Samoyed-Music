@@ -648,25 +648,36 @@ fun SamoyedMusicApp(
         },
     )
     val artistFollowOwner: ArtistFollowOwner = viewModel(
-        factory = remember(authRootViewModel) {
+        factory = remember(authRootViewModel, backendPreferenceOwner) {
             ArtistFollowOwner.productionReadOnlyFactory {
+                val backend = backendPreferenceOwner.state.value.backend
                 accountPrivateAuthorityOrNull(
-                    KugouBackend.STANDARD,
-                    authRootViewModel.authenticatedRequestContext(KugouBackend.STANDARD),
+                    backend,
+                    authRootViewModel.authenticatedRequestContext(backend),
                 )
             }
         },
     )
     val mvCollectOwner: com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectOwner = viewModel(
-        factory = remember(authRootViewModel) {
+        factory = remember(authRootViewModel, backendPreferenceOwner) {
             com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectOwner.productionDebugGatedFactory {
+                val backend = backendPreferenceOwner.state.value.backend
                 accountPrivateAuthorityOrNull(
-                    KugouBackend.STANDARD,
-                    authRootViewModel.authenticatedRequestContext(KugouBackend.STANDARD),
+                    backend,
+                    authRootViewModel.authenticatedRequestContext(backend),
                 )
             }
         },
     )
+    LaunchedEffect(
+        selectedBackend,
+        backendPreference.preferenceRevision,
+        authRootViewModel.authenticatedRequestContext(selectedBackend)?.accountIdentity,
+        authRootViewModel.authenticatedRequestContext(selectedBackend)?.sessionGeneration,
+    ) {
+        artistFollowOwner.refreshAuthBinding()
+        mvCollectOwner.refreshAuthBinding()
+    }
     val profileStateOwner: ProfileStateOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
             ProfileStateOwner.productionFactory {
@@ -1373,6 +1384,30 @@ fun SamoyedMusicApp(
                             }
                         ) {
                             accountWriteStateOwner.deleteOwnedPlaylists(current, providerListIds)
+                        }
+                    },
+                    onAccountRenameOwnedPlaylist = { providerListId, requestedName ->
+                        val current = authenticatedRequestContext
+                        val content = currentAccountLibraryPresentation() as? AccountLibraryPresentationState.Content
+                        val presentation = content?.playlist(providerListId)
+                        val normalizedName = requestedName.trim()
+                        if (current != null && selectedBackend == KugouBackend.STANDARD &&
+                            accountWriteStateOwner.state !is AccountWriteState.Pending &&
+                            normalizedName.isNotBlank() &&
+                            presentation != null &&
+                            presentation.routeRef.accountIdentity == current.accountIdentity &&
+                            presentation.routeRef.providerListId.toLongOrNull()?.let { it > 0L } == true &&
+                            normalizedName != presentation.summary.title &&
+                            accountRoutePlaylistWriteAction(presentation, true, false) ==
+                                AccountRoutePlaylistWriteAction.DeleteOwned(presentation.routeRef)
+                        ) {
+                            accountWriteStateOwner.renameOwnedPlaylist(
+                                current,
+                                com.wenking.samoyedmusic.feature.account.write.RenameOwnedPlaylistCommand(
+                                    providerListId = providerListId,
+                                    newName = normalizedName,
+                                ),
+                            )
                         }
                     },
                     onAccountUnsavePlaylist = { canonicalPlaylist ->

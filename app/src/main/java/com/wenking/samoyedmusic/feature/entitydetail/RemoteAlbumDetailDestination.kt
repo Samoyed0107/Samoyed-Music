@@ -24,6 +24,7 @@ import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
 import com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.BuildConfig
@@ -52,6 +53,7 @@ internal fun RemoteAlbumDetailDestination(
     accountWritePending: Boolean = false,
     accountWriteState: AccountWriteState = AccountWriteState.Idle,
     accountContext: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext? = null,
+    accountBackend: KugouBackend = KugouBackend.STANDARD,
     onArtistClick: (ArtistRef) -> Unit,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     modifier: Modifier = Modifier,
@@ -60,9 +62,9 @@ internal fun RemoteAlbumDetailDestination(
     LaunchedEffect(canonicalAlbumId) {
         stateOwner.ensureAlbum(canonicalAlbumId)
     }
-    val albumAuthorityKey = accountContext?.let {
+    val albumAuthorityKey = "${accountBackend.name}:" + (accountContext?.let {
         "${it.accountIdentity}:${it.sessionGeneration}:${it.sessionNamespace}"
-    }
+    } ?: "NO_AUTHORITY")
     var pendingCollectConfirm by remember(canonicalAlbumId, albumAuthorityKey) {
         mutableStateOf<AlbumCollectionRelation.NotCollected?>(null)
     }
@@ -81,19 +83,20 @@ internal fun RemoteAlbumDetailDestination(
                 } == true
         }
     } == true
-    val relation by androidx.compose.runtime.produceState<
-        com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation
-    >(
-        initialValue = com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation.Unknown(
+    var relation by remember(catalogAlbum, albumAuthorityKey, loadedAlbum?.id, accountWriteState) {
+        mutableStateOf<com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation>(
+            com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation.Unknown(
+                com.wenking.samoyedmusic.feature.account.albumcollect.AlbumRelationUnknownReason.SourceIdentityUnverified,
+            ),
+        )
+    }
+    LaunchedEffect(catalogAlbum, albumAuthorityKey, loadedAlbum?.id, accountWriteState) {
+        relation = com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation.Unknown(
             com.wenking.samoyedmusic.feature.account.albumcollect.AlbumRelationUnknownReason.SourceIdentityUnverified,
-        ),
-        key1 = catalogAlbum,
-        key2 = accountContext?.let {
-            "${it.accountIdentity}:${it.sessionGeneration}:${it.sessionNamespace}"
-        },
-        key3 = loadedAlbum?.id to accountWriteState,
-    ) {
-        if (accountContext != null && catalogAlbum != null && loadedAlbum?.id == canonicalAlbumId) {
+        )
+        if (accountBackend == KugouBackend.STANDARD &&
+            accountContext != null && catalogAlbum != null && loadedAlbum?.id == canonicalAlbumId
+        ) {
             val independentAlbumRepository = defaultRemoteAlbumRepository()
             val resolved = com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionReadResolver(
                 com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountReadRepository(),
@@ -106,7 +109,7 @@ internal fun RemoteAlbumDetailDestination(
                         independentlyLoaded.title.trim().equals(expectedTitle.trim(), ignoreCase = true)
                 },
             ).resolve(accountContext, catalogAlbum)
-            value = resolved
+            relation = resolved
             if (BuildConfig.DEBUG) {
                 Log.i("Code4AlbumBridge", "state=${when (resolved) {
                     is com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation.Collected -> "MATCHED"
@@ -169,7 +172,8 @@ internal fun RemoteAlbumDetailDestination(
             text = { Text("即将向 Standard 账号收藏此专辑。只会提交一次；若结果未核对，请刷新账号收藏，不要重复操作。") },
             confirmButton = {
                 TextButton(onClick = {
-                    if (pending == relation && accountContext != null && !accountWritePending &&
+                    if (pending == relation && accountBackend == KugouBackend.STANDARD &&
+                        accountContext != null && !accountWritePending &&
                         loadedAlbum?.id == canonicalAlbumId
                     ) onCollectAlbum?.invoke(loadedAlbum, pending)
                     pendingCollectConfirm = null

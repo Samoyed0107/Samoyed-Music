@@ -81,6 +81,21 @@ class AlbumCollectionReadResolverTest {
     }
 
     @Test
+    fun unclassifiedRegularSavedRowInvalidatesAlbumAbsenceProof() = runBlocking {
+        val verifiedAnchor = row("991", "123")
+        val unknownSaved = row("992", "789").copy(
+            providerSource = null,
+            savedResourceKind = AccountSavedResourceKind.Unknown,
+        )
+        val relation = reconcileAlbumSource2Relations(
+            listOf(verifiedAnchor, unknownSaved),
+            ref("456"),
+            19,
+        ) { candidate, _ -> candidate == ref("123") }
+        assertTrue(relation is AlbumCollectionRelation.Unknown)
+    }
+
+    @Test
     fun aSimilarTitleIsNeverUsedAsAlbumIdentity() = runBlocking {
         val relation = reconcileAlbumSource2Relations(
             listOf(row("991", "123", "第二天堂")),

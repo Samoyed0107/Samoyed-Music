@@ -40,8 +40,7 @@ class KugouCloudWriteAuthenticatedPolicyTest {
     fun productionRegistry_keepsCloudAndEvidenceCompleteAccountPurposes() {
         val keys = productionAuthenticatedRequestPolicies().keys.map(AuthenticatedRequestPurpose::value).toSet()
 
-        assertEquals(
-            setOf(
+        val expected = setOf(
                 "cloud-read",
                 "cloud-capacity",
                 "cloud-source-resolve",
@@ -59,14 +58,30 @@ class KugouCloudWriteAuthenticatedPolicyTest {
                 "account-write-cloudlist-add-songs",
                 "account-write-cloudlist-delete-songs",
                 "account-write-cloudlist-delete-list",
+                "account-write-cloudlist-modify-list-v4-rename",
+                "artist-follow-exact-read",
+                "artist-follow-list-read",
+                "mv-collect-read",
                 "tracker-source",
                 "audio-identity",
                 "standard-download-privilege",
                 "standard-mv-privilege-play",
                 "standard-mv-privilege-download",
-            ),
+            ) + if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
+                setOf(
+                    "artist-follow-singer",
+                    "artist-unfollow-singer",
+                    "mv-collect",
+                    "mv-cancel-collect",
+                )
+            } else {
+                emptySet()
+            }
+        assertEquals(
+            expected,
             keys,
         )
+        assertFalse(keys.any { it.contains("lite", ignoreCase = true) })
     }
 
     @Test

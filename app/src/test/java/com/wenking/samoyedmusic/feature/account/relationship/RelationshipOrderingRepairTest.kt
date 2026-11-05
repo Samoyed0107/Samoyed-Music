@@ -462,6 +462,99 @@ class RelationshipOrderingRepairTest {
         assertTrue(mvResolved)
     }
 
+    @Test
+    fun artistSelectedBackendRevocationDuringFreshPre_blocksStandardMutationWithoutOwnerRefresh() {
+        val scope = TestScope(StandardTestDispatcher())
+        val freshEntered = CompletableDeferred<Unit>()
+        val releaseFresh = CompletableDeferred<Unit>()
+        var reads = 0
+        var writes = 0
+        var standardSelected = true
+        val standard = standardContext(AuthenticatedRequestExecutor { request ->
+            when (request.purpose) {
+                ARTIST_FOLLOW_EXACT_READ_PURPOSE -> {
+                    reads += 1
+                    if (reads == 2) {
+                        freshEntered.complete(Unit)
+                        releaseFresh.await()
+                    }
+                    AuthenticatedResponse(200, artistExact(false))
+                }
+                ARTIST_FOLLOW_SINGER_PURPOSE -> {
+                    writes += 1
+                    AuthenticatedResponse(200, """{"status":1,"error_code":0}""")
+                }
+                else -> error("Unexpected Artist request")
+            }
+        })
+        val current = { standard.takeIf { standardSelected } }
+        val read = KugouArtistFollowReadRepository { candidate -> candidate === current() }
+        val owner = ArtistFollowOwner(
+            read,
+            KugouArtistFollowRepository(read) { candidate -> candidate === current() },
+            current,
+            scope,
+        )
+
+        owner.follow(artist("3520"))
+        scope.runCurrent()
+        assertTrue(freshEntered.isCompleted)
+        standardSelected = false
+        releaseFresh.complete(Unit)
+        scope.advanceUntilIdle()
+
+        assertEquals(0, writes)
+    }
+
+    @Test
+    fun mvSelectedBackendRevocationDuringFreshPre_blocksStandardMutationWithoutOwnerRefresh() {
+        val scope = TestScope(StandardTestDispatcher())
+        val freshEntered = CompletableDeferred<Unit>()
+        val releaseFresh = CompletableDeferred<Unit>()
+        var reads = 0
+        var writes = 0
+        var standardSelected = true
+        val standard = standardContext(AuthenticatedRequestExecutor { request ->
+            when (request.purpose) {
+                MV_COLLECT_READ_PURPOSE -> {
+                    reads += 1
+                    if (reads == 2) {
+                        freshEntered.complete(Unit)
+                        releaseFresh.await()
+                    }
+                    AuthenticatedResponse(200, mvPage(false, "3520"))
+                }
+                MV_COLLECT_MUTATE_PURPOSE -> {
+                    writes += 1
+                    AuthenticatedResponse(200, """{"status":1}""")
+                }
+                else -> error("Unexpected MV request")
+            }
+        })
+        val current = { standard.takeIf { standardSelected } }
+        val reader = KugouMvCollectReadRepository(
+            profile = MvCollectBackendProfile.Standard1005_20489,
+            gate = mvGate(),
+            isContextCurrent = { candidate -> candidate === current() },
+        )
+        val writer = KugouMvCollectWriteRepository(
+            profile = MvCollectBackendProfile.Standard1005_20489,
+            gate = mvGate(),
+            reader = reader,
+            isContextCurrent = { candidate -> candidate === current() },
+        )
+        val owner = MvCollectOwner(reader, writer, current, scope)
+
+        owner.collect(mv("3520"))
+        scope.runCurrent()
+        assertTrue(freshEntered.isCompleted)
+        standardSelected = false
+        releaseFresh.complete(Unit)
+        scope.advanceUntilIdle()
+
+        assertEquals(0, writes)
+    }
+
     private fun runArtistPreSupersession(initialRemote: Boolean, firstFollow: Boolean) {
         val scope = TestScope(StandardTestDispatcher())
         val firstPre = CompletableDeferred<Unit>()

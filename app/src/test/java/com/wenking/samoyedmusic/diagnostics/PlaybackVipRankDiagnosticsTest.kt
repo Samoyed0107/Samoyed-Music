@@ -101,7 +101,8 @@ class PlaybackVipRankDiagnosticsTest {
         assertTrue("component2 missing", "component2" in methods)
         assertTrue("quality-specific business access evidence missing", "component3" in methods)
         assertTrue("independent top rendition business evidence missing", "component4" in methods)
-        assertFalse("diagnostic metadata changed data-class component semantics", "component5" in methods)
+        assertTrue("quality-specific favorite-write business metadata missing", "component5" in methods)
+        assertFalse("diagnostic metadata changed data-class component semantics", "component6" in methods)
 
         val evidence = KugouPrivilegeEvidence(PlaybackAccess.Free, emptyMap())
         assertEquals(evidence, evidence.copy())

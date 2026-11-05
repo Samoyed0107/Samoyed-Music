@@ -287,6 +287,32 @@ internal sealed interface KugouWriteResponseResult {
 }
 
 internal class KugouAccountWriteResponseParser {
+    fun parseCreate(response: AuthenticatedResponse): KugouWriteResponseResult {
+        if (response.statusCode == AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS) {
+            return KugouWriteResponseResult.Rejected(AccountWriteFailure.StaleSession)
+        }
+        if (response.statusCode !in 200..299) {
+            return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+        val root = runCatching {
+            JsonParser.parseString(response.body).takeIf(JsonElement::isJsonObject)?.asJsonObject
+        }.getOrNull() ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        val status = root.strictAckIntOrNull("status")
+            ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        val code = root.firstStrictAckInt("code", "error_code")
+            ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        if (status != 1 || code != 0) {
+            return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+        val providerListId = root.firstString("listid", "list_id")
+            ?: root.objectOrNull("data")?.firstString("listid", "list_id")
+            ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        if (providerListId.toLongOrNull()?.let { it <= 0L } == true) {
+            return KugouWriteResponseResult.UnknownAcknowledgement
+        }
+        return KugouWriteResponseResult.Accepted(providerListId)
+    }
+
     fun parseRenameV4(response: AuthenticatedResponse): KugouWriteResponseResult {
         if (response.statusCode == AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS) {
             return KugouWriteResponseResult.Rejected(AccountWriteFailure.StaleSession)
@@ -294,14 +320,14 @@ internal class KugouAccountWriteResponseParser {
         val root = runCatching {
             JsonParser.parseString(response.body).takeIf(JsonElement::isJsonObject)?.asJsonObject
         }.getOrNull() ?: return KugouWriteResponseResult.UnknownAcknowledgement
-        val status = root.strictRenameAckIntOrNull("status")
+        val status = root.strictAckIntOrNull("status")
             ?: return KugouWriteResponseResult.UnknownAcknowledgement
         if (status != 1) {
             return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
         }
         val infoCode = root.objectOrNull("data")
             ?.objectOrNull("info")
-            ?.strictRenameAckIntOrNull("code")
+            ?.strictAckIntOrNull("code")
             ?: return KugouWriteResponseResult.UnknownAcknowledgement
         if (response.statusCode != 200) {
             return if (infoCode == 1) {
@@ -402,7 +428,10 @@ private fun JsonObject.firstString(vararg names: String): String? = names.firstN
 
 private fun JsonObject.firstInt(vararg names: String): Int? = names.firstNotNullOfOrNull { name -> intOrNull(name) }
 
-private fun JsonObject.strictRenameAckIntOrNull(name: String): Int? {
+private fun JsonObject.firstStrictAckInt(vararg names: String): Int? =
+    names.firstNotNullOfOrNull { name -> strictAckIntOrNull(name) }
+
+private fun JsonObject.strictAckIntOrNull(name: String): Int? {
     val primitive = get(name)
         ?.takeUnless(JsonElement::isJsonNull)
         ?.takeIf(JsonElement::isJsonPrimitive)
@@ -410,7 +439,7 @@ private fun JsonObject.strictRenameAckIntOrNull(name: String): Int? {
         ?.takeIf { it.isNumber }
         ?: return null
     val raw = primitive.asString
-    if (!RENAME_ACK_INTEGER.matches(raw)) return null
+    if (!ACK_INTEGER.matches(raw)) return null
     return raw.toIntOrNull()
 }
 
@@ -418,4 +447,4 @@ private fun JsonObject.intOrNull(name: String): Int? = runCatching {
     get(name)?.takeUnless(JsonElement::isJsonNull)?.asInt
 }.getOrNull()
 
-private val RENAME_ACK_INTEGER = Regex("-?(?:0|[1-9][0-9]*)")
+private val ACK_INTEGER = Regex("-?(?:0|[1-9][0-9]*)")

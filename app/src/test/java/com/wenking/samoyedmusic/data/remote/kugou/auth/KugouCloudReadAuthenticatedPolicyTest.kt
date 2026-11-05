@@ -346,8 +346,7 @@ class KugouCloudReadAuthenticatedPolicyTest {
     @Test
     fun productionRegistry_keepsOnlyEvidenceCompleteAuthenticatedPolicies() {
         val policies = productionAuthenticatedRequestPolicies()
-        assertEquals(
-            setOf(
+        val expected = setOf(
                 AuthenticatedRequestPurpose("cloud-read"),
                 AuthenticatedRequestPurpose("cloud-capacity"),
                 AuthenticatedRequestPurpose("cloud-source-resolve"),
@@ -365,12 +364,27 @@ class KugouCloudReadAuthenticatedPolicyTest {
                 AuthenticatedRequestPurpose("account-write-cloudlist-add-songs"),
                 AuthenticatedRequestPurpose("account-write-cloudlist-delete-songs"),
                 AuthenticatedRequestPurpose("account-write-cloudlist-delete-list"),
+                AuthenticatedRequestPurpose("account-write-cloudlist-modify-list-v4-rename"),
+                AuthenticatedRequestPurpose("artist-follow-exact-read"),
+                AuthenticatedRequestPurpose("artist-follow-list-read"),
+                AuthenticatedRequestPurpose("mv-collect-read"),
                 AuthenticatedRequestPurpose("tracker-source"),
                 AuthenticatedRequestPurpose("audio-identity"),
                 AuthenticatedRequestPurpose("standard-download-privilege"),
                 AuthenticatedRequestPurpose("standard-mv-privilege-play"),
                 AuthenticatedRequestPurpose("standard-mv-privilege-download"),
-            ),
+            ) + if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
+                setOf(
+                    AuthenticatedRequestPurpose("artist-follow-singer"),
+                    AuthenticatedRequestPurpose("artist-unfollow-singer"),
+                    AuthenticatedRequestPurpose("mv-collect"),
+                    AuthenticatedRequestPurpose("mv-cancel-collect"),
+                )
+            } else {
+                emptySet()
+            }
+        assertEquals(
+            expected,
             policies.keys,
         )
         assertTrue(policies.containsKey(AuthenticatedRequestPurpose("account-read")))
@@ -378,6 +392,11 @@ class KugouCloudReadAuthenticatedPolicyTest {
         assertTrue(policies.containsKey(AuthenticatedRequestPurpose("account-write-cloudlist-add-songs")))
         assertTrue(policies.containsKey(AuthenticatedRequestPurpose("account-write-cloudlist-delete-songs")))
         assertTrue(policies.containsKey(AuthenticatedRequestPurpose("account-write-cloudlist-delete-list")))
+        assertTrue(policies.containsKey(AuthenticatedRequestPurpose("account-write-cloudlist-modify-list-v4-rename")))
+        assertTrue(policies.containsKey(AuthenticatedRequestPurpose("artist-follow-exact-read")))
+        assertTrue(policies.containsKey(AuthenticatedRequestPurpose("artist-follow-list-read")))
+        assertTrue(policies.containsKey(AuthenticatedRequestPurpose("mv-collect-read")))
+        assertFalse(policies.keys.any { it.value.contains("lite", ignoreCase = true) })
         assertTrue(policies.containsKey(AuthenticatedRequestPurpose("tracker-source")))
         assertTrue(policies.containsKey(AuthenticatedRequestPurpose("profile-read")))
         assertTrue(policies.containsKey(AuthenticatedRequestPurpose("listening-rank-read")))

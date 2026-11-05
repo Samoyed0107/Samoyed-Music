@@ -143,9 +143,11 @@ internal fun OwnedPlaylistManagementDialog(
     authority: String,
     content: AccountLibraryPresentationState.Content,
     canDelete: Boolean,
+    canRename: Boolean,
     writePending: Boolean,
     writeState: AccountWriteState,
     onDelete: (List<String>) -> Unit,
+    onRename: (String, String) -> Unit,
     onOrderSaved: (List<String>) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -157,6 +159,9 @@ internal fun OwnedPlaylistManagementDialog(
     var order by remember(authority) { mutableStateOf(orderedOwnedIds(available, store.read(authority))) }
     var selected by remember(authority) { mutableStateOf(emptySet<String>()) }
     var confirm by remember(authority) { mutableStateOf(false) }
+    var renameTargetId by remember(authority) { mutableStateOf<String?>(null) }
+    var renameText by remember(authority) { mutableStateOf("") }
+    var submittedRename by remember(authority) { mutableStateOf(false) }
     var dragId by remember(authority) { mutableStateOf<String?>(null) }
     var dragOffsetY by remember(authority) { mutableFloatStateOf(0f) }
     val listState = rememberLazyListState()
@@ -246,6 +251,13 @@ internal fun OwnedPlaylistManagementDialog(
                                 Text(row.summary.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${row.summary.songCount ?: 0} 首", style = MaterialTheme.typography.bodySmall)
                             }
+                            TextButton(
+                                onClick = {
+                                    renameTargetId = id
+                                    renameText = row.summary.title
+                                },
+                                enabled = canRename && !writePending && !submitted,
+                            ) { Text("重命名") }
                             OwnedPlaylistDragHandle(
                                 id = id,
                                 authority = authority,
@@ -285,11 +297,17 @@ internal fun OwnedPlaylistManagementDialog(
                 if (!canDelete) Text("当前 Backend 不支持删除；可使用本机排序。", style = MaterialTheme.typography.bodySmall)
                 if (submitted) {
                     val feedback = when (writeState) {
-                        is AccountWriteState.Pending, AccountWriteState.Idle -> "删除处理中，请等待回读"
-                        is AccountWriteState.Succeeded -> "删除已确认，账户列表正在刷新"
-                        is AccountWriteState.Partial -> "部分删除成功，请核对账户列表"
-                        is AccountWriteState.Failed -> "删除失败，未确认的项目仍保留"
-                        is AccountWriteState.Ambiguous -> "删除结果不明确，请刷新账号歌单后核对，勿立即重复提交"
+                        is AccountWriteState.Pending, AccountWriteState.Idle ->
+                            if (submittedRename) "重命名处理中，请等待回读" else "删除处理中，请等待回读"
+                        is AccountWriteState.Succeeded ->
+                            if (submittedRename) "重命名已确认，账户列表正在刷新" else "删除已确认，账户列表正在刷新"
+                        is AccountWriteState.Partial ->
+                            if (submittedRename) "重命名结果异常，请核对账户列表" else "部分删除成功，请核对账户列表"
+                        is AccountWriteState.Failed ->
+                            if (submittedRename) "重命名失败，原名称仍以账户回读为准" else "删除失败，未确认的项目仍保留"
+                        is AccountWriteState.Ambiguous ->
+                            if (submittedRename) "重命名结果不明确，请刷新账号歌单后核对，勿立即重复提交"
+                            else "删除结果不明确，请刷新账号歌单后核对，勿立即重复提交"
                     }
                     Text(feedback, style = MaterialTheme.typography.bodySmall)
                 }
@@ -310,6 +328,7 @@ internal fun OwnedPlaylistManagementDialog(
                     if (canDelete && !writePending && !submitted && targets.isNotEmpty()) {
                         confirm = false
                         submitted = true
+                        submittedRename = false
                         onDelete(targets)
                     }
                 },
@@ -318,4 +337,43 @@ internal fun OwnedPlaylistManagementDialog(
         },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } },
     )
+    val renameId = renameTargetId
+    if (renameId != null) {
+        val currentRow = owned.singleOrNull { it.routeRef.providerListId == renameId }
+        val normalizedName = renameText.trim()
+        AlertDialog(
+            onDismissRequest = { if (!writePending && !submitted) renameTargetId = null },
+            title = { Text("重命名歌单") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    label = { Text("歌单名称") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (currentRow != null && canRename && !writePending && !submitted &&
+                            normalizedName.isNotBlank() && normalizedName != currentRow.summary.title
+                        ) {
+                            renameTargetId = null
+                            submitted = true
+                            submittedRename = true
+                            onRename(renameId, normalizedName)
+                        }
+                    },
+                    enabled = currentRow != null && canRename && !writePending && !submitted &&
+                        normalizedName.isNotBlank() && normalizedName != currentRow.summary.title,
+                ) { Text("确认重命名") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { renameTargetId = null },
+                    enabled = !writePending && !submitted,
+                ) { Text("取消") }
+            },
+        )
+    }
 }

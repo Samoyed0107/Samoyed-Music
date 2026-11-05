@@ -7,6 +7,8 @@ import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.albumcollect.AlbumRelationshipTruthValidation
+import com.wenking.samoyedmusic.feature.account.albumcollect.validateAlbumRelationshipTruth
 import com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
@@ -26,7 +28,6 @@ import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteTargetResult
 import com.wenking.samoyedmusic.feature.account.write.CreatePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.CollectAlbumCommand
-import com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind
 import com.wenking.samoyedmusic.feature.account.write.RenameOwnedPlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.matchesSavedPlaylistSource
@@ -119,21 +120,17 @@ internal class KugouAccountWriteRepository(
         if (root.totalVersion < command.proofRootVersion) {
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         }
-        fun AccountPlaylistMembership.isSource2Album(): Boolean =
-            relationship == AccountPlaylistRelationship.Saved &&
-                savedResourceKind == AccountSavedResourceKind.Album &&
-                providerType == 1 && providerSource == 2
-        val source2 = root.playlists.filter { it.isSource2Album() }
+        val preTruth = validateAlbumRelationshipTruth(root.playlists)
+        val source2 = (preTruth as? AlbumRelationshipTruthValidation.Complete)?.albums
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val proof = source2.filter {
-            it.providerListId == command.proofMembershipListId &&
-                it.creator?.providerListId?.toLongOrNull()?.toString() == command.proofSourceAlbumId
+            it.membership.providerListId == command.proofMembershipListId &&
+                it.catalogAlbum.nativeId == command.proofSourceAlbumId
         }
         if (proof.size != 1) {
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         }
-        val before = source2.filter {
-            it.creator?.providerListId?.toLongOrNull()?.toString() == command.canonicalAlbum.nativeId
-        }
+        val before = source2.filter { it.catalogAlbum == command.canonicalAlbum }
         if (before.size > 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         if (before.size == 1) return AccountWriteOutcome.NoOpAlreadySatisfied
 
@@ -142,16 +139,16 @@ internal class KugouAccountWriteRepository(
         val post = readLibrary(context)
         val afterRoot = post.value ?: return AccountWriteOutcome.Ambiguous
         if (afterRoot.totalVersion < root.totalVersion) return AccountWriteOutcome.Ambiguous
-        val after = afterRoot.playlists.filter {
-            it.isSource2Album() &&
-                it.creator?.providerListId?.toLongOrNull()?.toString() == command.canonicalAlbum.nativeId
-        }
+        val postTruth = validateAlbumRelationshipTruth(afterRoot.playlists)
+        val afterSource2 = (postTruth as? AlbumRelationshipTruthValidation.Complete)?.albums
+            ?: return AccountWriteOutcome.Ambiguous
+        val after = afterSource2.filter { it.catalogAlbum == command.canonicalAlbum }
         if (after.size > 1) return AccountWriteOutcome.Ambiguous
         if (after.size == 1) {
             val assigned = (write as? WriteAttempt.Accepted)?.providerListId
-            return if (assigned == null || assigned == after.single().providerListId)
-                AccountWriteOutcome.Succeeded(providerListId = after.single().providerListId)
-            else AccountWriteOutcome.Ambiguous
+            return if (assigned == null || assigned == after.single().membership.providerListId)
+                AccountWriteOutcome.Succeeded(providerListId = after.single().membership.providerListId)
+                else AccountWriteOutcome.Ambiguous
         }
         return when (write) {
             // A malformed/undecodable ACK after V5 dispatch does not prove
@@ -174,12 +171,15 @@ internal class KugouAccountWriteRepository(
         if (pre.value == null) return AccountWriteOutcome.Failed(requireNotNull(pre.failure))
         // Historical Standard V5 add_list uses total_ver=0 for Create. Do not replace
         // it with root totalVersion without an operation-specific live contract.
-        val write = execute(context, requestFactory.createPlaylist(command), requireProviderListId = true)
+        val write = execute(
+            context,
+            requestFactory.createPlaylist(command),
+            requireProviderListId = true,
+            responseParserOverride = responseParser::parseCreate,
+        )
         when (write) {
-            WriteAttempt.TransportAmbiguous, WriteAttempt.UnknownAcknowledgement -> {
-                readRepository.readPlaylists(context)
+            WriteAttempt.TransportAmbiguous, WriteAttempt.UnknownAcknowledgement ->
                 return AccountWriteOutcome.AmbiguousCreateOutcome
-            }
             is WriteAttempt.Rejected -> return AccountWriteOutcome.Failed(write.failure)
             is WriteAttempt.Accepted -> Unit
         }
@@ -599,12 +599,13 @@ internal class KugouAccountWriteRepository(
         context: AuthenticatedRequestContext,
         request: AuthenticatedRequest,
         requireProviderListId: Boolean,
+        responseParserOverride: ((com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse) -> KugouWriteResponseResult)? = null,
     ): WriteAttempt = try {
         val response = context.executor.execute(request)
         if (response.statusCode == 599) {
             WriteAttempt.TransportAmbiguous
         } else {
-            val parsed = when (request.endpoint) {
+            val parsed = responseParserOverride?.invoke(response) ?: when (request.endpoint) {
                 ACCOUNT_WRITE_ADD_SONGS_ENDPOINT -> responseParser.parseAddSongV7(response)
                 ACCOUNT_WRITE_DELETE_SONGS_ENDPOINT -> responseParser.parseDeleteSongsV5(response)
                 ACCOUNT_WRITE_RENAME_PLAYLIST_ENDPOINT -> responseParser.parseRenameV4(response)
