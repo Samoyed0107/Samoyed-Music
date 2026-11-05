@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.account.write
 
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.MutationAdmission
 
 interface AccountWriteRepository {
     suspend fun favoriteSong(context: AuthenticatedRequestContext, song: AccountWriteSong): AccountWriteOutcome
@@ -24,6 +25,12 @@ interface AccountWriteRepository {
         context: AuthenticatedRequestContext,
         command: RenameOwnedPlaylistCommand,
     ): AccountWriteOutcome
+
+    suspend fun renameOwnedPlaylist(
+        context: AuthenticatedRequestContext,
+        command: RenameOwnedPlaylistCommand,
+        mutationAdmission: MutationAdmission,
+    ): AccountWriteOutcome = renameOwnedPlaylist(context, command)
 
     suspend fun deletePlaylist(context: AuthenticatedRequestContext, providerListId: String): AccountWriteOutcome
 

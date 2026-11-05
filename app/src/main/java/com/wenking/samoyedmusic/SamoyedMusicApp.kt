@@ -644,29 +644,42 @@ fun SamoyedMusicApp(
                 },
                 onReconciledSuccess = accountLibraryStateOwner::refreshAfterMutation,
                 onUnverifiedCreate = accountLibraryStateOwner::refreshAfterMutation,
+                currentBackendAuthorityRevision = {
+                    backendPreferenceOwner.state.value.preferenceRevision
+                },
             )
         },
     )
     val artistFollowOwner: ArtistFollowOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
-            ArtistFollowOwner.productionReadOnlyFactory {
-                val backend = backendPreferenceOwner.state.value.backend
-                accountPrivateAuthorityOrNull(
-                    backend,
-                    authRootViewModel.authenticatedRequestContext(backend),
-                )
-            }
+            ArtistFollowOwner.productionReadOnlyFactory(
+                currentContext = {
+                    val backend = backendPreferenceOwner.state.value.backend
+                    accountPrivateAuthorityOrNull(
+                        backend,
+                        authRootViewModel.authenticatedRequestContext(backend),
+                    )
+                },
+                currentBackendAuthorityRevision = {
+                    backendPreferenceOwner.state.value.preferenceRevision
+                },
+            )
         },
     )
     val mvCollectOwner: com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectOwner = viewModel(
         factory = remember(authRootViewModel, backendPreferenceOwner) {
-            com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectOwner.productionDebugGatedFactory {
-                val backend = backendPreferenceOwner.state.value.backend
-                accountPrivateAuthorityOrNull(
-                    backend,
-                    authRootViewModel.authenticatedRequestContext(backend),
-                )
-            }
+            com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectOwner.productionDebugGatedFactory(
+                currentContext = {
+                    val backend = backendPreferenceOwner.state.value.backend
+                    accountPrivateAuthorityOrNull(
+                        backend,
+                        authRootViewModel.authenticatedRequestContext(backend),
+                    )
+                },
+                currentBackendAuthorityRevision = {
+                    backendPreferenceOwner.state.value.preferenceRevision
+                },
+            )
         },
     )
     LaunchedEffect(

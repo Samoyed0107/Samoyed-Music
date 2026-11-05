@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.MutationAuthorityEpoch
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
@@ -30,25 +31,29 @@ class ArtistFollowOwner(
     private val writeRepository: KugouArtistFollowRepository?,
     private val currentContext: () -> AuthenticatedRequestContext?,
     private val requestScope: CoroutineScope? = null,
+    private val currentBackendAuthorityRevision: () -> Long = { 0L },
 ) : ViewModel() {
     private val operationGeneration = AtomicLong(0L)
+    private val mutationAuthority = MutationAuthorityEpoch(currentBackendAuthorityRevision)
     private var boundIdentity: AccountIdentity? = null
     private var boundSession: SessionGeneration? = null
     private var boundNamespace: KugouSessionNamespace? = null
+    private var boundBackendAuthorityRevision: Long? = null
 
     var state: ArtistFollowOwnerState by mutableStateOf(ArtistFollowOwnerState.Idle)
         private set
 
     fun refreshAuthBinding() {
         val current = currentContext()
+        val backendAuthorityRevision = currentBackendAuthorityRevision()
         if (current?.accountIdentity == boundIdentity &&
             current?.sessionGeneration == boundSession &&
-            current?.sessionNamespace == boundNamespace
+            current?.sessionNamespace == boundNamespace &&
+            backendAuthorityRevision == boundBackendAuthorityRevision
         ) return
+        mutationAuthority.advance()
         operationGeneration.incrementAndGet()
-        boundIdentity = current?.accountIdentity
-        boundSession = current?.sessionGeneration
-        boundNamespace = current?.sessionNamespace
+        bind(current, backendAuthorityRevision)
         state = ArtistFollowOwnerState.Idle
     }
 
@@ -66,7 +71,10 @@ class ArtistFollowOwner(
         val writer = writeRepository ?: return
         val captured = currentContext() ?: return
         if (!sameAuthority(captured, currentContext())) return
-        val token = writer.beginIntent(captured, target)
+        val mutationAdmission = mutationAuthority.capture {
+            sameAuthority(captured, currentContext())
+        }
+        val token = writer.beginIntent(captured, target, mutationAdmission)
         launchCaptured(target, captured) { context ->
             writer.follow(context, target, token)
                 .toOwnerState(target, ArtistFollowRelationState.Followed)
@@ -77,7 +85,10 @@ class ArtistFollowOwner(
         val writer = writeRepository ?: return
         val captured = currentContext() ?: return
         if (!sameAuthority(captured, currentContext())) return
-        val token = writer.beginIntent(captured, target)
+        val mutationAdmission = mutationAuthority.capture {
+            sameAuthority(captured, currentContext())
+        }
+        val token = writer.beginIntent(captured, target, mutationAdmission)
         launchCaptured(target, captured) { context ->
             writer.unfollow(context, target, token)
                 .toOwnerState(target, ArtistFollowRelationState.NotFollowed)
@@ -99,7 +110,7 @@ class ArtistFollowOwner(
     ) {
         if (!sameAuthority(captured, currentContext())) return
         val generation = operationGeneration.incrementAndGet()
-        bind(captured)
+        bind(captured, currentBackendAuthorityRevision())
         state = ArtistFollowOwnerState.Pending(generation, target)
         (requestScope ?: viewModelScope).launch {
             val result = try {
@@ -114,10 +125,14 @@ class ArtistFollowOwner(
         }
     }
 
-    private fun bind(context: AuthenticatedRequestContext) {
-        boundIdentity = context.accountIdentity
-        boundSession = context.sessionGeneration
-        boundNamespace = context.sessionNamespace
+    private fun bind(
+        context: AuthenticatedRequestContext?,
+        backendAuthorityRevision: Long = currentBackendAuthorityRevision(),
+    ) {
+        boundIdentity = context?.accountIdentity
+        boundSession = context?.sessionGeneration
+        boundNamespace = context?.sessionNamespace
+        boundBackendAuthorityRevision = backendAuthorityRevision
     }
 
     private fun mayPublish(generation: Long, captured: AuthenticatedRequestContext): Boolean =
@@ -134,6 +149,12 @@ class ArtistFollowOwner(
     companion object {
         fun productionReadOnlyFactory(
             currentContext: () -> AuthenticatedRequestContext?,
+        ): ViewModelProvider.Factory =
+            productionReadOnlyFactory(currentContext, { 0L })
+
+        fun productionReadOnlyFactory(
+            currentContext: () -> AuthenticatedRequestContext?,
+            currentBackendAuthorityRevision: () -> Long,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -152,6 +173,7 @@ class ArtistFollowOwner(
                         KugouArtistFollowRepository(readRepository, isContextCurrent)
                     } else null,
                     currentContext = currentContext,
+                    currentBackendAuthorityRevision = currentBackendAuthorityRevision,
                 ) as T
             }
         }

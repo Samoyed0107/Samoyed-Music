@@ -7,6 +7,7 @@ import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.MutationAdmission
 import com.wenking.samoyedmusic.feature.account.albumcollect.AlbumRelationshipTruthValidation
 import com.wenking.samoyedmusic.feature.account.albumcollect.validateAlbumRelationshipTruth
 import com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
@@ -198,6 +199,13 @@ internal class KugouAccountWriteRepository(
     override suspend fun renameOwnedPlaylist(
         context: AuthenticatedRequestContext,
         command: RenameOwnedPlaylistCommand,
+    ): AccountWriteOutcome =
+        renameOwnedPlaylist(context, command, MutationAdmission.Always)
+
+    override suspend fun renameOwnedPlaylist(
+        context: AuthenticatedRequestContext,
+        command: RenameOwnedPlaylistCommand,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
         if (
             context.sessionNamespace != KugouSessionNamespace.STANDARD ||
@@ -225,6 +233,14 @@ internal class KugouAccountWriteRepository(
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         }
         if (preMetadata.currentName == command.newName) return AccountWriteOutcome.NoOpAlreadySatisfied
+
+        if (!mutationAdmission.tryClaim {
+                context.sessionNamespace == KugouSessionNamespace.STANDARD &&
+                    context.sessionGeneration.namespace == context.sessionNamespace
+            }
+        ) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession)
+        }
 
         val request = try {
             requestFactory.renamePlaylist(

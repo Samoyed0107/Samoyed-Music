@@ -10,6 +10,7 @@ import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.MutationAuthorityEpoch
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
@@ -30,23 +31,29 @@ class MvCollectOwner(
     private val writer: KugouMvCollectWriteRepository,
     private val currentContext: () -> AuthenticatedRequestContext?,
     private val requestScope: CoroutineScope? = null,
+    private val currentBackendAuthorityRevision: () -> Long = { 0L },
 ) : ViewModel() {
     private val operationGeneration = AtomicLong(0L)
+    private val mutationAuthority = MutationAuthorityEpoch(currentBackendAuthorityRevision)
     private var boundIdentity: AccountIdentity? = null
     private var boundGeneration: SessionGeneration? = null
     private var boundNamespace: KugouSessionNamespace? = null
+    private var boundBackendAuthorityRevision: Long? = null
 
     var state: MvCollectOwnerState by mutableStateOf(MvCollectOwnerState.Idle)
         private set
 
     fun refreshAuthBinding() {
         val current = currentContext()
+        val backendAuthorityRevision = currentBackendAuthorityRevision()
         if (current?.accountIdentity == boundIdentity &&
             current?.sessionGeneration == boundGeneration &&
-            current?.sessionNamespace == boundNamespace
+            current?.sessionNamespace == boundNamespace &&
+            backendAuthorityRevision == boundBackendAuthorityRevision
         ) return
+        mutationAuthority.advance()
         operationGeneration.incrementAndGet()
-        bind(current)
+        bind(current, backendAuthorityRevision)
         state = MvCollectOwnerState.Idle
     }
 
@@ -63,7 +70,10 @@ class MvCollectOwner(
     fun collect(target: MvCollectIdentity) {
         val captured = currentContext() ?: return
         if (!sameAuthority(captured, currentContext())) return
-        val token = writer.beginIntent(captured, target)
+        val mutationAdmission = mutationAuthority.capture {
+            sameAuthority(captured, currentContext())
+        }
+        val token = writer.beginIntent(captured, target, mutationAdmission)
         launchCaptured(target, captured) { context ->
             writer.collect(context, target, token).toOwnerState(target, MvCollectState.Collected)
         }
@@ -72,7 +82,10 @@ class MvCollectOwner(
     fun cancel(target: MvCollectIdentity) {
         val captured = currentContext() ?: return
         if (!sameAuthority(captured, currentContext())) return
-        val token = writer.beginIntent(captured, target)
+        val mutationAdmission = mutationAuthority.capture {
+            sameAuthority(captured, currentContext())
+        }
+        val token = writer.beginIntent(captured, target, mutationAdmission)
         launchCaptured(target, captured) { context ->
             writer.cancel(context, target, token).toOwnerState(target, MvCollectState.NotCollected)
         }
@@ -93,7 +106,7 @@ class MvCollectOwner(
     ) {
         if (!sameAuthority(captured, currentContext())) return
         val generation = operationGeneration.incrementAndGet()
-        bind(captured)
+        bind(captured, currentBackendAuthorityRevision())
         state = MvCollectOwnerState.Pending(generation, target)
         (requestScope ?: viewModelScope).launch {
             val result = try {
@@ -115,6 +128,12 @@ class MvCollectOwner(
          */
         fun productionDebugGatedFactory(
             currentContext: () -> AuthenticatedRequestContext?,
+        ): ViewModelProvider.Factory =
+            productionDebugGatedFactory(currentContext, { 0L })
+
+        fun productionDebugGatedFactory(
+            currentContext: () -> AuthenticatedRequestContext?,
+            currentBackendAuthorityRevision: () -> Long,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -135,15 +154,24 @@ class MvCollectOwner(
                 }
                 val reader = KugouMvCollectReadRepository(profile, gate, currentCheck)
                 val writer = KugouMvCollectWriteRepository(profile, gate, reader, currentCheck)
-                return MvCollectOwner(reader, writer, currentContext) as T
+                return MvCollectOwner(
+                    reader = reader,
+                    writer = writer,
+                    currentContext = currentContext,
+                    currentBackendAuthorityRevision = currentBackendAuthorityRevision,
+                ) as T
             }
         }
     }
 
-    private fun bind(context: AuthenticatedRequestContext?) {
+    private fun bind(
+        context: AuthenticatedRequestContext?,
+        backendAuthorityRevision: Long = currentBackendAuthorityRevision(),
+    ) {
         boundIdentity = context?.accountIdentity
         boundGeneration = context?.sessionGeneration
         boundNamespace = context?.sessionNamespace
+        boundBackendAuthorityRevision = backendAuthorityRevision
     }
 
     private fun mayPublish(generation: Long, captured: AuthenticatedRequestContext): Boolean =

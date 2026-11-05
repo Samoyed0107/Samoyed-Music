@@ -15,6 +15,8 @@ class Code4RepairProductionWiringTest {
         assertTrue(app.contains("authRootViewModel.authenticatedRequestContext(backend)"))
         assertTrue(app.contains("artistFollowOwner.refreshAuthBinding()"))
         assertTrue(app.contains("mvCollectOwner.refreshAuthBinding()"))
+        assertTrue(app.contains("backendPreferenceOwner.state.value.preferenceRevision"))
+        assertTrue(app.split("currentBackendAuthorityRevision = {").size - 1 >= 3)
         assertFalse(
             app.contains(
                 "ArtistFollowOwner.productionReadOnlyFactory {\n" +

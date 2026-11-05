@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.MutationAdmission
 import com.wenking.samoyedmusic.feature.account.auth.RuntimeSessionIncarnation
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import java.util.concurrent.atomic.AtomicBoolean
@@ -320,10 +321,12 @@ class KugouArtistFollowRepository(
     internal fun beginIntent(
         context: AuthenticatedRequestContext,
         target: ArtistFollowTarget,
+        mutationAdmission: MutationAdmission = MutationAdmission.Always,
     ): ArtistFollowOperationToken =
         ArtistFollowCoordinatorRegistry.beginIntent(
             key = ArtistFollowCoordinationKey.from(context, target, readRepository),
             resolutionScope = this,
+            mutationAdmission = mutationAdmission,
         )
 }
 
@@ -371,6 +374,7 @@ private object ArtistFollowCoordinatorRegistry {
     fun beginIntent(
         key: ArtistFollowCoordinationKey,
         resolutionScope: Any,
+        mutationAdmission: MutationAdmission,
     ): ArtistFollowOperationToken =
         synchronized(lock) {
             val coordinator = coordinators.getOrPut(key) {
@@ -378,7 +382,7 @@ private object ArtistFollowCoordinatorRegistry {
                     removeIfIdle(key, idleCoordinator)
                 }
             }
-            coordinator.beginIntent(resolutionScope)
+            coordinator.beginIntent(resolutionScope, mutationAdmission)
         }
 
     private fun removeIfIdle(
@@ -404,13 +408,16 @@ internal class ArtistFollowOperationCoordinator(
     private var activeResolutionScope: Any? = null
     private val resolutionMutex = Mutex()
 
-    fun beginIntent(resolutionScope: Any = this): ArtistFollowOperationToken {
+    fun beginIntent(
+        resolutionScope: Any = this,
+        mutationAdmission: MutationAdmission = MutationAdmission.Always,
+    ): ArtistFollowOperationToken {
         val version = synchronized(admissionLock) {
             latestIntent += 1L
             activeTokens += 1
             latestIntent
         }
-        return ArtistFollowOperationToken(this, version, resolutionScope)
+        return ArtistFollowOperationToken(this, version, resolutionScope, mutationAdmission)
     }
 
     fun releaseToken() {
@@ -538,6 +545,7 @@ internal class ArtistFollowOperationToken internal constructor(
     private val coordinator: ArtistFollowOperationCoordinator,
     private val version: Long,
     private val resolutionScope: Any = coordinator,
+    private val mutationAdmission: MutationAdmission = MutationAdmission.Always,
 ) {
     private val released = AtomicBoolean(false)
 
@@ -547,7 +555,9 @@ internal class ArtistFollowOperationToken internal constructor(
     fun isCurrentIntent(): Boolean = coordinator.isCurrentIntent(version)
 
     fun tryClaimMutationAdmission(authorityCurrent: () -> Boolean): Boolean =
-        coordinator.tryClaimMutationAdmission(version, authorityCurrent)
+        mutationAdmission.tryClaim {
+            coordinator.tryClaimMutationAdmission(version, authorityCurrent)
+        }
 
     fun pendingRemoteDesired(): ArtistFollowRelationState? = coordinator.pendingRemoteDesired()
 

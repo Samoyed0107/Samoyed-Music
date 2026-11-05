@@ -11,6 +11,8 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.MutationAdmission
+import com.wenking.samoyedmusic.feature.account.auth.MutationAuthorityEpoch
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.write.remote.KugouAccountWriteRepository
 import java.util.concurrent.atomic.AtomicLong
@@ -39,28 +41,35 @@ class AccountWriteStateOwner(
     private val requestScope: CoroutineScope? = null,
     private val onReconciledSuccess: (AccountWritePublishedResult) -> Unit = {},
     private val onUnverifiedCreate: () -> Unit = {},
+    private val currentBackendAuthorityRevision: () -> Long = { 0L },
 ) : ViewModel() {
     private val operationGeneration = AtomicLong(0L)
+    private val mutationAuthority = MutationAuthorityEpoch(currentBackendAuthorityRevision)
     private var boundIdentity: AccountIdentity? = null
     private var boundSession: SessionGeneration? = null
     private var boundNamespace: KugouSessionNamespace? = null
+    private var boundBackendAuthorityRevision: Long? = null
 
     var state: AccountWriteState by mutableStateOf(AccountWriteState.Idle)
         private set
 
     fun refreshAuthBinding() {
         val context = currentContext()
+        val backendAuthorityRevision = currentBackendAuthorityRevision()
         if (
             context?.accountIdentity == boundIdentity &&
             context?.sessionGeneration == boundSession &&
-            context?.sessionNamespace == boundNamespace
+            context?.sessionNamespace == boundNamespace &&
+            backendAuthorityRevision == boundBackendAuthorityRevision
         ) {
             return
         }
+        mutationAuthority.advance()
         operationGeneration.incrementAndGet()
         boundIdentity = context?.accountIdentity
         boundSession = context?.sessionGeneration
         boundNamespace = context?.sessionNamespace
+        boundBackendAuthorityRevision = backendAuthorityRevision
         state = AccountWriteState.Idle
     }
 
@@ -79,7 +88,9 @@ class AccountWriteStateOwner(
         }
 
     fun renameOwnedPlaylist(context: AuthenticatedRequestContext, command: RenameOwnedPlaylistCommand) =
-        launchSingle(context) { repository.renameOwnedPlaylist(context, command) }
+        launchSingle(context) { mutationAdmission ->
+            repository.renameOwnedPlaylist(context, command, mutationAdmission)
+        }
 
     fun deletePlaylist(context: AuthenticatedRequestContext, providerListId: String) =
         launchSingle(context) { repository.deletePlaylist(context, providerListId) }
@@ -128,16 +139,19 @@ class AccountWriteStateOwner(
     private fun launchSingle(
         context: AuthenticatedRequestContext,
         refreshIfCreateUnverified: Boolean = false,
-        operation: suspend () -> AccountWriteOutcome,
+        operation: suspend (MutationAdmission) -> AccountWriteOutcome,
     ) {
         val generation = beginOperation(context) ?: return
+        val mutationAdmission = mutationAuthority.capture {
+            operationGeneration.get() == generation && isCurrentAuthority(context)
+        }
         (requestScope ?: viewModelScope).launch {
             if (!isCurrentAuthority(context)) {
                 rejectStaleAdmission(generation)
                 return@launch
             }
             val outcome = try {
-                operation()
+                operation(mutationAdmission)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -188,6 +202,7 @@ class AccountWriteStateOwner(
         boundIdentity = current.accountIdentity
         boundSession = current.sessionGeneration
         boundNamespace = current.sessionNamespace
+        boundBackendAuthorityRevision = currentBackendAuthorityRevision()
         state = AccountWriteState.Pending(generation)
         return generation
     }
@@ -232,6 +247,7 @@ class AccountWriteStateOwner(
             currentContext: () -> AuthenticatedRequestContext?,
             onReconciledSuccess: (AccountWritePublishedResult) -> Unit = {},
             onUnverifiedCreate: () -> Unit = {},
+            currentBackendAuthorityRevision: () -> Long = { 0L },
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -240,6 +256,7 @@ class AccountWriteStateOwner(
                     currentContext = currentContext,
                     onReconciledSuccess = onReconciledSuccess,
                     onUnverifiedCreate = onUnverifiedCreate,
+                    currentBackendAuthorityRevision = currentBackendAuthorityRevision,
                 ) as T
             }
         }
