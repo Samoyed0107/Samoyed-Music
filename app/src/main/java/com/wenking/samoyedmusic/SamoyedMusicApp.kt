@@ -83,6 +83,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.accountCloudReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountCloudWriteAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountCollectionReadAuthorityOrNull
+import com.wenking.samoyedmusic.feature.account.auth.accountCollectionMutationUiContextOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountListeningRankReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountProfileReadAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.auth.accountPrivateAuthorityOrNull
@@ -535,7 +536,8 @@ fun SamoyedMusicApp(
     val selectedBackend = backendPreference.backend
     val authState = authRootViewModel.authState(selectedBackend)
     val accountSessionState = authState.toAccountSessionState()
-    val authenticatedRequestContext = accountPrivateAuthorityOrNull(
+    // Collection-only mutation intent authority. Exact Lite operation gates remain in Repository.
+    val authenticatedRequestContext = accountCollectionMutationUiContextOrNull(
         selectedBackend,
         authRootViewModel.authenticatedRequestContext(selectedBackend),
     )
@@ -641,7 +643,7 @@ fun SamoyedMusicApp(
             AccountWriteStateOwner.productionFactory(
                 currentContext = {
                     val backend = backendPreferenceOwner.state.value.backend
-                    accountPrivateAuthorityOrNull(
+                    accountCollectionMutationUiContextOrNull(
                         backend,
                         authRootViewModel.authenticatedRequestContext(backend),
                     )
@@ -878,7 +880,7 @@ fun SamoyedMusicApp(
     ) {
         if (currentRoute == AppDestination.Library.route &&
             collectionAuthenticatedRequestContext != null
-        ) accountLibraryStateOwner.refresh()
+        ) accountLibraryStateOwner.refreshIfStale()
     }
     val currentDestination = AppDestination.fromRoute(currentRoute)
     val collectionSearchPresentation = remember { CollectionSearchPresentationState() }
@@ -1079,41 +1081,12 @@ fun SamoyedMusicApp(
     fun toggleAccountFavorite(song: Song) {
         val current = authenticatedRequestContext ?: return
         if (accountWriteStateOwner.state is AccountWriteState.Pending) return
+        // Use the same Lite/Standard metadata + membership admission as the displayed menu.
         val currentContent = AccountLibraryPresentationState.from(
             accountLibraryStateForCurrentContext(accountLibraryStateOwner.state, current),
         ) as? AccountLibraryPresentationState.Content ?: return
         val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id) ?: return
-        val currentFavoritesMembership = currentContent.favorites?.let { favorites ->
-            currentContent.membership(favorites.routeRef.providerListId)
-        }
-        val currentPlaybackSong = playerState.currentSong
-        val currentPlaybackCanonicalSong = currentPlaybackSong
-            ?.let { RemoteCatalogRef.parseCanonicalId(it.id) }
-        val currentResolvedPlaybackSong = currentPlaybackSong?.takeIf {
-            currentPlaybackCanonicalSong == canonicalSong &&
-                playerState.hasCurrentResolvedRemoteSourceAuthority
-        }
-        val action = if (currentResolvedPlaybackSong != null) {
-            accountFavoriteWriteAction(
-                authenticated = true,
-                writePending = false,
-                favoritesMembership = currentFavoritesMembership,
-                canonicalSong = canonicalSong,
-                writeSongEvidence = accountWriteSongEvidence(currentContent, song.id),
-                currentPlaybackWriteSongEvidence = accountResolvedPlaybackWriteSongEvidence(
-                    song = currentResolvedPlaybackSong,
-                    metadata = playerState.currentFavoriteWriteMetadata,
-                ),
-            )
-        } else {
-            accountFavoriteWriteAction(
-                authenticated = true,
-                writePending = false,
-                favoritesMembership = currentFavoritesMembership,
-                canonicalSong = canonicalSong,
-                writeSongEvidence = accountWriteSongEvidence(currentContent, song.id),
-            )
-        }
+        val action = accountFavoriteAction(song)
         when (action) {
             is AccountFavoriteWriteAction.Favorite -> accountWriteStateOwner.favoriteSong(current, action.song)
             is AccountFavoriteWriteAction.Unfavorite -> accountWriteStateOwner.unfavoriteSong(current, action.canonicalSong)
@@ -1385,7 +1358,8 @@ fun SamoyedMusicApp(
                     },
                     onAccountSavePlaylist = { canonicalPlaylist, name ->
                         val current = authenticatedRequestContext
-                        if (current != null && accountWriteStateOwner.state !is AccountWriteState.Pending &&
+                        if (current != null && selectedBackend == KugouBackend.STANDARD &&
+                            accountWriteStateOwner.state !is AccountWriteState.Pending &&
                             accountRemotePlaylistWriteAction(
                                 currentAccountLibraryPresentation(),
                                 canonicalPlaylist,
@@ -1481,7 +1455,8 @@ fun SamoyedMusicApp(
                     },
                     onAccountUnsavePlaylist = { canonicalPlaylist ->
                         val current = authenticatedRequestContext
-                        if (current != null && accountWriteStateOwner.state !is AccountWriteState.Pending &&
+                        if (current != null && selectedBackend == KugouBackend.STANDARD &&
+                            accountWriteStateOwner.state !is AccountWriteState.Pending &&
                             accountRemotePlaylistWriteAction(
                                 currentAccountLibraryPresentation(),
                                 canonicalPlaylist,
@@ -2049,7 +2024,10 @@ fun SamoyedMusicApp(
                     onConfirm = {
                         if (accountWriteStateOwner.state is AccountWriteState.Pending) return@NewPlaylistSurface
                         val current = authenticatedRequestContext
-                            ?: return@NewPlaylistSurface
+                        if (current == null) {
+                            uiScope.launch { snackbarHostState.showSnackbar("当前账号写入权限尚未就绪，请检查登录及音乐服务") }
+                            return@NewPlaylistSurface
+                        }
                         val name = newPlaylistName.trim()
                         if (name.isBlank()) return@NewPlaylistSurface
                         accountWriteStateOwner.createPlaylist(

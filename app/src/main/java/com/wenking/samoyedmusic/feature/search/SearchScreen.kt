@@ -293,7 +293,11 @@ internal fun SearchScreen(
                                                 val qualified = playbackEntry?.let {
                                                     request.copy(playbackEntry = it)
                                                 } ?: request
-                                                val bounded = if (routeBinding.actualBackend == KugouBackend.LITE) {
+                                                // Lite collection writes are testable in Debug; the production
+                                                // action owner still checks Root, identity, metadata and gate.
+                                                val bounded = if (routeBinding.actualBackend == KugouBackend.LITE &&
+                                                    !com.wenking.samoyedmusic.BuildConfig.DEBUG
+                                                ) {
                                                     qualified.copy(
                                                         capabilities = qualified.capabilities.copy(
                                                             favoriteSong = null,

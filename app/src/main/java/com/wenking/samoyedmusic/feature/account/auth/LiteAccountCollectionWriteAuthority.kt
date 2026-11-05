@@ -92,6 +92,31 @@ internal data class LiteAccountCollectionWriteProviderGate(
     }
 }
 
+/**
+ * UI/Owner authority for the dedicated account-collection mutation domain.
+ * This is NOT provider dispatch authorization: each Lite operation is still gated
+ * by accountLiteCollectionWriteAuthorityOrNull and its exact endpoint/purpose.
+ * Keep the broader Standard-private authority Standard-only.
+ */
+internal fun accountCollectionMutationUiContextOrNull(
+    selectedBackend: KugouBackend,
+    selectedAuthority: AuthenticatedRequestContext?,
+): AuthenticatedRequestContext? {
+    val authority = selectedAuthority ?: return null
+    return when (selectedBackend) {
+        KugouBackend.STANDARD -> authority.takeIf {
+            it.provider == AccountProvider.KUGOU &&
+                it.sessionNamespace == KugouSessionNamespace.STANDARD &&
+                it.sessionGeneration.namespace == KugouSessionNamespace.STANDARD
+        }?.let { accountPrivateAuthorityOrNull(selectedBackend, it) }
+        KugouBackend.LITE -> authority.takeIf {
+            it.provider == AccountProvider.KUGOU &&
+                it.sessionNamespace == KugouSessionNamespace.LITE &&
+                it.sessionGeneration.namespace == KugouSessionNamespace.LITE
+        }
+    }
+}
+
 internal fun accountLiteCollectionWriteAuthorityOrNull(
     selectedBackend: KugouBackend,
     selectedAuthority: AuthenticatedRequestContext?,

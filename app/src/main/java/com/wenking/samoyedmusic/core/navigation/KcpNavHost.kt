@@ -1689,8 +1689,8 @@ fun KcpNavHost(
                     isDownloadRootReady = downloadLibrary.isRootReady,
                     downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
                     onDownloadsAdmitted = downloadLibrary::admitDownloads,
-                    isSaved = favoriteState.isPlaylistSaved(detail.id),
-                    onToggleSaved = { favoriteState.togglePlaylistSaved(detail.playlist) },
+                    // Historical Stage-1 playlists have no verified account write authority.
+                    showSaveAction = false,
                     presentationState = playlistPresentationState,
                     listState = playlistListState,
                 )

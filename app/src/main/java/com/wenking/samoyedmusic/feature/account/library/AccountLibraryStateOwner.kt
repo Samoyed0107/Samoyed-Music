@@ -46,6 +46,7 @@ class AccountLibraryStateOwner(
     private val requestScope: CoroutineScope? = null,
     private val diagnosticSink: AccountMembershipDiagnosticSink = ::logAccountMembershipDiagnostic,
     private val onTerminalAuthorizationFailure: (AuthenticatedRequestContext, AccountReadFailure) -> Unit = { _, _ -> },
+    private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : ViewModel() {
     private val libraryRequestGeneration = AtomicLong(0L)
     private val committedSnapshotGeneration = AtomicLong(0L)
@@ -60,6 +61,7 @@ class AccountLibraryStateOwner(
     private var boundAuthority: PrivateDataAuthority? = null
     private var inFlightRequest: LibraryRequest? = null
     private var terminalAuthorizationReportedAuthority: PrivateDataAuthority? = null
+    private var lastSuccessfulRootReadAtMillis: Long? = null
 
     var state: AccountLibraryState by mutableStateOf(AccountLibraryState.Idle)
         private set
@@ -73,6 +75,7 @@ class AccountLibraryStateOwner(
         inFlightRequest = null
         terminalAuthorizationReportedAuthority = null
         membershipInvalidationRevisions.clear()
+        lastSuccessfulRootReadAtMillis = null
         state = AccountLibraryState.Idle
     }
 
@@ -97,6 +100,29 @@ class AccountLibraryStateOwner(
             }
         }
         refresh(mutationSignaledProviderListIds)
+    }
+
+    /**
+     * Navigation should not invalidate an authoritative Root and all membership
+     * reads on every My -> detail -> My transition. Explicit refresh, mutation
+     * reconciliation, and authority change still bypass this interval.
+     */
+    fun refreshIfStale(maxAgeMillis: Long = 60_000L) {
+        require(maxAgeMillis >= 0)
+        val context = currentContext() ?: return
+        val authority = context.privateDataAuthority()
+        if (authority != boundAuthority) {
+            refreshAuthBinding()
+            refresh()
+            return
+        }
+        if (inFlightRequest?.authority == authority) return
+        val lastRead = lastSuccessfulRootReadAtMillis
+        val now = nowMillis()
+        if ((state is AccountLibraryState.Content || state == AccountLibraryState.Empty) &&
+            lastRead != null && now >= lastRead && now - lastRead < maxAgeMillis
+        ) return
+        refresh()
     }
 
     fun refresh() {
@@ -197,6 +223,9 @@ class AccountLibraryStateOwner(
                         }
                     }
                 }
+                if (result is AccountReadResult.Success &&
+                    (publicationState is AccountLibraryState.Content || publicationState == AccountLibraryState.Empty)
+                ) lastSuccessfulRootReadAtMillis = nowMillis()
                 advanceSnapshotGenerationAndSignalInvalidatedMemberships(publicationState, authority)
                 state = publicationState
             } finally {

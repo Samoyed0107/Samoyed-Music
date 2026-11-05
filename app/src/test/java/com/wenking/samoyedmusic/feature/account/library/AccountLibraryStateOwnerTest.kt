@@ -29,6 +29,43 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountLibraryStateOwnerTest {
     @Test
+    fun navigationRefresh_reusesFreshRootWhileExplicitAndMutationRefreshStillReload() {
+        val scope = TestScope(StandardTestDispatcher())
+        val auth = context("lite-user", generation = 51)
+        var now = 1_000L
+        var rootReads = 0
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(readPlaylists = {
+                rootReads++
+                AccountReadResult.Success(snapshot(auth, "list-1"))
+            }),
+            currentContext = { auth },
+            requestScope = scope,
+            nowMillis = { now },
+        )
+        owner.refresh()
+        scope.advanceUntilIdle()
+        assertEquals(1, rootReads)
+        owner.refreshIfStale()
+        scope.advanceUntilIdle()
+        assertEquals(1, rootReads)
+        now += 59_999L
+        owner.refreshIfStale()
+        scope.advanceUntilIdle()
+        assertEquals(1, rootReads)
+        now++
+        owner.refreshIfStale()
+        scope.advanceUntilIdle()
+        assertEquals(2, rootReads)
+        owner.refreshAfterMutation()
+        scope.advanceUntilIdle()
+        assertEquals(3, rootReads)
+        owner.refresh()
+        scope.advanceUntilIdle()
+        assertEquals(4, rootReads)
+    }
+
+    @Test
     fun r2B04_membershipTerminalSurvivesResourceEpochSupersessionForSessionExpiredAndRisk() {
         for (failure in listOf(
             AccountReadFailure.SessionExpired,

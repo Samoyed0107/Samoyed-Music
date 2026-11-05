@@ -36,6 +36,22 @@ class BackendPrivateAuthorityTest {
     }
 
     @Test
+    fun collectionMutationUiContext_admitsOnlySelectedNamespace_withoutWideningBroadPrivateWrites() {
+        val standard = context(KugouSessionNamespace.STANDARD, "same-user")
+        val lite = context(KugouSessionNamespace.LITE, "same-user")
+        assertTrue(accountCollectionMutationUiContextOrNull(KugouBackend.STANDARD, standard) === standard)
+        assertTrue(accountCollectionMutationUiContextOrNull(KugouBackend.LITE, lite) === lite)
+        assertEquals(null, accountCollectionMutationUiContextOrNull(KugouBackend.LITE, standard))
+        assertEquals(null, accountCollectionMutationUiContextOrNull(KugouBackend.STANDARD, lite))
+        assertEquals(null, accountCollectionMutationUiContextOrNull(
+            KugouBackend.LITE,
+            lite.copy(sessionGeneration = standard.sessionGeneration),
+        ))
+        assertEquals(null, accountCollectionMutationUiContextOrNull(KugouBackend.LITE, null))
+        assertEquals(null, accountPrivateAuthorityOrNull(KugouBackend.LITE, lite))
+    }
+
+    @Test
     fun liteCollectionWriteAuthority_isPurposeEndpointIdentityAndGenerationBound_andProductionGated() {
         val lite = context(KugouSessionNamespace.LITE, "user-a")
         val admission = LiteAccountCollectionWriteAdmission(

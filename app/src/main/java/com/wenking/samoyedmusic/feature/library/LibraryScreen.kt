@@ -360,7 +360,8 @@ fun LibraryScreen(
                 OwnedPlaylistManagementDialog(
                     authority = managementAuthority,
                     content = content,
-                    canDelete = selectedAccountBackend == KugouBackend.STANDARD,
+                    canDelete = selectedAccountBackend == KugouBackend.STANDARD ||
+                        (com.wenking.samoyedmusic.BuildConfig.DEBUG && selectedAccountBackend == KugouBackend.LITE),
                     canRename = selectedAccountBackend == KugouBackend.STANDARD,
                     writePending = accountWritePending,
                     writeState = accountWriteState,

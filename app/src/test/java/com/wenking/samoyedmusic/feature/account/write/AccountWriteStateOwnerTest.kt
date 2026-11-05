@@ -3,6 +3,8 @@ package com.wenking.samoyedmusic.feature.account.write
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.feature.account.auth.accountCollectionMutationUiContextOrNull
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext
@@ -22,6 +24,41 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountWriteStateOwnerTest {
+    @Test
+    fun liteUiContext_admitsCreateOnce_andBackendChangeRevokesFurtherOwnerWrites() {
+        val scope = TestScope(StandardTestDispatcher())
+        val lite = context("lite-user", 71, namespace = KugouSessionNamespace.LITE)
+        var selectedBackend = KugouBackend.LITE
+        var providerDispatches = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> error("unexpected") },
+                create = { captured, _ ->
+                    assertEquals(KugouSessionNamespace.LITE, captured.sessionNamespace)
+                    providerDispatches++
+                    AccountWriteOutcome.Succeeded("verified-list")
+                },
+            ),
+            currentContext = {
+                accountCollectionMutationUiContextOrNull(selectedBackend, lite)
+            },
+            requestScope = scope,
+        )
+        val ui = accountCollectionMutationUiContextOrNull(KugouBackend.LITE, lite)
+        assertTrue(ui === lite)
+        owner.createPlaylist(requireNotNull(ui), CreatePlaylistCommand("Test", 0))
+        scope.advanceUntilIdle()
+        assertEquals(1, providerDispatches)
+        assertTrue(owner.state is AccountWriteState.Succeeded)
+
+        selectedBackend = KugouBackend.STANDARD
+        owner.refreshAuthBinding()
+        owner.createPlaylist(lite, CreatePlaylistCommand("Stale", 0))
+        scope.advanceUntilIdle()
+        assertEquals(1, providerDispatches)
+        assertEquals(AccountWriteState.Idle, owner.state)
+    }
+
     @Test
     fun ambiguousCreateRefreshesRootReadOnlyButNeverClaimsReconciledSuccess() {
         val scope = TestScope(StandardTestDispatcher())
