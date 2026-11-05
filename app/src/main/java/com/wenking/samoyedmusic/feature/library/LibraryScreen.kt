@@ -146,6 +146,7 @@ fun LibraryScreen(
     accountWriteState: AccountWriteState = AccountWriteState.Idle,
     onDeleteOwnedPlaylists: (List<String>) -> Unit = {},
     onCreatePlaylist: () -> Unit = {},
+    onRefreshPlaylists: () -> Unit = {},
     onLoginRequested: (LoginRequest) -> Unit = {},
 ) {
     var managementOpen by remember(accountIdentity, selectedAccountBackend) { mutableStateOf(false) }
@@ -261,7 +262,9 @@ fun LibraryScreen(
                     } else if (accountPlaylistStatusMessage != null) {
                         item(key = "account-playlists-status") {
                             Spacer(modifier = Modifier.height(MyDensity.SectionGap))
-                            MySectionHeading(title = "我的歌单")
+                            MySectionHeading(title = "我的歌单", actions = {
+                                PlaylistAction("刷新", MyGraphic.Refresh, onRefreshPlaylists)
+                            })
                             Spacer(modifier = Modifier.height(MyDensity.HeadingToContentGap))
                             Text(
                                 text = accountPlaylistStatusMessage,
@@ -275,6 +278,11 @@ fun LibraryScreen(
                         MySectionHeading(
                             title = "我创建的歌单",
                             actions = {
+                                PlaylistAction(
+                                    label = "刷新",
+                                    graphic = MyGraphic.Refresh,
+                                    onClick = onRefreshPlaylists,
+                                )
                                 if (allowOwnedPlaylistCreate) {
                                     PlaylistAction(
                                         label = "新建歌单",
@@ -956,6 +964,7 @@ private enum class MyGraphic {
     Trophy,
     Add,
     Sort,
+    Refresh,
     Lock,
 }
 
@@ -1038,6 +1047,17 @@ private fun MyGraphicIcon(
                 drawCircle(tint, radius = w * 0.34f, center = Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
                 drawLine(tint, Offset(w * 0.5f, h * 0.33f), Offset(w * 0.5f, h * 0.67f), stroke, StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.33f, h * 0.5f), Offset(w * 0.67f, h * 0.5f), stroke, StrokeCap.Round)
+            }
+
+            MyGraphic.Refresh -> {
+                drawArc(
+                    color = tint, startAngle = 42f, sweepAngle = 286f, useCenter = false,
+                    topLeft = Offset(w * 0.18f, h * 0.18f),
+                    size = Size(w * 0.64f, h * 0.64f),
+                    style = Stroke(width = stroke, cap = StrokeCap.Round),
+                )
+                drawLine(tint, Offset(w * 0.75f, h * 0.22f), Offset(w * 0.85f, h * 0.43f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.75f, h * 0.22f), Offset(w * 0.57f, h * 0.25f), stroke, StrokeCap.Round)
             }
 
             MyGraphic.Sort -> {

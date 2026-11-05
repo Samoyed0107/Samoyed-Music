@@ -96,7 +96,9 @@ internal class KugouRemotePlaylistRepository(
             val total = expectedTotal ?: page.totalCount.also { expectedTotal = it }
             if (page.totalCount != total) return invalid()
             if (total == 0) {
-                if (page.rawRowCount != 0 || beginIndex != 0) return invalid()
+                // A positive detail count with a zero-row source response is not
+                // trustworthy evidence that the published playlist is empty.
+                if (detail.detailCount > 0 || page.rawRowCount != 0 || beginIndex != 0) return invalid()
                 break
             }
             if (page.rawRowCount <= 0) return invalid()

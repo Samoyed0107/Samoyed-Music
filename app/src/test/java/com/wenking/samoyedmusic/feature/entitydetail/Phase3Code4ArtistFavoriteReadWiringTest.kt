@@ -65,7 +65,7 @@ class Phase3Code4ArtistFavoriteReadWiringTest {
     }
 
     @Test
-    fun productionRemoteArtistRouteUsesRealReadOwnerWithoutOpeningWriteGate() {
+    fun productionRemoteArtistRouteUsesRealReadOwnerAndDebugConfirmationGate() {
         val nav = File(
             "src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt",
         ).readText()
@@ -87,14 +87,19 @@ class Phase3Code4ArtistFavoriteReadWiringTest {
             "src/main/java/com/wenking/samoyedmusic/feature/entitydetail/RemoteArtistDetailDestination.kt",
         ).readText()
         assertTrue(destination.contains("favoriteOwner.refresh(favoriteTarget)"))
-        assertTrue(destination.contains("onFavoriteToggle = null"))
-        assertFalse(destination.contains("favoriteOwner.follow("))
-        assertFalse(destination.contains("favoriteOwner.unfollow("))
+        assertTrue(destination.contains("BuildConfig.DEBUG"))
+        assertTrue(destination.contains("onFavoriteToggle = if (!debugCanInteract"))
+        assertTrue(destination.contains("确认关注歌手"))
+        assertTrue(destination.contains("执行真实操作"))
+        assertTrue(destination.contains("favoriteOwner?.follow(target)"))
+        assertTrue(destination.contains("favoriteOwner?.unfollow(target)"))
 
         val owner = File(
             "src/main/java/com/wenking/samoyedmusic/feature/account/artist/ArtistFollowOwner.kt",
         ).readText()
-        assertTrue(owner.contains("writeRepository = null"))
+        assertTrue(owner.contains("writeRepository = if (com.wenking.samoyedmusic.BuildConfig.DEBUG)"))
+        assertTrue(owner.contains("KugouArtistFollowRepository(readRepository, isContextCurrent)"))
+        assertTrue(owner.contains("} else null"))
         assertTrue(owner.contains("fun productionReadOnlyFactory("))
         assertFalse(owner.contains("fun productionFactory("))
     }

@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 
 internal data class KugouPrivilegeRequestBody(
     val appid: Int,
@@ -43,6 +44,7 @@ internal data class KugouPrivilegeResourceDto(
     @SerializedName("fail_process") val failProcess: Int?,
     @SerializedName("pay_type") val payType: Int?,
     @SerializedName("relate_goods") val relateGoods: List<KugouPrivilegeGoodDto>?,
+    val info: KugouPrivilegeRenditionInfoDto? = null,
 )
 
 internal data class KugouPrivilegeGoodDto(
@@ -52,6 +54,13 @@ internal data class KugouPrivilegeGoodDto(
     val privilege: Int?,
     @SerializedName("fail_process") val failProcess: Int?,
     @SerializedName("pay_type") val payType: Int?,
+    val info: KugouPrivilegeRenditionInfoDto? = null,
+)
+
+internal data class KugouPrivilegeRenditionInfoDto(
+    val filesize: Long?,
+    val duration: Long?,
+    val bitrate: Int?,
 )
 
 internal data class KugouPrivilegeEvidence(
@@ -59,6 +68,7 @@ internal data class KugouPrivilegeEvidence(
     val qualityHashes: Map<AudioQuality, String>,
     val qualityPlaybackAccesses: List<KugouQualityPlaybackAccessEvidence> = emptyList(),
     val topRenditionEvidence: KugouQualityPlaybackAccessEvidence? = null,
+    val writeMetadataByQuality: Map<AudioQuality, RemoteFavoriteWriteMetadata> = emptyMap(),
 )
 
 internal data class KugouQualityPlaybackAccessEvidence(
@@ -192,6 +202,31 @@ internal class KugouPrivilegeResponseParser(
             )
         }
         addQualityHash(qualityHashes, quality, hash)
+        val direct = listOf(Triple(quality, hash, info))
+        val related = relateGoods.orEmpty().map { good ->
+            Triple(good.quality, good.hash, good.info)
+        }
+        val writeMetadata = (direct + related)
+            .mapNotNull { (qualityName, providerHash, renditionInfo) ->
+                val tier = kugouAudioQuality(qualityName) ?: return@mapNotNull null
+                val normalizedHash = providerHash?.trim()?.lowercase()
+                    ?.takeIf { it.matches(Regex("[0-9a-f]{32}")) } ?: return@mapNotNull null
+                val duration = renditionInfo?.duration?.takeIf { it in 1L..86_400_000L }
+                    ?: return@mapNotNull null
+                val size = renditionInfo.filesize?.takeIf { it > 0L } ?: return@mapNotNull null
+                val bitrate = renditionInfo.bitrate?.takeIf { it in 1..10_000_000 }
+                    ?: return@mapNotNull null
+                tier to RemoteFavoriteWriteMetadata(
+                    providerHash = normalizedHash,
+                    timelenMs = duration,
+                    sizeBytes = size,
+                    providerBitrate = bitrate,
+                )
+            }.groupBy({ it.first }, { it.second })
+            .mapNotNull { (tier, candidates) ->
+                // Multiple candidates for one tier are only safe if identical.
+                candidates.distinct().singleOrNull()?.let { tier to it }
+            }.toMap()
         return KugouPrivilegeEvidence(
             playbackAccess = access,
             qualityHashes = qualityHashes,
@@ -199,6 +234,7 @@ internal class KugouPrivilegeResponseParser(
             topRenditionEvidence = kugouAudioQuality(quality)?.let { tier ->
                 KugouQualityPlaybackAccessEvidence(tier, access, normalizedRenditionHash(hash))
             },
+            writeMetadataByQuality = writeMetadata,
         )
     }
 

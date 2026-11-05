@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteSongProvenance
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteFailure
 import com.wenking.samoyedmusic.feature.account.write.CreatePlaylistCommand
+import com.wenking.samoyedmusic.feature.account.write.CollectAlbumCommand
 import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import org.junit.Assert.assertEquals
@@ -56,6 +57,35 @@ class KugouAccountWriteProtocolTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun albumCollectIsSeparateSourceTwoV5RequestNotPlaylistSave() {
+        val albumRef = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Album,
+            "220042",
+        )
+        val command = CollectAlbumCommand(
+            canonicalAlbum = albumRef,
+            albumName = "第二天堂",
+            artistProviderId = 1574L,
+            proofSourceAlbumId = "1001",
+            proofMembershipListId = "9902",
+            proofRootVersion = 18L,
+        )
+        val request = KugouAccountWriteRequestFactory().collectAlbum(command)
+        assertEquals("/cloudlist.service/v5/add_list", request.endpoint)
+        assertEquals("POST", request.method)
+        val body = json(request.body)
+        assertEquals(1, body["type"].asInt)
+        assertEquals(2, body["source"].asInt)
+        assertEquals(220042L, body["list_create_listid"].asLong)
+        assertEquals(1574L, body["list_create_userid"].asLong)
+        assertEquals("", body["list_create_gid"].asString)
+        assertEquals("第二天堂", body["name"].asString)
+        assertEquals(0L, body["total_ver"].asLong)
+        assertFalse(body.has("listid"))
     }
 
     @Test

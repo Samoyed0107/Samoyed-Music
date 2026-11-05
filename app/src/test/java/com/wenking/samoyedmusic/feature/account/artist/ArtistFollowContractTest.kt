@@ -50,7 +50,7 @@ class ArtistFollowContractTest {
     fun fullList_mixedRowsCompleteAndDuplicatesOrDriftFailClosed() = runBlocking {
         val target = requireNotNull(ArtistFollowTarget.from(ref(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Artist, "3520")))
         val complete = queueContext(
-            """{"status":1,"data":{"total":2,"list_ver":7,"lists":[{"iden_type":0,"userid":9},{"iden_type":1,"singerid":3520}]}}""",
+            """{"status":1,"data":{"total":2,"list_ver":7,"lists":[{"iden_type":0,"userid":9},{"iden_type":1,"singerid":3520,"singername":"示例歌手"}]}}""",
         )
         val completeResult = KugouArtistFollowReadRepository { true }.readAll(complete.context, pageSize = 30)
         assertTrue(completeResult is ArtistFollowSnapshotResult.Complete)
@@ -59,6 +59,7 @@ class ArtistFollowContractTest {
         assertEquals(2, snapshot.total)
         assertEquals(7L, snapshot.listVersion)
         assertTrue(target in snapshot.followedArtists)
+        assertEquals("示例歌手", snapshot.displayNamesBySingerId[3520L])
 
         val duplicate = queueContext(
             """{"status":1,"data":{"total":2,"list_ver":7,"lists":[{"iden_type":1,"singerid":3520},{"iden_type":1,"singerid":3520}]}}""",

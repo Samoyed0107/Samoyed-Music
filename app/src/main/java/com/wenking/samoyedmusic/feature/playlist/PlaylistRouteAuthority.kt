@@ -4,6 +4,9 @@ import com.wenking.samoyedmusic.core.model.FakePlaylistCatalog
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind
 import com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistPresentation
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistRouteRef
@@ -16,6 +19,36 @@ internal sealed interface PlaylistRouteAuthority {
     data class LitePublic(val searchId: String) : PlaylistRouteAuthority
     data class HistoricalStage1(val playlistId: String) : PlaylistRouteAuthority
     data object Missing : PlaylistRouteAuthority
+}
+
+/**
+ * A saved public playlist's account listid and global_collection_id can identify
+ * the saved relationship/copy, not the original published song collection.
+ * Source=1's list_create_gid is the catalog source sent by SavePlaylist.
+ * Never substitute the saved shell global_collection_id for the source.
+ */
+internal fun preferredMyPlaylistDetailId(
+    playlistId: String,
+    backend: KugouBackend,
+    accountSnapshot: AccountLibrarySnapshot?,
+): String {
+    if (backend != KugouBackend.STANDARD) return playlistId
+    val route = AccountPlaylistRouteRef.parse(playlistId) ?: return playlistId
+    val snapshot = accountSnapshot?.takeIf { it.accountIdentity == route.accountIdentity } ?: return playlistId
+    val saved = snapshot.playlists.singleOrNull { it.providerListId == route.providerListId } ?: return playlistId
+    if (saved.relationship != AccountPlaylistRelationship.Saved ||
+        saved.providerType != 1 ||
+        saved.providerSource != 1 ||
+        saved.savedResourceKind != AccountSavedResourceKind.Playlist
+    ) return playlistId
+    val sourceGid = saved.creator?.providerGid
+        ?.takeIf { it.isNotBlank() && it == it.trim() && it != "0" }
+        ?: return playlistId
+    return RemoteCatalogRef(
+        provider = RemoteCatalogProvider.Kugou,
+        entityKind = RemoteCatalogEntityKind.Playlist,
+        nativeId = sourceGid,
+    ).canonicalId()
 }
 
 internal fun resolvePlaylistRouteAuthority(

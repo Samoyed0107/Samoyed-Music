@@ -38,6 +38,7 @@ class AccountWriteStateOwner(
     private val currentContext: () -> AuthenticatedRequestContext?,
     private val requestScope: CoroutineScope? = null,
     private val onReconciledSuccess: (AccountWritePublishedResult) -> Unit = {},
+    private val onUnverifiedCreate: () -> Unit = {},
 ) : ViewModel() {
     private val operationGeneration = AtomicLong(0L)
     private var boundIdentity: AccountIdentity? = null
@@ -69,8 +70,13 @@ class AccountWriteStateOwner(
     fun unfavoriteSong(context: AuthenticatedRequestContext, song: RemoteCatalogRef) =
         launchSingle(context) { repository.unfavoriteSong(context, song) }
 
+    fun collectAlbum(context: AuthenticatedRequestContext, command: CollectAlbumCommand) =
+        launchSingle(context) { repository.collectAlbum(context, command) }
+
     fun createPlaylist(context: AuthenticatedRequestContext, command: CreatePlaylistCommand) =
-        launchSingle(context) { repository.createPlaylist(context, command) }
+        launchSingle(context, refreshIfCreateUnverified = true) {
+            repository.createPlaylist(context, command)
+        }
 
     fun renameOwnedPlaylist(context: AuthenticatedRequestContext, command: RenameOwnedPlaylistCommand) =
         launchSingle(context) { repository.renameOwnedPlaylist(context, command) }
@@ -121,6 +127,7 @@ class AccountWriteStateOwner(
 
     private fun launchSingle(
         context: AuthenticatedRequestContext,
+        refreshIfCreateUnverified: Boolean = false,
         operation: suspend () -> AccountWriteOutcome,
     ) {
         val generation = beginOperation(context) ?: return
@@ -138,6 +145,11 @@ class AccountWriteStateOwner(
             }
             if (!mayPublish(generation, context)) return@launch
             publish(AccountWritePublishedResult.Single(outcome))
+            // A V5 Create can take effect remotely without returning a trusted listid.
+            // Refresh Root only, without replaying Create or claiming success by title.
+            if (refreshIfCreateUnverified &&
+                outcome == AccountWriteOutcome.AmbiguousCreateOutcome
+            ) onUnverifiedCreate()
         }
     }
 
@@ -219,6 +231,7 @@ class AccountWriteStateOwner(
         fun productionFactory(
             currentContext: () -> AuthenticatedRequestContext?,
             onReconciledSuccess: (AccountWritePublishedResult) -> Unit = {},
+            onUnverifiedCreate: () -> Unit = {},
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -226,6 +239,7 @@ class AccountWriteStateOwner(
                 return AccountWriteStateOwner(
                     currentContext = currentContext,
                     onReconciledSuccess = onReconciledSuccess,
+                    onUnverifiedCreate = onUnverifiedCreate,
                 ) as T
             }
         }

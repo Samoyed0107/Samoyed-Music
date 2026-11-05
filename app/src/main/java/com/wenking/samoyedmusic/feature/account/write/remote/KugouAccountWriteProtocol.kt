@@ -14,6 +14,8 @@ import com.wenking.samoyedmusic.feature.account.write.AccountWriteFailure
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteSongProvenance
 import com.wenking.samoyedmusic.feature.account.write.CreatePlaylistCommand
+import com.wenking.samoyedmusic.feature.account.write.CollectAlbumCommand
+import com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectV5Candidate
 import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
 import java.util.Locale
 
@@ -104,6 +106,18 @@ internal class KugouAccountWriteRequestFactory(
             providerPrivateFlag = command.providerPrivateFlag,
             sourceGid = command.canonicalPlaylist.nativeId,
         )),
+    )
+
+    fun collectAlbum(command: CollectAlbumCommand): AuthenticatedRequest = AuthenticatedRequest(
+        backend = KugouBackend.STANDARD,
+        purpose = ACCOUNT_WRITE_ADD_LIST_PURPOSE,
+        endpoint = "/cloudlist.service/v5/add_list",
+        method = "POST",
+        body = AlbumCollectV5Candidate(
+            albumCatalogId = command.canonicalAlbum.nativeId.toLong(),
+            artistProviderId = command.artistProviderId,
+            albumName = command.albumName,
+        ).semanticBody(),
     )
 
     fun renamePlaylist(context: AccountWriteRenameContext): AuthenticatedRequest = AuthenticatedRequest(

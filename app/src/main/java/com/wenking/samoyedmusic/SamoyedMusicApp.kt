@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic
 
+import android.app.Application
+
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -47,6 +49,7 @@ import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceOwner
 import com.wenking.samoyedmusic.feature.download.standardDownloadConfirmationFeedback
@@ -61,6 +64,20 @@ import com.wenking.samoyedmusic.feature.cloud.provider.CloudWriteStateOwner
 import com.wenking.samoyedmusic.feature.cloud.provider.cloudDeleteAuthBinding
 import com.wenking.samoyedmusic.feature.cloud.provider.refreshCloudReadIfCurrent
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRemotePlaybackSourceRepository
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
+import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpClient
+import com.wenking.samoyedmusic.data.remote.kugou.KugouPrivilegeRemoteDataSource
+import com.wenking.samoyedmusic.data.remote.kugou.KugouPrivilegeRequestFactory
+import com.wenking.samoyedmusic.data.remote.kugou.KugouAuthenticatedSourceRemoteDataSource
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
+import com.wenking.samoyedmusic.feature.account.purchased.KugouPurchasedPlaybackEvidenceSource
+import com.wenking.samoyedmusic.feature.account.write.AccountPlaylistSourceEvidenceResolver
+import com.wenking.samoyedmusic.feature.account.write.accountFavoriteSourcePreflightAllowed
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
+import com.wenking.samoyedmusic.feature.account.write.CollectAlbumCommand
+import com.wenking.samoyedmusic.feature.account.write.accountPlaylistSourceEvidenceEligible
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.accountCloudReadAuthorityOrNull
@@ -92,6 +109,7 @@ import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteMembership
 import com.wenking.samoyedmusic.feature.account.write.accountOwnedAddTargets
+import com.wenking.samoyedmusic.feature.account.write.accountPlaylistAddWriteSongEvidence
 import com.wenking.samoyedmusic.feature.account.write.accountResolvedPlaybackWriteSongEvidence
 import com.wenking.samoyedmusic.feature.account.write.accountRemotePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountRoutePlaylistWriteAction
@@ -159,6 +177,7 @@ import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlayerController
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -624,6 +643,7 @@ fun SamoyedMusicApp(
                     )
                 },
                 onReconciledSuccess = accountLibraryStateOwner::refreshAfterMutation,
+                onUnverifiedCreate = accountLibraryStateOwner::refreshAfterMutation,
             )
         },
     )
@@ -788,10 +808,50 @@ fun SamoyedMusicApp(
     var newPlaylistContext by remember { mutableStateOf<NewPlaylistContext?>(null) }
     var newPlaylistName by remember { mutableStateOf("") }
     var accountPlaylistAddRequest by remember { mutableStateOf<PlaylistAddRequest?>(null) }
+    var accountPlaylistAddEvidence by remember { mutableStateOf<List<AccountWriteSong>?>(null) }
+    var accountPlaylistAddEvidenceAuthority by remember { mutableStateOf<AuthenticatedRequestContext?>(null) }
+    var accountPlaylistResolvePending by remember { mutableStateOf(false) }
+    var accountPlaylistResolveEpoch by remember { mutableStateOf(0L) }
+    var accountFavoriteResolveEpoch by remember { mutableStateOf(0L) }
+    var accountFavoriteResolvePending by remember { mutableStateOf(false) }
+    val accountPlaylistSourceResolver = remember(context.applicationContext) {
+        val runtime = ProductionAuthRuntimes.production(context.applicationContext as Application).standard
+        val privilegeContext = KugouAnonymousContext()
+        val privilegeSource = KugouPrivilegeRemoteDataSource(
+            KugouHttpClient(),
+            KugouPrivilegeRequestFactory(privilegeContext),
+        )
+        AccountPlaylistSourceEvidenceResolver(
+            sourceRepository = KugouRemotePlaybackSourceRepository(
+                authenticatedSourceDataSource = KugouAuthenticatedSourceRemoteDataSource(
+                    KugouAuthenticatedTrackerClient(runtime),
+                ),
+                purchasedPlaybackEvidenceSource = KugouPurchasedPlaybackEvidenceSource(runtime),
+            ),
+            metadataOnlyResolver = { hash ->
+                val read = privilegeSource.fetch(hash)
+                (read as? com.wenking.samoyedmusic.core.remote.RemoteDataResult.Success)
+                    ?.value?.writeMetadataByQuality?.get(AudioQuality.Standard)
+                    ?.takeIf { it.providerHash.equals(hash, ignoreCase = true) }
+            },
+        )
+    }
     var selectedAccountOwnedRouteIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val videoController = remember { FakeVideoPlaybackController() }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    // Refresh after returning to My so playlists created on another device appear
+    // without restarting the app. Single-flight protects concurrent Root reads.
+    LaunchedEffect(
+        currentRoute,
+        selectedBackend,
+        collectionAuthenticatedRequestContext?.accountIdentity,
+        collectionAuthenticatedRequestContext?.sessionGeneration,
+    ) {
+        if (currentRoute == AppDestination.Library.route &&
+            collectionAuthenticatedRequestContext != null
+        ) accountLibraryStateOwner.refresh()
+    }
     val currentDestination = AppDestination.fromRoute(currentRoute)
     val collectionSearchPresentation = remember { CollectionSearchPresentationState() }
     val presentedAccountLibraryState = accountLibraryStateForCurrentContext(
@@ -854,9 +914,31 @@ fun SamoyedMusicApp(
         val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id) ?: return AccountFavoriteMembership.Unknown
         return accountFavoriteMembership(accountFavoritesMembership, canonicalSong)
     }
+    fun canStartFavoriteSourcePreflight(song: Song): Boolean =
+        selectedBackend == KugouBackend.STANDARD &&
+            !accountFavoriteResolvePending &&
+            accountFavoriteSourcePreflightAllowed(
+                song,
+                accountFavoriteMembershipForSong(song),
+                authenticatedRequestContext != null,
+                accountWritePending,
+            )
+    fun accountPlaylistSongEvidence(
+        content: AccountLibraryPresentationState.Content,
+        song: Song,
+    ) = accountPlaylistAddWriteSongEvidence(
+        content = content,
+        requestedSong = song,
+        currentPlaybackSong = playerState.currentSong,
+        currentPlaybackHasAuthority = playerState.hasCurrentResolvedRemoteSourceAuthority,
+        currentPlaybackMetadata = playerState.currentFavoriteWriteMetadata,
+    )
     fun canAddAccountSong(song: Song): Boolean {
+        if (selectedBackend != KugouBackend.STANDARD || accountPlaylistResolvePending) return false
         val content = accountLibraryContent ?: return false
-        if (accountWriteSongEvidence(content, song.id) == null) return false
+        if (accountPlaylistSongEvidence(content, song) == null &&
+            !accountPlaylistSourceEvidenceEligible(song)
+        ) return false
         return accountOwnedAddTargets(
             content = content,
             authenticated = authenticatedRequestContext != null,
@@ -881,6 +963,7 @@ fun SamoyedMusicApp(
     }
     fun productionSongActionRequest(request: SongActionRequest): SongActionRequest {
         val favoriteAction = request.capabilities.favoriteSong?.let(::accountFavoriteAction)
+        val favoritePreflightReady = request.capabilities.favoriteSong?.let(::canStartFavoriteSourcePreflight) == true
         val addReady = request.capabilities.playlistSong?.let(::canAddAccountSong) == true
         val favoriteAccess = resolveMyCapability(selectedBackend, authState, MyCapability.Favorites)
         val playlistAccess = resolveMyCapability(selectedBackend, authState, MyCapability.SyncedPlaylists)
@@ -888,7 +971,7 @@ fun SamoyedMusicApp(
             capabilities = request.capabilities.copy(
                 favoriteUnavailableReason = when {
                     request.capabilities.favoriteSong == null -> request.capabilities.favoriteUnavailableReason
-                    favoriteAction !is AccountFavoriteWriteAction.Unavailable -> null
+                    favoriteAction !is AccountFavoriteWriteAction.Unavailable || favoritePreflightReady -> null
                     selectedBackend == KugouBackend.LITE -> "当前音乐服务暂不支持账号收藏写入"
                     else -> accountActionUnavailableReason(
                         access = favoriteAccess,
@@ -916,6 +999,7 @@ fun SamoyedMusicApp(
     }
     fun productionPlayerMoreActionRequest(request: PlayerMoreActionRequest): PlayerMoreActionRequest {
         val favoriteAction = request.capabilities.favoriteSong?.let(::accountFavoriteAction)
+        val favoritePreflightReady = request.capabilities.favoriteSong?.let(::canStartFavoriteSourcePreflight) == true
         val addReady = request.capabilities.playlistSong?.let(::canAddAccountSong) == true
         val favoriteAccess = resolveMyCapability(selectedBackend, authState, MyCapability.Favorites)
         val playlistAccess = resolveMyCapability(selectedBackend, authState, MyCapability.SyncedPlaylists)
@@ -923,7 +1007,7 @@ fun SamoyedMusicApp(
             capabilities = request.capabilities.copy(
                 favoriteUnavailableReason = when {
                     request.capabilities.favoriteSong == null -> request.capabilities.favoriteUnavailableReason
-                    favoriteAction !is AccountFavoriteWriteAction.Unavailable -> null
+                    favoriteAction !is AccountFavoriteWriteAction.Unavailable || favoritePreflightReady -> null
                     selectedBackend == KugouBackend.LITE -> "当前音乐服务暂不支持账号收藏写入"
                     else -> accountActionUnavailableReason(
                         access = favoriteAccess,
@@ -990,25 +1074,117 @@ fun SamoyedMusicApp(
         when (action) {
             is AccountFavoriteWriteAction.Favorite -> accountWriteStateOwner.favoriteSong(current, action.song)
             is AccountFavoriteWriteAction.Unfavorite -> accountWriteStateOwner.unfavoriteSong(current, action.canonicalSong)
-            AccountFavoriteWriteAction.Unavailable -> Unit
+            AccountFavoriteWriteAction.Unavailable -> {
+                if (!canStartFavoriteSourcePreflight(song)) return
+                val captured = current
+                val epoch = ++accountFavoriteResolveEpoch
+                accountFavoriteResolvePending = true
+                uiScope.launch {
+                    val evidence = try {
+                        withTimeoutOrNull(25_000L) { accountPlaylistSourceResolver.resolve(song) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (epoch != accountFavoriteResolveEpoch) return@launch
+                    accountFavoriteResolvePending = false
+                    val backend = backendPreferenceOwner.state.value.backend
+                    val latest = accountPrivateAuthorityOrNull(
+                        backend,
+                        authRootViewModel.authenticatedRequestContext(KugouBackend.STANDARD),
+                    ) ?: return@launch
+                    if (backend != KugouBackend.STANDARD ||
+                        latest.accountIdentity != captured.accountIdentity ||
+                        latest.sessionGeneration != captured.sessionGeneration ||
+                        latest.sessionNamespace != captured.sessionNamespace ||
+                        accountWriteStateOwner.state is AccountWriteState.Pending
+                    ) return@launch
+                    val latestContent = AccountLibraryPresentationState.from(
+                        accountLibraryStateForCurrentContext(accountLibraryStateOwner.state, latest),
+                    ) as? AccountLibraryPresentationState.Content ?: return@launch
+                    val latestFavorites = latestContent.favorites?.let { favorites ->
+                        latestContent.membership(favorites.routeRef.providerListId)
+                    }
+                    if (accountFavoriteMembership(latestFavorites, canonicalSong) !=
+                        AccountFavoriteMembership.NotFavorite
+                    ) return@launch
+                    val verified = evidence?.takeIf { it.canonicalSong == canonicalSong }
+                    if (verified == null) {
+                        snackbarHostState.showSnackbar("Provider 未返回完整收藏写入信息，未执行收藏")
+                        return@launch
+                    }
+                    val admitted = accountFavoriteWriteAction(
+                        authenticated = true,
+                        writePending = false,
+                        favoritesMembership = latestFavorites,
+                        canonicalSong = canonicalSong,
+                        writeSongEvidence = verified,
+                    )
+                    if (admitted is AccountFavoriteWriteAction.Favorite &&
+                        accountWriteStateOwner.state !is AccountWriteState.Pending
+                    ) accountWriteStateOwner.favoriteSong(latest, admitted.song)
+                }
+            }
         }
     }
     fun openAccountPlaylistAdd(request: PlaylistAddRequest) {
         val content = accountLibraryContent
-        if (content == null || authenticatedRequestContext == null ||
-            accountWriteStateOwner.state is AccountWriteState.Pending
+        val captured = authenticatedRequestContext
+        if (selectedBackend != KugouBackend.STANDARD || content == null || captured == null ||
+            accountWriteStateOwner.state is AccountWriteState.Pending || accountPlaylistResolvePending
         ) {
             uiScope.launch { snackbarHostState.showSnackbar("账号歌单写入暂不可用") }
             return
         }
         val targets = accountOwnedAddTargets(content, authenticated = true, writePending = false)
-        val hasCompleteSongEvidence = request.songs.all { song -> accountWriteSongEvidence(content, song.id) != null }
-        if (targets.isEmpty() || !hasCompleteSongEvidence) {
-            uiScope.launch { snackbarHostState.showSnackbar("账号歌单或歌曲写入信息尚未就绪") }
+        if (targets.isEmpty() || request.songs.isEmpty() || request.songs.size > 30 ||
+            request.songs.any { song ->
+                accountPlaylistSongEvidence(content, song) == null &&
+                    !accountPlaylistSourceEvidenceEligible(song)
+            }
+        ) {
+            uiScope.launch { snackbarHostState.showSnackbar("当前歌曲缺少可验证的账号歌单写入身份，或批量数量超过30首") }
             return
         }
-        accountPlaylistAddRequest = request
-        selectedAccountOwnedRouteIds = emptySet()
+        val epoch = ++accountPlaylistResolveEpoch
+        accountPlaylistResolvePending = true
+        uiScope.launch {
+            val resolved = try {
+                withTimeoutOrNull(25_000L) {
+                    request.songs.map { song ->
+                        accountPlaylistSongEvidence(content, song)
+                            ?: accountPlaylistSourceResolver.resolve(song)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (epoch != accountPlaylistResolveEpoch) return@launch
+            accountPlaylistResolvePending = false
+            val latest = accountPrivateAuthorityOrNull(
+                backendPreferenceOwner.state.value.backend,
+                authRootViewModel.authenticatedRequestContext(KugouBackend.STANDARD),
+            )
+            if (latest == null || latest.accountIdentity != captured.accountIdentity ||
+                latest.sessionGeneration != captured.sessionGeneration ||
+                latest.sessionNamespace != captured.sessionNamespace ||
+                backendPreferenceOwner.state.value.backend != KugouBackend.STANDARD
+            ) return@launch
+            if (resolved == null || resolved.size != request.songs.size ||
+                resolved.any { it == null } ||
+                resolved.filterNotNull().map { it.canonicalSong.canonicalId() } != request.songs.map { it.id }
+            ) {
+                snackbarHostState.showSnackbar("Provider 暂未返回完整的歌曲写入元数据，未发起添加操作")
+                return@launch
+            }
+            accountPlaylistAddEvidence = resolved.filterNotNull()
+            accountPlaylistAddEvidenceAuthority = captured
+            accountPlaylistAddRequest = request
+            selectedAccountOwnedRouteIds = emptySet()
+        }
     }
     fun currentAccountLibraryPresentation(): AccountLibraryPresentationState =
         AccountLibraryPresentationState.from(
@@ -1025,6 +1201,12 @@ fun SamoyedMusicApp(
     ) {
         accountPlaylistAddRequest = null
         selectedAccountOwnedRouteIds = emptySet()
+        accountPlaylistResolveEpoch++
+        accountPlaylistResolvePending = false
+        accountFavoriteResolveEpoch++
+        accountFavoriteResolvePending = false
+        accountPlaylistAddEvidence = null
+        accountPlaylistAddEvidenceAuthority = null
     }
     LaunchedEffect(accountWriteStateOwner.state) {
         val message = when (accountWriteStateOwner.state) {
@@ -1043,7 +1225,13 @@ fun SamoyedMusicApp(
                 if (com.wenking.samoyedmusic.BuildConfig.DEBUG) "账号操作失败（$diagnostic）"
                 else "账号操作失败"
             }
-            is AccountWriteState.Ambiguous -> "账号操作结果暂无法确认，请刷新后核对"
+            is AccountWriteState.Ambiguous -> {
+                val single = (accountWriteStateOwner.state as AccountWriteState.Ambiguous)
+                    .result as? com.wenking.samoyedmusic.feature.account.write.AccountWritePublishedResult.Single
+                if (single?.outcome == com.wenking.samoyedmusic.feature.account.write.AccountWriteOutcome.AmbiguousCreateOutcome)
+                    "新建结果待核对，已自动同步账号歌单；请勿重复创建"
+                else "账号操作结果暂无法确认，请刷新后核对"
+            }
             AccountWriteState.Idle,
             is AccountWriteState.Pending,
             -> null
@@ -1135,6 +1323,13 @@ fun SamoyedMusicApp(
                     accountMembershipInvalidationRevision = accountLibraryStateOwner::membershipInvalidationRevision,
                     onAccountMembershipLoad = accountLibraryStateOwner::loadMembership,
                     onAccountMembershipRetry = accountLibraryStateOwner::retryMembership,
+                    onAccountPlaylistsRefresh = accountLibraryStateOwner::refresh,
+                    onAccountCollectAlbum = { command: CollectAlbumCommand ->
+                        val current = authenticatedRequestContext
+                        if (current != null && selectedBackend == KugouBackend.STANDARD &&
+                            accountWriteStateOwner.state !is AccountWriteState.Pending
+                        ) accountWriteStateOwner.collectAlbum(current, command)
+                    },
                     onAccountSavePlaylist = { canonicalPlaylist, name ->
                         val current = authenticatedRequestContext
                         if (current != null && accountWriteStateOwner.state !is AccountWriteState.Pending &&
@@ -1674,6 +1869,9 @@ fun SamoyedMusicApp(
                     },
                     onCreatePlaylist = {
                         accountPlaylistAddRequest = null
+                        accountPlaylistAddEvidence = null
+                        accountPlaylistAddEvidenceAuthority = null
+                        accountPlaylistResolveEpoch++
                         selectedAccountOwnedRouteIds = emptySet()
                         newPlaylistName = ""
                         newPlaylistContext = NewPlaylistContext.My
@@ -1687,25 +1885,35 @@ fun SamoyedMusicApp(
                         }.orEmpty()
                         val currentTargetsByRoute = currentTargets.associateBy { it.routeRef.segment }
                         val selectedTargets = selectedAccountOwnedRouteIds.map { currentTargetsByRoute[it] }
-                        val writeSongs = currentContent?.let { authoritativeContent ->
-                            request.songs.map { song -> accountWriteSongEvidence(authoritativeContent, song.id) }
-                        }.orEmpty()
-                        if (current != null && accountWriteStateOwner.state !is AccountWriteState.Pending &&
+                        val writeSongs = accountPlaylistAddEvidence.orEmpty()
+                        val evidenceAuthority = accountPlaylistAddEvidenceAuthority
+                        if (current != null && currentContent != null &&
+                            backendPreferenceOwner.state.value.backend == KugouBackend.STANDARD &&
+                            evidenceAuthority?.accountIdentity == current.accountIdentity &&
+                            evidenceAuthority.sessionGeneration == current.sessionGeneration &&
+                            evidenceAuthority.sessionNamespace == current.sessionNamespace &&
+                            accountWriteStateOwner.state !is AccountWriteState.Pending &&
                             selectedTargets.isNotEmpty() && selectedTargets.all { it != null } &&
                             writeSongs.size == request.songs.size &&
-                            writeSongs.all { it != null }
+                            writeSongs.map { it.canonicalSong.canonicalId() } == request.songs.map { it.id }
                         ) {
                             accountPlaylistAddRequest = null
+                            accountPlaylistAddEvidence = null
+                            accountPlaylistAddEvidenceAuthority = null
+                            accountPlaylistResolveEpoch++
                             selectedAccountOwnedRouteIds = emptySet()
                             accountWriteStateOwner.addTracksToOwnedPlaylists(
                                 current,
                                 selectedTargets.filterNotNull().map { it.routeRef.providerListId },
-                                writeSongs.filterNotNull(),
+                                writeSongs,
                             )
                         }
                     },
                     onDismiss = {
                         accountPlaylistAddRequest = null
+                        accountPlaylistAddEvidence = null
+                        accountPlaylistAddEvidenceAuthority = null
+                        accountPlaylistResolveEpoch++
                         selectedAccountOwnedRouteIds = emptySet()
                     },
                 )

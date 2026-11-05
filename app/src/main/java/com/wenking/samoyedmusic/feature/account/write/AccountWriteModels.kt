@@ -45,6 +45,27 @@ data class CreatePlaylistCommand(
     }
 }
 
+/** Explicit Album V5 attempt requiring independent source=2 Root evidence. */
+data class CollectAlbumCommand(
+    val canonicalAlbum: RemoteCatalogRef,
+    val albumName: String,
+    val artistProviderId: Long,
+    val proofSourceAlbumId: String,
+    val proofMembershipListId: String,
+    val proofRootVersion: Long,
+) {
+    init {
+        require(canonicalAlbum.provider == RemoteCatalogProvider.Kugou)
+        require(canonicalAlbum.entityKind == RemoteCatalogEntityKind.Album)
+        require(canonicalAlbum.nativeId.toLongOrNull()?.let { it > 0L } == true)
+        require(albumName.isNotBlank())
+        require(artistProviderId > 0)
+        require(proofSourceAlbumId.toLongOrNull()?.let { it > 0L } == true)
+        require(proofMembershipListId.toLongOrNull()?.let { it > 0L } == true)
+        require(proofRootVersion >= 0L)
+    }
+}
+
 data class RenameOwnedPlaylistCommand(
     val providerListId: String,
     val newName: String,

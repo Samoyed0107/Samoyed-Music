@@ -52,6 +52,7 @@ data class ArtistFollowSnapshot(
     val listVersion: Long,
     val rawCount: Int,
     val followedArtists: Set<ArtistFollowTarget>,
+    val displayNamesBySingerId: Map<Long, String> = emptyMap(),
 )
 
 sealed interface ArtistFollowSnapshotResult {
@@ -85,6 +86,7 @@ internal data class ArtistFollowListPage(
     val rawCount: Int,
     val artists: List<ArtistFollowTarget>,
     val relationKeys: List<String>,
+    val displayNamesBySingerId: Map<Long, String> = emptyMap(),
 )
 
 object ArtistFollowResponseParser {
@@ -123,6 +125,7 @@ object ArtistFollowResponseParser {
 
         val artists = mutableListOf<ArtistFollowTarget>()
         val relationKeys = mutableListOf<String>()
+        val displayNamesBySingerId = linkedMapOf<Long, String>()
         for (element in lists) {
             val row = element.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return null
             val idenType = row.strictLong("iden_type") ?: return null
@@ -139,6 +142,12 @@ object ArtistFollowResponseParser {
                 val target = ArtistFollowTarget.from(ref) ?: return null
                 artists += target
                 relationKeys += "singer:$acceptedSinger"
+                row.get("singername")
+                    ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                    ?.asString
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() && it.length <= 128 }
+                    ?.let { displayNamesBySingerId[acceptedSinger] = it }
             } else {
                 val acceptedUser = userId?.takeIf { it > 0L } ?: return null
                 if (singerId != null && singerId > 0L) return null
@@ -151,6 +160,7 @@ object ArtistFollowResponseParser {
             rawCount = lists.size(),
             artists = artists,
             relationKeys = relationKeys,
+            displayNamesBySingerId = displayNamesBySingerId,
         )
     }
 

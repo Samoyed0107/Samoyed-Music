@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.core.navigation
 
 import com.wenking.samoyedmusic.core.remote.KugouBackend
+import androidx.compose.foundation.layout.*
 
 import android.app.Activity
 import android.content.pm.PackageManager
@@ -67,15 +68,20 @@ import com.wenking.samoyedmusic.feature.account.library.presentation.accountPlay
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteWriteAction
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
+import com.wenking.samoyedmusic.feature.account.write.CollectAlbumCommand
 import com.wenking.samoyedmusic.feature.account.write.AccountRemotePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.AccountRoutePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteMembership
+import com.wenking.samoyedmusic.feature.account.write.accountFavoriteSourcePreflightAllowed
 import com.wenking.samoyedmusic.feature.account.write.accountOwnedAddTargets
 import com.wenking.samoyedmusic.feature.account.write.accountResolvedPlaybackWriteSongEvidence
 import com.wenking.samoyedmusic.feature.account.write.accountRemotePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountRoutePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountWriteSongEvidence
+import com.wenking.samoyedmusic.feature.favorite.AccountFavoriteCategory
+import com.wenking.samoyedmusic.feature.favorite.AccountFavoriteCategoryTabs
+import com.wenking.samoyedmusic.feature.favorite.AccountFavoritesRelationshipContent
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginScreen
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginStateOwner
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState
@@ -164,6 +170,7 @@ import com.wenking.samoyedmusic.feature.playlist.rememberPlaylistDetailListState
 import com.wenking.samoyedmusic.feature.playlist.rememberPlaylistDetailPresentationState
 import com.wenking.samoyedmusic.feature.playlist.resolvePlaylistDetailRouteSource
 import com.wenking.samoyedmusic.feature.playlist.resolvePlaylistRouteAuthority
+import com.wenking.samoyedmusic.feature.playlist.preferredMyPlaylistDetailId
 import com.wenking.samoyedmusic.feature.profile.ProfileScreen
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileState
 import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryAlbumRouteKind
@@ -281,6 +288,8 @@ fun KcpNavHost(
     accountMembershipInvalidationRevision: (String) -> Long = { 0L },
     onAccountMembershipLoad: (String) -> Unit = {},
     onAccountMembershipRetry: (String) -> Unit = {},
+    onAccountPlaylistsRefresh: () -> Unit = {},
+    onAccountCollectAlbum: (CollectAlbumCommand) -> Unit = {},
     onAccountSavePlaylist: (RemoteCatalogRef, String) -> Unit = { _, _ -> },
     onAccountDeletePlaylist: (AccountPlaylistRouteRef) -> Unit = {},
     onAccountDeleteOwnedPlaylists: (List<String>) -> Unit = {},
@@ -506,12 +515,21 @@ fun KcpNavHost(
         val favoritesMembership = content.favorites?.let { content.membership(it.routeRef.providerListId) }
         return accountFavoriteMembership(favoritesMembership, canonicalSong)
     }
-    fun isAccountFavoriteActionEnabled(song: Song): Boolean = accountFavoriteAction(song) !is AccountFavoriteWriteAction.Unavailable
+    fun isAccountFavoriteActionEnabled(song: Song): Boolean =
+        accountFavoriteAction(song) !is AccountFavoriteWriteAction.Unavailable ||
+            (standardPrivateAuthoritySelected && authenticatedAccountIdentity != null &&
+                accountFavoriteSourcePreflightAllowed(
+                    song,
+                    accountFavoriteMembershipForSong(song),
+                    authenticated = true,
+                    writePending = accountWritePending,
+                ))
     fun toggleAccountFavorite(song: Song) {
         when (val action = accountFavoriteAction(song)) {
             is AccountFavoriteWriteAction.Favorite -> onAccountFavorite(song)
             is AccountFavoriteWriteAction.Unfavorite -> onAccountUnfavorite(action.canonicalSong)
-            AccountFavoriteWriteAction.Unavailable -> Unit
+            AccountFavoriteWriteAction.Unavailable ->
+                if (isAccountFavoriteActionEnabled(song)) onAccountFavorite(song)
         }
     }
     val externalLocalLibrary = localLibraryProjectionOwner.externalLibrary
@@ -845,7 +863,11 @@ fun KcpNavHost(
                 onMusicEntryClick = { destination -> navController.navigate(destination.route) },
                 onListeningRankClick = { navController.navigate(AppDestination.ListeningRank.route) },
                 onPlaylistClick = { playlist ->
-                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
+                    navController.navigate(
+                        AppDestination.PlaylistDetail.routeFor(
+                            preferredMyPlaylistDetailId(playlist.id, selectedAccountBackend, accountLibraryContent?.snapshot),
+                        ),
+                    )
                 },
                 ownedPlaylists = accountLibraryContent?.owned?.map { it.summary }.orEmpty(),
                 savedPlaylists = accountLibraryContent?.saved?.map { it.summary }.orEmpty(),
@@ -857,6 +879,7 @@ fun KcpNavHost(
                 accountWriteState = accountWriteState,
                 onDeleteOwnedPlaylists = onAccountDeleteOwnedPlaylists,
                 onCreatePlaylist = onCreatePlaylist,
+                onRefreshPlaylists = onAccountPlaylistsRefresh,
                 onLoginRequested = onLoginRequested,
             )
         }
@@ -1025,6 +1048,23 @@ fun KcpNavHost(
                     onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
                 )
             } else {
+                var favoriteCategory by remember(favoritesPresentationScope) {
+                    mutableStateOf(AccountFavoriteCategory.Songs)
+                }
+                Column(Modifier.fillMaxSize()) {
+                    AccountFavoriteCategoryTabs(favoriteCategory) { favoriteCategory = it }
+                    Box(Modifier.weight(1f)) {
+                if (favoriteCategory != AccountFavoriteCategory.Songs) {
+                    AccountFavoritesRelationshipContent(
+                        selected = favoriteCategory,
+                        backend = selectedAccountBackend,
+                        context = artistFollowContext,
+                        savedPlaylists = accountLibraryContent?.saved.orEmpty(),
+                        onArtistClick = { ref ->
+                            navController.navigate(AppDestination.ArtistDetail.routeFor(ref.canonicalId()))
+                        },
+                    )
+                } else {
                 val favorites = accountLibraryContent?.favorites
                 if (favorites == null) {
                     MySecondaryPlaceholderScreen(
@@ -1094,8 +1134,9 @@ fun KcpNavHost(
                                     )
                                 },
                                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
-                                onAddToPlaylist = {},
-                                canAddToPlaylist = false,
+                                onAddToPlaylist = onAddToPlaylist,
+                                canAddToPlaylist = selectedAccountBackend == KugouBackend.STANDARD &&
+                                    accountLibraryContent.owned.isNotEmpty() && !accountWritePending,
                                 canRemoveFromSource = false,
                                 canRemoveTrack = { false },
                                 showSaveAction = false,
@@ -1139,6 +1180,9 @@ fun KcpNavHost(
                             message = "正在加载账号收藏。",
                             onBack = navController::navigateUp,
                         )
+                    }
+                }
+                }
                     }
                 }
             }
@@ -1669,7 +1713,7 @@ fun KcpNavHost(
                                 content = content,
                                 authenticated = standardPrivateAuthoritySelected && authenticatedAccountIdentity != null,
                                 writePending = accountWritePending,
-                            ).isNotEmpty() && projection.renderedOccurrences.all { it.providerWriteMetadata != null }
+                            ).isNotEmpty()
                         } == true
                         PlaylistDetailScreen(
                             detail = projection.detail,
@@ -1846,8 +1890,11 @@ fun KcpNavHost(
                                 onSongActionRequest = resolvedSongActionRequest,
                                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
-                                onAddToPlaylist = {},
-                                canAddToPlaylist = false,
+                                onAddToPlaylist = onAddToPlaylist,
+                                canAddToPlaylist = standardPrivateAuthoritySelected &&
+                                    authenticatedAccountIdentity != null &&
+                                    accountLibraryContent?.owned?.isNotEmpty() == true &&
+                                    !accountWritePending,
                                 canRemoveFromSource = false,
                                 canRemoveTrack = { false },
                                 showSaveAction = remoteWriteAction !is AccountRemotePlaylistWriteAction.Unavailable,
@@ -1996,6 +2043,33 @@ fun KcpNavHost(
                     },
                     isFavorite = false,
                     onFavoriteToggle = null,
+                    onCollectAlbum = { detail, proof ->
+                        val albumRef = RemoteCatalogRef.parseCanonicalId(detail.id)
+                        val artistIds = detail.artistRefs.mapNotNull { artist ->
+                            RemoteCatalogRef.parseCanonicalId(artist.id)
+                                ?.takeIf { ref ->
+                                    ref.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
+                                        ref.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Artist
+                                }?.nativeId?.toLongOrNull()?.takeIf { it > 0L }
+                        }.distinct()
+                        if (selectedAccountBackend == KugouBackend.STANDARD &&
+                            standardPrivateAuthoritySelected && !accountWritePending &&
+                            albumRef?.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
+                            albumRef.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Album &&
+                            artistIds.size == 1 && proof.proofCatalogAlbumId != albumRef.nativeId
+                        ) {
+                            onAccountCollectAlbum(CollectAlbumCommand(
+                                canonicalAlbum = albumRef,
+                                albumName = detail.title,
+                                artistProviderId = artistIds.single(),
+                                proofSourceAlbumId = proof.proofCatalogAlbumId,
+                                proofMembershipListId = proof.proofMembershipListId,
+                                proofRootVersion = proof.accountTotalVersion,
+                            ))
+                        }
+                    },
+                    accountWritePending = accountWritePending,
+                    accountWriteState = accountWriteState,
                     accountContext = artistFollowContext,
                     onArtistClick = { artistRef ->
                         navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))

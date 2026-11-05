@@ -48,6 +48,21 @@ fun accountFavoriteMembership(
     -> AccountFavoriteMembership.Unknown
 }
 
+/**
+ * A not-yet-favorited verified Standard song may initiate READ-ONLY source
+ * resolution even though its ADD tuple is not in the account library yet.
+ * The actual favorite write still requires an exact complete tuple and a
+ * fresh authoritative membership read.
+ */
+fun accountFavoriteSourcePreflightAllowed(
+    song: Song,
+    membership: AccountFavoriteMembership,
+    authenticated: Boolean,
+    writePending: Boolean,
+): Boolean = authenticated && !writePending &&
+    membership == AccountFavoriteMembership.NotFavorite &&
+    accountPlaylistSourceEvidenceEligible(song)
+
 sealed interface AccountRoutePlaylistWriteAction {
     data class DeleteOwned(val routeRef: AccountPlaylistRouteRef) : AccountRoutePlaylistWriteAction
     data class UnsaveSaved(val canonicalPlaylist: RemoteCatalogRef) : AccountRoutePlaylistWriteAction
@@ -110,6 +125,27 @@ fun accountResolvedPlaybackWriteSongEvidence(
         sizeBytes = resolved.sizeBytes,
         providerBitrate = resolved.providerBitrate,
     )
+}
+
+/**
+ * Prefer the current resolved playback source's exact write tuple over older
+ * membership metadata. If current playback applies but its tuple is missing,
+ * fail closed instead of silently choosing a stale or guessed hash.
+ */
+fun accountPlaylistAddWriteSongEvidence(
+    content: AccountLibraryPresentationState.Content,
+    requestedSong: Song,
+    currentPlaybackSong: Song?,
+    currentPlaybackHasAuthority: Boolean,
+    currentPlaybackMetadata: RemoteFavoriteWriteMetadata?,
+): AccountWriteSong? {
+    val currentlyApplicable = currentPlaybackHasAuthority &&
+        currentPlaybackSong?.id == requestedSong.id
+    return if (currentlyApplicable) {
+        accountResolvedPlaybackWriteSongEvidence(currentPlaybackSong, currentPlaybackMetadata)
+    } else {
+        accountWriteSongEvidence(content, requestedSong.id)
+    }
 }
 
 private sealed interface AccountFavoriteAddPlaybackAuthority {
@@ -246,7 +282,7 @@ fun accountRemotePlaylistWriteAction(
     return when (presentation) {
         AccountLibraryPresentationState.Empty -> AccountRemotePlaylistWriteAction.Save(canonicalPlaylist)
         is AccountLibraryPresentationState.Content -> {
-            val matchingSaved = presentation.saved.filter { it.membership.canonicalPlaylist == canonicalPlaylist }
+            val matchingSaved = presentation.saved.filter { it.membership.matchesSavedPlaylistSource(canonicalPlaylist) }
             val matchingUnknown = presentation.unknown.filter { it.membership.canonicalPlaylist == canonicalPlaylist }
             if (matchingUnknown.isNotEmpty()) return AccountRemotePlaylistWriteAction.Unavailable
             when (matchingSaved.size) {

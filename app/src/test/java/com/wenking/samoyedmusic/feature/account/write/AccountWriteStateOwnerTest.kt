@@ -23,6 +23,72 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountWriteStateOwnerTest {
     @Test
+    fun ambiguousCreateRefreshesRootReadOnlyButNeverClaimsReconciledSuccess() {
+        val scope = TestScope(StandardTestDispatcher())
+        val ctx = context("user-a", 1)
+        val outcomes = ArrayDeque<AccountWriteOutcome>().apply {
+            add(AccountWriteOutcome.AmbiguousCreateOutcome)
+            add(AccountWriteOutcome.Succeeded("created-42"))
+            add(AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure))
+        }
+        var reconciledSuccessRefreshes = 0
+        var ambiguousCreateRootRefreshes = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> error("unexpected") },
+                create = { _, _ -> outcomes.removeFirst() },
+            ),
+            currentContext = { ctx },
+            requestScope = scope,
+            onReconciledSuccess = { reconciledSuccessRefreshes++ },
+            onUnverifiedCreate = { ambiguousCreateRootRefreshes++ },
+        )
+        owner.createPlaylist(ctx, CreatePlaylistCommand("Verify", 0))
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountWriteState.Ambiguous)
+        assertEquals(0, reconciledSuccessRefreshes)
+        assertEquals(1, ambiguousCreateRootRefreshes)
+
+        owner.createPlaylist(ctx, CreatePlaylistCommand("Confirmed", 0))
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountWriteState.Succeeded)
+        assertEquals(1, reconciledSuccessRefreshes)
+        assertEquals(1, ambiguousCreateRootRefreshes)
+
+        owner.createPlaylist(ctx, CreatePlaylistCommand("Rejected", 0))
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountWriteState.Failed)
+        assertEquals(1, reconciledSuccessRefreshes)
+        assertEquals(1, ambiguousCreateRootRefreshes)
+    }
+
+    @Test
+    fun staleAmbiguousCreateNeverRefreshesAnotherAccountRoot() {
+        val scope = TestScope(StandardTestDispatcher())
+        val original = context("user-a", 1)
+        var current = original
+        val pending = CompletableDeferred<AccountWriteOutcome>()
+        var unverifiedRefreshes = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> error("unexpected") },
+                create = { _, _ -> pending.await() },
+            ),
+            currentContext = { current },
+            requestScope = scope,
+            onUnverifiedCreate = { unverifiedRefreshes++ },
+        )
+        owner.createPlaylist(original, CreatePlaylistCommand("Verify", 0))
+        scope.advanceUntilIdle()
+        current = context("user-b", 2)
+        owner.refreshAuthBinding()
+        pending.complete(AccountWriteOutcome.AmbiguousCreateOutcome)
+        scope.advanceUntilIdle()
+        assertEquals(0, unverifiedRefreshes)
+        assertEquals(AccountWriteState.Idle, owner.state)
+    }
+
+    @Test
     fun reconciledPartialRemovePublishesPartialAndRefreshesAuthoritativeLibraryOnce() {
         val scope = TestScope(StandardTestDispatcher())
         val ctx = context("user-a", 1)
@@ -364,12 +430,13 @@ class AccountWriteStateOwnerTest {
 
     private class FakeWriteRepository(
         private val favorite: suspend (AuthenticatedRequestContext, AccountWriteSong) -> AccountWriteOutcome,
+        private val create: suspend (AuthenticatedRequestContext, CreatePlaylistCommand) -> AccountWriteOutcome = { _, _ -> error("unexpected") },
         private val rename: suspend (AuthenticatedRequestContext, RenameOwnedPlaylistCommand) -> AccountWriteOutcome = { _, _ -> error("unexpected") },
         private val remove: suspend (AuthenticatedRequestContext, List<String>, List<RemoteCatalogRef>) -> AccountWriteMultiTargetResult = { _, _, _ -> error("unexpected") },
     ) : AccountWriteRepository {
         override suspend fun favoriteSong(context: AuthenticatedRequestContext, song: AccountWriteSong) = favorite(context, song)
         override suspend fun unfavoriteSong(context: AuthenticatedRequestContext, song: RemoteCatalogRef) = unexpected()
-        override suspend fun createPlaylist(context: AuthenticatedRequestContext, command: CreatePlaylistCommand) = unexpected()
+        override suspend fun createPlaylist(context: AuthenticatedRequestContext, command: CreatePlaylistCommand) = create(context, command)
         override suspend fun renameOwnedPlaylist(context: AuthenticatedRequestContext, command: RenameOwnedPlaylistCommand) = rename(context, command)
         override suspend fun deletePlaylist(context: AuthenticatedRequestContext, providerListId: String) = unexpected()
         override suspend fun savePlaylist(context: AuthenticatedRequestContext, command: SavePlaylistCommand) = unexpected()

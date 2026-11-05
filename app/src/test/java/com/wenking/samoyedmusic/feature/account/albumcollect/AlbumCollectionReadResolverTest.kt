@@ -1,0 +1,94 @@
+package com.wenking.samoyedmusic.feature.account.albumcollect
+
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistCreatorIdentity
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
+import com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AlbumCollectionReadResolverTest {
+    private fun ref(id: String) =
+        RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, id)
+
+    private fun row(
+        member: String,
+        sourceAlbum: String?,
+        title: String = "CLANNAD Original Soundtrack",
+    ) = AccountPlaylistMembership(
+        providerListId = member,
+        canonicalPlaylist = null,
+        relationship = AccountPlaylistRelationship.Saved,
+        providerType = 1,
+        providerListVersion = 1,
+        title = title,
+        description = null,
+        artworkUrl = null,
+        creator = AccountPlaylistCreatorIdentity(null, null, sourceAlbum, null),
+        providerPrivateFlag = null,
+        providerPublishFlag = null,
+        trackCount = 15,
+        providerSort = null,
+        createdAt = null,
+        updatedAt = null,
+        systemKind = AccountPlaylistSystemKind.Regular,
+        providerDefaultFlag = null,
+        tags = emptyList(),
+        providerSource = 2,
+        savedResourceKind = AccountSavedResourceKind.Album,
+    )
+
+    @Test
+    fun independentlyVerifiedExactAlbumIdentityCanReportCollected() = runBlocking {
+        val relation = reconcileAlbumSource2Relations(
+            listOf(row("991", "123")),
+            ref("123"),
+            19,
+        ) { exact, name ->
+            exact == ref("123") && name == "CLANNAD Original Soundtrack"
+        }
+        assertEquals(AlbumCollectionRelation.Collected("991"), relation)
+    }
+
+    @Test
+    fun absenceIsDefinitiveOnlyWhenSomeSource2AlbumSchemaIsProven() = runBlocking {
+        val rows = listOf(row("991", "123"))
+        val verified = reconcileAlbumSource2Relations(rows, ref("456"), 19) { candidate, name ->
+            candidate == ref("123") && name == "CLANNAD Original Soundtrack"
+        }
+        assertEquals(AlbumCollectionRelation.NotCollected(19, "991", "123"), verified)
+        val unverified = reconcileAlbumSource2Relations(rows, ref("456"), 19) { _, _ -> false }
+        assertTrue(unverified is AlbumCollectionRelation.Unknown)
+    }
+
+    @Test
+    fun invalidOrDuplicatedSourceIdsNeverBecomeCollectedOrNotCollected() = runBlocking {
+        val candidate = listOf(row("991", "123"), row("992", "123"))
+        val duplicate = reconcileAlbumSource2Relations(candidate, ref("123"), 19) { _, _ -> true }
+        assertTrue(duplicate is AlbumCollectionRelation.Unknown)
+
+        val invalid = reconcileAlbumSource2Relations(listOf(row("991", "0")), ref("456"), 19) { _, _ -> true }
+        assertTrue(invalid is AlbumCollectionRelation.Unknown)
+
+        val absent = reconcileAlbumSource2Relations(emptyList(), ref("456"), 19) { _, _ -> true }
+        assertTrue(absent is AlbumCollectionRelation.Unknown)
+    }
+
+    @Test
+    fun aSimilarTitleIsNeverUsedAsAlbumIdentity() = runBlocking {
+        val relation = reconcileAlbumSource2Relations(
+            listOf(row("991", "123", "第二天堂")),
+            ref("456"),
+            19,
+        ) { candidate, name ->
+            candidate == ref("456") || name == "Another Album"
+        }
+        assertTrue(relation is AlbumCollectionRelation.Unknown)
+    }
+}

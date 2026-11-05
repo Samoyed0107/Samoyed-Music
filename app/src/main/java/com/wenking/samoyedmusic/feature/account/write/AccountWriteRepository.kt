@@ -8,6 +8,13 @@ interface AccountWriteRepository {
 
     suspend fun unfavoriteSong(context: AuthenticatedRequestContext, song: RemoteCatalogRef): AccountWriteOutcome
 
+    /** Default fails closed for other test/Lite repositories. */
+    suspend fun collectAlbum(
+        context: AuthenticatedRequestContext,
+        command: CollectAlbumCommand,
+    ): AccountWriteOutcome =
+        AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+
     suspend fun createPlaylist(
         context: AuthenticatedRequestContext,
         command: CreatePlaylistCommand,

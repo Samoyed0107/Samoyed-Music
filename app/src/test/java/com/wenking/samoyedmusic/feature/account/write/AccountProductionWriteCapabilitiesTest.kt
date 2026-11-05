@@ -15,6 +15,8 @@ import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembershipState
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistCreatorIdentity
+import com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackProviderWriteMetadata
@@ -24,6 +26,7 @@ import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibr
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistMembershipPresentationState
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistTrackPresentation
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -281,6 +284,32 @@ class AccountProductionWriteCapabilitiesTest {
     }
 
     @Test
+    fun sourceFavoritePreflightOnlyAdmitsKnownAbsentAndVerifiableProviderSong() {
+        val source = song.copy(
+            id = songRef.copy(nativeId = "32100650").canonicalId(),
+            hash = "B3A52A7A958BF0AED0EBFBA2E9A818B7",
+        )
+        assertTrue(accountFavoriteSourcePreflightAllowed(
+            source, AccountFavoriteMembership.NotFavorite, true, false,
+        ))
+        listOf(AccountFavoriteMembership.Favorite, AccountFavoriteMembership.Unknown).forEach {
+            assertFalse(accountFavoriteSourcePreflightAllowed(source, it, true, false))
+        }
+        assertFalse(accountFavoriteSourcePreflightAllowed(
+            source, AccountFavoriteMembership.NotFavorite, false, false,
+        ))
+        assertFalse(accountFavoriteSourcePreflightAllowed(
+            source, AccountFavoriteMembership.NotFavorite, true, true,
+        ))
+        assertFalse(accountFavoriteSourcePreflightAllowed(
+            source.copy(hash = null), AccountFavoriteMembership.NotFavorite, true, false,
+        ))
+        assertFalse(accountFavoriteSourcePreflightAllowed(
+            source.copy(id = "local:1"), AccountFavoriteMembership.NotFavorite, true, false,
+        ))
+    }
+
+    @Test
     fun favoriteMembershipTruthUsesOnlyCompleteAuthoritativeMembership() {
         val present = AccountPlaylistMembershipPresentationState.Content(
             trackSnapshot("favorites", listOf(trackPresentation(songRef, song, metadata))),
@@ -379,6 +408,40 @@ class AccountProductionWriteCapabilitiesTest {
     }
 
     @Test
+    fun playlistAddCanUseTrustedCurrentPlaybackTupleWithoutAccountMembership() {
+        val empty = content(emptyList())
+        val source = RemoteFavoriteWriteMetadata("current-source-hash", 205_000L, 456_789L, 192_000)
+        val expected = requireNotNull(accountResolvedPlaybackWriteSongEvidence(song, source))
+        assertEquals(
+            expected,
+            accountPlaylistAddWriteSongEvidence(empty, song, song, true, source),
+        )
+        assertNull(accountPlaylistAddWriteSongEvidence(empty, song, song, true, null))
+        assertNull(accountPlaylistAddWriteSongEvidence(empty, song, song, false, source))
+    }
+
+    @Test
+    fun currentPlaybackTupleTakesPrecedenceOverStaleMembershipTuple() {
+        val owned = playlist("owned", AccountPlaylistRelationship.Owned)
+        val stale = content(
+            listOf(owned),
+            memberships = mapOf("owned" to AccountPlaylistMembershipState.Content(
+                trackSnapshot("owned", listOf(trackPresentation(songRef, song, metadata))),
+            )),
+        )
+        val newSource = RemoteFavoriteWriteMetadata("current-source-hash", 206_000L, 456_789L, 192_000)
+        assertEquals(
+            "current-source-hash",
+            accountPlaylistAddWriteSongEvidence(stale, song, song, true, newSource)?.providerHash,
+        )
+        assertNull(accountPlaylistAddWriteSongEvidence(stale, song, song, true, null))
+        assertEquals(
+            metadata.providerHash,
+            accountPlaylistAddWriteSongEvidence(stale, song, song, false, newSource)?.providerHash,
+        )
+    }
+
+    @Test
     fun canonicalRemoteSaveProjectionIsSaveUnsaveOrUnknownWithoutGuessing() {
         val remote = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, "remote-1")
         val saved = playlist("saved", AccountPlaylistRelationship.Saved, canonical = remote)
@@ -408,6 +471,39 @@ class AccountProductionWriteCapabilitiesTest {
             accountRemotePlaylistWriteAction(savedContent, remote, authenticated = true, writePending = true),
         )
         assertNull(accountWriteSongEvidence(emptyContent, song.id))
+    }
+
+    @Test
+    fun savedSourceGidTakesPrecedenceOverRelationshipCopyIdentityForRemoteActions() {
+        val original = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, "public-source-111")
+        val copy = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, "saved-copy-empty")
+        val saved = playlist("saved-9009", AccountPlaylistRelationship.Saved, canonical = copy).copy(
+            providerType = 1,
+            providerSource = 1,
+            savedResourceKind = AccountSavedResourceKind.Playlist,
+            creator = AccountPlaylistCreatorIdentity(null, "Creator", "source-list", original.nativeId),
+        )
+        val savedContent = content(listOf(saved))
+        assertEquals(
+            AccountRemotePlaylistWriteAction.Unsave(original),
+            accountRemotePlaylistWriteAction(savedContent, original, authenticated = true, writePending = false),
+        )
+        assertEquals(
+            AccountRemotePlaylistWriteAction.Save(copy),
+            accountRemotePlaylistWriteAction(savedContent, copy, authenticated = true, writePending = false),
+        )
+        assertEquals(
+            AccountRemotePlaylistWriteAction.Save(original),
+            accountRemotePlaylistWriteAction(content(listOf(saved.copy(
+                providerSource = 2,
+                savedResourceKind = AccountSavedResourceKind.Album,
+            ))), original, authenticated = true, writePending = false),
+        )
+        assertEquals(
+            AccountRemotePlaylistWriteAction.Unsave(copy),
+            accountRemotePlaylistWriteAction(content(listOf(saved.copy(creator = null))),
+                copy, authenticated = true, writePending = false),
+        )
     }
 
     private fun content(

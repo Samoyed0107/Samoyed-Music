@@ -78,6 +78,30 @@ class KugouPlaybackResponseParserTest {
     }
 
     @Test
+    fun paidStandardRenditionCanExposeExactWriteMetadataWithoutPlaybackPermission() {
+        val response = """{"status":1,"error_code":0,"data":[{"hash":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","quality":"128","status":0,"privilege":10,"fail_process":12,"pay_type":3,"info":{"filesize":4123456,"duration":258000,"bitrate":128},"relate_goods":[]}]}"""
+        val result = privilegeParser.parse(response) as RemoteDataResult.Success<KugouPrivilegeEvidence>
+        assertTrue(result.value.playbackAccess is PlaybackAccess.VipRequired)
+        val metadata = requireNotNull(result.value.writeMetadataByQuality[AudioQuality.Standard])
+        assertEquals("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", metadata.providerHash)
+        assertEquals(4_123_456L, metadata.sizeBytes)
+        assertEquals(258_000L, metadata.timelenMs)
+        assertEquals(128, metadata.providerBitrate)
+    }
+
+    @Test
+    fun privilegeWriteMetadataRejectsMissingMalformedOrConflictingQualityFields() {
+        val base = """{"status":1,"error_code":0,"data":[{"hash":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","quality":"128","status":0,"privilege":10,"fail_process":12,"pay_type":1,"info":{"filesize":4123456,"duration":258000,"bitrate":128},"relate_goods":REPLACE}]}"""
+        val missing = base.replace("258000", "null").replace("REPLACE", "[]")
+        val malformed = base.replace("4123456", "0").replace("REPLACE", "[]")
+        val conflict = base.replace("REPLACE", """[{"hash":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","quality":"128","info":{"filesize":5223456,"duration":258000,"bitrate":128}}]""")
+        listOf(missing, malformed, conflict).forEach { body ->
+            val parsed = privilegeParser.parse(body) as RemoteDataResult.Success<KugouPrivilegeEvidence>
+            assertEquals(null, parsed.value.writeMetadataByQuality[AudioQuality.Standard])
+        }
+    }
+
+    @Test
     fun privilegeDiagnosticParserPreservesOnlyTupleFieldsForClosedCategoryProjection() {
         val observation = requireNotNull(
             KugouPrivilegeDiagnosticParser().parse(

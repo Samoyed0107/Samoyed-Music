@@ -4,12 +4,15 @@ import com.wenking.samoyedmusic.core.model.FakePlaylistCatalog
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistCreatorIdentity
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistRouteRef
 import org.junit.Assert.assertEquals
@@ -19,6 +22,30 @@ import org.junit.Test
 class PlaylistRouteAuthorityTest {
     private val accountA = AccountIdentity(AccountProvider.KUGOU, "account-a")
     private val accountB = AccountIdentity(AccountProvider.KUGOU, "account-b")
+
+    @Test fun myStandardSavedPublicPlaylistUsesOriginalSourceGidNotSavedShellGid() {
+        val accountRoute = AccountPlaylistRouteRef(accountA, "saved-membership").segment
+        val savedShell = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, "saved-shell-gid")
+        val publishedSource = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, "published-source-gid")
+        val saved = snapshot(accountA).playlists.single().copy(
+            providerListId = "saved-membership",
+            canonicalPlaylist = savedShell,
+            creator = AccountPlaylistCreatorIdentity("provider-user", "Creator", "source-list", publishedSource.nativeId),
+            relationship = AccountPlaylistRelationship.Saved,
+            providerType = 1,
+            providerSource = 1,
+            savedResourceKind = AccountSavedResourceKind.Playlist,
+        )
+        val root = snapshot(accountA).copy(playlists = listOf(saved))
+        assertEquals(publishedSource.canonicalId(), preferredMyPlaylistDetailId(accountRoute, KugouBackend.STANDARD, root))
+        assertEquals(publishedSource.canonicalId(), preferredMyPlaylistDetailId(accountRoute, KugouBackend.STANDARD, root.copy(playlists = listOf(saved.copy(canonicalPlaylist = null)))))
+        assertEquals(accountRoute, preferredMyPlaylistDetailId(accountRoute, KugouBackend.LITE, root))
+        assertEquals(accountRoute, preferredMyPlaylistDetailId(accountRoute, KugouBackend.STANDARD, root.copy(accountIdentity = accountB)))
+        assertEquals(accountRoute, preferredMyPlaylistDetailId(accountRoute, KugouBackend.STANDARD, root.copy(playlists = listOf(saved.copy(creator = null)))))
+        assertEquals(accountRoute, preferredMyPlaylistDetailId(accountRoute, KugouBackend.STANDARD, root.copy(playlists = listOf(saved.copy(creator = saved.creator?.copy(providerGid = "0"))))))
+        assertEquals(accountRoute, preferredMyPlaylistDetailId(accountRoute, KugouBackend.STANDARD, root.copy(playlists = listOf(saved.copy(providerSource = 2, savedResourceKind = AccountSavedResourceKind.Album)))))
+        assertEquals(accountRoute, preferredMyPlaylistDetailId(accountRoute, KugouBackend.STANDARD, root.copy(playlists = listOf(saved.copy(relationship = AccountPlaylistRelationship.Owned, providerType = 0)))))
+    }
 
     @Test fun accountRouteResolvesOnlyMatchingAccountMembership() {
         val ref = AccountPlaylistRouteRef(accountA, "provider/7")

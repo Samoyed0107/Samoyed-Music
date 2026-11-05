@@ -65,6 +65,7 @@ class KugouArtistFollowReadRepository(
         var rawCount = 0
         val artists = linkedSetOf<ArtistFollowTarget>()
         val relationKeys = linkedSetOf<String>()
+        val displayNamesBySingerId = linkedMapOf<Long, String>()
         while (true) {
             if (!isContextCurrent(context)) return ArtistFollowSnapshotResult.Incomplete
             val response = executeOrNull(
@@ -91,6 +92,7 @@ class KugouArtistFollowReadRepository(
             }
             if (parsed.relationKeys.any { !relationKeys.add(it) }) return ArtistFollowSnapshotResult.Incomplete
             artists += parsed.artists
+            displayNamesBySingerId.putAll(parsed.displayNamesBySingerId)
             rawCount += parsed.rawCount
             val total = requireNotNull(expectedTotal)
             if (rawCount > total) return ArtistFollowSnapshotResult.Incomplete
@@ -102,6 +104,7 @@ class KugouArtistFollowReadRepository(
                         listVersion = requireNotNull(expectedVersion),
                         rawCount = rawCount,
                         followedArtists = artists.toSet(),
+                        displayNamesBySingerId = displayNamesBySingerId.toMap(),
                     ),
                 )
             }

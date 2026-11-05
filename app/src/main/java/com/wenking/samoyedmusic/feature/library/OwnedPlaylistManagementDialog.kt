@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.library
 
 import android.content.Context
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -13,6 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -52,6 +55,36 @@ internal fun moveOwnedId(ids: List<String>, from: String, to: String): List<Stri
     result.removeAt(fromIndex)
     result.add(toIndex, from)
     return result
+}
+
+/**
+ * Keep the finger's visual offset continuous when the dragged row changes slots.
+ * Consume one row's distance per swap; residual drag remains relative to the
+ * new slot. The >half-row threshold prevents immediate reverse-jitter.
+ */
+internal data class OwnedDragPlacement(val order: List<String>, val residualPx: Float)
+
+internal fun reorderOwnedDrag(
+    ids: List<String>,
+    draggedId: String,
+    displacementPx: Float,
+    rowHeightPx: Float,
+): OwnedDragPlacement {
+    if (draggedId !in ids || !displacementPx.isFinite() ||
+        !rowHeightPx.isFinite() || rowHeightPx <= 0f
+    ) return OwnedDragPlacement(ids, 0f)
+    var ordered = ids
+    var residual = displacementPx
+    val threshold = rowHeightPx * 0.55f
+    while (kotlin.math.abs(residual) >= threshold) {
+        val index = ordered.indexOf(draggedId)
+        val direction = if (residual > 0f) 1 else -1
+        val next = index + direction
+        if (next !in ordered.indices) break
+        ordered = moveOwnedId(ordered, draggedId, ordered[next])
+        residual -= direction * rowHeightPx
+    }
+    return OwnedDragPlacement(ordered, residual)
 }
 
 /**
@@ -125,14 +158,13 @@ internal fun OwnedPlaylistManagementDialog(
     var selected by remember(authority) { mutableStateOf(emptySet<String>()) }
     var confirm by remember(authority) { mutableStateOf(false) }
     var dragId by remember(authority) { mutableStateOf<String?>(null) }
-    var dragDelta by remember(authority) { mutableFloatStateOf(0f) }
+    var dragOffsetY by remember(authority) { mutableFloatStateOf(0f) }
     val listState = rememberLazyListState()
     val dragScope = rememberCoroutineScope()
     var submitted by remember(authority) { mutableStateOf(false) }
     var lastAvailable by remember(authority) { mutableStateOf(available) }
     val current = remember(order, available) { orderedOwnedIds(available, order) }
     val currentOrderState = rememberUpdatedState(current)
-    val dragEnabledState = rememberUpdatedState(!writePending && !submitted)
     LaunchedEffect(available) {
         order = orderedOwnedIds(available, order)
         selected = selected.intersect(available.toSet())
@@ -174,16 +206,29 @@ internal fun OwnedPlaylistManagementDialog(
                 ) {
                     items(current, key = { it }) { id ->
                         val row = owned.firstOrNull { it.routeRef.providerListId == id } ?: return@items
+                        val dragging = dragId == id
                         Row(
                             modifier = Modifier
+                                .then(
+                                    if (dragging) Modifier
+                                    else Modifier.animateItem(
+                                        fadeInSpec = null,
+                                        placementSpec = tween(durationMillis = 170),
+                                        fadeOutSpec = null,
+                                    ),
+                                )
+                                .zIndex(if (dragging) 1f else 0f)
+                                .graphicsLayer {
+                                    translationY = if (dragging) dragOffsetY else 0f
+                                    shadowElevation = if (dragging) 10.dp.toPx() else 0f
+                                    shape = RoundedCornerShape(10.dp)
+                                }
                                 .fillMaxWidth()
                                 .height(62.dp)
                                 .then(
-                                    if (dragId == id) {
+                                    if (dragging) {
                                         Modifier.background(KcpTheme.colors.surfaceElevated, RoundedCornerShape(10.dp))
-                                    } else {
-                                        Modifier
-                                    },
+                                    } else Modifier
                                 ),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -205,22 +250,19 @@ internal fun OwnedPlaylistManagementDialog(
                                 id = id,
                                 authority = authority,
                                 enabled = !writePending && !submitted,
-                                onStart = { dragId = id; dragDelta = 0f },
-                                onEnd = { dragId = null; dragDelta = 0f },
+                                onStart = { dragId = id; dragOffsetY = 0f },
+                                onEnd = { dragId = null; dragOffsetY = 0f },
                                 onDelta = { amountY ->
                                     if (dragId == id) {
-                                        dragDelta += amountY
                                         val liveOrder = currentOrderState.value
-                                        val threshold = with(density) { 34.dp.toPx() }
-                                        if (kotlin.math.abs(dragDelta) >= threshold) {
-                                            val index = liveOrder.indexOf(id)
-                                            if (index >= 0) {
-                                                val direction = if (dragDelta > 0f) 1 else -1
-                                                val next = (index + direction).coerceIn(0, liveOrder.lastIndex)
-                                                if (next != index) order = moveOwnedId(liveOrder, id, liveOrder[next])
-                                            }
-                                            dragDelta = 0f
-                                        }
+                                        val placement = reorderOwnedDrag(
+                                            liveOrder,
+                                            id,
+                                            dragOffsetY + amountY,
+                                            with(density) { 62.dp.toPx() },
+                                        )
+                                        order = placement.order
+                                        dragOffsetY = placement.residualPx
                                         val visible = listState.layoutInfo.visibleItemsInfo
                                         if (visible.isNotEmpty()) {
                                             val index = liveOrder.indexOf(id)

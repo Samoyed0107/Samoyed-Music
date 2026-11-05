@@ -15,6 +15,8 @@ import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistCreatorIdentity
+import com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
@@ -29,6 +31,82 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AccountWriteRepositoryTest {
+    @Test
+    fun albumCollectRequiresExactSourceTwoAnchorThenUniquePostReadback() = runBlocking {
+        val anchor = playlistRow("991", AccountPlaylistRelationship.Saved, null).copy(
+            title = "CLANNAD Original Soundtrack",
+            providerSource = 2,
+            savedResourceKind = AccountSavedResourceKind.Album,
+            creator = AccountPlaylistCreatorIdentity("1574", null, "123", null),
+        )
+        val collected = anchor.copy(
+            providerListId = "992",
+            title = "第二天堂",
+            creator = AccountPlaylistCreatorIdentity("1574", null, "456", null),
+        )
+        val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(listOf(anchor), null, totalVersion = 18L),
+            successLibrary(listOf(anchor, collected), null, totalVersion = 19L),
+        )))
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val command = CollectAlbumCommand(
+            canonicalAlbum = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "456"),
+            albumName = "第二天堂",
+            artistProviderId = 1574L,
+            proofSourceAlbumId = "123",
+            proofMembershipListId = "991",
+            proofRootVersion = 18L,
+        )
+        val ctx = context(requests, executor = { AuthenticatedResponse(200, successEnvelope("992")) })
+        val outcome = KugouAccountWriteRepository(reads).collectAlbum(ctx, command)
+        assertEquals(AccountWriteOutcome.Succeeded(providerListId = "992"), outcome)
+        assertEquals(1, requests.size)
+        assertEquals("/cloudlist.service/v5/add_list", requests.single().endpoint)
+        val body = JsonParser.parseString(requests.single().body).asJsonObject
+        assertEquals(2, body["source"].asInt)
+        assertEquals("456", body["list_create_listid"].asString)
+        assertEquals(2, reads.playlistReadCount)
+    }
+
+    @Test
+    fun albumCollectMissingAnchorNeverDispatchesAndUnknownAckIsAmbiguous() = runBlocking {
+        val anchor = playlistRow("991", AccountPlaylistRelationship.Saved, null).copy(
+            providerSource = 2,
+            savedResourceKind = AccountSavedResourceKind.Album,
+            creator = AccountPlaylistCreatorIdentity("1574", null, "123", null),
+        )
+        val command = CollectAlbumCommand(
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "456"),
+            "第二天堂",
+            1574L,
+            "123",
+            "991",
+            18L,
+        )
+        val invalidReads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(emptyList(), null, totalVersion = 18L),
+        )))
+        val invalidRequests = mutableListOf<AuthenticatedRequest>()
+        assertEquals(
+            AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
+            KugouAccountWriteRepository(invalidReads).collectAlbum(
+                context(invalidRequests), command,
+            ),
+        )
+        assertTrue(invalidRequests.isEmpty())
+
+        val unknownReads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(listOf(anchor), null, totalVersion = 18L),
+            successLibrary(listOf(anchor), null, totalVersion = 18L),
+        )))
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val ambiguous = KugouAccountWriteRepository(unknownReads).collectAlbum(
+            context(requests, executor = { AuthenticatedResponse(200, "{bad json") }), command,
+        )
+        assertEquals(AccountWriteOutcome.Ambiguous, ambiguous)
+        assertEquals(1, requests.size)
+    }
+
     @Test
     fun unfavoriteInvalidV5DeleteWireIdentitiesFailClosedBeforeDispatchOrPostRead() = runBlocking {
         listOf(
@@ -416,6 +494,65 @@ class AccountWriteRepositoryTest {
         assertEquals(AccountWriteOutcome.AmbiguousCreateOutcome, ambiguous)
         assertEquals(1, ambiguousRequests.size)
         assertEquals(2, ambiguousReads.playlistReadCount)
+    }
+
+    @Test
+    fun savedPublicPlaylistMatchesOriginalSourceIdAcrossNoOpSaveReadbackAndUnsave() = runBlocking {
+        val original = playlist("published-source-111")
+        val savedCopy = playlist("saved-shell-zero")
+        val saved = playlistRow("9101", AccountPlaylistRelationship.Saved, savedCopy).copy(
+            providerSource = 1,
+            savedResourceKind = AccountSavedResourceKind.Playlist,
+            creator = AccountPlaylistCreatorIdentity(null, "Creator", "public-list", original.nativeId),
+        )
+        val noopRequests = mutableListOf<AuthenticatedRequest>()
+        val noOp = KugouAccountWriteRepository(FakeReadRepository(
+            playlistReads = ArrayDeque(listOf(successLibrary(listOf(saved), null))),
+        )).savePlaylist(context(noopRequests), SavePlaylistCommand(original, "Public", 0))
+        assertEquals(AccountWriteOutcome.NoOpAlreadySatisfied, noOp)
+        assertTrue(noopRequests.isEmpty())
+
+        val saveRequests = mutableListOf<AuthenticatedRequest>()
+        val savedResult = KugouAccountWriteRepository(FakeReadRepository(
+            playlistReads = ArrayDeque(listOf(successLibrary(emptyList(), null), successLibrary(listOf(saved), null))),
+        )).savePlaylist(
+            context(saveRequests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope(listId = "9101"))))),
+            SavePlaylistCommand(original, "Public", 0),
+        )
+        assertEquals(AccountWriteOutcome.Succeeded(providerListId = "9101"), savedResult)
+        assertEquals(1, saveRequests.size)
+        assertEquals(original.nativeId, body(saveRequests.single())["list_create_gid"].asString)
+
+        val unsaveRequests = mutableListOf<AuthenticatedRequest>()
+        val unsaveResult = KugouAccountWriteRepository(FakeReadRepository(
+            playlistReads = ArrayDeque(listOf(
+                successLibrary(listOf(saved), null, totalVersion = 25L),
+                successLibrary(emptyList(), null, totalVersion = 26L),
+            )),
+        )).unsavePlaylist(
+            context(unsaveRequests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope())))),
+            original,
+        )
+        assertTrue(unsaveResult is AccountWriteOutcome.Succeeded)
+        assertEquals(1, unsaveRequests.size)
+        assertEquals(9101L, body(unsaveRequests.single())["listid"].asLong)
+    }
+
+    @Test
+    fun saveAcceptedButImmediateRootUnchanged_isAmbiguousNotFalseFailure() = runBlocking {
+        val source = playlist("provider-original")
+        val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(emptyList(), null, totalVersion = 12L),
+            successLibrary(emptyList(), null, totalVersion = 12L),
+        )))
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val outcome = KugouAccountWriteRepository(reads).savePlaylist(
+            context(requests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope(listId = "9191"))))),
+            SavePlaylistCommand(source, "Source", 0),
+        )
+        assertEquals(AccountWriteOutcome.Ambiguous, outcome)
+        assertEquals(1, requests.size)
+        assertEquals(2, reads.playlistReadCount)
     }
 
     @Test

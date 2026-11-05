@@ -99,6 +99,19 @@ class KugouRemotePlaylistRepositoryTest {
     }
 
     @Test
+    fun positiveCatalogCountWithZeroSourceRows_failsInsteadOfPublishingFalseEmpty() = runBlocking {
+        val sourceEmpty = page(0, total = 0, raw = 0, songs = emptyList())
+        val contradictory = repository(detailCount = 111, pages = mapOf(0 to sourceEmpty))
+        assertEquals(
+            RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+            contradictory.loadPlaylist(canonicalPlaylistId()),
+        )
+        val genuinelyEmpty = repository(detailCount = 0, pages = mapOf(0 to sourceEmpty))
+        val result = genuinelyEmpty.loadPlaylist(canonicalPlaylistId()) as RemoteDataResult.Success
+        assertEquals(0, result.value.sourceTrackCount)
+    }
+
+    @Test
     fun laterEmptyPage_failsInsteadOfPublishingPartialContent() = runBlocking {
         val repository = repository(
             pages = mapOf(
