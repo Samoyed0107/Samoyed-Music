@@ -94,7 +94,7 @@ data class AccountPlaylistTrackProviderWriteMetadata(
     init {
         require(providerHash.isNotBlank())
         require(timelenMs >= 0L)
-        require(sizeBytes > 0L)
+        require(sizeBytes >= 0L)
         require(providerBitrate >= 0)
     }
 }
@@ -109,9 +109,12 @@ data class AccountPlaylistTrackSnapshot(
     val presentations: List<AccountPlaylistTrackPresentation> = items.map { membership ->
         AccountPlaylistTrackPresentation(membership, null)
     },
+    /** Exact version returned by the membership read; required by Lite V4 song mutation. */
+    val providerListVersion: Int? = null,
 ) {
     init {
         require(providerListId.isNotBlank())
+        require(providerListVersion == null || providerListVersion >= 0)
         require(providerTotalCount >= 0)
         require(rawRowCount >= 0)
         require(unresolvedRowCount >= 0)

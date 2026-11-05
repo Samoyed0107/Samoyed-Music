@@ -6,6 +6,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistMembershipPresentationState
@@ -75,6 +76,20 @@ sealed interface AccountRemotePlaylistWriteAction {
     data object Unavailable : AccountRemotePlaylistWriteAction
 }
 
+sealed interface AccountLiteRemotePlaylistWriteAction {
+    data class Save(
+        val canonicalPlaylist: RemoteCatalogRef,
+        val source: LitePlaylistSourceIdentity,
+    ) : AccountLiteRemotePlaylistWriteAction
+
+    data class Unsave(
+        val canonicalPlaylist: RemoteCatalogRef,
+        val source: LitePlaylistSourceIdentity,
+    ) : AccountLiteRemotePlaylistWriteAction
+
+    data object Unavailable : AccountLiteRemotePlaylistWriteAction
+}
+
 fun accountWriteSongEvidence(
     content: AccountLibraryPresentationState.Content,
     songId: String,
@@ -98,6 +113,7 @@ fun accountWriteSongEvidence(
                 timelenMs = metadata.timelenMs,
                 sizeBytes = metadata.sizeBytes,
                 providerBitrate = metadata.providerBitrate,
+                providerAlbumId = song.providerAlbumId,
             )
         }
     }.distinct()
@@ -124,6 +140,31 @@ fun accountResolvedPlaybackWriteSongEvidence(
         timelenMs = resolved.timelenMs,
         sizeBytes = resolved.sizeBytes,
         providerBitrate = resolved.providerBitrate,
+        providerAlbumId = currentSong.providerAlbumId,
+    )
+}
+
+fun accountLiteWriteSongEvidence(song: Song): AccountWriteSong? {
+    val canonical = RemoteCatalogRef.parseCanonicalId(song.id)
+        ?.takeIf { ref ->
+            ref.provider == RemoteCatalogProvider.Kugou &&
+                ref.entityKind == RemoteCatalogEntityKind.Song &&
+                ref.nativeId.toLongOrNull()?.let { it > 0L } == true
+        }
+        ?: return null
+    val hash = song.hash?.trim()
+        ?.takeIf { it.matches(Regex("(?i)[0-9a-f]{32}")) }
+        ?.lowercase()
+        ?: return null
+    val name = song.title.takeIf(String::isNotBlank) ?: return null
+    return AccountWriteSong(
+        canonicalSong = canonical,
+        providerHash = hash,
+        name = name,
+        timelenMs = song.durationMs?.takeIf { it >= 0L } ?: 0L,
+        sizeBytes = 0L,
+        providerBitrate = 0,
+        providerAlbumId = song.providerAlbumId,
     )
 }
 
@@ -296,6 +337,46 @@ fun accountRemotePlaylistWriteAction(
         is AccountLibraryPresentationState.Error,
         AccountLibraryPresentationState.InvalidSnapshot,
         -> AccountRemotePlaylistWriteAction.Unavailable
+    }
+}
+
+fun accountLiteRemotePlaylistWriteAction(
+    presentation: AccountLibraryPresentationState,
+    canonicalPlaylist: RemoteCatalogRef,
+    source: LitePlaylistSourceIdentity?,
+    authenticated: Boolean,
+    writePending: Boolean,
+): AccountLiteRemotePlaylistWriteAction {
+    val identity = source ?: return AccountLiteRemotePlaylistWriteAction.Unavailable
+    if (!authenticated || writePending) return AccountLiteRemotePlaylistWriteAction.Unavailable
+    val save = AccountLiteRemotePlaylistWriteAction.Save(canonicalPlaylist, identity)
+    return when (presentation) {
+        AccountLibraryPresentationState.Empty -> save
+        is AccountLibraryPresentationState.Content -> {
+            val exact = presentation.saved.filter { row ->
+                val membership = row.membership
+                membership.relationship == AccountPlaylistRelationship.Saved &&
+                    membership.providerType == 1 &&
+                    membership.providerSource == 1 &&
+                    membership.savedResourceKind == AccountSavedResourceKind.Playlist &&
+                    membership.creator?.providerUserId == identity.creatorUserId &&
+                    if (identity.sourceGlobalId != null) {
+                        membership.creator.providerGid == identity.sourceGlobalId
+                    } else {
+                        membership.creator.providerListId == identity.sourceListId
+                    }
+            }
+            when (exact.size) {
+                0 -> save
+                1 -> AccountLiteRemotePlaylistWriteAction.Unsave(canonicalPlaylist, identity)
+                else -> AccountLiteRemotePlaylistWriteAction.Unavailable
+            }
+        }
+        AccountLibraryPresentationState.Idle,
+        AccountLibraryPresentationState.Loading,
+        is AccountLibraryPresentationState.Error,
+        AccountLibraryPresentationState.InvalidSnapshot,
+        -> AccountLiteRemotePlaylistWriteAction.Unavailable
     }
 }
 

@@ -9,6 +9,8 @@ import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V5_CREATE_OWNED_CANDIDATE_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V5_SAVE_PLAYLIST_CANDIDATE_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteOperation
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -49,7 +51,7 @@ internal class KugouLiteAccountV5CandidatePolicy(
         }
         if (
             request.purpose != operation.purpose ||
-            request.endpoint != operation.endpoint ||
+            request.endpoint != candidateContract().endpoint ||
             request.method != "POST" ||
             request.query.isNotEmpty() ||
             request.binaryBody != null
@@ -90,7 +92,7 @@ internal class KugouLiteAccountV5CandidatePolicy(
         }
         query["signature"] = KugouSigningProfile.LITE_ANDROID.sign(query, providerBody)
         val url = "https://gateway.kugou.com".toHttpUrl().newBuilder()
-            .encodedPath(operation.endpoint)
+            .encodedPath(candidateContract().endpoint)
             .apply { query.forEach { (name, value) -> addQueryParameter(name, value) } }
             .build()
         val delegate = providerBody.toRequestBody(LITE_V5_JSON)
@@ -114,6 +116,7 @@ internal class KugouLiteAccountV5CandidatePolicy(
         val expected = when (operation) {
             LiteAccountCollectionWriteOperation.CreateOwned -> LITE_V5_CREATE_KEYS
             LiteAccountCollectionWriteOperation.SavePlaylist -> LITE_V5_SAVE_KEYS
+            else -> rejectLiteV5Candidate("Unsupported Lite V5 candidate operation.")
         }
         if (root.keySet() != expected) rejectLiteV5Candidate("Lite V5 candidate semantic keys mismatch.")
         if (root.strictCandidateInt("total_ver") != 0) rejectLiteV5Candidate("Lite V5 source candidate total_ver must be 0.")
@@ -133,7 +136,14 @@ internal class KugouLiteAccountV5CandidatePolicy(
                 root.strictCandidateString("list_create_gid").takeIf(String::isNotBlank)
                     ?: rejectLiteV5Candidate("Lite V5 Save source gid is blank.")
             }
+            else -> rejectLiteV5Candidate("Unsupported Lite V5 candidate operation.")
         }
+    }
+
+    private fun candidateContract() = when (operation) {
+        LiteAccountCollectionWriteOperation.CreateOwned -> LITE_V5_CREATE_OWNED_CANDIDATE_CONTRACT
+        LiteAccountCollectionWriteOperation.SavePlaylist -> LITE_V5_SAVE_PLAYLIST_CANDIDATE_CONTRACT
+        else -> rejectLiteV5Candidate("Unsupported Lite V5 candidate operation.")
     }
 }
 

@@ -44,6 +44,12 @@ interface AccountWriteRepository {
         canonicalPlaylist: RemoteCatalogRef,
     ): AccountWriteOutcome
 
+    suspend fun unsavePlaylist(
+        context: AuthenticatedRequestContext,
+        canonicalPlaylist: RemoteCatalogRef,
+        liteSourceIdentity: LitePlaylistSourceIdentity,
+    ): AccountWriteOutcome = unsavePlaylist(context, canonicalPlaylist)
+
     suspend fun addTracksToOwnedPlaylists(
         context: AuthenticatedRequestContext,
         destinationProviderListIds: List<String>,

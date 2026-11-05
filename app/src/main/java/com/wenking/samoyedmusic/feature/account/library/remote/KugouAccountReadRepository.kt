@@ -295,6 +295,7 @@ internal class KugouAccountReadRepository(
                 return AccountReadResult.Success(
                     AccountPlaylistTrackSnapshot(
                         providerListId = providerListId,
+                        providerListVersion = expectedListVersion,
                         providerTotalCount = total,
                         rawRowCount = rawRows,
                         unresolvedRowCount = unresolvedRows,
@@ -591,14 +592,23 @@ internal class KugouAccountReadRepository(
             val row = element.takeIf(JsonElement::isJsonObject)?.asJsonObject
                 ?: return recorder.invalid(AccountMembershipFailReason.WIRE_DECODE_FAILED)
             val mixSongId = row.longOrNull("mixsongid")?.takeIf { it > 0L }?.toString()
+            val mappedSong = mixSongId?.let { mapLiteMembershipSong(row, it) }
+            val writeMetadata = row.litePlaybackHash()?.let { hash ->
+                AccountPlaylistTrackProviderWriteMetadata(
+                    providerHash = hash,
+                    timelenMs = row.longOrNull("timelen")?.takeIf { it >= 0L } ?: 0L,
+                    sizeBytes = row.longOrNull("size")?.takeIf { it >= 0L } ?: 0L,
+                    providerBitrate = row.intOrNull("bitrate")?.takeIf { it >= 0 } ?: 0,
+                )
+            }
             rows += MembershipRowEvidence(
                 mixSongId = mixSongId,
                 fileId = row.intOrNull("fileid")?.takeIf { it > 0 }?.toString(),
                 providerFsort = row.doubleOrNull("sort"),
                 collectTime = row.liteCollectTimeOrNull(),
                 pagePosition = index,
-                song = mixSongId?.let { mapLiteMembershipSong(row, it) },
-                providerWriteMetadata = null,
+                song = mappedSong,
+                providerWriteMetadata = writeMetadata,
             )
         }
         return AccountReadResult.Success(

@@ -1,0 +1,235 @@
+package com.wenking.samoyedmusic.data.remote.kugou.auth
+
+import com.google.gson.JsonParser
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V3_DELETE_OWNED_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_ADD_SONGS_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_CREATE_OWNED_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_DELETE_SONGS_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_SAVE_PLAYLIST_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteProviderGate
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
+import com.wenking.samoyedmusic.feature.account.write.LitePlaylistSourceIdentity
+import com.wenking.samoyedmusic.feature.account.write.remote.KugouLiteAccountCollectionWriteRequestFactory
+import com.wenking.samoyedmusic.feature.account.write.remote.KugouLiteAccountV4CreateRequestFactory
+import com.wenking.samoyedmusic.feature.account.write.remote.LiteV3DeleteListCommand
+import com.wenking.samoyedmusic.feature.account.write.remote.LiteV4AddSongOccurrence
+import com.wenking.samoyedmusic.feature.account.write.remote.LiteV4CreateOwnedCommand
+import com.wenking.samoyedmusic.feature.account.write.remote.LiteV4DeleteSongMember
+import com.wenking.samoyedmusic.feature.account.write.remote.LiteV4SavePlaylistCommand
+import com.wenking.samoyedmusic.feature.account.write.remote.LiteV4SongDestination
+import okio.Buffer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class KugouLiteAccountV4CollectionPolicyTest {
+    private val credential = AccountCredentialEnvelope(
+        accountIdentity = AccountIdentity(AccountProvider.KUGOU, "42"),
+        token = "lite-token",
+        protocolProfile = LITE_CREDENTIAL_PROFILE,
+        credentialVersion = 7,
+    )
+    private val device = InstallDeviceIdentity(
+        installationId = "install",
+        providerSeed = "seed",
+        mid = "mid",
+        uuid = "uuid",
+        dfid = "dfid",
+        deviceCode = "android",
+    )
+    private val debugGate = LiteAccountCollectionWriteProviderGate(
+        releaseAcceptedContracts = setOf(LITE_V4_CREATE_OWNED_CONTRACT),
+        debugTestableContracts = setOf(
+            LITE_V4_CREATE_OWNED_CONTRACT,
+            LITE_V4_SAVE_PLAYLIST_CONTRACT,
+            LITE_V3_DELETE_OWNED_CONTRACT,
+            LITE_V4_ADD_SONGS_CONTRACT,
+            LITE_V4_DELETE_SONGS_CONTRACT,
+        ),
+        debugBuild = true,
+    )
+    private val releaseGate = debugGate.copy(debugBuild = false)
+
+    @Test
+    fun releaseRegistry_containsOnlyLiveAcceptedCreatePolicy() {
+        val releasePolicies = productionLiteAccountCollectionWriteAuthenticatedPolicies(releaseGate)
+        assertEquals(setOf(LITE_V4_CREATE_OWNED_CONTRACT.purpose), releasePolicies.keys)
+
+        val debugPolicies = productionLiteAccountCollectionWriteAuthenticatedPolicies(debugGate)
+        assertTrue(debugPolicies.keys.contains(LITE_V4_CREATE_OWNED_CONTRACT.purpose))
+        assertTrue(debugPolicies.keys.contains(LITE_V4_SAVE_PLAYLIST_CONTRACT.purpose))
+        assertTrue(debugPolicies.keys.contains(LITE_V3_DELETE_OWNED_CONTRACT.purpose))
+        assertTrue(debugPolicies.keys.contains(LITE_V4_ADD_SONGS_CONTRACT.purpose))
+        assertTrue(debugPolicies.keys.contains(LITE_V4_DELETE_SONGS_CONTRACT.purpose))
+    }
+
+    @Test
+    fun createV4_isExact3116_11590_oneShot_andReleaseAccepted() {
+        val logical = KugouLiteAccountV4CreateRequestFactory().createOwned(
+            LiteV4CreateOwnedCommand(name = "Owned", totalVersion = 3154),
+        )
+        val prepared = KugouLiteAccountV4CreateAuthenticatedPolicy(
+            providerGate = releaseGate,
+            clockSeconds = { 1_700_000_000L },
+        ).prepare(logical, credential, device).request
+
+        assertEquals("/cloudlist.service/v4/add_list", prepared.url.encodedPath)
+        assertEquals("3116", prepared.url.queryParameter("appid"))
+        assertEquals("11590", prepared.url.queryParameter("clientver"))
+        assertEquals("mid", prepared.url.queryParameter("mid"))
+        assertEquals("uuid", prepared.url.queryParameter("uuid"))
+        assertEquals("dfid", prepared.url.queryParameter("dfid"))
+        assertEquals("1700000000", prepared.url.queryParameter("clienttime"))
+        assertTrue(requireNotNull(prepared.body).isOneShot())
+        assertNotNull(prepared.tag(KugouNoAutomaticReplay::class.java))
+
+        val body = JsonParser.parseString(prepared.bodyText()).asJsonObject
+        assertEquals(42L, body["userid"].asLong)
+        assertEquals("lite-token", body["token"].asString)
+        assertEquals(3154L, body["total_ver"].asLong)
+        assertEquals(0, body["type"].asInt)
+        assertEquals(1, body["source"].asInt)
+        assertEquals(0, body["list_create_userid"].asInt)
+        assertEquals(0, body["list_create_listid"].asInt)
+    }
+
+    @Test
+    fun nonAcceptedSave_isReleaseClosed_butDebugPolicyUsesCurrentV4SourceSemantics() {
+        val source = LitePlaylistSourceIdentity("99", "1234")
+        val logical = KugouLiteAccountCollectionWriteRequestFactory().savePlaylist(
+            LiteV4SavePlaylistCommand("Remote", 8, source),
+        )
+        expectRejected {
+            KugouLiteAccountCollectionMutationAuthenticatedPolicy(
+                LITE_V4_SAVE_PLAYLIST_CONTRACT,
+                releaseGate,
+                clockSeconds = { 1_700_000_000L },
+            ).prepare(logical, credential, device)
+        }
+
+        val provider = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
+            LITE_V4_SAVE_PLAYLIST_CONTRACT,
+            debugGate,
+            clockSeconds = { 1_700_000_000L },
+        ).prepare(logical, credential, device).request
+        val body = JsonParser.parseString(provider.bodyText()).asJsonObject
+        assertEquals("/cloudlist.service/v4/add_list", provider.url.encodedPath)
+        assertEquals(1, body["type"].asInt)
+        assertEquals(1, body["source"].asInt)
+        assertEquals(99L, body["list_create_userid"].asLong)
+        assertEquals(1234L, body["list_create_listid"].asLong)
+        assertFalse(body.has("list_create_gid"))
+    }
+
+    @Test
+    fun saveWithGid_forcesSourceListIdZero() {
+        val source = LitePlaylistSourceIdentity("99", "1234", "collection_1_2_3_4")
+        val logical = KugouLiteAccountCollectionWriteRequestFactory().savePlaylist(
+            LiteV4SavePlaylistCommand("Remote", 8, source),
+        )
+        val provider = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
+            LITE_V4_SAVE_PLAYLIST_CONTRACT,
+            debugGate,
+            clockSeconds = { 1_700_000_000L },
+        ).prepare(logical, credential, device).request
+        val body = JsonParser.parseString(provider.bodyText()).asJsonObject
+        assertEquals("collection_1_2_3_4", body["list_create_gid"].asString)
+        assertEquals(0, body["list_create_listid"].asInt)
+    }
+
+    @Test
+    fun deleteOwnedV3_keepsMembershipListIdAndTypeZero() {
+        val logical = KugouLiteAccountCollectionWriteRequestFactory().deleteList(
+            LiteV3DeleteListCommand(
+                providerListId = "43",
+                totalVersion = 3155,
+                providerType = 0,
+                contract = LITE_V3_DELETE_OWNED_CONTRACT,
+            ),
+        )
+        val provider = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
+            LITE_V3_DELETE_OWNED_CONTRACT,
+            debugGate,
+            clockSeconds = { 1_700_000_000L },
+        ).prepare(logical, credential, device).request
+        val body = JsonParser.parseString(provider.bodyText()).asJsonObject
+        assertEquals("/cloudlist.service/v3/delete_list", provider.url.encodedPath)
+        assertEquals(43, body["listid"].asInt)
+        assertEquals(3155, body["total_ver"].asInt)
+        assertEquals(0, body["type"].asInt)
+    }
+
+    @Test
+    fun addAndDeleteSongs_useConceptV4Fields_andDeleteOnlyMemberFileId() {
+        val song = AccountWriteSong(
+            canonicalSong = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "5566"),
+            providerHash = "ABCDEF0123456789ABCDEF0123456789",
+            name = "Track",
+            timelenMs = 0,
+            sizeBytes = 0,
+            providerBitrate = 0,
+            providerAlbumId = "77",
+        )
+        val destination = LiteV4SongDestination("43", providerListVersion = 9, providerType = 0)
+        val factory = KugouLiteAccountCollectionWriteRequestFactory()
+        val addLogical = factory.addSongs(destination, listOf(LiteV4AddSongOccurrence(song, sort = 4)))
+        val add = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
+            LITE_V4_ADD_SONGS_CONTRACT,
+            debugGate,
+            clockSeconds = { 1_700_000_000L },
+        ).prepare(addLogical, credential, device).request
+        val addBody = JsonParser.parseString(add.bodyText()).asJsonObject
+        val row = addBody["data"].asJsonArray.single().asJsonObject
+        assertEquals("/cloudlist.service/v4/add_song", add.url.encodedPath)
+        assertEquals("abcdef0123456789abcdef0123456789", row["hash"].asString)
+        assertEquals("Track|mp3", row["name"].asString)
+        assertEquals(4, row["sort"].asInt)
+        assertEquals(0, row["size"].asInt)
+        assertEquals(0, row["timelen"].asInt)
+        assertEquals(0, row["bitrate"].asInt)
+        assertEquals("77", row["album_id"].asString)
+        assertEquals(5566L, row["mixsongid"].asLong)
+        assertFalse(row.has("fsort"))
+
+        val deleteLogical = factory.deleteSongs(
+            destination,
+            listOf(LiteV4DeleteSongMember(providerFileId = "9123")),
+        )
+        val delete = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
+            LITE_V4_DELETE_SONGS_CONTRACT,
+            debugGate,
+            clockSeconds = { 1_700_000_000L },
+        ).prepare(deleteLogical, credential, device).request
+        val deleteBody = JsonParser.parseString(delete.bodyText()).asJsonObject
+        val deleteRow = deleteBody["data"].asJsonArray.single().asJsonObject
+        assertEquals("/cloudlist.service/v4/delete_songs", delete.url.encodedPath)
+        assertEquals(9123, deleteRow["fileid"].asInt)
+        assertFalse(deleteRow.has("hash"))
+        assertFalse(deleteRow.has("mixsongid"))
+    }
+
+    private fun expectRejected(block: () -> Unit) {
+        try {
+            block()
+            fail("Expected UnacceptedAuthProviderWireException")
+        } catch (_: UnacceptedAuthProviderWireException) {
+            // expected
+        }
+    }
+
+    private fun okhttp3.Request.bodyText(): String {
+        val buffer = Buffer()
+        requireNotNull(body).writeTo(buffer)
+        return buffer.readUtf8()
+    }
+}

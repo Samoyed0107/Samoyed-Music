@@ -506,6 +506,100 @@ class AccountProductionWriteCapabilitiesTest {
         )
     }
 
+    @Test
+    fun liteRemotePlaylistAction_requiresExactSourceIdentity_andDuplicatesFailClosed() {
+        val canonical = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Playlist,
+            "1234",
+        )
+        val source = LitePlaylistSourceIdentity(
+            creatorUserId = "99",
+            sourceListId = "1234",
+        )
+        val saved = playlist("9009", AccountPlaylistRelationship.Saved, canonical = canonical).copy(
+            providerType = 1,
+            providerSource = 1,
+            savedResourceKind = AccountSavedResourceKind.Playlist,
+            creator = AccountPlaylistCreatorIdentity("99", "Creator", "1234", null),
+        )
+
+        assertEquals(
+            AccountLiteRemotePlaylistWriteAction.Save(canonical, source),
+            accountLiteRemotePlaylistWriteAction(
+                content(emptyList()),
+                canonical,
+                source,
+                authenticated = true,
+                writePending = false,
+            ),
+        )
+        assertEquals(
+            AccountLiteRemotePlaylistWriteAction.Unsave(canonical, source),
+            accountLiteRemotePlaylistWriteAction(
+                content(listOf(saved)),
+                canonical,
+                source,
+                authenticated = true,
+                writePending = false,
+            ),
+        )
+        assertEquals(
+            AccountLiteRemotePlaylistWriteAction.Unavailable,
+            accountLiteRemotePlaylistWriteAction(
+                content(listOf(saved, saved.copy(providerListId = "9010"))),
+                canonical,
+                source,
+                authenticated = true,
+                writePending = false,
+            ),
+        )
+        assertEquals(
+            AccountLiteRemotePlaylistWriteAction.Save(canonical, source),
+            accountLiteRemotePlaylistWriteAction(
+                content(listOf(saved.copy(
+                    creator = AccountPlaylistCreatorIdentity("100", "Other", "1234", null),
+                ))),
+                canonical,
+                source,
+                authenticated = true,
+                writePending = false,
+            ),
+        )
+    }
+
+    @Test
+    fun liteSongWriteEvidence_requiresCanonicalMixSongIdAndRealHash_butAllowsZeroOptionalMediaFields() {
+        val canonical = RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou,
+            RemoteCatalogEntityKind.Song,
+            "5566",
+        )
+        val liteSong = song.copy(
+            id = canonical.canonicalId(),
+            hash = "ABCDEF0123456789ABCDEF0123456789",
+            durationMs = null,
+            providerAlbumId = "77",
+        )
+        val evidence = requireNotNull(accountLiteWriteSongEvidence(liteSong))
+        assertEquals(canonical, evidence.canonicalSong)
+        assertEquals("abcdef0123456789abcdef0123456789", evidence.providerHash)
+        assertEquals(0L, evidence.timelenMs)
+        assertEquals(0L, evidence.sizeBytes)
+        assertEquals(0, evidence.providerBitrate)
+        assertEquals("77", evidence.providerAlbumId)
+
+        assertNull(accountLiteWriteSongEvidence(liteSong.copy(hash = null)))
+        assertNull(accountLiteWriteSongEvidence(liteSong.copy(hash = "not-a-provider-hash")))
+        assertNull(accountLiteWriteSongEvidence(liteSong.copy(
+            id = RemoteCatalogRef(
+                RemoteCatalogProvider.Kugou,
+                RemoteCatalogEntityKind.Song,
+                "not-numeric",
+            ).canonicalId(),
+        )))
+    }
+
     private fun content(
         playlists: List<AccountPlaylistMembership>,
         favorites: AccountPlaylistMembership? = null,

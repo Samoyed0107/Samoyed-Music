@@ -13,6 +13,8 @@ data class AccountWriteSong(
     val sizeBytes: Long?,
     val providerBitrate: Int?,
     val provenance: AccountWriteSongProvenance? = null,
+    /** Provider album identity used by Lite V4 add_song when available; "0" is the wire fallback. */
+    val providerAlbumId: String? = null,
 ) {
     init {
         require(canonicalSong.provider == RemoteCatalogProvider.Kugou)
@@ -21,6 +23,7 @@ data class AccountWriteSong(
         require(name.isNotBlank())
         require(timelenMs == null || timelenMs >= 0L)
         require(sizeBytes == null || sizeBytes >= 0L)
+        require(providerAlbumId == null || providerAlbumId.toLongOrNull()?.let { it >= 0L } == true)
     }
 }
 
@@ -31,6 +34,18 @@ data class AccountWriteSongProvenance(
     init {
         require(globalCollectionId == null || globalCollectionId.isNotBlank())
         require(source == null || source.isNotBlank())
+    }
+}
+
+data class LitePlaylistSourceIdentity(
+    val creatorUserId: String,
+    val sourceListId: String,
+    val sourceGlobalId: String? = null,
+) {
+    init {
+        require(creatorUserId.toLongOrNull()?.let { it > 0L } == true)
+        require(sourceListId.toLongOrNull()?.let { it > 0L } == true)
+        require(sourceGlobalId == null || sourceGlobalId.isNotBlank())
     }
 }
 
@@ -81,6 +96,8 @@ data class SavePlaylistCommand(
     val name: String,
     /** Raw accepted provider privacy semantic. PRE established only the bounded 0|1 domain. */
     val providerPrivateFlag: Int,
+    /** Present only for Lite public-playlist source identity reconciliation. */
+    val liteSourceIdentity: LitePlaylistSourceIdentity? = null,
 ) {
     init {
         require(canonicalPlaylist.provider == RemoteCatalogProvider.Kugou)

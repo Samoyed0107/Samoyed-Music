@@ -1,46 +1,94 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
+import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 
-/**
- * Purpose-level Lite collection write identities.
- *
- * These are deliberately separate from broad private authority. Production keeps every operation
- * gated until the corresponding Provider contract is independently live-accepted.
- */
 internal enum class LiteAccountCollectionWriteOperation(
     val purpose: AuthenticatedRequestPurpose,
+) {
+    CreateOwned(AuthenticatedRequestPurpose("lite-account-write-create-owned")),
+    SavePlaylist(AuthenticatedRequestPurpose("lite-account-write-save-playlist")),
+    DeleteOwned(AuthenticatedRequestPurpose("lite-account-write-delete-owned")),
+    UnsavePlaylist(AuthenticatedRequestPurpose("lite-account-write-unsave-playlist")),
+    AddSongs(AuthenticatedRequestPurpose("lite-account-write-add-songs-v4")),
+    DeleteSongs(AuthenticatedRequestPurpose("lite-account-write-delete-songs-v4")),
+}
+
+internal data class LiteAccountCollectionWriteContract(
+    val operation: LiteAccountCollectionWriteOperation,
     val endpoint: String,
 ) {
-    CreateOwned(
-        AuthenticatedRequestPurpose("lite-account-write-create-owned"),
-        "/cloudlist.service/v5/add_list",
-    ),
-    SavePlaylist(
-        AuthenticatedRequestPurpose("lite-account-write-save-playlist"),
-        "/cloudlist.service/v5/add_list",
-    ),
-    ;
-
-    companion object {
-        fun from(purpose: AuthenticatedRequestPurpose, endpoint: String): LiteAccountCollectionWriteOperation? =
-            entries.singleOrNull { it.purpose == purpose && it.endpoint == endpoint }
-    }
+    init { require(endpoint.startsWith("/")) }
+    val purpose: AuthenticatedRequestPurpose get() = operation.purpose
 }
+
+internal val LITE_V4_CREATE_OWNED_CONTRACT = LiteAccountCollectionWriteContract(
+    LiteAccountCollectionWriteOperation.CreateOwned,
+    "/cloudlist.service/v4/add_list",
+)
+internal val LITE_V4_SAVE_PLAYLIST_CONTRACT = LiteAccountCollectionWriteContract(
+    LiteAccountCollectionWriteOperation.SavePlaylist,
+    "/cloudlist.service/v4/add_list",
+)
+internal val LITE_V3_DELETE_OWNED_CONTRACT = LiteAccountCollectionWriteContract(
+    LiteAccountCollectionWriteOperation.DeleteOwned,
+    "/cloudlist.service/v3/delete_list",
+)
+internal val LITE_V3_UNSAVE_PLAYLIST_CONTRACT = LiteAccountCollectionWriteContract(
+    LiteAccountCollectionWriteOperation.UnsavePlaylist,
+    "/cloudlist.service/v3/delete_list",
+)
+internal val LITE_V4_ADD_SONGS_CONTRACT = LiteAccountCollectionWriteContract(
+    LiteAccountCollectionWriteOperation.AddSongs,
+    "/cloudlist.service/v4/add_song",
+)
+internal val LITE_V4_DELETE_SONGS_CONTRACT = LiteAccountCollectionWriteContract(
+    LiteAccountCollectionWriteOperation.DeleteSongs,
+    "/cloudlist.service/v4/delete_songs",
+)
+
+/** Historical offline-only V5 identities retained for candidate tests; never production-routed. */
+internal val LITE_V5_CREATE_OWNED_CANDIDATE_CONTRACT = LiteAccountCollectionWriteContract(
+    LiteAccountCollectionWriteOperation.CreateOwned,
+    "/cloudlist.service/v5/add_list",
+)
+internal val LITE_V5_SAVE_PLAYLIST_CANDIDATE_CONTRACT = LiteAccountCollectionWriteContract(
+    LiteAccountCollectionWriteOperation.SavePlaylist,
+    "/cloudlist.service/v5/add_list",
+)
 
 internal data class LiteAccountCollectionWriteAdmission(
     val accountIdentity: AccountIdentity,
     val sessionGeneration: SessionGeneration,
-    val purpose: AuthenticatedRequestPurpose,
-    val endpoint: String,
-)
+    val contract: LiteAccountCollectionWriteContract,
+) {
+    val purpose: AuthenticatedRequestPurpose get() = contract.purpose
+    val endpoint: String get() = contract.endpoint
+}
 
 internal data class LiteAccountCollectionWriteProviderGate(
-    val liveAcceptedOperations: Set<LiteAccountCollectionWriteOperation>,
+    val releaseAcceptedContracts: Set<LiteAccountCollectionWriteContract>,
+    val debugTestableContracts: Set<LiteAccountCollectionWriteContract> = releaseAcceptedContracts,
+    val debugBuild: Boolean = BuildConfig.DEBUG,
 ) {
+    fun accepts(contract: LiteAccountCollectionWriteContract): Boolean =
+        contract in releaseAcceptedContracts || (debugBuild && contract in debugTestableContracts)
+
+    fun isReleaseAccepted(contract: LiteAccountCollectionWriteContract): Boolean =
+        contract in releaseAcceptedContracts
+
     companion object {
-        /** No Lite account collection mutation has current Provider live acceptance yet. */
-        val PRODUCTION = LiteAccountCollectionWriteProviderGate(emptySet())
+        val PRODUCTION = LiteAccountCollectionWriteProviderGate(
+            releaseAcceptedContracts = setOf(LITE_V4_CREATE_OWNED_CONTRACT),
+            debugTestableContracts = setOf(
+                LITE_V4_CREATE_OWNED_CONTRACT,
+                LITE_V4_SAVE_PLAYLIST_CONTRACT,
+                LITE_V3_DELETE_OWNED_CONTRACT,
+                LITE_V3_UNSAVE_PLAYLIST_CONTRACT,
+                LITE_V4_ADD_SONGS_CONTRACT,
+                LITE_V4_DELETE_SONGS_CONTRACT,
+            ),
+        )
     }
 }
 
@@ -58,10 +106,7 @@ internal fun accountLiteCollectionWriteAuthorityOrNull(
         authority.sessionGeneration.namespace != KugouSessionNamespace.LITE ||
         authority.accountIdentity != admission.accountIdentity ||
         authority.sessionGeneration != admission.sessionGeneration
-    ) {
-        return null
-    }
-    val operation = LiteAccountCollectionWriteOperation.from(admission.purpose, admission.endpoint) ?: return null
-    if (operation !in providerGate.liveAcceptedOperations) return null
+    ) return null
+    if (!providerGate.accepts(admission.contract)) return null
     return authority
 }

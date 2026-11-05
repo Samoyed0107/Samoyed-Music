@@ -120,6 +120,14 @@ class AccountWriteStateOwner(
     fun unsavePlaylist(context: AuthenticatedRequestContext, canonicalPlaylist: RemoteCatalogRef) =
         launchSingle(context) { repository.unsavePlaylist(context, canonicalPlaylist) }
 
+    fun unsavePlaylist(
+        context: AuthenticatedRequestContext,
+        canonicalPlaylist: RemoteCatalogRef,
+        liteSourceIdentity: LitePlaylistSourceIdentity,
+    ) = launchSingle(context) {
+        repository.unsavePlaylist(context, canonicalPlaylist, liteSourceIdentity)
+    }
+
     fun addTracksToOwnedPlaylists(
         context: AuthenticatedRequestContext,
         destinationProviderListIds: List<String>,

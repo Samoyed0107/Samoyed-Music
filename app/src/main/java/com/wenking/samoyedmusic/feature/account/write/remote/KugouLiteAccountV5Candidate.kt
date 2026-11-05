@@ -6,7 +6,8 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
-import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteOperation
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V5_CREATE_OWNED_CANDIDATE_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V5_SAVE_PLAYLIST_CANDIDATE_CONTRACT
 
 /**
  * Fixed-open-source V5 candidate only. It is not a production Provider contract.
@@ -51,8 +52,8 @@ internal class KugouLiteAccountV5CandidateRequestFactory {
     fun createOwned(candidate: LiteV5CreateOwnedCandidate): AuthenticatedRequest =
         AuthenticatedRequest(
             backend = KugouBackend.LITE,
-            purpose = LiteAccountCollectionWriteOperation.CreateOwned.purpose,
-            endpoint = LiteAccountCollectionWriteOperation.CreateOwned.endpoint,
+            purpose = LITE_V5_CREATE_OWNED_CANDIDATE_CONTRACT.purpose,
+            endpoint = LITE_V5_CREATE_OWNED_CANDIDATE_CONTRACT.endpoint,
             method = "POST",
             body = JsonObject().apply {
                 addProperty("total_ver", 0)
@@ -67,8 +68,8 @@ internal class KugouLiteAccountV5CandidateRequestFactory {
     fun savePlaylist(candidate: LiteV5SavePlaylistCandidate): AuthenticatedRequest =
         AuthenticatedRequest(
             backend = KugouBackend.LITE,
-            purpose = LiteAccountCollectionWriteOperation.SavePlaylist.purpose,
-            endpoint = LiteAccountCollectionWriteOperation.SavePlaylist.endpoint,
+            purpose = LITE_V5_SAVE_PLAYLIST_CANDIDATE_CONTRACT.purpose,
+            endpoint = LITE_V5_SAVE_PLAYLIST_CANDIDATE_CONTRACT.endpoint,
             method = "POST",
             body = JsonObject().apply {
                 addProperty("total_ver", 0)

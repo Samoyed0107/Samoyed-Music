@@ -7,12 +7,23 @@ import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V3_DELETE_OWNED_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V3_UNSAVE_PLAYLIST_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_ADD_SONGS_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_CREATE_OWNED_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_DELETE_SONGS_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_SAVE_PLAYLIST_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteAdmission
+import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteContract
+import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteProviderGate
 import com.wenking.samoyedmusic.feature.account.auth.MutationAdmission
+import com.wenking.samoyedmusic.feature.account.auth.accountLiteCollectionWriteAuthorityOrNull
 import com.wenking.samoyedmusic.feature.account.albumcollect.AlbumRelationshipTruthValidation
 import com.wenking.samoyedmusic.feature.account.albumcollect.validateAlbumRelationshipTruth
 import com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
 import com.wenking.samoyedmusic.feature.account.library.AccountReadFailure
@@ -29,6 +40,7 @@ import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteTargetResult
 import com.wenking.samoyedmusic.feature.account.write.CreatePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.CollectAlbumCommand
+import com.wenking.samoyedmusic.feature.account.write.LitePlaylistSourceIdentity
 import com.wenking.samoyedmusic.feature.account.write.RenameOwnedPlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.matchesSavedPlaylistSource
@@ -38,11 +50,16 @@ internal class KugouAccountWriteRepository(
     private val readRepository: AccountReadRepository = KugouAccountReadRepository(),
     private val requestFactory: KugouAccountWriteRequestFactory = KugouAccountWriteRequestFactory(),
     private val responseParser: KugouAccountWriteResponseParser = KugouAccountWriteResponseParser(),
+    private val liteCreateRequestFactory: KugouLiteAccountV4CreateRequestFactory = KugouLiteAccountV4CreateRequestFactory(),
+    private val liteRequestFactory: KugouLiteAccountCollectionWriteRequestFactory = KugouLiteAccountCollectionWriteRequestFactory(),
+    private val liteResponseParser: KugouLiteAccountCollectionWriteResponseParser = KugouLiteAccountCollectionWriteResponseParser(),
+    private val liteProviderGate: LiteAccountCollectionWriteProviderGate = LiteAccountCollectionWriteProviderGate.PRODUCTION,
 ) : AccountWriteRepository {
     override suspend fun favoriteSong(
         context: AuthenticatedRequestContext,
         song: AccountWriteSong,
     ): AccountWriteOutcome {
+        if (context.isLiteSession()) return favoriteSongLite(context, song)
         val libraryRead = readLibrary(context)
         val library = libraryRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(libraryRead.failure))
         val favorites = library.favorites ?: return AccountWriteOutcome.Failed(AccountWriteFailure.FavoritesUnavailable)
@@ -81,6 +98,7 @@ internal class KugouAccountWriteRepository(
         song: RemoteCatalogRef,
     ): AccountWriteOutcome {
         requireSong(song)
+        if (context.isLiteSession()) return unfavoriteSongLite(context, song)
         val libraryRead = readLibrary(context)
         val library = libraryRead.value ?: return AccountWriteOutcome.Failed(libraryRead.failure!!)
         val favorites = library.favorites ?: return AccountWriteOutcome.NoOpAlreadySatisfied
@@ -166,6 +184,7 @@ internal class KugouAccountWriteRepository(
         context: AuthenticatedRequestContext,
         command: CreatePlaylistCommand,
     ): AccountWriteOutcome {
+        if (context.isLiteSession()) return createLitePlaylist(context, command)
         // Obtain current authoritative root before writing. A repeated create cannot be
         // reconciled by title alone; provider listid is still required for success.
         val pre = readLibrary(context)
@@ -295,6 +314,7 @@ internal class KugouAccountWriteRepository(
         context: AuthenticatedRequestContext,
         providerListId: String,
     ): AccountWriteOutcome {
+        if (context.isLiteSession()) return deleteLiteOwnedPlaylist(context, providerListId)
         if (providerListId.isBlank()) return AccountWriteOutcome.Failed(AccountWriteFailure.TargetMissing)
         val pre = readLibrary(context)
         val snapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
@@ -321,6 +341,7 @@ internal class KugouAccountWriteRepository(
         context: AuthenticatedRequestContext,
         command: SavePlaylistCommand,
     ): AccountWriteOutcome {
+        if (context.isLiteSession()) return saveLitePlaylist(context, command)
         val pre = readLibrary(context)
         val snapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
         val existing = snapshot.savedRows(command.canonicalPlaylist)
@@ -355,6 +376,9 @@ internal class KugouAccountWriteRepository(
         canonicalPlaylist: RemoteCatalogRef,
     ): AccountWriteOutcome {
         requirePlaylist(canonicalPlaylist)
+        if (context.isLiteSession()) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
         val pre = readLibrary(context)
         val snapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
         val existing = snapshot.savedRows(canonicalPlaylist)
@@ -374,6 +398,19 @@ internal class KugouAccountWriteRepository(
             AccountWriteOutcome.Succeeded()
         } else {
             AccountWriteOutcome.Failed(write.failureWhenNotReconciled())
+        }
+    }
+
+    override suspend fun unsavePlaylist(
+        context: AuthenticatedRequestContext,
+        canonicalPlaylist: RemoteCatalogRef,
+        liteSourceIdentity: LitePlaylistSourceIdentity,
+    ): AccountWriteOutcome {
+        requirePlaylist(canonicalPlaylist)
+        return if (context.isLiteSession()) {
+            unsaveLitePlaylist(context, liteSourceIdentity)
+        } else {
+            unsavePlaylist(context, canonicalPlaylist)
         }
     }
 
@@ -419,6 +456,7 @@ internal class KugouAccountWriteRepository(
         songs: List<IndexedWriteSong>,
         originalInputCount: Int,
     ): AccountWriteOutcome {
+        if (context.isLiteSession()) return addTracksToOwnedLitePlaylist(context, providerListId, songs)
         if (songs.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
         val targetRead = readOwnedTarget(context, providerListId)
         val target = targetRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(targetRead.failure))
@@ -466,6 +504,7 @@ internal class KugouAccountWriteRepository(
         providerListId: String,
         songs: List<RemoteCatalogRef>,
     ): AccountWriteOutcome {
+        if (context.isLiteSession()) return removeTracksFromOwnedLitePlaylist(context, providerListId, songs)
         if (songs.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
         val targetRead = readOwnedTarget(context, providerListId)
         val target = targetRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(targetRead.failure))
@@ -519,6 +558,398 @@ internal class KugouAccountWriteRepository(
             else -> AccountWriteOutcome.Failed(write.failureWhenNotReconciled())
         }
     }
+
+    private suspend fun favoriteSongLite(
+        context: AuthenticatedRequestContext,
+        song: AccountWriteSong,
+    ): AccountWriteOutcome {
+        val rootRead = readLibrary(context)
+        val root = rootRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(rootRead.failure))
+        val favorites = root.favorites
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.FavoritesUnavailable)
+        if (
+            favorites.systemKind != AccountPlaylistSystemKind.Favorites ||
+            favorites.relationship != AccountPlaylistRelationship.Owned ||
+            favorites.providerType != 0
+        ) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        return addTracksToOwnedLitePlaylist(
+            context,
+            favorites.providerListId,
+            listOf(IndexedWriteSong(0, song)),
+        )
+    }
+
+    private suspend fun unfavoriteSongLite(
+        context: AuthenticatedRequestContext,
+        song: RemoteCatalogRef,
+    ): AccountWriteOutcome {
+        val rootRead = readLibrary(context)
+        val root = rootRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(rootRead.failure))
+        val favorites = root.favorites ?: return AccountWriteOutcome.NoOpAlreadySatisfied
+        if (
+            favorites.systemKind != AccountPlaylistSystemKind.Favorites ||
+            favorites.relationship != AccountPlaylistRelationship.Owned ||
+            favorites.providerType != 0
+        ) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        return removeTracksFromOwnedLitePlaylist(context, favorites.providerListId, listOf(song))
+    }
+
+    private suspend fun createLitePlaylist(
+        context: AuthenticatedRequestContext,
+        command: CreatePlaylistCommand,
+    ): AccountWriteOutcome {
+        if (command.providerPrivateFlag != 0 || !liteAuthorityAccepted(context, LITE_V4_CREATE_OWNED_CONTRACT)) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val preRead = readLibrary(context)
+        val pre = preRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(preRead.failure))
+        val request = runCatching {
+            liteCreateRequestFactory.createOwned(LiteV4CreateOwnedCommand(command.name, pre.totalVersion))
+        }.getOrElse {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val write = execute(
+            context,
+            request,
+            requireProviderListId = true,
+            responseParserOverride = liteResponseParser::parseAddList,
+        )
+        if (write !is WriteAttempt.Accepted) {
+            return when (write) {
+                is WriteAttempt.Rejected -> AccountWriteOutcome.Failed(write.failure)
+                else -> AccountWriteOutcome.AmbiguousCreateOutcome
+            }
+        }
+        val assigned = write.providerListId ?: return AccountWriteOutcome.AmbiguousCreateOutcome
+        val postRead = readLibrary(context)
+        val post = postRead.value ?: return AccountWriteOutcome.AmbiguousCreateOutcome
+        if (post.totalVersion <= pre.totalVersion) return AccountWriteOutcome.AmbiguousCreateOutcome
+        val rows = post.playlists.filter { it.providerListId == assigned }
+        if (rows.size != 1) return AccountWriteOutcome.AmbiguousCreateOutcome
+        val row = rows.single()
+        return if (
+            row.relationship == AccountPlaylistRelationship.Owned &&
+            row.providerType == 0 &&
+            row.providerSource == 1
+        ) {
+            AccountWriteOutcome.Succeeded(providerListId = assigned)
+        } else {
+            AccountWriteOutcome.AmbiguousCreateOutcome
+        }
+    }
+
+    private suspend fun saveLitePlaylist(
+        context: AuthenticatedRequestContext,
+        command: SavePlaylistCommand,
+    ): AccountWriteOutcome {
+        val source = command.liteSourceIdentity
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        if (command.providerPrivateFlag != 0 || !liteAuthorityAccepted(context, LITE_V4_SAVE_PLAYLIST_CONTRACT)) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val preRead = readLibrary(context)
+        val pre = preRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(preRead.failure))
+        val before = pre.savedRows(source)
+        if (before.size > 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        if (before.size == 1) return AccountWriteOutcome.NoOpAlreadySatisfied
+        val request = runCatching {
+            liteRequestFactory.savePlaylist(
+                LiteV4SavePlaylistCommand(
+                    name = command.name,
+                    totalVersion = pre.totalVersion,
+                    source = source,
+                ),
+            )
+        }.getOrElse {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val write = execute(
+            context,
+            request,
+            requireProviderListId = true,
+            responseParserOverride = liteResponseParser::parseAddList,
+        )
+        val postRead = readLibrary(context)
+        val post = postRead.value ?: return AccountWriteOutcome.Ambiguous
+        val after = post.savedRows(source)
+        if (
+            write is WriteAttempt.Accepted &&
+            post.totalVersion > pre.totalVersion &&
+            after.size == 1 &&
+            write.providerListId != null &&
+            after.single().providerListId == write.providerListId
+        ) {
+            return AccountWriteOutcome.Succeeded(providerListId = write.providerListId)
+        }
+        return if (write is WriteAttempt.Rejected && after.isEmpty()) {
+            AccountWriteOutcome.Failed(write.failure)
+        } else {
+            AccountWriteOutcome.Ambiguous
+        }
+    }
+
+    private suspend fun deleteLiteOwnedPlaylist(
+        context: AuthenticatedRequestContext,
+        providerListId: String,
+    ): AccountWriteOutcome {
+        if (providerListId.isBlank() || !liteAuthorityAccepted(context, LITE_V3_DELETE_OWNED_CONTRACT)) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val preRead = readLibrary(context)
+        val pre = preRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(preRead.failure))
+        val rows = pre.playlists.filter { it.providerListId == providerListId }
+        if (rows.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
+        if (rows.size != 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val target = rows.single()
+        if (target.relationship != AccountPlaylistRelationship.Owned) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.TargetNotOwned)
+        }
+        if (target.systemKind != AccountPlaylistSystemKind.Regular || target.providerType != 0) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val request = runCatching {
+            liteRequestFactory.deleteList(
+                LiteV3DeleteListCommand(
+                    providerListId = target.providerListId,
+                    totalVersion = pre.totalVersion,
+                    providerType = 0,
+                    contract = LITE_V3_DELETE_OWNED_CONTRACT,
+                ),
+            )
+        }.getOrElse {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val write = execute(
+            context,
+            request,
+            requireProviderListId = false,
+            responseParserOverride = liteResponseParser::parseDeleteList,
+        )
+        val postRead = readLibrary(context)
+        val post = postRead.value ?: return AccountWriteOutcome.Ambiguous
+        val absent = post.playlists.none { it.providerListId == providerListId }
+        return when {
+            write is WriteAttempt.Accepted && absent && post.totalVersion > pre.totalVersion ->
+                AccountWriteOutcome.Succeeded()
+            write is WriteAttempt.Rejected && !absent -> AccountWriteOutcome.Failed(write.failure)
+            else -> AccountWriteOutcome.Ambiguous
+        }
+    }
+
+    private suspend fun unsaveLitePlaylist(
+        context: AuthenticatedRequestContext,
+        source: LitePlaylistSourceIdentity,
+    ): AccountWriteOutcome {
+        if (!liteAuthorityAccepted(context, LITE_V3_UNSAVE_PLAYLIST_CONTRACT)) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val preRead = readLibrary(context)
+        val pre = preRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(preRead.failure))
+        val rows = pre.savedRows(source)
+        if (rows.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
+        if (rows.size != 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val target = rows.single()
+        if (target.providerType != 1 || target.relationship != AccountPlaylistRelationship.Saved) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val request = runCatching {
+            liteRequestFactory.deleteList(
+                LiteV3DeleteListCommand(
+                    providerListId = target.providerListId,
+                    totalVersion = pre.totalVersion,
+                    providerType = 1,
+                    contract = LITE_V3_UNSAVE_PLAYLIST_CONTRACT,
+                ),
+            )
+        }.getOrElse {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val write = execute(
+            context,
+            request,
+            requireProviderListId = false,
+            responseParserOverride = liteResponseParser::parseDeleteList,
+        )
+        val postRead = readLibrary(context)
+        val post = postRead.value ?: return AccountWriteOutcome.Ambiguous
+        val targetAbsent = post.playlists.none { it.providerListId == target.providerListId }
+        val relationAbsent = post.savedRows(source).isEmpty()
+        return when {
+            write is WriteAttempt.Accepted &&
+                targetAbsent && relationAbsent && post.totalVersion > pre.totalVersion ->
+                AccountWriteOutcome.Succeeded()
+            write is WriteAttempt.Rejected && !targetAbsent -> AccountWriteOutcome.Failed(write.failure)
+            else -> AccountWriteOutcome.Ambiguous
+        }
+    }
+
+    private suspend fun addTracksToOwnedLitePlaylist(
+        context: AuthenticatedRequestContext,
+        providerListId: String,
+        songs: List<IndexedWriteSong>,
+    ): AccountWriteOutcome {
+        if (songs.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
+        if (!liteAuthorityAccepted(context, LITE_V4_ADD_SONGS_CONTRACT)) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val targetRead = readOwnedTarget(context, providerListId)
+        val target = targetRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(targetRead.failure))
+        val providerType = target.providerType?.takeIf { it == 0 }
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val preRead = readMembership(context, providerListId, providerType)
+        val pre = preRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(preRead.failure))
+        if (!pre.hasCompleteCanonicalMembershipTruth()) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val listVersion = pre.providerListVersion
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val requested = songs.mapTo(linkedSetOf()) { it.song.canonicalSong }
+        val preSatisfied = requested.filterTo(linkedSetOf()) { pre.contains(it) }
+        val missing = songs.filter { it.song.canonicalSong !in preSatisfied }
+        if (missing.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
+        val destination = runCatching {
+            LiteV4SongDestination(providerListId, listVersion, providerType)
+        }.getOrElse {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val occurrences = runCatching {
+            missing.mapIndexed { index, item ->
+                LiteV4AddSongOccurrence(
+                    song = item.song,
+                    sort = pre.items.size + index + 1,
+                )
+            }
+        }.getOrElse {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val request = runCatching { liteRequestFactory.addSongs(destination, occurrences) }.getOrElse {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val write = execute(
+            context,
+            request,
+            requireProviderListId = false,
+            responseParserOverride = liteResponseParser::parseAddSongs,
+        )
+        val postRead = readMembership(context, providerListId, providerType)
+        val post = postRead.value ?: return AccountWriteOutcome.Ambiguous
+        if (!post.hasCompleteCanonicalMembershipTruth()) return AccountWriteOutcome.Ambiguous
+        val present = post.items.mapTo(linkedSetOf()) { it.canonicalSong }
+        val satisfied = requested.intersect(present)
+        val unsatisfied = requested - satisfied
+        val newlySatisfied = (requested - preSatisfied).intersect(satisfied)
+        return when {
+            write is WriteAttempt.Accepted && unsatisfied.isEmpty() -> AccountWriteOutcome.Succeeded()
+            write is WriteAttempt.Accepted && newlySatisfied.isNotEmpty() ->
+                AccountWriteOutcome.Partial(satisfied, unsatisfied)
+            write is WriteAttempt.Rejected && newlySatisfied.isEmpty() ->
+                AccountWriteOutcome.Failed(write.failure)
+            else -> AccountWriteOutcome.Ambiguous
+        }
+    }
+
+    private suspend fun removeTracksFromOwnedLitePlaylist(
+        context: AuthenticatedRequestContext,
+        providerListId: String,
+        songs: List<RemoteCatalogRef>,
+    ): AccountWriteOutcome {
+        if (songs.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
+        if (!liteAuthorityAccepted(context, LITE_V4_DELETE_SONGS_CONTRACT)) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val targetRead = readOwnedTarget(context, providerListId)
+        val target = targetRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(targetRead.failure))
+        val providerType = target.providerType?.takeIf { it == 0 }
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val preRead = readMembership(context, providerListId, providerType)
+        val pre = preRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(preRead.failure))
+        if (!pre.hasCompleteCanonicalMembershipTruth()) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val listVersion = pre.providerListVersion
+            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val requested = songs.toSet()
+        val preSatisfied = linkedSetOf<RemoteCatalogRef>()
+        val members = mutableListOf<LiteV4DeleteSongMember>()
+        requested.forEach { song ->
+            val matches = pre.items.filter { it.canonicalSong == song }
+            when {
+                matches.isEmpty() -> preSatisfied += song
+                matches.size != 1 -> return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+                else -> {
+                    val fileId = matches.single().providerFileId
+                        ?: return AccountWriteOutcome.Failed(AccountWriteFailure.MissingMembershipFileId)
+                    val member = runCatching { LiteV4DeleteSongMember(fileId) }.getOrElse {
+                        return AccountWriteOutcome.Failed(AccountWriteFailure.MissingMembershipFileId)
+                    }
+                    members += member
+                }
+            }
+        }
+        if (preSatisfied.size == requested.size) return AccountWriteOutcome.NoOpAlreadySatisfied
+        val destination = runCatching {
+            LiteV4SongDestination(providerListId, listVersion, providerType)
+        }.getOrElse {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val request = runCatching { liteRequestFactory.deleteSongs(destination, members) }.getOrElse {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val write = execute(
+            context,
+            request,
+            requireProviderListId = false,
+            responseParserOverride = liteResponseParser::parseDeleteSongs,
+        )
+        val postRead = readMembership(context, providerListId, providerType)
+        val post = postRead.value ?: return AccountWriteOutcome.Ambiguous
+        if (!post.hasCompleteCanonicalMembershipTruth()) return AccountWriteOutcome.Ambiguous
+        val present = post.items.mapTo(linkedSetOf()) { it.canonicalSong }
+        val satisfied = requested - present
+        val unsatisfied = requested - satisfied
+        val newlySatisfied = (requested - preSatisfied).intersect(satisfied)
+        return when {
+            write is WriteAttempt.Accepted && unsatisfied.isEmpty() -> AccountWriteOutcome.Succeeded()
+            write is WriteAttempt.Accepted && newlySatisfied.isNotEmpty() ->
+                AccountWriteOutcome.Partial(satisfied, unsatisfied)
+            write is WriteAttempt.Rejected && newlySatisfied.isEmpty() ->
+                AccountWriteOutcome.Failed(write.failure)
+            else -> AccountWriteOutcome.Ambiguous
+        }
+    }
+
+    private fun AuthenticatedRequestContext.isLiteSession(): Boolean =
+        sessionNamespace == KugouSessionNamespace.LITE &&
+            sessionGeneration.namespace == KugouSessionNamespace.LITE
+
+    private fun liteAuthorityAccepted(
+        context: AuthenticatedRequestContext,
+        contract: LiteAccountCollectionWriteContract,
+    ): Boolean =
+        accountLiteCollectionWriteAuthorityOrNull(
+            selectedBackend = KugouBackend.LITE,
+            selectedAuthority = context,
+            admission = LiteAccountCollectionWriteAdmission(
+                accountIdentity = context.accountIdentity,
+                sessionGeneration = context.sessionGeneration,
+                contract = contract,
+            ),
+            providerGate = liteProviderGate,
+        ) != null
+
+    private fun AccountLibrarySnapshot.savedRows(source: LitePlaylistSourceIdentity): List<AccountPlaylistMembership> =
+        playlists.filter { row ->
+            row.relationship == AccountPlaylistRelationship.Saved &&
+                row.providerType == 1 &&
+                row.providerSource == 1 &&
+                row.savedResourceKind == AccountSavedResourceKind.Playlist &&
+                row.creator?.providerUserId == source.creatorUserId &&
+                if (source.sourceGlobalId != null) {
+                    row.creator.providerGid == source.sourceGlobalId
+                } else {
+                    row.creator.providerListId == source.sourceListId
+                }
+        }
 
     private suspend fun readOwnedTarget(
         context: AuthenticatedRequestContext,
