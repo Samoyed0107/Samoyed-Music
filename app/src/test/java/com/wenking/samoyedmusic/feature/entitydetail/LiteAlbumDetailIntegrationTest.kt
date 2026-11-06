@@ -131,7 +131,8 @@ class LiteAlbumDetailIntegrationTest {
         assertTrue(presentation.contains("member.nativeAudioId"))
         assertTrue(presentation.contains("member.nativeAlbumAudioId"))
         assertTrue(presentation.contains("playAllEnabled = queue.isNotEmpty()"))
-        assertTrue(presentation.contains("playbackEnabled = index in queue.indices"))
+        // Downloaded playable Lite audio is also a valid local playback source.
+        assertTrue(presentation.contains("playbackEnabled = localEntry != null || index in queue.indices"))
         assertTrue(presentation.contains("liteAlbumDownloadCandidate(detail, member)"))
         assertTrue(presentation.contains("dimTitleWhenPlaybackUnavailable = false"))
 
@@ -145,14 +146,20 @@ class LiteAlbumDetailIntegrationTest {
         assertTrue(liteBranch.contains("albumId = source.albumId"))
         listOf(
             "onPlayQueue =",
-            "onPlayerQueueNext",
+            "onPlayerQueueNext =",
             "resolvedSongActionRequest",
             "onAddToPlaylist",
         ).forEach { forbidden ->
             assertFalse("Lite route must not dispatch Standard playback/action dependency: $forbidden", liteBranch.contains(forbidden))
         }
         assertTrue(liteBranch.contains("onPlayQueueEntries = onPlayerPlayQueueEntries"))
-        assertTrue(liteBranch.contains("onDownloadsAdmitted = downloadLibrary::admitLiteAlbumDownloads"))
+        // The native Lite download route gained quality selection and shared
+        // playback queue-next. Neither adds Standard fallback transport.
+        assertTrue(liteBranch.contains(
+            "onDownloadsAdmitted = { candidates -> downloadLibrary.admitLiteAlbumDownloads(candidates) }",
+        ))
+        assertTrue(liteBranch.contains("downloadLibrary.admitLiteAlbumDownloads(candidates, quality)"))
+        assertTrue(liteBranch.contains("onQueueNextEntry = { entry -> onPlayerQueueNextEntries(listOf(entry)) }"))
     }
 
     private fun CoroutineScope.owner(repository: LiteAlbumRepository) =
