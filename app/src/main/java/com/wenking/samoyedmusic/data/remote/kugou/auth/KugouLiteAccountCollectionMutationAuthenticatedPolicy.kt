@@ -109,8 +109,15 @@ private fun buildSaveBody(logical: JsonObject, userId: Long, token: String): Str
         logical.strictString("list_create_gid").takeIf(String::isNotBlank)
             ?: rejectLiteCollectionMutation("Lite V4 Save gid is blank.")
     }
-    if (gid != null && sourceListId != 0L) rejectLiteCollectionMutation("Lite V4 Save gid path requires list_create_listid=0.")
-    if (gid == null && sourceListId <= 0L) rejectLiteCollectionMutation("Lite V4 Save numeric-source path requires a positive list id.")
+    if (sourceListId <= 0L) rejectLiteCollectionMutation("Lite V4 Save source listid must be positive.")
+    if (gid != null) {
+        val parts = gid.split('_')
+        if (parts.size != 5 || parts[0] != "collection" ||
+            parts.drop(1).any { !it.matches(Regex("[0-9]+")) } ||
+            parts[2].toLongOrNull() != creatorUserId ||
+            parts[3].toLongOrNull() != sourceListId
+        ) rejectLiteCollectionMutation("Lite V4 Save gid and original creator/listid disagree.")
+    }
     return JsonObject().apply {
         addProperty("userid", userId)
         addProperty("token", token)
@@ -119,12 +126,8 @@ private fun buildSaveBody(logical: JsonObject, userId: Long, token: String): Str
         addProperty("type", 1)
         addProperty("source", 1)
         addProperty("list_create_userid", creatorUserId)
-        if (gid != null) {
-            addProperty("list_create_gid", gid)
-            addProperty("list_create_listid", 0)
-        } else {
-            addProperty("list_create_listid", sourceListId)
-        }
+        addProperty("list_create_listid", sourceListId)
+        if (gid != null) addProperty("list_create_gid", gid)
     }.toString()
 }
 

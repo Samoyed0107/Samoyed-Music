@@ -131,14 +131,25 @@ class MvCollectOwner(
         ): ViewModelProvider.Factory =
             productionDebugGatedFactory(currentContext, { 0L })
 
+        // Preserve the pre-existing two-argument/trailing-lambda factory contract.
         fun productionDebugGatedFactory(
             currentContext: () -> AuthenticatedRequestContext?,
             currentBackendAuthorityRevision: () -> Long,
+        ): ViewModelProvider.Factory =
+            productionDebugGatedFactory(
+                currentContext, currentBackendAuthorityRevision,
+                MvCollectBackendProfile.Standard1005_20489,
+            )
+
+        fun productionDebugGatedFactory(
+            currentContext: () -> AuthenticatedRequestContext?,
+            currentBackendAuthorityRevision: () -> Long,
+            profile: MvCollectBackendProfile,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 require(modelClass.isAssignableFrom(MvCollectOwner::class.java))
-                val profile = MvCollectBackendProfile.Standard1005_20489
+                // A scoped backend profile; release candidate writes stay disabled.
                 val allowed = if (com.wenking.samoyedmusic.BuildConfig.DEBUG) setOf(profile) else emptySet()
                 val gate = MvCollectProviderGate(
                     readAccepted = allowed,

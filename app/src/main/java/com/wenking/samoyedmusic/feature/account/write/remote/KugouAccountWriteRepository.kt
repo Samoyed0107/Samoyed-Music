@@ -638,20 +638,43 @@ internal class KugouAccountWriteRepository(
         }
     }
 
+    /** Debug-only, credential-free V4 Save classification. Never log identities or bodies. */
+    private fun traceLiteSave(stage: String, classification: String) {
+        if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
+            runCatching {
+                android.util.Log.i("CODE4_LITE_SAVE", "stage=$stage class=$classification")
+            }
+        }
+    }
+
     private suspend fun saveLitePlaylist(
         context: AuthenticatedRequestContext,
         command: SavePlaylistCommand,
     ): AccountWriteOutcome {
         val source = command.liteSourceIdentity
-            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        if (source == null) {
+            traceLiteSave("admission", "missing_verified_source")
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
         if (command.providerPrivateFlag != 0 || !liteAuthorityAccepted(context, LITE_V4_SAVE_PLAYLIST_CONTRACT)) {
+            traceLiteSave("admission", "provider_gate_denied")
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         }
         val preRead = readLibrary(context)
-        val pre = preRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(preRead.failure))
+        val pre = preRead.value
+        if (pre == null) {
+            traceLiteSave("pre_root", "unavailable")
+            return AccountWriteOutcome.Failed(requireNotNull(preRead.failure))
+        }
         val before = pre.savedRows(source)
-        if (before.size > 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
-        if (before.size == 1) return AccountWriteOutcome.NoOpAlreadySatisfied
+        if (before.size > 1) {
+            traceLiteSave("pre_membership", "duplicate_conflict")
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        if (before.size == 1) {
+            traceLiteSave("pre_membership", "already_saved_no_write")
+            return AccountWriteOutcome.NoOpAlreadySatisfied
+        }
         val request = runCatching {
             liteRequestFactory.savePlaylist(
                 LiteV4SavePlaylistCommand(
@@ -661,6 +684,7 @@ internal class KugouAccountWriteRepository(
                 ),
             )
         }.getOrElse {
+            traceLiteSave("request", "semantic_rejected")
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         }
         val write = execute(
@@ -669,9 +693,25 @@ internal class KugouAccountWriteRepository(
             requireProviderListId = true,
             responseParserOverride = liteResponseParser::parseAddList,
         )
+        traceLiteSave("ack", when (write) {
+            is WriteAttempt.Accepted -> "accepted"
+            is WriteAttempt.Rejected -> write.failure.javaClass.simpleName
+            else -> "unconfirmed"
+        })
         val postRead = readLibrary(context)
-        val post = postRead.value ?: return AccountWriteOutcome.Ambiguous
+        val post = postRead.value
+        if (post == null) {
+            traceLiteSave("post_root", "unavailable")
+            return AccountWriteOutcome.Ambiguous
+        }
         val after = post.savedRows(source)
+        traceLiteSave("post_relation", when {
+            after.size > 1 -> "duplicate_conflict"
+            after.size == 1 && post.totalVersion > pre.totalVersion -> "present_version_increased"
+            after.size == 1 -> "present_version_unchanged"
+            post.totalVersion > pre.totalVersion -> "absent_version_increased"
+            else -> "absent_version_unchanged"
+        })
         if (
             write is WriteAttempt.Accepted &&
             post.totalVersion > pre.totalVersion &&
@@ -679,11 +719,14 @@ internal class KugouAccountWriteRepository(
             write.providerListId != null &&
             after.single().providerListId == write.providerListId
         ) {
+            traceLiteSave("final", "verified_success")
             return AccountWriteOutcome.Succeeded(providerListId = write.providerListId)
         }
         return if (write is WriteAttempt.Rejected && after.isEmpty()) {
+            traceLiteSave("final", "rejected_absent")
             AccountWriteOutcome.Failed(write.failure)
         } else {
+            traceLiteSave("final", "ambiguous_no_retry")
             AccountWriteOutcome.Ambiguous
         }
     }

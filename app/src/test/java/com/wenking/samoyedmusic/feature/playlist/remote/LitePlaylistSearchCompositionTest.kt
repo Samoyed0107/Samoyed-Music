@@ -70,6 +70,7 @@ class LitePlaylistSearchCompositionTest {
                 origin = PlaylistOrigin.RemoteCatalog, writeOwnership = PlaylistWriteOwnership.ReadOnly,
             ),
             creator = "搜索作者", creatorId = "39", playCount = 1234,
+            sourceGlobalId = "collection_3_39_400_0",
             artworkUrl = "https://example.org/cover.png",
         )
 
@@ -99,6 +100,21 @@ class LitePlaylistSearchCompositionTest {
         assertNull(snapshot.summary().creatorArtworkUrl)
         assertFalse(snapshot.summary().creatorVerified)
         assertTrue(snapshot.summary().tags.isEmpty())
+    }
+
+    @Test fun saveSourceUsesQualifiedGidNeverGuessesCreatorListIdFromSpecialId() {
+        val selected = selection(6409645)
+        val source = requireNotNull(selected.verifiedSaveSourceOrNull())
+        assertEquals("39", source.creatorUserId)
+        assertEquals("collection_3_39_400_0", source.sourceGlobalId)
+        assertEquals("400", source.sourceListId)
+        assertNotEquals(selected.nativeSpecialId.toString(), source.sourceListId)
+        assertNull(selected.copy(sourceGlobalId = null).verifiedSaveSourceOrNull())
+        assertNull(selected.copy(sourceGlobalId = "collection_3_40_400_0").verifiedSaveSourceOrNull())
+        assertNull(selected.copy(sourceGlobalId = "collection_3_39_0_0").verifiedSaveSourceOrNull())
+        assertNull(selected.copy(sourceGlobalId = "not-a-provider-gid").verifiedSaveSourceOrNull())
+        assertNull(selected.copy(creatorId = null).verifiedSaveSourceOrNull())
+        assertNull(selected.copy(sourceBackend = KugouBackend.STANDARD).verifiedSaveSourceOrNull())
     }
 
     @Test fun distinctSelectionsCannotAttachToDifferentSpecialIdsOrStandardRoutes() {

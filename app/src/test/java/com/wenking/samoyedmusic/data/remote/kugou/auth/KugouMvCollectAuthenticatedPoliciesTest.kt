@@ -42,6 +42,18 @@ class KugouMvCollectAuthenticatedPoliciesTest {
     private val device = InstallDeviceIdentity("i", "s", "12345", "uuid", "android", "dfid")
 
     @Test
+    fun liteMvRegistry_isStrictlyBuildGatedAndContainsAllThreeScopedPurposes() {
+        val policies = productionLiteMvCollectDebugPolicies()
+        val expected = setOf(MV_COLLECT_READ_PURPOSE, MV_COLLECT_MUTATE_PURPOSE, MV_CANCEL_MUTATE_PURPOSE)
+        if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
+            assertEquals(expected, policies.keys)
+            assertTrue(policies.values.all { it.backend == KugouBackend.LITE })
+        } else {
+            assertTrue(policies.isEmpty())
+        }
+    }
+
+    @Test
     fun standardAndLiteReadPoliciesUseSeparateFixedProfiles() {
         val standard = KugouMvCollectStandardReadPolicy(clockSeconds = { 1700000000L })
             .prepare(readRequest(KugouBackend.STANDARD), standardCredential, device).request

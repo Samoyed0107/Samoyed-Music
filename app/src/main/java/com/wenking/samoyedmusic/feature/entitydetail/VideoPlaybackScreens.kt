@@ -39,7 +39,7 @@ fun SingleVideoPlaybackScreen(
     onBack: () -> Unit,
     onFullscreen: (String) -> Unit,
     isFavorite: Boolean,
-    onFavoriteToggle: () -> Unit,
+    onFavoriteToggle: (() -> Unit)?,
     onShare: () -> Unit,
     onArtistClick: (ArtistRef) -> Unit,
     modifier: Modifier = Modifier,
@@ -73,12 +73,14 @@ fun SingleVideoPlaybackScreen(
                     VideoArtistTargets(video = video, onArtistClick = onArtistClick)
                     Text("专辑 · ${video.album}", style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
                 }
-                DetailAction(
-                    if (isFavorite) "已收藏" else "收藏",
-                    LibraryIconGraphic.EmptyCollection,
-                    onFavoriteToggle,
-                    isFavorite,
-                )
+                if (onFavoriteToggle != null) {
+                    DetailAction(
+                        if (isFavorite) "已收藏" else "收藏",
+                        LibraryIconGraphic.EmptyCollection,
+                        onFavoriteToggle,
+                        isFavorite,
+                    )
+                }
                 Spacer(Modifier.width(KcpSpacing.md))
                 DetailAction("分享", LibraryIconGraphic.Share, onShare)
             }
@@ -141,7 +143,7 @@ fun FullscreenVideoPlaybackScreen(
     controller: FakeVideoPlaybackController,
     onBack: () -> Unit,
     isFavorite: Boolean,
-    onFavoriteToggle: () -> Unit,
+    onFavoriteToggle: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(video.id) { controller.prepare(video); controller.showControls() }
@@ -164,11 +166,13 @@ fun FullscreenVideoPlaybackScreen(
                 LibraryCircleAction(LibraryIconGraphic.Back, "退出全屏", onBack, glass = false)
                 Spacer(Modifier.width(KcpSpacing.sm))
                 Column(Modifier.weight(1f)) { Text(video.title, style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.SemiBold); Text(video.artist, color = Color.White.copy(alpha = .78f)) }
-                Box(
-                    Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .12f)).clickable(onClick = onFavoriteToggle),
-                    contentAlignment = Alignment.Center,
-                ) { Text(if (isFavorite) "♥" else "♡", color = Color.White, style = MaterialTheme.typography.titleLarge) }
-                Spacer(Modifier.width(KcpSpacing.sm))
+                if (onFavoriteToggle != null) {
+                    Box(
+                        Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .12f)).clickable(onClick = onFavoriteToggle),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(if (isFavorite) "♥" else "♡", color = Color.White, style = MaterialTheme.typography.titleLarge) }
+                    Spacer(Modifier.width(KcpSpacing.sm))
+                }
                 VideoQualityControl(
                     qualities = state.availableQualities,
                     selectedQuality = state.selectedQuality,

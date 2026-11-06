@@ -1857,16 +1857,7 @@ fun KcpNavHost(
                         .collectAsState().value
                         .takeIf(String::isNotBlank)
                         ?.let(litePlaylistSelections::get)
-                    val liteSourceIdentity = liteSearchSnapshot?.let { snapshot ->
-                        val creatorId = snapshot.creatorId
-                            ?.takeIf { raw -> raw.toLongOrNull()?.let { it > 0L } == true }
-                        creatorId?.let {
-                            LitePlaylistSourceIdentity(
-                                creatorUserId = it,
-                                sourceListId = snapshot.nativeSpecialId.toString(),
-                            )
-                        }
-                    }
+                    val liteSourceIdentity = liteSearchSnapshot?.verifiedSaveSourceOrNull()
                     val liteCanonicalPlaylist = liteSearchSnapshot?.let { snapshot ->
                         RemoteCatalogRef(
                             provider = com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou,
@@ -2054,8 +2045,9 @@ fun KcpNavHost(
                     onSongActionRequest = resolvedSongActionRequest,
                     onAlbumClick = { navController.navigate(AppDestination.AlbumDetail.routeFor(it)) },
                     onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
-                    isFavorite = favoriteState.isArtistFavorite(source.detail.id),
-                    onFavoriteToggle = { favoriteState.toggleArtist(source.detail.asFavoriteArtist()) },
+                    isFavorite = false,
+                    onFavoriteToggle = null,
+                    favoriteStatusLabel = "账号收藏尚未接入此演示入口",
                 )
                 ArtistDetailRouteSource.Missing -> EntityNotFound(AppDestination.ArtistDetail.label, navController::navigateUp)
             }
@@ -2171,8 +2163,9 @@ fun KcpNavHost(
                     onPlayPause = onPlayerPlayPause,
                     onSongActionRequest = resolvedSongActionRequest,
                     onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
-                    isFavorite = favoriteState.isAlbumFavorite(source.detail.id),
-                    onFavoriteToggle = { favoriteState.toggleAlbum(source.detail.asFavoriteAlbum()) },
+                    isFavorite = false,
+                    onFavoriteToggle = null,
+                    favoriteStatusLabel = "账号收藏尚未接入此演示入口",
                     onArtistClick = { artistRef ->
                         navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
                     },
@@ -2292,8 +2285,12 @@ fun KcpNavHost(
                         video = remoteVideo,
                         relationSongRef = request?.relationSongRef,
                         owner = it,
-                        context = artistFollowContext,
-                        standardSelected = !litePlayback && selectedAccountBackend == KugouBackend.STANDARD,
+                        context = selectedAuthContext,
+                        selectedBackend = when {
+                            litePlayback && selectedAccountBackend == KugouBackend.LITE -> KugouBackend.LITE
+                            !litePlayback && selectedAccountBackend == KugouBackend.STANDARD -> KugouBackend.STANDARD
+                            else -> null
+                        },
                     )
                 }
                 RemoteSingleVideoPlaybackScreen(
@@ -2354,8 +2351,12 @@ fun KcpNavHost(
                         video = remoteVideo,
                         relationSongRef = request?.relationSongRef,
                         owner = it,
-                        context = artistFollowContext,
-                        standardSelected = !litePlayback && selectedAccountBackend == KugouBackend.STANDARD,
+                        context = selectedAuthContext,
+                        selectedBackend = when {
+                            litePlayback && selectedAccountBackend == KugouBackend.LITE -> KugouBackend.LITE
+                            !litePlayback && selectedAccountBackend == KugouBackend.STANDARD -> KugouBackend.STANDARD
+                            else -> null
+                        },
                     )
                 }
                 RemoteFullscreenVideoPlaybackScreen(
@@ -2435,8 +2436,8 @@ fun KcpNavHost(
                 controller = videoController,
                 onBack = navController::navigateUp,
                 onFullscreen = { navController.navigate(AppDestination.FullscreenVideoPlayback.routeFor(it)) },
-                isFavorite = favoriteState.isVideoFavorite(detail.id),
-                onFavoriteToggle = { favoriteState.toggleVideo(detail.asFavoriteVideo()) },
+                isFavorite = false,
+                onFavoriteToggle = null,
                 onShare = { onVideoShare(detail) },
                 onArtistClick = { artistRef ->
                     navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
@@ -2449,8 +2450,8 @@ fun KcpNavHost(
                 video = detail,
                 controller = videoController,
                 onBack = navController::navigateUp,
-                isFavorite = favoriteState.isVideoFavorite(detail.id),
-                onFavoriteToggle = { favoriteState.toggleVideo(detail.asFavoriteVideo()) },
+                isFavorite = false,
+                onFavoriteToggle = null,
             )
         }
         composable(AppDestination.LocalArtistSongs.route) { entry ->

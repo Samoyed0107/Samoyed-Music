@@ -29,6 +29,7 @@ class KugouLitePlaylistSearchRemoteDataSourceTest {
         assertEquals(225429L, page.rows.single().playCount)
         val model = KugouLitePlaylistSearchAdapter().map(page)
         assertEquals("lite-public-search-specialid:6409645", model.playlists.single().playlist.id)
+        assertEquals("collection_3_123", model.playlists.single().sourceGlobalId)
         assertEquals(225429L, model.playlists.single().playCount)
     }
 

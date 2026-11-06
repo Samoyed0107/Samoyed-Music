@@ -132,8 +132,8 @@ class KugouLiteAccountV4CollectionPolicyTest {
     }
 
     @Test
-    fun saveWithGid_forcesSourceListIdZero() {
-        val source = LitePlaylistSourceIdentity("99", "1234", "collection_1_2_3_4")
+    fun saveWithGid_preservesVerifiedOriginalSourceListId() {
+        val source = LitePlaylistSourceIdentity("99", "1234", "collection_3_99_1234_0")
         val logical = KugouLiteAccountCollectionWriteRequestFactory().savePlaylist(
             LiteV4SavePlaylistCommand("Remote", 8, source),
         )
@@ -143,8 +143,8 @@ class KugouLiteAccountV4CollectionPolicyTest {
             clockSeconds = { 1_700_000_000L },
         ).prepare(logical, credential, device).request
         val body = JsonParser.parseString(provider.bodyText()).asJsonObject
-        assertEquals("collection_1_2_3_4", body["list_create_gid"].asString)
-        assertEquals(0, body["list_create_listid"].asInt)
+        assertEquals("collection_3_99_1234_0", body["list_create_gid"].asString)
+        assertEquals(1234, body["list_create_listid"].asInt)
     }
 
     @Test

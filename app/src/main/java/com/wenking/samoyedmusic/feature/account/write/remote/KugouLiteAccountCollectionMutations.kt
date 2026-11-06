@@ -84,12 +84,9 @@ internal class KugouLiteAccountCollectionWriteRequestFactory {
                 addProperty("type", 1)
                 addProperty("source", 1)
                 addProperty("list_create_userid", command.source.creatorUserId)
-                if (command.source.sourceGlobalId != null) {
-                    addProperty("list_create_gid", command.source.sourceGlobalId)
-                    addProperty("list_create_listid", 0)
-                } else {
-                    addProperty("list_create_listid", command.source.sourceListId)
-                }
+                // The original source listid remains mandatory when gid is provided.
+                addProperty("list_create_listid", command.source.sourceListId)
+                command.source.sourceGlobalId?.let { addProperty("list_create_gid", it) }
             }.toString(),
         )
 

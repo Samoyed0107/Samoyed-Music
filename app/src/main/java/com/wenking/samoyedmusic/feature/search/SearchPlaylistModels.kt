@@ -13,6 +13,8 @@ data class SearchPlaylistResult(
     val creatorId: String? = null,
     val qualifiedLiteSelection: com.wenking.samoyedmusic.feature.playlist.LitePlaylistSearchSnapshot? = null,
     val detailActionEnabled: Boolean = true,
+    /** Original cloudlist global collection ID from a qualified provider Search row; not specialid. */
+    val sourceGlobalId: String? = null,
 )
 
 @Immutable

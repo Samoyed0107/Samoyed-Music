@@ -14,6 +14,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectIdentity
 import com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectOwner
 import com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectOwnerState
@@ -33,11 +34,18 @@ internal fun rememberRealMvCollectUi(
     relationSongRef: RemoteCatalogRef?,
     owner: MvCollectOwner,
     context: AuthenticatedRequestContext?,
-    standardSelected: Boolean,
+    selectedBackend: KugouBackend?,
 ): RealMvCollectUi {
     val ref = video?.remoteRef
+    val selectedNamespace = when (selectedBackend) {
+        KugouBackend.STANDARD -> KugouSessionNamespace.STANDARD
+        KugouBackend.LITE -> KugouSessionNamespace.LITE
+        null -> null
+    }
     val authorizedDebug = com.wenking.samoyedmusic.BuildConfig.DEBUG &&
-        standardSelected && context != null
+        selectedNamespace != null && context != null &&
+        context.sessionNamespace == selectedNamespace &&
+        context.sessionGeneration.namespace == selectedNamespace
     val target by produceState<MvCollectIdentity?>(
         null, ref, relationSongRef, video?.title, authorizedDebug,
     ) {
@@ -47,7 +55,9 @@ internal fun rememberRealMvCollectUi(
             if (relationSongRef != null) {
                 MvCollectIdentity.fromTrustedProviderSongRelation(relationSongRef, ref)
             } else {
-                video?.title?.let { MvCollectIdentity.fromTrustedSearch(it, KugouBackend.STANDARD, ref) }
+                selectedBackend?.let { backend ->
+                    video?.title?.let { MvCollectIdentity.fromTrustedSearch(it, backend, ref) }
+                }
             }
         }
     }
@@ -77,7 +87,7 @@ internal fun rememberRealMvCollectUi(
         AlertDialog(
             onDismissRequest = { confirm = null },
             title = { Text(if (previous == MvCollectState.Collected) "确认取消 MV 收藏" else "确认收藏 MV") },
-            text = { Text("Debug 受控实测：这将真实修改 Standard 账号的 MV 收藏关系。仅针对已授权的测试 MV 继续。") },
+            text = { Text("Debug 受控实测：这将真实修改当前 ${selectedBackend?.name} 账号的 MV 收藏关系。仅针对已授权的测试 MV 继续。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirm = null

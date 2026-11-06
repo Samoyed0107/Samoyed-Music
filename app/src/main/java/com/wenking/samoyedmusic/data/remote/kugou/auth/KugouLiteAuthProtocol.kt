@@ -567,7 +567,8 @@ internal class KugouLiteAuthProviderGateway(
     private val cloudPlaybackPolicy: KugouLiteCloudPlaybackAuthenticatedPolicy = KugouLiteCloudPlaybackAuthenticatedPolicy(),
     private val cloudWritePolicies: Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
         productionLiteCloudWriteAuthenticatedPolicies() +
-            productionLiteAccountCollectionWriteAuthenticatedPolicies(),
+            productionLiteAccountCollectionWriteAuthenticatedPolicies() +
+            productionLiteMvCollectDebugPolicies(),
 ) : AuthProviderGateway, SecureSessionValidator {
     override val isConfiguredByEvidence: Boolean = true
 

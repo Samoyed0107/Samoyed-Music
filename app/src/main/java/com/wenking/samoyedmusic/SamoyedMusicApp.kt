@@ -673,17 +673,23 @@ fun SamoyedMusicApp(
         },
     )
     val mvCollectOwner: com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectOwner = viewModel(
-        factory = remember(authRootViewModel, backendPreferenceOwner) {
+        // Separate ViewModel identity on backend switch; old in-flight writes are revoked.
+        key = "mv-collect-${selectedBackend.name}",
+        factory = remember(authRootViewModel, backendPreferenceOwner, selectedBackend) {
             com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectOwner.productionDebugGatedFactory(
                 currentContext = {
                     val backend = backendPreferenceOwner.state.value.backend
-                    accountPrivateAuthorityOrNull(
+                    accountCollectionMutationUiContextOrNull(
                         backend,
                         authRootViewModel.authenticatedRequestContext(backend),
                     )
                 },
                 currentBackendAuthorityRevision = {
                     backendPreferenceOwner.state.value.preferenceRevision
+                },
+                profile = when (selectedBackend) {
+                    KugouBackend.STANDARD -> com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectBackendProfile.Standard1005_20489
+                    KugouBackend.LITE -> com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectBackendProfile.Lite3116_11440
                 },
             )
         },
