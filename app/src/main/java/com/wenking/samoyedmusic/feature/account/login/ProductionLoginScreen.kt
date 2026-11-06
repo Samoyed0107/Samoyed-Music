@@ -3,18 +3,24 @@ package com.wenking.samoyedmusic.feature.account.login
 import android.util.Base64
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -24,9 +30,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -98,18 +106,21 @@ fun ProductionLoginScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(KcpTheme.colors.background)
             .imePadding()
             .padding(KcpSpacing.xl),
     ) {
+        val loginScrollState = rememberScrollState()
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
                 .widthIn(max = 620.dp)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .verticalScroll(loginScrollState)
+                .heightIn(min = maxHeight),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
         ) {
@@ -237,6 +248,10 @@ private fun ProductionPhoneLoginContent(
     onRequestCode: () -> Unit,
     onLogin: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    val phoneBringIntoViewRequester = remember { BringIntoViewRequester() }
+    val codeBringIntoViewRequester = remember { BringIntoViewRequester() }
+
     Column(
         modifier = Modifier.fillMaxWidth().padding(KcpSpacing.xxl),
         verticalArrangement = Arrangement.spacedBy(KcpSpacing.md),
@@ -250,7 +265,17 @@ private fun ProductionPhoneLoginContent(
             OutlinedTextField(
                 value = state.phone,
                 onValueChange = onPhoneChanged,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .bringIntoViewRequester(phoneBringIntoViewRequester)
+                    .onFocusChanged { focusState ->
+                        if (focusState.isFocused) {
+                            scope.launch {
+                                delay(IME_BRING_INTO_VIEW_DELAY_MS)
+                                phoneBringIntoViewRequester.bringIntoView()
+                            }
+                        }
+                    },
                 singleLine = true,
                 label = { Text("手机号") },
                 placeholder = { Text("11 位手机号") },
@@ -264,7 +289,17 @@ private fun ProductionPhoneLoginContent(
         OutlinedTextField(
             value = state.verificationCode,
             onValueChange = onCodeChanged,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .bringIntoViewRequester(codeBringIntoViewRequester)
+                .onFocusChanged { focusState ->
+                    if (focusState.isFocused) {
+                        scope.launch {
+                            delay(IME_BRING_INTO_VIEW_DELAY_MS)
+                            codeBringIntoViewRequester.bringIntoView()
+                        }
+                    }
+                },
             singleLine = true,
             label = { Text("验证码") },
             placeholder = { Text("6 位验证码") },
@@ -349,5 +384,6 @@ private fun renderQrBitmap(payload: String): Bitmap? = runCatching {
 
 private const val QR_POLL_INTERVAL_MS = 2_000L
 private const val SMS_COOLDOWN_TICK_MS = 1_000L
+private const val IME_BRING_INTO_VIEW_DELAY_MS = 250L
 private const val QR_BITMAP_SIZE = 720
 private const val LITE_QR_PAYLOAD_PREFIX = "https://h5.kugou.com/apps/loginQRCode/html/index.html?"

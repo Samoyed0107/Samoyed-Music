@@ -75,4 +75,21 @@ class ProductionLoginUiStateTest {
         assertTrue(screen.contains("onRequestCode = { scope.launch { owner.sendSmsCode() } }"))
         assertTrue(screen.contains("onLogin = { scope.launch { owner.submitSmsLogin() } }"))
     }
+
+    @Test
+    fun productionLoginScreen_isScrollableAndBringsFocusedFieldsAboveIme_withoutAutoFocus() {
+        val screen = File("src/main/java/com/wenking/samoyedmusic/feature/account/login/ProductionLoginScreen.kt").readText()
+
+        assertTrue(screen.contains("BoxWithConstraints("))
+        assertTrue(screen.contains(".imePadding()"))
+        assertTrue(screen.contains(".verticalScroll(loginScrollState)"))
+        assertTrue(screen.contains(".heightIn(min = maxHeight)"))
+        assertTrue(screen.contains("BringIntoViewRequester()"))
+        assertTrue(screen.contains(".bringIntoViewRequester(phoneBringIntoViewRequester)"))
+        assertTrue(screen.contains(".bringIntoViewRequester(codeBringIntoViewRequester)"))
+        assertTrue(screen.contains(".onFocusChanged { focusState ->"))
+        assertTrue(screen.contains("phoneBringIntoViewRequester.bringIntoView()"))
+        assertTrue(screen.contains("codeBringIntoViewRequester.bringIntoView()"))
+        assertFalse(screen.contains(".requestFocus()"))
+    }
 }
