@@ -211,7 +211,9 @@ internal fun SearchResultsSongs(
                         resultSongId = result.song.id,
                         routedResult = routedResults?.songs?.getOrNull(index),
                     )
-                    val artistTarget = remoteArtistTargetFor(result).takeIf { providerActionsEnabled }
+                    val artistTarget = remoteArtistTargetFor(result).takeIf {
+                        routedResults?.routeBinding?.let(::searchArtistDetailActionsEnabled) == true
+                    }
                     SearchSongRow(
                         rowNumber = index + 1,
                         result = result,

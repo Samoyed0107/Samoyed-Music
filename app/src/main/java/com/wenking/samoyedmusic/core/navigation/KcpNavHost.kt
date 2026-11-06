@@ -75,6 +75,7 @@ import com.wenking.samoyedmusic.feature.account.write.AccountRemotePlaylistWrite
 import com.wenking.samoyedmusic.feature.account.write.AccountLiteRemotePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.AccountRoutePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.LitePlaylistSourceIdentity
+import com.wenking.samoyedmusic.feature.playlist.verifiedLitePlaylistSourceFromGid
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteMembership
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteSourcePreflightAllowed
@@ -1744,6 +1745,20 @@ fun KcpNavHost(
                         authenticated = accountPlaylistWriteUiEnabled,
                         writePending = accountWritePending,
                     )
+                    // A Lite Saved account row is NOT a Standard playlist route.
+                    // Reconstruct its verified original source from current Root evidence.
+                    val liteSavedSource = presentation.membership.takeIf { membership ->
+                        selectedAccountBackend == KugouBackend.LITE &&
+                            membership.relationship == AccountPlaylistRelationship.Saved &&
+                            membership.providerType == 1 && membership.providerSource == 1 &&
+                            membership.savedResourceKind ==
+                                com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind.Playlist
+                    }?.creator?.let { creator ->
+                        verifiedLitePlaylistSourceFromGid(creator.providerUserId, creator.providerGid)
+                    }
+                    val showAccountUnsave = routeWriteAction is AccountRoutePlaylistWriteAction.UnsaveSaved &&
+                        (selectedAccountBackend == KugouBackend.STANDARD ||
+                            (BuildConfig.DEBUG && liteSavedSource != null))
                     val authoritativeSnapshot = when (membershipState) {
                         is AccountPlaylistMembershipPresentationState.Content -> membershipState.snapshot
                         AccountPlaylistMembershipPresentationState.Empty -> AccountPlaylistTrackSnapshot(
@@ -1827,11 +1842,18 @@ fun KcpNavHost(
                                     0
                                 }
                             },
-                            showSaveAction = routeWriteAction is AccountRoutePlaylistWriteAction.UnsaveSaved,
-                            isSaved = routeWriteAction is AccountRoutePlaylistWriteAction.UnsaveSaved,
+                            showSaveAction = showAccountUnsave,
+                            isSaved = showAccountUnsave,
                             onToggleSaved = {
-                                (routeWriteAction as? AccountRoutePlaylistWriteAction.UnsaveSaved)
-                                    ?.let { onAccountUnsavePlaylist(it.canonicalPlaylist) }
+                                val action = routeWriteAction as? AccountRoutePlaylistWriteAction.UnsaveSaved
+                                if (action != null && showAccountUnsave) {
+                                    when (selectedAccountBackend) {
+                                        KugouBackend.STANDARD -> onAccountUnsavePlaylist(action.canonicalPlaylist)
+                                        KugouBackend.LITE -> liteSavedSource?.let { verified ->
+                                            onAccountUnsaveLitePlaylist(action.canonicalPlaylist, verified)
+                                        }
+                                    }
+                                }
                             },
                             showDeleteAction = routeWriteAction is AccountRoutePlaylistWriteAction.DeleteOwned,
                             deleteConfirmEnabled = routeWriteAction is AccountRoutePlaylistWriteAction.DeleteOwned,

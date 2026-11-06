@@ -47,6 +47,7 @@ class SearchPre5rContractTest {
             SearchProviderAction.QUEUE,
             SearchProviderAction.PLAYER_HANDOFF,
             SearchProviderAction.SONG_ACTION,
+            SearchProviderAction.ARTIST_DETAIL,
         )
         var liteCalls = 0
         SearchProviderAction.entries.forEach { action ->
@@ -56,7 +57,7 @@ class SearchPre5rContractTest {
             else SearchProviderActionDispatch.Rejected(action, SearchProviderActionUnavailableReason.LITE_SEARCH_READ_ONLY)
             assertEquals("Lite action $action", expected, outcome)
         }
-        assertEquals(5, liteCalls)
+        assertEquals(6, liteCalls)
         var standardCalls = 0
         SearchProviderAction.entries.forEach { action ->
             assertTrue(searchProviderActionsEnabled(binding(KugouBackend.STANDARD, "standard-search-r1")))

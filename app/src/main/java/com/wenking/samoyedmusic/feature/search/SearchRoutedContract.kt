@@ -129,6 +129,10 @@ internal sealed interface SearchProviderActionDispatch {
 internal fun searchProviderActionsEnabled(binding: KugouOperationRouteBinding): Boolean =
     binding.actualBackend == KugouBackend.STANDARD
 
+/** Exact canonical ArtistRef navigation is read-only and safe on Lite; not a blanket provider action grant. */
+internal fun searchArtistDetailActionsEnabled(binding: KugouOperationRouteBinding): Boolean =
+    binding.actualBackend in setOf(KugouBackend.STANDARD, KugouBackend.LITE)
+
 internal fun searchAudioPlaybackActionsEnabled(binding: KugouOperationRouteBinding): Boolean =
     binding.actualBackend in setOf(KugouBackend.STANDARD, KugouBackend.LITE)
 
@@ -147,9 +151,11 @@ internal inline fun dispatchSearchProviderAction(
 ): SearchProviderActionDispatch {
     val liteSongAction =
         action == SearchProviderAction.SONG_ACTION && searchSongActionsEnabled(binding)
+    val scopedArtistNavigation =
+        action == SearchProviderAction.ARTIST_DETAIL && searchArtistDetailActionsEnabled(binding)
     if (!searchProviderActionsEnabled(binding) &&
         !(action.isAudioPlaybackAction() && searchAudioPlaybackActionsEnabled(binding)) &&
-        !liteSongAction
+        !liteSongAction && !scopedArtistNavigation
     ) {
         return SearchProviderActionDispatch.Rejected(
             action = action,

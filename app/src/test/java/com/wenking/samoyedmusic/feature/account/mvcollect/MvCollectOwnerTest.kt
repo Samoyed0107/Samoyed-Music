@@ -59,6 +59,51 @@ class MvCollectOwnerTest {
         assertEquals(MvCollectState.Collected, state.state)
     }
 
+    @Test
+    fun ambiguousMvWrite_rechecksReadOnlyAndUpdatesCurrentUiWithoutSecondMutation() {
+        for (desired in listOf(MvCollectState.Collected, MvCollectState.NotCollected)) {
+            val scope = TestScope(StandardTestDispatcher())
+            val before = if (desired == MvCollectState.Collected) MvCollectState.NotCollected
+                else MvCollectState.Collected
+            val sequence = ArrayDeque(listOf(before, before, desired))
+            var reads = 0
+            var writes = 0
+            val reader = object : MvCollectReadStateRepository {
+                override suspend fun readState(
+                    context: AuthenticatedRequestContext,
+                    target: MvCollectIdentity,
+                ): MvCollectState {
+                    reads++
+                    return sequence.removeFirst()
+                }
+            }
+            val current = AuthenticatedRequestContext(
+                accountIdentity = AccountIdentity(AccountProvider.KUGOU, "mv-settle"),
+                sessionGeneration = SessionGeneration(18, KugouSessionNamespace.STANDARD),
+                provider = AccountProvider.KUGOU,
+                deviceContext = AuthenticatedDeviceContext("mid", "uuid", "dfid", "android"),
+                executor = AuthenticatedRequestExecutor { _ ->
+                    writes++
+                    com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse(200, """{"status":1}""")
+                },
+                sessionNamespace = KugouSessionNamespace.STANDARD,
+            )
+            val owner = MvCollectOwner(
+                reader = reader,
+                writer = writer(reader) { candidate -> candidate === current },
+                currentContext = { current },
+                requestScope = scope,
+            )
+            owner.refreshAuthBinding()
+            if (desired == MvCollectState.Collected) owner.collect(target()) else owner.cancel(target())
+            scope.advanceUntilIdle()
+            val resolved = owner.state as MvCollectOwnerState.Relation
+            assertEquals(desired, resolved.state)
+            assertEquals(3, reads) // pre, immediate post, delayed authoritative recheck
+            assertEquals(1, writes) // never retry Provider mutation
+        }
+    }
+
     private fun assertStaleDiscard(replacement: () -> AuthenticatedRequestContext?) {
         val scope = TestScope(StandardTestDispatcher())
         val original = context("user-a", 1, KugouSessionNamespace.STANDARD)

@@ -43,6 +43,18 @@ class Code4RepairProductionWiringTest {
     }
 
     @Test
+    fun liteSavedAccountDetailUnsave_usesLiteV3NotSilentStandardOnlyCallback() {
+        val nav = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
+        val app = File("src/main/java/com/wenking/samoyedmusic/SamoyedMusicApp.kt").readText()
+        assertTrue(nav.contains("val liteSavedSource = presentation.membership.takeIf"))
+        assertTrue(nav.contains("verifiedLitePlaylistSourceFromGid(creator.providerUserId, creator.providerGid)"))
+        assertTrue(nav.contains("onAccountUnsaveLitePlaylist(action.canonicalPlaylist, verified)"))
+        assertTrue(nav.contains("KugouBackend.STANDARD -> onAccountUnsavePlaylist(action.canonicalPlaylist)"))
+        assertTrue(app.contains("onAccountUnsaveLitePlaylist = { canonicalPlaylist, source ->"))
+        assertTrue(app.contains("accountWriteStateOwner.unsavePlaylist(current, canonicalPlaylist, source)"))
+    }
+
+    @Test
     fun ownedPlaylistRename_isWiredFromMyManagementUiToExistingOwner() {
         val dialog = File(
             "src/main/java/com/wenking/samoyedmusic/feature/library/OwnedPlaylistManagementDialog.kt",

@@ -15,6 +15,7 @@ import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 sealed interface MvCollectOwnerState {
@@ -75,7 +76,10 @@ class MvCollectOwner(
         }
         val token = writer.beginIntent(captured, target, mutationAdmission)
         launchCaptured(target, captured) { context ->
-            writer.collect(context, target, token).toOwnerState(target, MvCollectState.Collected)
+            resolveWriteWithBoundedReadback(
+                context, target, MvCollectState.Collected,
+                writer.collect(context, target, token),
+            )
         }
     }
 
@@ -87,8 +91,39 @@ class MvCollectOwner(
         }
         val token = writer.beginIntent(captured, target, mutationAdmission)
         launchCaptured(target, captured) { context ->
-            writer.cancel(context, target, token).toOwnerState(target, MvCollectState.NotCollected)
+            resolveWriteWithBoundedReadback(
+                context, target, MvCollectState.NotCollected,
+                writer.cancel(context, target, token),
+            )
         }
+    }
+
+    /**
+     * Provider may acknowledge a write before its collection-list read catches up.
+     * Retry READS only: never resend an MV mutation, never claim success from ACK alone.
+     * The outer operation generation still suppresses stale UI publication.
+     */
+    private suspend fun resolveWriteWithBoundedReadback(
+        context: AuthenticatedRequestContext,
+        target: MvCollectIdentity,
+        desired: MvCollectState,
+        outcome: MvCollectWriteOutcome,
+    ): MvCollectOwnerState {
+        if (outcome !is MvCollectWriteOutcome.Ambiguous) {
+            return outcome.toOwnerState(target, desired)
+        }
+        for (waitMillis in listOf(350L, 800L)) {
+            delay(waitMillis)
+            if (!sameAuthority(context, currentContext())) {
+                return MvCollectOwnerState.Ambiguous(target, MvCollectState.Unknown)
+            }
+            val observed = reader.readState(context, target)
+            if (!sameAuthority(context, currentContext())) {
+                return MvCollectOwnerState.Ambiguous(target, MvCollectState.Unknown)
+            }
+            if (observed == desired) return MvCollectOwnerState.Relation(target, desired)
+        }
+        return outcome.toOwnerState(target, desired)
     }
 
     private fun launch(
