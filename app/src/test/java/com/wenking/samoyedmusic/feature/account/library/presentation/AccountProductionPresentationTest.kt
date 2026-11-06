@@ -77,6 +77,38 @@ class AccountProductionPresentationTest {
         assertNull(projection.renderedOccurrences.singleOrNull { it.song?.id == songRefBroken.canonicalId() })
     }
 
+    @Test
+    fun zeroSongSavedShellShowsTruthfulCopyStatusWithoutInventingSourceTracks() {
+        val account = AccountIdentity(AccountProvider.KUGOU, "user-a")
+        val member = providerPlaylist().copy(
+            providerListId = "9001",
+            relationship = AccountPlaylistRelationship.Saved,
+            providerType = 1,
+            providerSource = 1,
+            savedResourceKind = com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind.Playlist,
+            trackCount = 0,
+            canonicalPlaylist = RemoteCatalogRef(
+                RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, "collection_3_9_9001_0",
+            ),
+            creator = com.wenking.samoyedmusic.feature.account.library.AccountPlaylistCreatorIdentity(
+                "42", "Creator", "139", "collection_3_42_139_0",
+            ),
+        )
+        val projection = accountPlaylistDetailProjection(
+            AccountPlaylistPresentation.from(account, member),
+            AccountPlaylistTrackSnapshot("9001", 0, 0, 0, emptyList()),
+        )
+        assertEquals(0, projection.detail.tracks.size)
+        assertEquals(0, projection.detail.sourceTrackCount)
+        assertEquals(0, projection.rawOccurrenceCount)
+        org.junit.Assert.assertTrue(
+            requireNotNull(projection.detail.description).contains("收藏副本实际为 0 首"),
+        )
+        org.junit.Assert.assertTrue(
+            requireNotNull(projection.detail.description).contains("description"),
+        )
+    }
+
     private fun providerPlaylist() = AccountPlaylistMembership(
         providerListId = "provider-list",
         canonicalPlaylist = null,

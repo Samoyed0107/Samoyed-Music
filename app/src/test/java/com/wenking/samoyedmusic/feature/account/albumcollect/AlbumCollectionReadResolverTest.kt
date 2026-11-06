@@ -45,6 +45,68 @@ class AlbumCollectionReadResolverTest {
     )
 
     @Test
+    fun liteRootRead_canProveExactCollectedAlbumWithoutGrantingMutation() = runBlocking {
+        val identity = com.wenking.samoyedmusic.feature.account.auth.AccountIdentity(
+            com.wenking.samoyedmusic.feature.account.auth.AccountProvider.KUGOU, "42",
+        )
+        val generation = com.wenking.samoyedmusic.feature.account.auth.SessionGeneration(
+            2, com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE,
+        )
+        val context = com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext(
+            accountIdentity = identity,
+            sessionGeneration = generation,
+            provider = com.wenking.samoyedmusic.feature.account.auth.AccountProvider.KUGOU,
+            deviceContext = com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext(
+                "mid", "uuid", "dfid", "android",
+            ),
+            executor = com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor {
+                error("Offline read test must not reach Provider")
+            },
+            sessionNamespace = com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE,
+        )
+        var readCalls = 0
+        var snapshotGeneration = generation
+        val reader = object : com.wenking.samoyedmusic.feature.account.library.AccountReadRepository {
+            override suspend fun readPlaylists(
+                context: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext,
+            ): com.wenking.samoyedmusic.feature.account.library.AccountReadResult<
+                com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
+            > {
+                readCalls++
+                return com.wenking.samoyedmusic.feature.account.library.AccountReadResult.Success(
+                    com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot(
+                        accountIdentity = identity,
+                        sessionGeneration = snapshotGeneration,
+                        totalVersion = 17,
+                        playlists = listOf(row("991", "123")),
+                        favorites = null,
+                    ),
+                )
+            }
+
+            override suspend fun readPlaylistMembership(
+                context: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext,
+                providerListId: String,
+                providerType: Int,
+            ): com.wenking.samoyedmusic.feature.account.library.AccountReadResult<
+                com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
+            > = error("Album relation reads Root only")
+        }
+        val resolver = AlbumCollectionReadResolver(reader) { album, title ->
+            album == ref("123") && title == "CLANNAD Original Soundtrack"
+        }
+        assertEquals(AlbumCollectionRelation.Collected("991"), resolver.resolve(context, ref("123")))
+        snapshotGeneration = com.wenking.samoyedmusic.feature.account.auth.SessionGeneration(
+            3, com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE,
+        )
+        assertEquals(
+            AlbumCollectionRelation.Unknown(AlbumRelationUnknownReason.AccountAuthorityChanged),
+            resolver.resolve(context, ref("123")),
+        )
+        assertEquals(2, readCalls)
+    }
+
+    @Test
     fun independentlyVerifiedExactAlbumIdentityCanReportCollected() = runBlocking {
         val relation = reconcileAlbumSource2Relations(
             listOf(row("991", "123")),

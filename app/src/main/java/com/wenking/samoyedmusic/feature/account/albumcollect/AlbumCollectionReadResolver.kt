@@ -44,7 +44,10 @@ internal class AlbumCollectionReadResolver(
         context: AuthenticatedRequestContext,
         catalogAlbum: RemoteCatalogRef,
     ): AlbumCollectionRelation {
-        if (context.sessionNamespace != KugouSessionNamespace.STANDARD ||
+        // Both account backends may expose source=2 in Root. This is READ-ONLY:
+        // supporting Lite observations does not authorize an Album mutation.
+        if (context.sessionNamespace !in setOf(KugouSessionNamespace.STANDARD, KugouSessionNamespace.LITE) ||
+            context.sessionGeneration.namespace != context.sessionNamespace ||
             catalogAlbum.provider != RemoteCatalogProvider.Kugou ||
             catalogAlbum.entityKind != RemoteCatalogEntityKind.Album ||
             catalogAlbum.nativeId.toLongOrNull()?.let { it > 0L } != true
