@@ -8,6 +8,8 @@ internal enum class LiteAccountCollectionWriteOperation(
 ) {
     CreateOwned(AuthenticatedRequestPurpose("lite-account-write-create-owned")),
     SavePlaylist(AuthenticatedRequestPurpose("lite-account-write-save-playlist")),
+    CollectAlbum(AuthenticatedRequestPurpose("lite-account-write-collect-album-v4")),
+    UncollectAlbum(AuthenticatedRequestPurpose("lite-account-write-uncollect-album-v3")),
     DeleteOwned(AuthenticatedRequestPurpose("lite-account-write-delete-owned")),
     UnsavePlaylist(AuthenticatedRequestPurpose("lite-account-write-unsave-playlist")),
     AddSongs(AuthenticatedRequestPurpose("lite-account-write-add-songs-v4")),
@@ -29,6 +31,14 @@ internal val LITE_V4_CREATE_OWNED_CONTRACT = LiteAccountCollectionWriteContract(
 internal val LITE_V4_SAVE_PLAYLIST_CONTRACT = LiteAccountCollectionWriteContract(
     LiteAccountCollectionWriteOperation.SavePlaylist,
     "/cloudlist.service/v4/add_list",
+)
+internal val LITE_V4_COLLECT_ALBUM_CONTRACT = LiteAccountCollectionWriteContract(
+    LiteAccountCollectionWriteOperation.CollectAlbum,
+    "/cloudlist.service/v4/add_list",
+)
+internal val LITE_V3_UNCOLLECT_ALBUM_CONTRACT = LiteAccountCollectionWriteContract(
+    LiteAccountCollectionWriteOperation.UncollectAlbum,
+    "/cloudlist.service/v3/delete_list",
 )
 internal val LITE_V3_DELETE_OWNED_CONTRACT = LiteAccountCollectionWriteContract(
     LiteAccountCollectionWriteOperation.DeleteOwned,
@@ -83,6 +93,8 @@ internal data class LiteAccountCollectionWriteProviderGate(
             debugTestableContracts = setOf(
                 LITE_V4_CREATE_OWNED_CONTRACT,
                 LITE_V4_SAVE_PLAYLIST_CONTRACT,
+                LITE_V4_COLLECT_ALBUM_CONTRACT,
+                LITE_V3_UNCOLLECT_ALBUM_CONTRACT,
                 LITE_V3_DELETE_OWNED_CONTRACT,
                 LITE_V3_UNSAVE_PLAYLIST_CONTRACT,
                 LITE_V4_ADD_SONGS_CONTRACT,

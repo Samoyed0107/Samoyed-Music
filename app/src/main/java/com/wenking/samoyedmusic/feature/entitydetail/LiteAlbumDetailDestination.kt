@@ -16,6 +16,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import com.wenking.samoyedmusic.BuildConfig
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumCollectionReadResolver
+import com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumCollectionRelation
+import com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,6 +91,11 @@ internal fun LiteAlbumDetailDestination(
     completedDownloads: List<DownloadedKugouTrack> = emptyList(),
     onActiveDownloadAction: (String, ManagedDownloadActiveAction) -> Boolean = { _, _ -> false },
     onReconcileDownloads: () -> Unit = {},
+    accountContext: AuthenticatedRequestContext? = null,
+    accountWritePending: Boolean = false,
+    accountWriteState: AccountWriteState = AccountWriteState.Idle,
+    onCollectAlbum: (LiteAlbumSource2Candidate) -> Unit = {},
+    onUncollectAlbum: (RemoteCatalogRef, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     stateOwner: LiteAlbumStateOwner = viewModel(),
 ) {
@@ -88,6 +103,43 @@ internal fun LiteAlbumDetailDestination(
         onReconcileDownloads()
         stateOwner.ensureAlbum(albumId)
     }
+
+    val activeDetail = when (val loaded = stateOwner.state) {
+        is LiteAlbumState.Content -> loaded.detail
+        is LiteAlbumState.DetailOnly -> loaded.detail
+        else -> null
+    }
+    val source = remember(albumId, activeDetail) {
+        activeDetail?.let { LiteAlbumSource2Candidate.fromQualifiedDetail(albumId, it) }
+    }
+    val resolver = remember { LiteAlbumCollectionReadResolver() }
+    var collection by remember(albumId, accountContext?.accountIdentity, accountContext?.sessionGeneration) {
+        mutableStateOf<LiteAlbumCollectionRelation>(LiteAlbumCollectionRelation.Unknown)
+    }
+    LaunchedEffect(source, accountContext, accountWriteState) {
+        collection = LiteAlbumCollectionRelation.Unknown
+        if (source != null && accountContext != null) {
+            collection = resolver.resolve(accountContext, source)
+        }
+    }
+    val permitted = BuildConfig.DEBUG && !accountWritePending &&
+        accountContext?.sessionNamespace == KugouSessionNamespace.LITE &&
+        accountContext.sessionGeneration.namespace == KugouSessionNamespace.LITE
+    val collectionLabel = when (collection) {
+        LiteAlbumCollectionRelation.Unknown -> "收藏状态待核对"
+        LiteAlbumCollectionRelation.NotCollected -> "收藏"
+        is LiteAlbumCollectionRelation.Collected -> "取消收藏"
+    }
+    val collectionAction: (() -> Unit)? = if (permitted && source != null) when (val truth = collection) {
+        LiteAlbumCollectionRelation.NotCollected -> { { onCollectAlbum(source) } }
+        is LiteAlbumCollectionRelation.Collected -> { {
+            onUncollectAlbum(
+                RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, source.nativeAlbumId.toString()),
+                truth.membershipListId,
+            )
+        } }
+        LiteAlbumCollectionRelation.Unknown -> null
+    } else null
 
     when (val state = stateOwner.state) {
         LiteAlbumState.Idle,
@@ -112,6 +164,8 @@ internal fun LiteAlbumDetailDestination(
             activeDownloads = activeDownloads,
             completedDownloads = completedDownloads,
             onActiveDownloadAction = onActiveDownloadAction,
+            collectionLabel = collectionLabel,
+            collectionAction = collectionAction,
         )
 
         is LiteAlbumState.DetailOnly -> LiteAlbumReadOnlyPresentation(
@@ -133,6 +187,8 @@ internal fun LiteAlbumDetailDestination(
             activeDownloads = activeDownloads,
             completedDownloads = completedDownloads,
             onActiveDownloadAction = onActiveDownloadAction,
+            collectionLabel = collectionLabel,
+            collectionAction = collectionAction,
         )
 
         is LiteAlbumState.Unavailable -> LiteAlbumStatus(
@@ -180,6 +236,8 @@ private fun LiteAlbumReadOnlyPresentation(
     activeDownloads: List<ActiveManagedDownload>,
     completedDownloads: List<DownloadedKugouTrack>,
     onActiveDownloadAction: (String, ManagedDownloadActiveAction) -> Boolean,
+    collectionLabel: String,
+    collectionAction: (() -> Unit)?,
 ) {
     val queue = remember(detail, members) { liteAlbumPlaybackQueue(detail, members) }
     val playAt: (Int) -> Unit = { index ->
@@ -312,7 +370,10 @@ private fun LiteAlbumReadOnlyPresentation(
         metadata = metadata,
         artworkUrl = artworkUrl,
         onBack = onBack,
-        headerActions = liteAlbumHeaderActions(onShare = { notice = "分享面板准备就绪" }, onPlayAll = if (queue.isNotEmpty()) ({ playAt(0) }) else null,
+        headerActions = liteAlbumHeaderActions(
+            onCollectionAction = collectionAction,
+            collectionLabel = collectionLabel,
+            onShare = { notice = "分享面板准备就绪" }, onPlayAll = if (queue.isNotEmpty()) ({ playAt(0) }) else null,
             onDownload = if (availableDownloadCandidates.isNotEmpty()) ({
                 downloadSelection = availableDownloadCandidates
             }) else null),
@@ -479,12 +540,18 @@ private fun LiteAlbumDownloadStatusCell(
     }
 }
 
-internal fun liteAlbumHeaderActions(onPlayAll: (() -> Unit)? = null, onDownload: (() -> Unit)? = null, onShare: () -> Unit): List<SharedAlbumAction> =
+internal fun liteAlbumHeaderActions(
+    onPlayAll: (() -> Unit)? = null,
+    onDownload: (() -> Unit)? = null,
+    onCollectionAction: (() -> Unit)? = null,
+    collectionLabel: String = "收藏",
+    onShare: () -> Unit,
+): List<SharedAlbumAction> =
     listOf(
         SharedAlbumAction("播放全部", LibraryIconGraphic.Play, onClick = onPlayAll, emphasized = true),
         SharedAlbumAction("下载", LibraryIconGraphic.Download, onClick = onDownload),
         SharedAlbumAction("分享", LibraryIconGraphic.Share, onClick = onShare),
-        SharedAlbumAction("收藏", LibraryIconGraphic.EmptyCollection, onClick = null),
+        SharedAlbumAction(collectionLabel, LibraryIconGraphic.EmptyCollection, onClick = onCollectionAction),
     )
 
 @Composable

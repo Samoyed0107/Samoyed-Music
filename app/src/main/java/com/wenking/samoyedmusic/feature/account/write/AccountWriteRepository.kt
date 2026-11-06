@@ -22,6 +22,14 @@ interface AccountWriteRepository {
         mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome = collectAlbum(context, command)
 
+    /** Lite V4 native Album candidate: never use Standard V5 proof fields. */
+    suspend fun collectLiteAlbum(
+        context: AuthenticatedRequestContext,
+        candidate: com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate,
+        mutationAdmission: MutationAdmission,
+    ): AccountWriteOutcome =
+        AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+
     /** Album source=2 exact-membership removal; absent in unsupported repositories. */
     suspend fun uncollectAlbum(
         context: AuthenticatedRequestContext,

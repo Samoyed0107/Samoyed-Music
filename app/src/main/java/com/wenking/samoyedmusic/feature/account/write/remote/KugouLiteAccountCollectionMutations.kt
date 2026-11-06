@@ -9,6 +9,9 @@ import com.wenking.samoyedmusic.feature.account.auth.LITE_V3_UNSAVE_PLAYLIST_CON
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_ADD_SONGS_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_DELETE_SONGS_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_SAVE_PLAYLIST_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_COLLECT_ALBUM_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V3_UNCOLLECT_ALBUM_CONTRACT
+import com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate
 import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteContract
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
 import com.wenking.samoyedmusic.feature.account.write.LitePlaylistSourceIdentity
@@ -36,7 +39,8 @@ internal data class LiteV3DeleteListCommand(
         require(totalVersion >= 0L)
         require(
             (contract == LITE_V3_DELETE_OWNED_CONTRACT && providerType == 0) ||
-                (contract == LITE_V3_UNSAVE_PLAYLIST_CONTRACT && providerType == 1),
+                (contract == LITE_V3_UNSAVE_PLAYLIST_CONTRACT && providerType == 1) ||
+                (contract == LITE_V3_UNCOLLECT_ALBUM_CONTRACT && providerType == 1),
         )
     }
 }
@@ -72,6 +76,17 @@ internal data class LiteV4DeleteSongMember(
 }
 
 internal class KugouLiteAccountCollectionWriteRequestFactory {
+    fun collectAlbum(
+        source: LiteAlbumSource2Candidate,
+        totalVersion: Long,
+    ): AuthenticatedRequest = AuthenticatedRequest(
+        backend = KugouBackend.LITE,
+        purpose = LITE_V4_COLLECT_ALBUM_CONTRACT.purpose,
+        endpoint = LITE_V4_COLLECT_ALBUM_CONTRACT.endpoint,
+        method = "POST",
+        body = source.proposalBody(totalVersion),
+    )
+
     fun savePlaylist(command: LiteV4SavePlaylistCommand): AuthenticatedRequest =
         AuthenticatedRequest(
             backend = KugouBackend.LITE,

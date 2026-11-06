@@ -57,9 +57,8 @@ internal fun validateAlbumRelationshipTruth(
             else -> return AlbumRelationshipTruthValidation.Incomplete
         }
     }
-    if (source2Albums.isEmpty() || source2Albums.size > 100) {
-        return AlbumRelationshipTruthValidation.Incomplete
-    }
+    // A complete, correctly classified empty Root proves no Album membership.
+    // Neither a prior Album anchor nor an arbitrary 100-row cap is Provider semantics.
     if (source2Albums.map { it.membership.providerListId }.distinct().size != source2Albums.size ||
         source2Albums.map { it.catalogAlbum.nativeId }.distinct().size != source2Albums.size
     ) {

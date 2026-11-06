@@ -13,6 +13,9 @@ import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_ADD_SONGS_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_CREATE_OWNED_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_DELETE_SONGS_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_SAVE_PLAYLIST_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_COLLECT_ALBUM_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V3_UNCOLLECT_ALBUM_CONTRACT
+import com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate
 import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteProviderGate
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
 import com.wenking.samoyedmusic.feature.account.write.LitePlaylistSourceIdentity
@@ -52,6 +55,8 @@ class KugouLiteAccountV4CollectionPolicyTest {
         debugTestableContracts = setOf(
             LITE_V4_CREATE_OWNED_CONTRACT,
             LITE_V4_SAVE_PLAYLIST_CONTRACT,
+            LITE_V4_COLLECT_ALBUM_CONTRACT,
+            LITE_V3_UNCOLLECT_ALBUM_CONTRACT,
             LITE_V3_DELETE_OWNED_CONTRACT,
             LITE_V4_ADD_SONGS_CONTRACT,
             LITE_V4_DELETE_SONGS_CONTRACT,
@@ -71,6 +76,61 @@ class KugouLiteAccountV4CollectionPolicyTest {
         assertTrue(debugPolicies.keys.contains(LITE_V3_DELETE_OWNED_CONTRACT.purpose))
         assertTrue(debugPolicies.keys.contains(LITE_V4_ADD_SONGS_CONTRACT.purpose))
         assertTrue(debugPolicies.keys.contains(LITE_V4_DELETE_SONGS_CONTRACT.purpose))
+    }
+
+    @Test
+    fun albumV4AndV3_haveDistinctSource2AndExactMembershipId() {
+        val factory = KugouLiteAccountCollectionWriteRequestFactory()
+        val logical = factory.collectAlbum(LiteAlbumSource2Candidate(789L, 3520L, "专辑测试"), 8)
+        assertEquals(LITE_V4_COLLECT_ALBUM_CONTRACT.purpose, logical.purpose)
+        expectRejected {
+            KugouLiteAccountCollectionMutationAuthenticatedPolicy(
+                LITE_V4_COLLECT_ALBUM_CONTRACT, releaseGate,
+            ).prepare(logical, credential, device)
+        }
+        val sent = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
+            LITE_V4_COLLECT_ALBUM_CONTRACT, debugGate,
+            clockSeconds = { 1_700_000_000L },
+        ).prepare(logical, credential, device).request
+        assertEquals("/cloudlist.service/v4/add_list", sent.url.encodedPath)
+        assertEquals("3116", sent.url.queryParameter("appid"))
+        assertEquals("11590", sent.url.queryParameter("clientver"))
+        assertTrue(requireNotNull(sent.body).isOneShot())
+        assertNotNull(sent.tag(KugouNoAutomaticReplay::class.java))
+        val body = JsonParser.parseString(sent.bodyText()).asJsonObject
+        assertEquals(42, body["userid"].asInt)
+        assertEquals("lite-token", body["token"].asString)
+        assertEquals(8, body["total_ver"].asInt)
+        assertEquals(2, body["source"].asInt)
+        assertEquals(1, body["type"].asInt)
+        assertEquals(3520, body["list_create_userid"].asInt)
+        assertEquals(789, body["list_create_listid"].asInt)
+        assertFalse(body.has("list_create_gid"))
+        assertFalse(body.has("is_pri"))
+        assertFalse(body.has("from_shupinmv"))
+
+        val delete = factory.deleteList(LiteV3DeleteListCommand(
+            "9001", 9, 1, LITE_V3_UNCOLLECT_ALBUM_CONTRACT,
+        ))
+        val sentDelete = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
+            LITE_V3_UNCOLLECT_ALBUM_CONTRACT, debugGate,
+            clockSeconds = { 1_700_000_000L },
+        ).prepare(delete, credential, device).request
+        val deleteBody = JsonParser.parseString(sentDelete.bodyText()).asJsonObject
+        assertEquals("/cloudlist.service/v3/delete_list", sentDelete.url.encodedPath)
+        assertEquals(9001, deleteBody["listid"].asInt)
+        assertEquals(9, deleteBody["total_ver"].asInt)
+        assertEquals(1, deleteBody["type"].asInt)
+        assertFalse(deleteBody.has("list_create_listid"))
+        assertTrue(runCatching {
+            factory.deleteList(LiteV3DeleteListCommand("9001", 9, 0, LITE_V3_UNCOLLECT_ALBUM_CONTRACT))
+        }.isFailure)
+        val wrong = logical.copy(body = logical.body!!.replace("\"source\":2", "\"source\":1"))
+        expectRejected {
+            KugouLiteAccountCollectionMutationAuthenticatedPolicy(
+                LITE_V4_COLLECT_ALBUM_CONTRACT, debugGate,
+            ).prepare(wrong, credential, device)
+        }
     }
 
     @Test

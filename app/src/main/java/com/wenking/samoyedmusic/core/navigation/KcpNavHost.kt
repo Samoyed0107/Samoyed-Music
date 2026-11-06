@@ -71,6 +71,7 @@ import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteWriteAction
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
 import com.wenking.samoyedmusic.feature.account.write.CollectAlbumCommand
+import com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate
 import com.wenking.samoyedmusic.feature.account.write.AccountRemotePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.AccountLiteRemotePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.AccountRoutePlaylistWriteAction
@@ -298,6 +299,7 @@ fun KcpNavHost(
     onAccountMembershipRetry: (String) -> Unit = {},
     onAccountPlaylistsRefresh: () -> Unit = {},
     onAccountCollectAlbum: (CollectAlbumCommand) -> Unit = {},
+    onAccountCollectLiteAlbum: (LiteAlbumSource2Candidate) -> Unit = {},
     onAccountUncollectAlbum: (RemoteCatalogRef, String) -> Unit = { _, _ -> },
     onAccountSavePlaylist: (RemoteCatalogRef, String) -> Unit = { _, _ -> },
     onAccountSaveLitePlaylist: (RemoteCatalogRef, String, LitePlaylistSourceIdentity) -> Unit = { _, _, _ -> },
@@ -2121,6 +2123,13 @@ fun KcpNavHost(
             when (val source = resolveAlbumDetailRouteSource(albumId)) {
                 is AlbumDetailRouteSource.Lite -> LiteAlbumDetailDestination(
                     albumId = source.albumId,
+                    accountContext = artistFollowContext,
+                    accountWritePending = accountWritePending,
+                    accountWriteState = accountWriteState,
+                    onCollectAlbum = onAccountCollectLiteAlbum,
+                    onUncollectAlbum = { canonical, membership ->
+                        if (selectedAccountBackend == KugouBackend.LITE) onAccountUncollectAlbum(canonical, membership)
+                    },
                     onDownloadsAdmitted = { candidates -> downloadLibrary.admitLiteAlbumDownloads(candidates) },
                     downloadCapabilities = downloadLibrary.liteDownloadCapabilities,
                     onDownloadsAdmittedAtQuality = { candidates, quality ->

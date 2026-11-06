@@ -17,6 +17,8 @@ import com.wenking.samoyedmusic.feature.account.auth.LITE_V3_UNSAVE_PLAYLIST_CON
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_ADD_SONGS_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_DELETE_SONGS_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_SAVE_PLAYLIST_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_COLLECT_ALBUM_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V3_UNCOLLECT_ALBUM_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteContract
 import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteOperation
 import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteProviderGate
@@ -27,6 +29,8 @@ internal fun productionLiteAccountCollectionDebugWriteAuthenticatedPolicies(
 ): Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
     listOf(
         LITE_V4_SAVE_PLAYLIST_CONTRACT,
+        LITE_V4_COLLECT_ALBUM_CONTRACT,
+        LITE_V3_UNCOLLECT_ALBUM_CONTRACT,
         LITE_V3_DELETE_OWNED_CONTRACT,
         LITE_V3_UNSAVE_PLAYLIST_CONTRACT,
         LITE_V4_ADD_SONGS_CONTRACT,
@@ -65,6 +69,9 @@ internal class KugouLiteAccountCollectionMutationAuthenticatedPolicy(
             ?: rejectLiteCollectionMutation("Lite collection mutation requires a strict JSON object.")
         val providerBody = when (contract.operation) {
             LiteAccountCollectionWriteOperation.SavePlaylist -> buildSaveBody(logical, userId, credential.token)
+            LiteAccountCollectionWriteOperation.CollectAlbum -> buildAlbumCollectBody(logical, userId, credential.token)
+            LiteAccountCollectionWriteOperation.UncollectAlbum ->
+                buildDeleteListBody(logical, userId, credential.token, expectedType = 1)
             LiteAccountCollectionWriteOperation.DeleteOwned ->
                 buildDeleteListBody(logical, userId, credential.token, expectedType = 0)
             LiteAccountCollectionWriteOperation.UnsavePlaylist ->
@@ -128,6 +135,39 @@ private fun buildSaveBody(logical: JsonObject, userId: Long, token: String): Str
         addProperty("list_create_userid", creatorUserId)
         addProperty("list_create_listid", sourceListId)
         if (gid != null) addProperty("list_create_gid", gid)
+    }.toString()
+}
+
+/** Do not require an unrelated source=2 anchor. Only the native Album ID and Singer ID
+ * are passed; credentials are injected by the existing Lite authenticated request policy.
+ */
+private fun buildAlbumCollectBody(logical: JsonObject, userId: Long, token: String): String {
+    if (logical.keySet() != setOf(
+            "total_ver", "name", "type", "source",
+            "list_create_userid", "list_create_listid",
+        )
+    ) rejectLiteCollectionMutation("Lite Album V4 body mismatch.")
+    val version = logical.strictNonNegativeLong("total_ver", Int.MAX_VALUE.toLong())
+    val name = logical.strictString("name").trim().takeIf(String::isNotBlank)
+        ?: rejectLiteCollectionMutation("Lite Album name is blank.")
+    if (logical.strictInt("type") != 1 || logical.strictInt("source") != 2) {
+        rejectLiteCollectionMutation("Lite Album must be Saved source=2.")
+    }
+    val singer = logical.strictStringOrIntegerText("list_create_userid").toLongOrNull()
+        ?.takeIf { it > 0L }
+        ?: rejectLiteCollectionMutation("Lite Album singer ID invalid.")
+    val album = logical.strictStringOrIntegerText("list_create_listid").toLongOrNull()
+        ?.takeIf { it > 0L }
+        ?: rejectLiteCollectionMutation("Lite Album native Album ID invalid.")
+    return JsonObject().apply {
+        addProperty("userid", userId)
+        addProperty("token", token)
+        addProperty("total_ver", version)
+        addProperty("name", name)
+        addProperty("type", 1)
+        addProperty("source", 2)
+        addProperty("list_create_userid", singer)
+        addProperty("list_create_listid", album)
     }.toString()
 }
 

@@ -82,6 +82,13 @@ class AccountWriteStateOwner(
     fun collectAlbum(context: AuthenticatedRequestContext, command: CollectAlbumCommand) =
         launchSingle(context) { admission -> repository.collectAlbum(context, command, admission) }
 
+    fun collectLiteAlbum(
+        context: AuthenticatedRequestContext,
+        candidate: com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate,
+    ) = launchSingle(context) { admission ->
+        repository.collectLiteAlbum(context, candidate, admission)
+    }
+
     fun uncollectAlbum(
         context: AuthenticatedRequestContext,
         canonicalAlbum: RemoteCatalogRef,

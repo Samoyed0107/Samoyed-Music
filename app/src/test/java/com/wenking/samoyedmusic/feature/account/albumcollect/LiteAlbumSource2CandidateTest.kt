@@ -30,14 +30,17 @@ class LiteAlbumSource2CandidateTest {
     @Test
     fun exactNativeAlbumAndSingleVerifiedAuthorBecomeOfflineSource2Proposal() {
         val proposal = requireNotNull(LiteAlbumSource2Candidate.fromQualifiedDetail(albumId, detail()))
-        val body = JsonParser.parseString(proposal.proposalBody()).asJsonObject
+        val body = JsonParser.parseString(proposal.proposalBody(7)).asJsonObject
         assertEquals(789L, proposal.nativeAlbumId)
         assertEquals(3520L, proposal.creatorAuthorId)
         assertEquals(2, body["source"].asInt)
         assertEquals(1, body["type"].asInt)
         assertEquals(789L, body["list_create_listid"].asLong)
         assertEquals(3520L, body["list_create_userid"].asLong)
-        assertEquals("", body["list_create_gid"].asString)
+        assertFalse(body.has("list_create_gid"))
+        assertFalse(body.has("is_pri"))
+        assertFalse(body.has("from_shupinmv"))
+        assertEquals(7L, body["total_ver"].asLong)
         assertFalse(body.has("listid"))
     }
 

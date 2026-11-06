@@ -77,6 +77,7 @@ import com.wenking.samoyedmusic.feature.account.write.AccountPlaylistSourceEvide
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteSourcePreflightAllowed
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
 import com.wenking.samoyedmusic.feature.account.write.CollectAlbumCommand
+import com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate
 import com.wenking.samoyedmusic.feature.account.write.accountPlaylistSourceEvidenceEligible
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
@@ -1358,6 +1359,12 @@ fun SamoyedMusicApp(
                     onAccountMembershipLoad = accountLibraryStateOwner::loadMembership,
                     onAccountMembershipRetry = accountLibraryStateOwner::retryMembership,
                     onAccountPlaylistsRefresh = accountLibraryStateOwner::refresh,
+                    onAccountCollectLiteAlbum = { candidate: LiteAlbumSource2Candidate ->
+                        val current = authenticatedRequestContext
+                        if (current != null && selectedBackend == KugouBackend.LITE &&
+                            accountWriteStateOwner.state !is AccountWriteState.Pending
+                        ) accountWriteStateOwner.collectLiteAlbum(current, candidate)
+                    },
                     onAccountCollectAlbum = { command: CollectAlbumCommand ->
                         val current = authenticatedRequestContext
                         if (current != null && selectedBackend == KugouBackend.STANDARD &&
@@ -1367,7 +1374,8 @@ fun SamoyedMusicApp(
                     onAccountUncollectAlbum = { canonicalAlbum, membershipListId ->
                         val current = authenticatedRequestContext
                         if (BuildConfig.DEBUG && current != null &&
-                            selectedBackend == KugouBackend.STANDARD &&
+                            (selectedBackend == KugouBackend.STANDARD || selectedBackend == KugouBackend.LITE) &&
+                            current.sessionNamespace.backend == selectedBackend &&
                             accountWriteStateOwner.state !is AccountWriteState.Pending
                         ) {
                             accountWriteStateOwner.uncollectAlbum(current, canonicalAlbum, membershipListId)

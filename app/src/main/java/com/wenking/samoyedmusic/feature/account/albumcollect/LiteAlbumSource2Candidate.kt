@@ -5,11 +5,11 @@ import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumDetail
 import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumId
 
 /**
- * Independently qualified Lite Album source. Offline protocol candidate only.
- * An album ID is NOT its saved account membership listid; do not dispatch a
- * write from this type without a separately accepted Lite contract and Root proof.
+ * Lite native source=2 Album identity derived from an exact single-author detail.
+ * An Album ID is never its server-assigned Saved membership listid. The owner
+ * separately reads fresh Root and claims one-shot authenticated mutation admission.
  */
-internal data class LiteAlbumSource2Candidate(
+data class LiteAlbumSource2Candidate(
     val nativeAlbumId: Long,
     val creatorAuthorId: Long,
     val title: String,
@@ -20,21 +20,19 @@ internal data class LiteAlbumSource2Candidate(
         require(title.isNotBlank())
     }
 
-    /** Semantic parity with source=2 in KuGou's public API; no signer or gateway here. */
-    fun proposalBody(): String = JsonObject().apply {
-        addProperty("total_ver", 0)
+    /** Lite native V4 source=2 request; Root supplies total_ver on dispatch. */
+    fun proposalBody(totalVersion: Long): String = JsonObject().apply {
+        require(totalVersion >= 0L)
+        addProperty("total_ver", totalVersion)
         addProperty("name", title)
         addProperty("type", 1)
         addProperty("source", 2)
-        addProperty("is_pri", 0)
         addProperty("list_create_userid", creatorAuthorId)
         addProperty("list_create_listid", nativeAlbumId)
-        addProperty("list_create_gid", "")
-        addProperty("from_shupinmv", 0)
     }.toString()
 
     companion object {
-        fun fromQualifiedDetail(
+        internal fun fromQualifiedDetail(
             expectedAlbumId: LiteAlbumId,
             detail: LiteAlbumDetail,
         ): LiteAlbumSource2Candidate? {
