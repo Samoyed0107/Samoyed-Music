@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.download
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 
@@ -36,6 +37,19 @@ data class DownloadCapabilityQuery(
 sealed interface DownloadCapabilityResult {
     data class Success(val capabilities: List<DownloadQualityCapability>) : DownloadCapabilityResult
     data class Failure(val error: RemoteDataError) : DownloadCapabilityResult
+}
+
+sealed interface DownloadTierCapabilityResult {
+    data class Available(val capability: DownloadQualityCapability) : DownloadTierCapabilityResult
+    data object Absent : DownloadTierCapabilityResult
+    data class Failed(val error: RemoteDataError) : DownloadTierCapabilityResult
+}
+
+internal interface ProgressiveDownloadQualityCapabilityRepository : DownloadQualityCapabilityRepository {
+    suspend fun queryProgressive(
+        request: DownloadCapabilityQuery,
+        onTier: suspend (AudioQuality, DownloadTierCapabilityResult) -> Unit,
+    ): DownloadCapabilityResult
 }
 
 fun interface DownloadQualityCapabilityRepository {

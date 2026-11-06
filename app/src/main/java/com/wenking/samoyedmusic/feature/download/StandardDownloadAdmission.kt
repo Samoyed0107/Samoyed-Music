@@ -34,9 +34,27 @@ fun interface StandardDownloadAdmissionRepository {
     suspend fun verify(song: Song, quality: AudioQuality): StandardDownloadQualityAdmission
 }
 
+/** Operation-local verification scope. Implementations may reuse read-only authority evidence
+ * only while this block, Song identity and operation generation remain current. */
+internal interface StandardDownloadVerificationScope {
+    suspend fun <T> withVerificationContext(
+        song: Song,
+        operationGeneration: Long,
+        block: suspend () -> T,
+    ): T
+}
+
 internal class DownloadSourceStandardAdmissionRepository(
     private val sourceRepository: DownloadSourceRepository,
-) : StandardDownloadAdmissionRepository {
+) : StandardDownloadAdmissionRepository, StandardDownloadVerificationScope {
+    override suspend fun <T> withVerificationContext(
+        song: Song,
+        operationGeneration: Long,
+        block: suspend () -> T,
+    ): T = (sourceRepository as? StandardDownloadVerificationScope)
+        ?.withVerificationContext(song, operationGeneration, block)
+        ?: block()
+
     override suspend fun verify(song: Song, quality: AudioQuality): StandardDownloadQualityAdmission {
         val request = downloadRequestFor(song, quality)
             ?: return StandardDownloadQualityAdmission.Unresolved

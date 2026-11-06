@@ -322,6 +322,30 @@ internal object FourIssuePadDiagnostics {
         )
     }
 
+    /** Closed-field Standard download latency stages. Never pass IDs, hashes, URLs or account data. */
+    fun standardDownloadStage(
+        operationId: Long,
+        stage: String,
+        quality: AudioQuality? = null,
+        result: String? = null,
+        requestCount: Int? = null,
+    ) {
+        val safeStage = stage.takeIf { it in setOf("D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9") }
+            ?: return
+        val safeResult = result?.uppercase()?.takeIf {
+            it in setOf("START", "VISIBLE", "SUCCESS", "FAILURE", "AUTHORIZED", "RESTRICTED", "UNRESOLVED", "ABSENT")
+        } ?: "NONE"
+        emit(
+            "STANDARD_DOWNLOAD_STAGE",
+            "operation_id" to operationId.coerceAtLeast(0L),
+            "backend" to "STANDARD",
+            "stage" to safeStage,
+            "requested_quality" to (quality?.let(::qualityName) ?: "NONE"),
+            "result" to safeResult,
+            "request_count" to (requestCount?.coerceAtLeast(0) ?: -1),
+        )
+    }
+
     fun activityCreate(recreated: Boolean) {
         expectingNavRestore.set(recreated)
         emit("ACTIVITY_CREATE", "recreated" to recreated)

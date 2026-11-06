@@ -23,9 +23,12 @@ import com.wenking.samoyedmusic.feature.download.DownloadSourceAuthorityScope
 import com.wenking.samoyedmusic.feature.download.DownloadSourceFailure
 import com.wenking.samoyedmusic.feature.download.DownloadSourceRepository
 import com.wenking.samoyedmusic.feature.download.DownloadSourceResult
+import com.wenking.samoyedmusic.feature.download.StandardDownloadVerificationScope
+import com.wenking.samoyedmusic.core.model.Song
 import java.net.URI
 import java.net.URISyntaxException
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 
 internal class KugouDownloadSourceRepository(
@@ -42,7 +45,16 @@ internal class KugouDownloadSourceRepository(
     private val authenticatedSourceDataSource: KugouAuthenticatedDownloadSourceDataSource? = null,
     private val standardPrivilegeAuthority: StandardDownloadPrivilegeAuthority? = null,
     private val liteDownloadAuthority: LiteDownloadAuthority? = null,
-) : DownloadSourceRepository {
+) : DownloadSourceRepository, StandardDownloadVerificationScope {
+    override suspend fun <T> withVerificationContext(
+        song: Song,
+        operationGeneration: Long,
+        block: suspend () -> T,
+    ): T {
+        val query = DownloadCapabilityQuery.fromSong(song) ?: return block()
+        return withContext(StandardDownloadVerificationContext(query, operationGeneration)) { block() }
+    }
+
     override suspend fun resolve(request: DownloadRequestIdentity): DownloadSourceResult {
         coroutineContext.ensureActive()
         if (request.nativeAlbum == null && (request.songRef?.provider != RemoteCatalogProvider.Kugou ||
@@ -64,7 +76,9 @@ internal class KugouDownloadSourceRepository(
             if (request.backendProvenance != KugouBackendProvenance.Known(KugouBackend.STANDARD) || accountAuthority == null) {
                 return DownloadSourceResult.Failure(DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired))
             }
-            when (val result = accountAuthority.fetch(DownloadCapabilityQuery(request.songRef, contentKey))) {
+            val query = DownloadCapabilityQuery(request.songRef, contentKey)
+            when (val result = coroutineContext[StandardDownloadVerificationContext]?.fetch(accountAuthority, query)
+                ?: accountAuthority.fetch(query)) {
                 is RemoteDataResult.Failure -> return DownloadSourceResult.Failure(result.error.toDownloadFailure())
                 is RemoteDataResult.Success -> result.value
             }

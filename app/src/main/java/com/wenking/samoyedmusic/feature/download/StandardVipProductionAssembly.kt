@@ -9,6 +9,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.download.StandardVipProviderPr
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import java.io.File
 import kotlinx.coroutines.currentCoroutineContext
 
@@ -68,13 +69,17 @@ internal class StandardVipProductionAssembly(
             val authorized = if (guarded.authorizedAccountNamespace(request) == null) {
                 guarded.authorizeExisting(request, captured)
             } else {
-                // Preserve a confirmed source fingerprint, including size. A fresh read may
-                // validate it, but cannot renew it to changed metadata before admission.
+                // Preserve the confirmed fingerprint, including exact file size, across durable
+                // admission. This read may validate it but may never renew changed metadata.
                 guarded.resolve(request) is DownloadSourceResult.Success
             }
             check(authorized) {
                 "The exact current-account Download source could not be authorized."
             }
+            FourIssuePadDiagnostics.standardDownloadStage(
+                FourIssuePadDiagnostics.nextDownloadQueryId(), "D8",
+                quality = request.requestedQuality, result = "AUTHORIZED",
+            )
             val owner = checkNotNull(transferSources.authorizedAccountNamespace(request)) {
                 "Current Standard Download authorization changed before task admission."
             }

@@ -75,6 +75,36 @@ class StandardAccountDownloadAuthorityR20FTest {
         assertEquals(456L, result.descriptor.expectedFileSize)
     }
 
+    @Test fun pickerOperationScopeReusesOneIdentityProfilePrivilegeSnapshotForExactSource() = runBlocking {
+        val session = Session().apply { privilege = privilegeBody("0,99,4,3") }
+        val authority = session.authority()
+        var sourceCalls = 0
+        val sources = sourceRepository(authority) { hash, quality ->
+            sourceCalls++
+            assertEquals(HASH, hash)
+            assertEquals(AudioQuality.Standard, quality)
+            source()
+        }
+        val admissions = DownloadSourceStandardAdmissionRepository(sources)
+        val capabilities = KugouStandardDownloadQualityCapabilityRepository(authority)
+        val song = Song(
+            ref.canonicalId(), HASH, "Fixture", "Fixture", null, null, 1000,
+            AudioQuality.Standard, PlaybackAccess.Free,
+        )
+
+        admissions.withVerificationContext(song, operationGeneration = 77L) {
+            val advertised = capabilities.query(DownloadCapabilityQuery.fromSong(song)!!)
+            assertTrue(advertised is DownloadCapabilityResult.Success)
+            val exact = admissions.verify(song, AudioQuality.Standard)
+            assertTrue(exact is StandardDownloadQualityAdmission.Authorized)
+        }
+
+        assertEquals(1, session.calls.count { it.endpoint == "/kmr/v2/audio" })
+        assertEquals(1, session.calls.count { it.endpoint == "/v3/get_my_info" })
+        assertEquals(1, session.calls.count { it.endpoint == STANDARD_DOWNLOAD_PRIVILEGE_ENDPOINT })
+        assertEquals(1, sourceCalls)
+    }
+
     @Test fun currentAccountPurchaseOnlyStillNeverCallsSourceWithoutPurchasedEvidence() = runBlocking {
         val session = Session().apply { privilege = privilegeBody("0,2,4,1") }
         val result = sourceRepository(session.authority()) { _, _ ->
@@ -167,7 +197,7 @@ class StandardAccountDownloadAuthorityR20FTest {
         assertEquals(diagnostic, 1, result.newlyAdmittedCount)
         assertEquals(diagnostic, 0, result.admissionFailedCount)
         assertEquals(0, preparationCalls)
-        assertTrue("initial verification + prepared-source revalidation must both reach Provider Source", sourceCalls >= 2)
+        assertEquals("confirmation must collapse equivalent pre-source checks into one exact Provider Source read", 1, sourceCalls)
     }
 
     @Test fun r20hAuthenticatedR20GTupleContinuesToExactSourceButIsNotAuthorizedOnDenial() = runBlocking {

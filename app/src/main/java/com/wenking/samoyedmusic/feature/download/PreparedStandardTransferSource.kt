@@ -107,13 +107,29 @@ internal class PreparedStandardTransferSource(
     }
 
     suspend fun authorizeExisting(request: DownloadRequestIdentity, expected: VipPreparationAuthority?): Boolean {
-        val resolved = validatedResolution(request) as? DownloadSourceResult.Success ?: return false
+        return verifyAndAuthorizeExisting(request, expected) is DownloadSourceResult.Success
+    }
+
+    suspend fun verifyAndAuthorizeExisting(
+        request: DownloadRequestIdentity,
+        expected: VipPreparationAuthority?,
+        song: com.wenking.samoyedmusic.core.model.Song? = null,
+        operationGeneration: Long = 0L,
+    ): DownloadSourceResult {
+        val verify: suspend () -> DownloadSourceResult = { validatedResolution(request) }
+        val resolved = if (song != null && sources is StandardDownloadVerificationScope) {
+            sources.withVerificationContext(song, operationGeneration, verify)
+        } else {
+            verify()
+        }
+        if (resolved !is DownloadSourceResult.Success) return resolved
         val source = resolved.descriptor
         if (source.authorityScope == DownloadSourceAuthorityScope.PublicSource) {
             permits.remove(request.stableId)
-            return true
+            return resolved
         }
-        return expected != null && authorizeConfirmed(source, expected)
+        if (expected == null || !authorizeConfirmed(source, expected)) return rejected()
+        return resolved
     }
 
     fun authorizeConfirmed(source: DownloadSourceDescriptor, expected: VipPreparationAuthority): Boolean {

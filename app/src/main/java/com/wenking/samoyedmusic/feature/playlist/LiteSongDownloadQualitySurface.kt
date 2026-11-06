@@ -12,6 +12,8 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityRepository
 import com.wenking.samoyedmusic.feature.download.DownloadQualityDurableState
+import com.wenking.samoyedmusic.feature.download.DownloadTierCapabilityResult
+import com.wenking.samoyedmusic.feature.download.ProgressiveDownloadQualityCapabilityRepository
 
 /**
  * Reuses the playlist quality picker for one canonical Lite Song.
@@ -34,13 +36,41 @@ internal fun LiteSongDownloadQualitySurface(
     }
     var retryGeneration by remember(song.id) { mutableIntStateOf(0) }
     var selectedQuality by remember(song.id) { mutableStateOf<AudioQuality?>(null) }
+    var progressiveAttempt by remember(song.id) { mutableIntStateOf(0) }
+    var progressiveResults by remember(song.id, repository) {
+        mutableStateOf<Map<AudioQuality, DownloadTierCapabilityResult>>(emptyMap())
+    }
 
     LaunchedEffect(owner, request, song, isDownloadRootReady, retryGeneration) {
-        if (isDownloadRootReady) owner.load(request, listOf(song)) else owner.invalidate()
+        val attempt = ++progressiveAttempt
+        progressiveResults = emptyMap()
+        if (!isDownloadRootReady) {
+            owner.invalidate()
+            return@LaunchedEffect
+        }
+        val progressive = repository as? ProgressiveDownloadQualityCapabilityRepository
+        val query = com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery.fromSong(song)
+        if (progressive != null && query != null) {
+            owner.invalidate()
+            progressive.queryProgressive(query) { quality, result ->
+                if (attempt == progressiveAttempt) {
+                    progressiveResults = progressiveResults + (quality to result)
+                }
+            }
+        } else {
+            owner.load(request, listOf(song))
+        }
     }
 
     val rawState = owner.state
-    val state = if (rawState is PlaylistDownloadQualityState.Content &&
+    val progressiveRepository = repository is ProgressiveDownloadQualityCapabilityRepository
+    val state = if (progressiveRepository && isDownloadRootReady) {
+        PlaylistDownloadQualityState.Content(
+            request,
+            listOf(song),
+            liteProgressiveQualityOptions(song, progressiveResults, durableQualityState),
+        )
+    } else if (rawState is PlaylistDownloadQualityState.Content &&
         rawState.request == request &&
         rawState.tracks == listOf(song)
     ) {
@@ -53,9 +83,9 @@ internal fun LiteSongDownloadQualitySurface(
 
     LaunchedEffect(state) {
         if (state is PlaylistDownloadQualityState.Content &&
-            state.options.none { it.quality == selectedQuality && it.enabled }
+            state.options.none { it.quality == selectedQuality }
         ) {
-            selectedQuality = state.options.firstOrNull { it.enabled }?.quality
+            selectedQuality = state.options.firstOrNull { it.enabled }?.quality ?: state.options.firstOrNull()?.quality
         }
     }
 
@@ -66,12 +96,14 @@ internal fun LiteSongDownloadQualitySurface(
         windowWidthDp = LocalConfiguration.current.screenWidthDp,
         onQualitySelected = { quality ->
             if (state is PlaylistDownloadQualityState.Content &&
-                state.options.any { it.quality == quality && it.enabled }
+                state.options.any { it.quality == quality }
             ) {
                 selectedQuality = quality
             }
         },
-        onRetry = { retryGeneration += 1 },
+        onRetry = { progressiveAttempt++; retryGeneration += 1 },
+        showContentRetry = progressiveResults.values.any { it is DownloadTierCapabilityResult.Failed },
+        allowPendingSelection = true,
         onConfirm = {
             val (songs, quality) = playlistDownloadConfirmation(
                 request = request,
@@ -88,6 +120,42 @@ internal fun LiteSongDownloadQualitySurface(
             onDismiss()
         },
     )
+}
+
+internal fun liteProgressiveQualityOptions(
+    song: Song,
+    results: Map<AudioQuality, DownloadTierCapabilityResult>,
+    durable: DownloadQualityDurableState,
+): List<PlaylistDownloadOption> {
+    val capabilities = results.values.mapNotNull {
+        (it as? DownloadTierCapabilityResult.Available)?.capability
+    }
+    val resolved = playlistDownloadOptions(
+        tracks = listOf(song),
+        capabilitiesByTrackId = mapOf(song.id to capabilities),
+        policy = PlaylistDownloadQualityPolicy.LiteSingleTruthful,
+    ).associateBy(PlaylistDownloadOption::quality)
+    val options = AudioQuality.providerRequestable.map { quality ->
+        when (results[quality]) {
+            is DownloadTierCapabilityResult.Available -> resolved.getValue(quality)
+            DownloadTierCapabilityResult.Absent -> PlaylistDownloadOption(
+                quality, playlistDownloadQualityLabel(quality), null, quality != AudioQuality.Standard,
+                downloadAccess = null, enabled = false,
+                unavailableReason = "Provider 未提供该音质的可验证资源",
+            )
+            is DownloadTierCapabilityResult.Failed -> PlaylistDownloadOption(
+                quality, playlistDownloadQualityLabel(quality), null, quality != AudioQuality.Standard,
+                downloadAccess = null, enabled = false,
+                unavailableReason = "该音质验证失败，可重试",
+            )
+            null -> PlaylistDownloadOption(
+                quality, playlistDownloadQualityLabel(quality), null, quality != AudioQuality.Standard,
+                downloadAccess = null, enabled = false,
+                unavailableReason = "正在验证该音质的下载权限…",
+            )
+        }
+    }
+    return liteDurableQualityOptions(options, durable)
 }
 
 internal fun liteDurableQualityOptions(

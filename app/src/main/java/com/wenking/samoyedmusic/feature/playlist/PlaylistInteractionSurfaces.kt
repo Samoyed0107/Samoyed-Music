@@ -59,6 +59,7 @@ internal fun PlaylistDownloadQualitySurface(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     showContentRetry: Boolean = false,
+    allowPendingSelection: Boolean = false,
 ) {
     val options = (state as? PlaylistDownloadQualityState.Content)?.options.orEmpty()
     PlaylistAdaptivePanel(windowWidthDp, onDismiss) {
@@ -90,11 +91,12 @@ internal fun PlaylistDownloadQualitySurface(
             }
         } else {
             options.forEach { option ->
-                val selected = option.enabled && option.quality == selectedQuality
+                val selectable = option.enabled || allowPendingSelection
+                val selected = selectable && option.quality == selectedQuality
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = option.enabled, role = Role.RadioButton) {
+                        .clickable(enabled = selectable, role = Role.RadioButton) {
                             onQualitySelected(option.quality)
                         }
                         .semantics { this.selected = selected }
@@ -102,7 +104,7 @@ internal fun PlaylistDownloadQualitySurface(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
                 ) {
-                    RadioButton(selected = selected, enabled = option.enabled, onClick = null)
+                    RadioButton(selected = selected, enabled = selectable, onClick = null)
                     Column(Modifier.weight(1f)) {
                         Text(
                             option.label,

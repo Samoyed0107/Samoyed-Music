@@ -1,5 +1,8 @@
 package com.wenking.samoyedmusic.feature.download
 
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import java.io.File
 import java.util.IdentityHashMap
 import java.util.Locale
@@ -128,7 +131,14 @@ class DownloadTransferRuntime(
                     ) {
                         publishSourceFailure(key, attempt,
                             DownloadSourceFailure.AccessRestricted(DownloadAccess.AuthRequired))
-                    } else executeResolvedTransfer(
+                    } else {
+                        if (request.backendProvenance == KugouBackendProvenance.Known(KugouBackend.STANDARD)) {
+                            FourIssuePadDiagnostics.standardDownloadStage(
+                                FourIssuePadDiagnostics.nextDownloadQueryId(), "D9",
+                                quality = request.requestedQuality, result = "START",
+                            )
+                        }
+                        executeResolvedTransfer(
                         key = key,
                         attempt = attempt,
                         source = resolution.descriptor,
@@ -137,6 +147,7 @@ class DownloadTransferRuntime(
                         command = command,
                         onProgress = onProgress,
                     )
+                    }
                 }
             }
             return if (

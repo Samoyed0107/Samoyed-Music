@@ -35,12 +35,63 @@ import com.wenking.samoyedmusic.feature.download.DownloadRequestIdentity
 import com.wenking.samoyedmusic.feature.download.DownloadSourceFailure
 import com.wenking.samoyedmusic.feature.download.DownloadSourceResult
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class KugouLiteDownloadD1CounterexampleTest {
+    @Test
+    fun progressiveCapabilityQueryPublishesEarlyTierBeforeDelayedHiRes() = runTest {
+        val hiResGate = CompletableDeferred<Unit>()
+        val fixture = Fixture(
+            access = Access.Free,
+            privilegeShape = PrivilegeShape.FullRelateGoods,
+            privilegeDelay = { quality -> if (quality == AudioQuality.HiRes) hiResGate.await() },
+        )
+        val updates = mutableListOf<AudioQuality>()
+        val job = async {
+            fixture.authority.queryCapabilitiesProgressive(
+                requireNotNull(DownloadCapabilityQuery.fromSong(song())),
+            ) { quality, _ -> updates += quality }
+        }
+        runCurrent()
+        assertTrue("Standard should publish before delayed HiRes: $updates", AudioQuality.Standard in updates)
+        assertFalse(AudioQuality.HiRes in updates)
+        hiResGate.complete(Unit)
+        val result = job.await()
+        assertTrue(result is DownloadCapabilityResult.Success)
+        assertEquals(AudioQuality.providerRequestable.toSet(), updates.toSet())
+    }
+
+    @Test
+    fun progressiveCapabilityQueryUsesAtMostTwoConcurrentPrivilegeRequests() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val fixture = Fixture(
+            access = Access.Free,
+            privilegeShape = PrivilegeShape.FullRelateGoods,
+            privilegeDelay = { gate.await() },
+        )
+        val job = async {
+            fixture.authority.queryCapabilitiesProgressive(
+                requireNotNull(DownloadCapabilityQuery.fromSong(song())),
+            ) { _, _ -> }
+        }
+        runCurrent()
+        assertEquals(2, fixture.maxPrivilegeInFlight)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(job.await() is DownloadCapabilityResult.Success)
+        assertEquals(2, fixture.maxPrivilegeInFlight)
+    }
+
     @Test
     fun d01_freeStandardPreservedWithoutVipEntitlement() = runBlocking {
         val fixture = Fixture(access = Access.Free)
@@ -619,12 +670,18 @@ class KugouLiteDownloadD1CounterexampleTest {
         try {
             val fixture = Fixture(access = Access.Vip, privilegeShape = PrivilegeShape.ConflictingHighQuality)
             val result = fixture.authority.queryCapabilities(requireNotNull(DownloadCapabilityQuery.fromSong(song())))
-            assertTrue(result is DownloadCapabilityResult.Failure)
+            assertTrue("one conflicting tier must not poison independent tiers: $result", result is DownloadCapabilityResult.Success)
+            val capabilities = (result as DownloadCapabilityResult.Success).capabilities
+            assertFalse(capabilities.any { it.quality == AudioQuality.HighQuality })
+            assertTrue(capabilities.any { it.quality == AudioQuality.Standard })
         } finally {
             FourIssuePadDiagnostics.setObserverForTesting(null)
         }
 
-        val mismatch = lines.single { it.startsWith("event=DOWNLOAD_QUALITY_MISMATCH ") }
+        val mismatch = lines.single {
+            it.startsWith("event=DOWNLOAD_QUALITY_MISMATCH ") &&
+                it.contains("tier_index=1 requested_quality=HQ")
+        }
         assertTrue(mismatch.contains("tier_index=1 requested_quality=HQ"))
         assertTrue(mismatch.contains("mismatch_subtype=SAME_TIER_SIGNATURE_CONFLICT"))
         assertTrue(mismatch.contains("exact_child_count=2 same_tier_row_count=2"))
@@ -780,12 +837,17 @@ class KugouLiteDownloadD1CounterexampleTest {
         private val staleAfterPurpose: AuthenticatedRequestPurpose? = null,
         private val privilegeShape: PrivilegeShape = PrivilegeShape.ExactTop,
         private val identityStandardHashOverride: String = STD,
+        private val privilegeDelay: suspend (AudioQuality) -> Unit = {},
     ) {
         var current = true
         val calls = mutableListOf<AuthenticatedRequest>()
         val sourceRequestedHashes = mutableListOf<String>()
         val songAuthRequestedHashes = mutableListOf<String>()
         val privilegeRequestedHashes = mutableListOf<String>()
+        var privilegeInFlight = 0
+            private set
+        var maxPrivilegeInFlight = 0
+            private set
         private val account = AccountIdentity(AccountProvider.KUGOU, "42")
         private val generation = SessionGeneration(7, KugouSessionNamespace.LITE)
         private val context: AuthenticatedRequestContext by lazy {
@@ -817,7 +879,7 @@ class KugouLiteDownloadD1CounterexampleTest {
         val purposes: List<AuthenticatedRequestPurpose>
             get() = calls.map { it.purpose }
 
-        private fun responseFor(request: AuthenticatedRequest): AuthenticatedResponse = when (request.purpose) {
+        private suspend fun responseFor(request: AuthenticatedRequest): AuthenticatedResponse = when (request.purpose) {
             LITE_DOWNLOAD_PRIVILEGE_PURPOSE -> {
                 val body = JsonParser.parseString(requireNotNull(request.body)).asJsonObject
                 val requestedHash = body.getAsJsonArray("resource")[0].asJsonObject["hash"].asString
@@ -829,7 +891,14 @@ class KugouLiteDownloadD1CounterexampleTest {
                 val qualities = body.getAsJsonArray("qualities")
                 assertEquals(1, qualities.size())
                 val quality = fromWire(qualities[0].asString)
-                AuthenticatedResponse(200, privilege(quality, access, privilegeShape, requestedHash))
+                privilegeInFlight += 1
+                maxPrivilegeInFlight = maxOf(maxPrivilegeInFlight, privilegeInFlight)
+                try {
+                    privilegeDelay(quality)
+                    AuthenticatedResponse(200, privilege(quality, access, privilegeShape, requestedHash))
+                } finally {
+                    privilegeInFlight -= 1
+                }
             }
             LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(entitlementActive, entitlementEndTime, entitlementBeginTime))
             LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(200, identity(identityStandardHashOverride))

@@ -119,6 +119,40 @@ class R37PickerSafetyRegressionTest {
     }
 
     @Test
+    fun progressiveVerificationPublishesPreferredTierBeforeRemainingTiers() = runTest {
+        val authority = SessionGenerationAuthority()
+        val options = AudioQuality.providerRequestable.map { option(it, DownloadAccess.Free) }
+        val verifyOrder = mutableListOf<AudioQuality>()
+        val updates = mutableListOf<StandardDownloadAdmissionBatch>()
+        val result = verifyStandardDownloadAdmissionsProgressive(
+            song = song(),
+            options = options,
+            repository = StandardDownloadAdmissionRepository { _, quality ->
+                verifyOrder += quality
+                authorized(quality, 1_000L + quality.ordinal)
+            },
+            authorityGeneration = token(authority),
+            isAuthorityCurrent = current(authority),
+            preferredQuality = AudioQuality.HiRes,
+            onUpdate = updates::add,
+        )
+
+        assertEquals(AudioQuality.HiRes, verifyOrder.first())
+        assertTrue(updates.first().admissions[AudioQuality.HiRes] is StandardDownloadQualityAdmission.Authorized)
+        assertEquals(StandardDownloadQualityAdmission.Unresolved, updates.first().admissions[AudioQuality.Standard])
+        assertEquals(AudioQuality.providerRequestable.toSet(), result.admissions.keys)
+        assertTrue(result.admissions.values.all { it is StandardDownloadQualityAdmission.Authorized })
+    }
+
+    @Test
+    fun checkingSkeletonShowsFourSelectableButNotConfirmableTiers() {
+        val rows = standardCheckingOptions()
+        assertEquals(AudioQuality.providerRequestable, rows.map { it.quality })
+        assertTrue(rows.all { !it.enabled })
+        assertTrue(rows.all { it.unavailableReason?.contains("正在验证") == true })
+    }
+
+    @Test
     fun lateSameSessionDenialCannotReplaceFreshRetryAuthorization() = runTest {
         val authority = SessionGenerationAuthority()
         val generation = token(authority)

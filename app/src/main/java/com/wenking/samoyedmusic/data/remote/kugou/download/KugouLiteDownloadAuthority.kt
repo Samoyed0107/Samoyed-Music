@@ -62,6 +62,8 @@ import com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery
 import com.wenking.samoyedmusic.feature.download.DownloadCapabilityResult
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapability
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityRepository
+import com.wenking.samoyedmusic.feature.download.DownloadTierCapabilityResult
+import com.wenking.samoyedmusic.feature.download.ProgressiveDownloadQualityCapabilityRepository
 import com.wenking.samoyedmusic.feature.download.DownloadRequestIdentity
 import com.wenking.samoyedmusic.feature.download.DownloadSourceAuthorityScope
 import com.wenking.samoyedmusic.feature.download.DownloadSourceDescriptor
@@ -71,6 +73,11 @@ import com.wenking.samoyedmusic.feature.download.DownloadSessionSideEffectLease
 import com.wenking.samoyedmusic.feature.download.DownloadSessionSideEffectResult
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.ensureActive
 
 internal sealed interface LiteDownloadAdmission {
@@ -87,6 +94,18 @@ internal sealed interface LiteDownloadAdmission {
 
 internal interface LiteDownloadAuthority {
     suspend fun queryCapabilities(request: DownloadCapabilityQuery): DownloadCapabilityResult
+    suspend fun queryCapabilitiesProgressive(
+        request: DownloadCapabilityQuery,
+        onTier: suspend (AudioQuality, DownloadTierCapabilityResult) -> Unit,
+    ): DownloadCapabilityResult = queryCapabilities(request).also { result ->
+        if (result is DownloadCapabilityResult.Success) {
+            val byQuality = result.capabilities.associateBy(DownloadQualityCapability::quality)
+            for (quality in AudioQuality.providerRequestable) {
+                onTier(quality, byQuality[quality]?.let(DownloadTierCapabilityResult::Available)
+                    ?: DownloadTierCapabilityResult.Absent)
+            }
+        }
+    }
     suspend fun prepareSong(song: Song, quality: AudioQuality): LiteDownloadAdmission
     suspend fun prepareNativeAlbum(
         candidate: com.wenking.samoyedmusic.feature.download.LiteAlbumDownloadCandidate,
@@ -98,9 +117,14 @@ internal interface LiteDownloadAuthority {
 
 internal class KugouLiteDownloadQualityCapabilityRepository(
     private val authority: LiteDownloadAuthority,
-) : DownloadQualityCapabilityRepository {
+) : ProgressiveDownloadQualityCapabilityRepository {
     override suspend fun query(request: DownloadCapabilityQuery): DownloadCapabilityResult =
         authority.queryCapabilities(request)
+
+    override suspend fun queryProgressive(
+        request: DownloadCapabilityQuery,
+        onTier: suspend (AudioQuality, DownloadTierCapabilityResult) -> Unit,
+    ): DownloadCapabilityResult = authority.queryCapabilitiesProgressive(request, onTier)
 }
 
 /**
@@ -163,65 +187,70 @@ internal class KugouLiteDownloadAuthority(
 
     private val staged = ConcurrentHashMap<String, LiteDownloadAdmission.Accepted>()
 
-    override suspend fun queryCapabilities(request: DownloadCapabilityQuery): DownloadCapabilityResult {
+    override suspend fun queryCapabilities(request: DownloadCapabilityQuery): DownloadCapabilityResult =
+        queryCapabilitiesProgressive(request) { _, _ -> }
+
+    override suspend fun queryCapabilitiesProgressive(
+        request: DownloadCapabilityQuery,
+        onTier: suspend (AudioQuality, DownloadTierCapabilityResult) -> Unit,
+    ): DownloadCapabilityResult = coroutineScope {
         val queryId = FourIssuePadDiagnostics.nextDownloadQueryId()
         FourIssuePadDiagnostics.downloadQueryStart(queryId)
         val context = currentContext()
         if (context == null) {
             FourIssuePadDiagnostics.downloadQueryEnd(
-                queryId,
-                result = "FAILURE",
-                firstFailingTier = 0,
-                capabilityCount = 0,
-                failure = RemoteDataError.AuthRequired,
-                currentness = "STALE",
+                queryId, result = "FAILURE", firstFailingTier = 0, capabilityCount = 0,
+                failure = RemoteDataError.AuthRequired, currentness = "STALE",
             )
-            return DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
+            return@coroutineScope DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
         }
         val albumId = request.providerAlbumId ?: request.nativeAlbum?.albumId?.toString()
-        val capabilities = mutableListOf<DownloadQualityCapability>()
-        for ((tierIndex, quality) in PROVIDER_QUALITIES.withIndex()) {
-            currentCoroutineContext().ensureActive()
-            FourIssuePadDiagnostics.downloadTierStart(queryId, tierIndex, quality)
-            when (val result = fetchPrivilege(
-                context,
-                request.providerContentHash,
-                albumId,
-                quality,
-                DownloadTierDiagnostic(queryId, tierIndex),
-            )) {
-                is PrivilegeResult.Failure -> {
-                    FourIssuePadDiagnostics.downloadQueryEnd(
-                        queryId,
-                        result = "FAILURE",
-                        firstFailingTier = tierIndex,
-                        capabilityCount = capabilities.size,
-                        failure = result.error,
+        val semaphore = Semaphore(2)
+        val results = PROVIDER_QUALITIES.mapIndexed { tierIndex, quality ->
+            async {
+                semaphore.withPermit {
+                    currentCoroutineContext().ensureActive()
+                    FourIssuePadDiagnostics.downloadTierStart(queryId, tierIndex, quality)
+                    val result = fetchPrivilege(
+                        context, request.providerContentHash, albumId, quality,
+                        DownloadTierDiagnostic(queryId, tierIndex),
                     )
-                    return DownloadCapabilityResult.Failure(result.error)
+                    val tierResult = when (result) {
+                        is PrivilegeResult.Success -> DownloadTierCapabilityResult.Available(result.selection.capability)
+                        PrivilegeResult.Absent -> DownloadTierCapabilityResult.Absent
+                        is PrivilegeResult.Failure -> DownloadTierCapabilityResult.Failed(result.error)
+                    }
+                    onTier(quality, tierResult)
+                    Triple(tierIndex, quality, result)
                 }
-                PrivilegeResult.Absent -> Unit
-                is PrivilegeResult.Success -> capabilities += result.selection.capability
             }
-        }
+        }.awaitAll()
         if (!isCurrentContext(context)) {
             FourIssuePadDiagnostics.downloadQueryEnd(
-                queryId,
-                result = "FAILURE",
-                firstFailingTier = null,
-                capabilityCount = capabilities.size,
-                failure = RemoteDataError.AuthRequired,
-                currentness = "STALE",
+                queryId, result = "FAILURE", firstFailingTier = null, capabilityCount = 0,
+                failure = RemoteDataError.AuthRequired, currentness = "STALE",
             )
-            return DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
+            return@coroutineScope DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
         }
+        val capabilities = results.mapNotNull { (_, _, result) ->
+            (result as? PrivilegeResult.Success)?.selection?.capability
+        }
+        val firstFailure = results.firstOrNull { it.third is PrivilegeResult.Failure }
+        val allFailed = capabilities.isEmpty() && results.all { it.third is PrivilegeResult.Failure }
         FourIssuePadDiagnostics.downloadQueryEnd(
             queryId,
-            result = "SUCCESS",
-            firstFailingTier = null,
+            result = if (allFailed) "FAILURE" else "SUCCESS",
+            firstFailingTier = firstFailure?.first,
             capabilityCount = capabilities.size,
+            failure = (firstFailure?.third as? PrivilegeResult.Failure)?.error,
         )
-        return DownloadCapabilityResult.Success(capabilities)
+        if (allFailed) {
+            DownloadCapabilityResult.Failure(
+                (firstFailure?.third as? PrivilegeResult.Failure)?.error ?: RemoteDataError.InvalidResponse,
+            )
+        } else {
+            DownloadCapabilityResult.Success(capabilities)
+        }
     }
 
     override suspend fun prepareSong(song: Song, quality: AudioQuality): LiteDownloadAdmission {

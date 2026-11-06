@@ -2,8 +2,10 @@ package com.wenking.samoyedmusic.feature.download
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 /** This seam is used only by explicit Standard download confirmation, never picker verification. */
 internal class StandardDownloadConfirmationService(
@@ -18,6 +20,7 @@ internal class StandardDownloadConfirmationService(
     private val enabledAtAssembly: Boolean = port.supported,
 ) {
     private val preparation = StandardVipDownloadPreparation(sourceRepository, port, ledger, isCurrent)
+    private val confirmationSequence = AtomicLong(0L)
 
     suspend fun confirm(
         songs: Collection<Song>,
@@ -36,19 +39,35 @@ internal class StandardDownloadConfirmationService(
             withContext(StandardTransferAuthorization(capturedAuthority)) { admit(selectedSongs, selectedQuality) }
         }
         for (song in selected) {
+            val operationId = confirmationSequence.incrementAndGet()
+            FourIssuePadDiagnostics.standardDownloadStage(operationId, "D6", quality = quality, result = "START")
             var admitted: ManagedDownloadBatchResult? = null
             try {
                 check(capturedAuthority == authority()) { "Standard Download session changed." }
-                val existing = admissionRepository.verify(song, quality)
+                val request = downloadRequestFor(song, quality)
+                val existing = if (transferSources != null && request != null) {
+                    when (val verified = transferSources.verifyAndAuthorizeExisting(
+                        request = request,
+                        expected = capturedAuthority,
+                        song = song,
+                        operationGeneration = operationId,
+                    )) {
+                        is DownloadSourceResult.Success -> StandardDownloadQualityAdmission.Authorized(
+                            resolvedQuality = verified.descriptor.resolvedQuality,
+                            exactFileSizeBytes = verified.descriptor.expectedFileSize,
+                            authorityScope = verified.descriptor.authorityScope,
+                        )
+                        is DownloadSourceResult.Failure -> StandardDownloadQualityAdmission.Unresolved
+                    }
+                } else {
+                    admissionRepository.verify(song, quality)
+                }
                 check(capturedAuthority == authority()) { "Standard Download session changed." }
                 if (existing is StandardDownloadQualityAdmission.Authorized) {
-                    val request = downloadRequestFor(song, quality)
-                    if (transferSources == null || (request != null &&
-                            transferSources.authorizeExisting(request, capturedAuthority))) {
-                        admitted = admitVerifiedStandardDownloads(listOf(song), quality,
-                            StandardDownloadAdmissionRepository { _, _ -> existing },
-                            authorityGeneration, isAuthorityCurrent, admitCaptured)
-                    }
+                    FourIssuePadDiagnostics.standardDownloadStage(operationId, "D7", quality = quality, result = "AUTHORIZED")
+                    admitted = admitVerifiedStandardDownloads(listOf(song), quality,
+                        StandardDownloadAdmissionRepository { _, _ -> existing },
+                        authorityGeneration, isAuthorityCurrent, admitCaptured)
                 } else {
                     val target = targetFor(song, quality)
                     if (capturedAuthority != null && target != null && capturedAuthority == authority()) {

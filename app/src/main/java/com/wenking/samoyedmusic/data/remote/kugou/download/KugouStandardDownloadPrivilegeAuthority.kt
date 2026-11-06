@@ -10,6 +10,7 @@ import com.google.gson.stream.JsonToken
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityLookup
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAudioIdentityRepository
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerDataResult
@@ -30,6 +31,10 @@ import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityReposi
 import java.io.StringReader
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
 
 internal data class StandardDownloadPrivilegeSnapshot(
@@ -41,6 +46,38 @@ internal data class StandardDownloadPrivilegeSnapshot(
 internal interface StandardDownloadPrivilegeAuthority {
     suspend fun fetch(query: DownloadCapabilityQuery): RemoteDataResult<StandardDownloadPrivilegeSnapshot>
     fun isCurrent(snapshot: StandardDownloadPrivilegeSnapshot): Boolean
+}
+
+/** Coroutine-local Standard download privilege lease. It stores no URL or credential and
+ * is valid only for one canonical Song/base hash and one picker operation generation. */
+internal class StandardDownloadVerificationContext(
+    private val query: DownloadCapabilityQuery,
+    val operationGeneration: Long,
+) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<StandardDownloadVerificationContext>
+
+    private val mutex = Mutex()
+    private var cached: StandardDownloadPrivilegeSnapshot? = null
+
+    suspend fun fetch(
+        authority: StandardDownloadPrivilegeAuthority,
+        requested: DownloadCapabilityQuery,
+    ): RemoteDataResult<StandardDownloadPrivilegeSnapshot> {
+        if (!matches(requested)) return authority.fetch(requested)
+        return mutex.withLock {
+            cached?.takeIf(authority::isCurrent)?.let { return@withLock RemoteDataResult.Success(it) }
+            when (val fresh = authority.fetch(requested)) {
+                is RemoteDataResult.Failure -> fresh
+                is RemoteDataResult.Success -> {
+                    if (authority.isCurrent(fresh.value)) cached = fresh.value
+                    fresh
+                }
+            }
+        }
+    }
+
+    private fun matches(other: DownloadCapabilityQuery): Boolean =
+        query.songRef == other.songRef && query.providerContentHash == other.providerContentHash
 }
 
 /** A short-lived result lease, never a credential or entitlement cache. */
@@ -73,6 +110,7 @@ internal class KugouStandardDownloadPrivilegeAuthority(
         fun invalid() = RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
         fun authRequired() = RemoteDataResult.Failure(RemoteDataError.AuthRequired)
         coroutineContext.ensureActive()
+        val diagnosticId = coroutineContext[StandardDownloadVerificationContext]?.operationGeneration
         val context = currentContext()?.takeIf {
             it.sessionNamespace == KugouSessionNamespace.STANDARD && it.sessionGeneration.namespace == KugouSessionNamespace.STANDARD &&
                 it.provider == AccountProvider.KUGOU && it.accountIdentity.provider == AccountProvider.KUGOU && isContextCurrent(it)
@@ -93,6 +131,7 @@ internal class KugouStandardDownloadPrivilegeAuthority(
             }
         }
         val albumId = identity.albumId ?: return invalid()
+        diagnosticId?.let { FourIssuePadDiagnostics.standardDownloadStage(it, "D2", result = "SUCCESS", requestCount = 1) }
         suspend fun execute(request: AuthenticatedRequest): RemoteDataResult<AuthenticatedResponse> {
             coroutineContext.ensureActive()
             if (!isContextCurrent(context)) return authRequired()
@@ -119,6 +158,7 @@ internal class KugouStandardDownloadPrivilegeAuthority(
         val data = profile.get("data")?.takeIf { it.isJsonObject }?.asJsonObject ?: return invalid()
         if (data.has("userid") && data.get("userid").asString != context.accountIdentity.nativeUserId) return invalid()
         val vip = data.strictInt("vip_type")?.takeIf { it >= 0 } ?: return invalid()
+        diagnosticId?.let { FourIssuePadDiagnostics.standardDownloadStage(it, "D3", result = "SUCCESS", requestCount = 2) }
         val response = when (val result = execute(standardDownloadPrivilegeRequest(
             query.providerContentHash, albumId, identity.albumAudioId, vip,
         ))) {
@@ -306,6 +346,7 @@ internal class KugouStandardDownloadPrivilegeAuthority(
 
         coroutineContext.ensureActive()
         if (!isContextCurrent(context)) return authRequired()
+        diagnosticId?.let { FourIssuePadDiagnostics.standardDownloadStage(it, "D4", result = "SUCCESS", requestCount = 3) }
         return RemoteDataResult.Success(StandardDownloadPrivilegeSnapshot(providerFirst, context, vip))
     }
 }
@@ -313,7 +354,10 @@ internal class KugouStandardDownloadPrivilegeAuthority(
 internal class KugouStandardDownloadQualityCapabilityRepository(
     private val authority: StandardDownloadPrivilegeAuthority,
 ) : DownloadQualityCapabilityRepository {
-    override suspend fun query(request: DownloadCapabilityQuery): DownloadCapabilityResult = when (val result = authority.fetch(request)) {
+    override suspend fun query(request: DownloadCapabilityQuery): DownloadCapabilityResult = when (
+        val result = coroutineContext[StandardDownloadVerificationContext]?.fetch(authority, request)
+            ?: authority.fetch(request)
+    ) {
         is RemoteDataResult.Failure -> DownloadCapabilityResult.Failure(result.error)
         is RemoteDataResult.Success -> if (authority.isCurrent(result.value)) {
             DownloadCapabilityResult.Success(result.value.evidence.capabilities.values.toList())
