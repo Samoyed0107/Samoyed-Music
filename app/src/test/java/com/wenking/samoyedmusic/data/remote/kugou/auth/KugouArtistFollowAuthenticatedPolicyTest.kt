@@ -109,6 +109,35 @@ class KugouArtistFollowAuthenticatedPolicyTest {
     }
 
     @Test
+    fun liteFollowList_usesConceptRsaKey_andNoExtraUnprovenPageWireFields() {
+        val liteCredential = credential.copy(protocolProfile = LITE_CREDENTIAL_PROFILE)
+        val wire = KugouArtistLiteListPolicy(clockSeconds = { 1_700_000_000L }).prepare(
+            AuthenticatedRequest(
+                backend = KugouBackend.LITE,
+                purpose = ARTIST_FOLLOW_LIST_READ_PURPOSE,
+                endpoint = ARTIST_FOLLOW_LIST_ENDPOINT,
+                method = "POST",
+                body = """{"page":1,"page_size":30}""",
+            ),
+            liteCredential, device,
+        ).request
+        val body = JsonParser.parseString(wire.bodyText()).asJsonObject
+        assertFalse(body.has("page"))
+        assertFalse(body.has("page_size"))
+        val plaintext = com.google.gson.JsonObject().apply {
+            addProperty("clienttime", 1_700_000_000L)
+            addProperty("token", liteCredential.token)
+        }.toString().toByteArray(Charsets.UTF_8)
+        val liteProof = liteRawRsaNoPaddingProof(plaintext)
+            .joinToString("") { "%02X".format(it.toInt() and 0xff) }
+        val standardProof = standardRawRsaNoPaddingProof(plaintext)
+            .joinToString("") { "%02X".format(it.toInt() and 0xff) }
+        assertEquals(liteProof, body.get("p").asString)
+        assertFalse(liteProof == standardProof)
+        assertEquals("3116", wire.url.queryParameter("appid"))
+    }
+
+    @Test
     fun exactFollowAndUnfollow_areDistinctStandardCredentialOwnedPolicies() {
         val exact = KugouArtistFollowInfoAuthenticatedPolicy(
             clockSeconds = { 1_700_000_000L },

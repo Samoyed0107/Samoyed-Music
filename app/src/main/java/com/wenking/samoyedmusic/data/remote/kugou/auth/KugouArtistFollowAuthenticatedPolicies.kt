@@ -201,8 +201,10 @@ private fun prepareArtistListWire(
             addProperty("clienttime", clientTime)
             addProperty("token", credential.token)
         }.toString()
-        val proof = standardRawRsaNoPaddingProof(proofPlain.toByteArray(StandardCharsets.UTF_8))
-            .toByteString().hex().uppercase()
+        val proofBytes = proofPlain.toByteArray(StandardCharsets.UTF_8)
+        val proof = (if (profile.backend == KugouBackend.LITE)
+            liteRawRsaNoPaddingProof(proofBytes)
+        else standardRawRsaNoPaddingProof(proofBytes)).toByteString().hex().uppercase()
         val providerBody = JsonObject().apply {
             addProperty("merge", 2)
             addProperty("need_iden_type", 1)
@@ -210,8 +212,12 @@ private fun prepareArtistListWire(
             addProperty("userid", userId)
             addProperty("type", 0)
             addProperty("id_type", 0)
-            addProperty("page", page)
-            addProperty("page_size", pageSize)
+            // Public /v4/follow_list Lite contract has no paginated body fields.
+            // Keep existing Standard behavior unchanged.
+            if (profile.backend == KugouBackend.STANDARD) {
+                addProperty("page", page)
+                addProperty("page_size", pageSize)
+            }
             addProperty("p", proof)
         }.toString()
         return buildArtistRequest(

@@ -1039,6 +1039,9 @@ internal fun liteRsaPkcs1Encrypt(input: ByteArray): ByteArray =
         doFinal(input)
     }
 
+/** Provider-specific zero-padded RSA proof for Lite 3116; never reuse Standard's key. */
+internal fun liteRawRsaNoPaddingProof(input: ByteArray): ByteArray = rawRsaNoPadding(input)
+
 private fun rawRsaNoPadding(input: ByteArray): ByteArray {
     val publicKey = KeyFactory.getInstance("RSA").generatePublic(
         X509EncodedKeySpec(requireNotNull(LITE_RSA_PUBLIC_KEY_BASE64.decodeBase64()).toByteArray()),
