@@ -427,6 +427,45 @@ class AccountProductionWriteCapabilitiesTest {
                 writePending = false,
             ),
         )
+        val gidOnly = saved.copy(
+            creator = AccountPlaylistCreatorIdentity("99", "Creator", null, "collection_0_99_1234_0"),
+        )
+        assertEquals(
+            AccountRoutePlaylistWriteAction.UnsaveSaved(
+                canonicalPlaylist = null,
+                liteSourceIdentity = LitePlaylistSourceIdentity("99", "1234", "collection_0_99_1234_0"),
+            ),
+            accountRoutePlaylistWriteAction(
+                content(listOf(gidOnly)).playlist("saved-lite")!!,
+                authenticated = true,
+                writePending = false,
+            ),
+        )
+        val gidAndExplicit = saved.copy(
+            creator = AccountPlaylistCreatorIdentity("99", "Creator", "1234", "collection_0_99_1234_0"),
+        )
+        assertEquals(
+            AccountRoutePlaylistWriteAction.UnsaveSaved(
+                canonicalPlaylist = null,
+                liteSourceIdentity = LitePlaylistSourceIdentity("99", "1234", "collection_0_99_1234_0"),
+            ),
+            accountRoutePlaylistWriteAction(
+                content(listOf(gidAndExplicit)).playlist("saved-lite")!!,
+                authenticated = true,
+                writePending = false,
+            ),
+        )
+        val conflictingExplicitList = saved.copy(
+            creator = AccountPlaylistCreatorIdentity("99", "Creator", "9999", "collection_0_99_1234_0"),
+        )
+        assertEquals(
+            AccountRoutePlaylistWriteAction.Unavailable,
+            accountRoutePlaylistWriteAction(
+                content(listOf(conflictingExplicitList)).playlist("saved-lite")!!,
+                authenticated = true,
+                writePending = false,
+            ),
+        )
         val mismatchedGid = saved.copy(
             creator = AccountPlaylistCreatorIdentity("99", "Creator", "1234", "collection_0_100_1234_0"),
         )

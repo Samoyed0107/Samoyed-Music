@@ -49,6 +49,34 @@ data class LitePlaylistSourceIdentity(
     }
 }
 
+/**
+ * Canonical Lite public-playlist source normalization shared by Search Save, Account UI
+ * capability projection and the fresh Root mutation preflight.
+ */
+internal fun verifiedLitePlaylistSourceIdentity(
+    creatorUserId: String?,
+    explicitSourceListId: String?,
+    sourceGlobalId: String?,
+): LitePlaylistSourceIdentity? {
+    val creator = creatorUserId?.toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
+    val explicitList = explicitSourceListId?.let { raw ->
+        raw.toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
+    }
+    val gid = sourceGlobalId?.takeIf(String::isNotBlank)
+    if (gid != null) {
+        if (gid.length !in 16..120 ||
+            !Regex("collection_[0-9]+_[0-9]+_[0-9]+_[0-9]+").matches(gid)
+        ) return null
+        val parts = gid.split('_')
+        val gidCreator = parts[2].toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
+        val gidList = parts[3].toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
+        if (gidCreator != creator || (explicitList != null && explicitList != gidList)) return null
+        return LitePlaylistSourceIdentity(creator, gidList, gid)
+    }
+    val sourceList = explicitList ?: return null
+    return LitePlaylistSourceIdentity(creator, sourceList)
+}
+
 data class CreatePlaylistCommand(
     val name: String,
     /** Raw accepted provider privacy semantic. PRE established only the bounded 0|1 domain. */

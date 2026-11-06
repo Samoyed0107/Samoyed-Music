@@ -155,6 +155,8 @@ import com.wenking.samoyedmusic.feature.playlist.PlaylistAddTargetState
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddToSurface
 import com.wenking.samoyedmusic.feature.playlist.ExistingPlaylistMembership
 import com.wenking.samoyedmusic.feature.playlist.LiteSongDownloadQualitySurface
+import com.wenking.samoyedmusic.feature.playlist.liteDownloadAuthorityGenerationOrNull
+import com.wenking.samoyedmusic.feature.playlist.isCurrentLiteDownloadAuthorityGeneration
 import com.wenking.samoyedmusic.feature.playlist.StandardSongDownloadQualitySurface
 import com.wenking.samoyedmusic.feature.playlist.defaultStage1PlaylistLibraryState
 import com.wenking.samoyedmusic.feature.download.ManagedLocalPlaybackPreparation
@@ -537,6 +539,10 @@ fun SamoyedMusicApp(
     val selectedBackend = backendPreference.backend
     val authState = authRootViewModel.authState(selectedBackend)
     val accountSessionState = authState.toAccountSessionState()
+    val liteDownloadAuthorityGeneration = liteDownloadAuthorityGenerationOrNull(
+        selectedBackend = selectedBackend,
+        context = authRootViewModel.authenticatedRequestContext(KugouBackend.LITE),
+    )
     // Collection-only mutation intent authority. Exact Lite operation gates remain in Repository.
     val authenticatedRequestContext = accountCollectionMutationUiContextOrNull(
         selectedBackend,
@@ -1919,6 +1925,14 @@ fun SamoyedMusicApp(
                     isDownloadRootReady = downloadLibrary.isRootReady,
                     repository = downloadLibrary.liteDownloadCapabilities,
                     durableQualityState = downloadLibrary.liteQualityState(song),
+                    authorityGeneration = liteDownloadAuthorityGeneration,
+                    isAuthorityCurrent = { expected ->
+                        isCurrentLiteDownloadAuthorityGeneration(
+                            expected = expected,
+                            selectedBackend = backendPreferenceOwner.state.value.backend,
+                            context = authRootViewModel.authenticatedRequestContext(KugouBackend.LITE),
+                        )
+                    },
                     onConfirm = { confirmedSong, quality ->
                         uiScope.launch {
                             val result = try {

@@ -4,6 +4,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.account.write.LitePlaylistSourceIdentity
+import com.wenking.samoyedmusic.feature.account.write.verifiedLitePlaylistSourceIdentity
 import com.wenking.samoyedmusic.feature.search.SearchPlaylistResult
 
 /**
@@ -47,18 +48,7 @@ data class LiteGidOnlyPlaylistSaveCandidate(
 internal fun verifiedLitePlaylistSourceFromGid(
     creatorId: String?,
     sourceGlobalId: String?,
-): LitePlaylistSourceIdentity? {
-    val author = creatorId?.toLongOrNull()?.takeIf { it > 0L } ?: return null
-    val gid = sourceGlobalId
-        ?.takeIf { it.length in 16..120 && Regex("collection_[0-9]+_[0-9]+_[0-9]+_[0-9]+").matches(it) }
-        ?: return null
-    val parts = gid.split('_')
-    val authorFromGid = parts[2].toLongOrNull()?.takeIf { it > 0L } ?: return null
-    val sourceListId = parts[3].toLongOrNull()?.takeIf { it > 0L } ?: return null
-    if (authorFromGid != author) return null
-    return LitePlaylistSourceIdentity(
-        creatorUserId = author.toString(),
-        sourceListId = sourceListId.toString(),
-        sourceGlobalId = gid,
-    )
-}
+): LitePlaylistSourceIdentity? =
+    sourceGlobalId?.takeIf(String::isNotBlank)?.let { gid ->
+        verifiedLitePlaylistSourceIdentity(creatorId, explicitSourceListId = null, sourceGlobalId = gid)
+    }

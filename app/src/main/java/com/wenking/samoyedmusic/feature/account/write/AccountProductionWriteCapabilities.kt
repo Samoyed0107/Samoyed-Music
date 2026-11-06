@@ -334,17 +334,11 @@ internal fun accountLiteSavedSourceIdentity(
         membership.savedResourceKind != AccountSavedResourceKind.Playlist
     ) return null
     val creator = membership.creator ?: return null
-    val userId = creator.providerUserId?.toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
-    val sourceListId = creator.providerListId?.toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
-    val gid = creator.providerGid?.takeIf(String::isNotBlank)
-    if (gid != null) {
-        val parts = gid.split('_')
-        if (parts.size != 5 || parts[0] != "collection") return null
-        val gidUserId = parts[2].toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
-        val gidListId = parts[3].toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
-        if (gidUserId != userId || gidListId != sourceListId) return null
-    }
-    return LitePlaylistSourceIdentity(userId, sourceListId, gid)
+    return verifiedLitePlaylistSourceIdentity(
+        creatorUserId = creator.providerUserId,
+        explicitSourceListId = creator.providerListId,
+        sourceGlobalId = creator.providerGid,
+    )
 }
 
 fun accountRemotePlaylistWriteAction(

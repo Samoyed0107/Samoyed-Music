@@ -10,6 +10,10 @@ import com.wenking.samoyedmusic.core.model.*
 import com.wenking.samoyedmusic.core.remote.*
 import com.wenking.samoyedmusic.data.remote.kugou.*
 import com.wenking.samoyedmusic.data.remote.kugou.download.KugouDownloadQualityCapabilityRepository
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.entitydetail.*
 import com.wenking.samoyedmusic.feature.localmusic.*
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
@@ -36,6 +40,12 @@ class R6AudioDownloadComposeAcceptanceTest {
     private val hash = "0123456789abcdef0123456789abcdef"
     private val ref = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "123")
     private val song = Song(ref.canonicalId(), hash, "R5 Song", "Artist", null, null, 1000, AudioQuality.HiRes, PlaybackAccess.Free)
+    private val liteAuthority = LiteDownloadAuthorityGeneration(
+        accountIdentity = AccountIdentity(AccountProvider.KUGOU, "42"),
+        backend = KugouBackend.LITE,
+        sessionNamespace = KugouSessionNamespace.LITE,
+        sessionGeneration = SessionGeneration(7, KugouSessionNamespace.LITE),
+    )
     @Before fun resetProviderFakes() {
         R6DownloadCapabilityShadow.access = DownloadAccess.Free
         R6DownloadCapabilityShadow.queries = 0
@@ -75,6 +85,60 @@ class R6AudioDownloadComposeAcceptanceTest {
         compose.onNodeWithText("标准音质").assertExists()
         compose.onNodeWithText("下载已选歌曲").assertIsEnabled().performClick()
         assertEquals(listOf(AudioQuality.Standard), submitted)
+    }
+
+    @Test fun liteProgressiveFatalTerminalRevokesEarlyAvailableConfirmation() {
+        val submitted = mutableListOf<AudioQuality>()
+        val progressive = object : ProgressiveDownloadQualityCapabilityRepository {
+            override suspend fun query(request: DownloadCapabilityQuery): DownloadCapabilityResult =
+                DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
+
+            override suspend fun queryProgressive(
+                request: DownloadCapabilityQuery,
+                onTier: suspend (AudioQuality, DownloadTierCapabilityResult) -> Unit,
+            ): DownloadCapabilityResult {
+                onTier(
+                    AudioQuality.Standard,
+                    DownloadTierCapabilityResult.Available(
+                        DownloadQualityCapability(AudioQuality.Standard, request.providerContentHash, DownloadAccess.Free),
+                    ),
+                )
+                return DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
+            }
+        }
+        compose.setContent { KugouConceptTheme {
+            LiteSongDownloadQualitySurface(
+                song, true, { _, q -> submitted += q }, {}, progressive,
+                authorityGeneration = liteAuthority,
+                isAuthorityCurrent = { it == liteAuthority },
+            )
+        } }
+        compose.waitForIdle()
+        compose.onNodeWithText("下载音质查询失败，请重试").assertExists()
+        compose.onNodeWithText("下载已选歌曲").assertIsNotEnabled()
+        assertTrue(submitted.isEmpty())
+    }
+
+    @Test fun liteProgressiveZeroCallbackFailureEndsCheckingAndOffersRetry() {
+        val progressive = object : ProgressiveDownloadQualityCapabilityRepository {
+            override suspend fun query(request: DownloadCapabilityQuery): DownloadCapabilityResult =
+                DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
+
+            override suspend fun queryProgressive(
+                request: DownloadCapabilityQuery,
+                onTier: suspend (AudioQuality, DownloadTierCapabilityResult) -> Unit,
+            ): DownloadCapabilityResult = DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
+        }
+        compose.setContent { KugouConceptTheme {
+            LiteSongDownloadQualitySurface(
+                song, true, { _, _ -> fail("must not submit") }, {}, progressive,
+                authorityGeneration = liteAuthority,
+                isAuthorityCurrent = { it == liteAuthority },
+            )
+        } }
+        compose.waitForIdle()
+        compose.onNodeWithText("下载音质查询失败，请重试").assertExists()
+        compose.onNodeWithText("重试").assertExists()
     }
 
     @Test fun realSearchScreenOverflowPassesLiteIdentityAndDownloadActionIsClickable() { searchClick(KugouBackend.LITE) }

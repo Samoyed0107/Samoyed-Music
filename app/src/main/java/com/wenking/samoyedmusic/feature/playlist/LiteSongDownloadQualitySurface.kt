@@ -10,10 +10,65 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery
+import com.wenking.samoyedmusic.feature.download.DownloadCapabilityResult
 import com.wenking.samoyedmusic.feature.download.DownloadQualityCapabilityRepository
 import com.wenking.samoyedmusic.feature.download.DownloadQualityDurableState
 import com.wenking.samoyedmusic.feature.download.DownloadTierCapabilityResult
 import com.wenking.samoyedmusic.feature.download.ProgressiveDownloadQualityCapabilityRepository
+import kotlinx.coroutines.CancellationException
+
+internal data class LiteDownloadAuthorityGeneration(
+    val accountIdentity: AccountIdentity,
+    val backend: KugouBackend,
+    val sessionNamespace: KugouSessionNamespace,
+    val sessionGeneration: SessionGeneration,
+) {
+    init {
+        require(backend == KugouBackend.LITE)
+        require(sessionNamespace == KugouSessionNamespace.LITE)
+        require(sessionGeneration.namespace == KugouSessionNamespace.LITE)
+    }
+}
+
+internal fun liteDownloadAuthorityGenerationOrNull(
+    selectedBackend: KugouBackend,
+    context: AuthenticatedRequestContext?,
+): LiteDownloadAuthorityGeneration? {
+    if (selectedBackend != KugouBackend.LITE ||
+        context?.sessionNamespace != KugouSessionNamespace.LITE ||
+        context.sessionGeneration.namespace != KugouSessionNamespace.LITE
+    ) return null
+    return LiteDownloadAuthorityGeneration(
+        accountIdentity = context.accountIdentity,
+        backend = selectedBackend,
+        sessionNamespace = context.sessionNamespace,
+        sessionGeneration = context.sessionGeneration,
+    )
+}
+
+internal fun isCurrentLiteDownloadAuthorityGeneration(
+    expected: LiteDownloadAuthorityGeneration,
+    selectedBackend: KugouBackend,
+    context: AuthenticatedRequestContext?,
+): Boolean = selectedBackend == KugouBackend.LITE &&
+    context != null &&
+    context.accountIdentity == expected.accountIdentity &&
+    context.sessionNamespace == expected.sessionNamespace &&
+    context.sessionGeneration == expected.sessionGeneration
+
+private data class LiteProgressivePickerAuthorityIdentity(
+    val authority: LiteDownloadAuthorityGeneration,
+    val songId: String,
+    val providerContentHash: String,
+    val operationGeneration: Int,
+)
 
 /**
  * Reuses the playlist quality picker for one canonical Lite Song.
@@ -27,6 +82,8 @@ internal fun LiteSongDownloadQualitySurface(
     onDismiss: () -> Unit,
     repository: DownloadQualityCapabilityRepository,
     durableQualityState: DownloadQualityDurableState = DownloadQualityDurableState(),
+    authorityGeneration: LiteDownloadAuthorityGeneration? = null,
+    isAuthorityCurrent: (LiteDownloadAuthorityGeneration) -> Boolean = { false },
 ) {
     val request = remember(song.id) {
         PlaylistDownloadRequest(PlaylistDownloadScope.Selection, listOf(song.id))
@@ -40,22 +97,63 @@ internal fun LiteSongDownloadQualitySurface(
     var progressiveResults by remember(song.id, repository) {
         mutableStateOf<Map<AudioQuality, DownloadTierCapabilityResult>>(emptyMap())
     }
+    var progressiveTerminal by remember(song.id, repository) {
+        mutableStateOf<DownloadCapabilityResult?>(null)
+    }
+    var progressiveIdentity by remember(song.id, repository) {
+        mutableStateOf<LiteProgressivePickerAuthorityIdentity?>(null)
+    }
 
-    LaunchedEffect(owner, request, song, isDownloadRootReady, retryGeneration) {
+    LaunchedEffect(owner, request, song, isDownloadRootReady, retryGeneration, authorityGeneration) {
         val attempt = ++progressiveAttempt
         progressiveResults = emptyMap()
+        progressiveTerminal = null
+        progressiveIdentity = null
         if (!isDownloadRootReady) {
             owner.invalidate()
             return@LaunchedEffect
         }
         val progressive = repository as? ProgressiveDownloadQualityCapabilityRepository
-        val query = com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery.fromSong(song)
+        val query = DownloadCapabilityQuery.fromSong(song)
         if (progressive != null && query != null) {
             owner.invalidate()
-            progressive.queryProgressive(query) { quality, result ->
-                if (attempt == progressiveAttempt) {
-                    progressiveResults = progressiveResults + (quality to result)
+            val authority = authorityGeneration
+            if (authority == null || !isAuthorityCurrent(authority)) {
+                progressiveTerminal = DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
+                return@LaunchedEffect
+            }
+            val identity = LiteProgressivePickerAuthorityIdentity(
+                authority = authority,
+                songId = song.id,
+                providerContentHash = query.providerContentHash,
+                operationGeneration = attempt,
+            )
+            progressiveIdentity = identity
+            val terminal = try {
+                progressive.queryProgressive(query) { quality, result ->
+                    if (attempt == progressiveAttempt &&
+                        progressiveIdentity == identity &&
+                        isAuthorityCurrent(authority)
+                    ) {
+                        progressiveResults = progressiveResults + (quality to result)
+                    }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                DownloadCapabilityResult.Failure(RemoteDataError.Unknown())
+            }
+            if (attempt != progressiveAttempt || progressiveIdentity != identity) return@LaunchedEffect
+            if (!isAuthorityCurrent(authority)) {
+                progressiveResults = emptyMap()
+                progressiveTerminal = DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
+            } else {
+                if (terminal is DownloadCapabilityResult.Failure &&
+                    terminal.error == RemoteDataError.AuthRequired
+                ) {
+                    progressiveResults = emptyMap()
+                }
+                progressiveTerminal = terminal
             }
         } else {
             owner.load(request, listOf(song))
@@ -65,11 +163,19 @@ internal fun LiteSongDownloadQualitySurface(
     val rawState = owner.state
     val progressiveRepository = repository is ProgressiveDownloadQualityCapabilityRepository
     val state = if (progressiveRepository && isDownloadRootReady) {
-        PlaylistDownloadQualityState.Content(
-            request,
-            listOf(song),
-            liteProgressiveQualityOptions(song, progressiveResults, durableQualityState),
-        )
+        when (progressiveTerminal) {
+            is DownloadCapabilityResult.Failure -> PlaylistDownloadQualityState.Error
+            else -> PlaylistDownloadQualityState.Content(
+                request,
+                listOf(song),
+                liteProgressiveQualityOptions(
+                    song = song,
+                    results = progressiveResults,
+                    durable = durableQualityState,
+                    batchTerminalSuccess = progressiveTerminal is DownloadCapabilityResult.Success,
+                ),
+            )
+        }
     } else if (rawState is PlaylistDownloadQualityState.Content &&
         rawState.request == request &&
         rawState.tracks == listOf(song)
@@ -101,10 +207,30 @@ internal fun LiteSongDownloadQualitySurface(
                 selectedQuality = quality
             }
         },
-        onRetry = { progressiveAttempt++; retryGeneration += 1 },
+        onRetry = {
+            progressiveAttempt++
+            progressiveResults = emptyMap()
+            progressiveTerminal = null
+            progressiveIdentity = null
+            retryGeneration += 1
+        },
         showContentRetry = progressiveResults.values.any { it is DownloadTierCapabilityResult.Failed },
         allowPendingSelection = true,
         onConfirm = {
+            if (progressiveRepository) {
+                val identity = progressiveIdentity ?: return@PlaylistDownloadQualitySurface
+                val authority = authorityGeneration ?: return@PlaylistDownloadQualitySurface
+                val query = DownloadCapabilityQuery.fromSong(song) ?: return@PlaylistDownloadQualitySurface
+                val selected = selectedQuality ?: return@PlaylistDownloadQualitySurface
+                if (progressiveTerminal !is DownloadCapabilityResult.Success ||
+                    identity.authority != authority ||
+                    identity.songId != song.id ||
+                    identity.providerContentHash != query.providerContentHash ||
+                    identity.operationGeneration != progressiveAttempt ||
+                    !isAuthorityCurrent(authority) ||
+                    progressiveResults[selected] !is DownloadTierCapabilityResult.Available
+                ) return@PlaylistDownloadQualitySurface
+            }
             val (songs, quality) = playlistDownloadConfirmation(
                 request = request,
                 state = state,
@@ -116,6 +242,10 @@ internal fun LiteSongDownloadQualitySurface(
             onConfirm(songs.single(), quality)
         },
         onDismiss = {
+            progressiveAttempt++
+            progressiveResults = emptyMap()
+            progressiveTerminal = null
+            progressiveIdentity = null
             owner.invalidate()
             onDismiss()
         },
@@ -126,6 +256,7 @@ internal fun liteProgressiveQualityOptions(
     song: Song,
     results: Map<AudioQuality, DownloadTierCapabilityResult>,
     durable: DownloadQualityDurableState,
+    batchTerminalSuccess: Boolean = false,
 ): List<PlaylistDownloadOption> {
     val capabilities = results.values.mapNotNull {
         (it as? DownloadTierCapabilityResult.Available)?.capability
@@ -137,7 +268,12 @@ internal fun liteProgressiveQualityOptions(
     ).associateBy(PlaylistDownloadOption::quality)
     val options = AudioQuality.providerRequestable.map { quality ->
         when (results[quality]) {
-            is DownloadTierCapabilityResult.Available -> resolved.getValue(quality)
+            is DownloadTierCapabilityResult.Available -> resolved.getValue(quality).let { option ->
+                if (batchTerminalSuccess) option else option.copy(
+                    enabled = false,
+                    unavailableReason = "正在完成当前会话的下载授权验证…",
+                )
+            }
             DownloadTierCapabilityResult.Absent -> PlaylistDownloadOption(
                 quality, playlistDownloadQualityLabel(quality), null, quality != AudioQuality.Standard,
                 downloadAccess = null, enabled = false,
@@ -151,7 +287,11 @@ internal fun liteProgressiveQualityOptions(
             null -> PlaylistDownloadOption(
                 quality, playlistDownloadQualityLabel(quality), null, quality != AudioQuality.Standard,
                 downloadAccess = null, enabled = false,
-                unavailableReason = "正在验证该音质的下载权限…",
+                unavailableReason = if (batchTerminalSuccess) {
+                    "Provider 未返回该音质的可验证结果"
+                } else {
+                    "正在验证该音质的下载权限…"
+                },
             )
         }
     }

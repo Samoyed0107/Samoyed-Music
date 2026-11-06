@@ -31,6 +31,7 @@ import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadCapabilityQuery
 import com.wenking.samoyedmusic.feature.download.DownloadCapabilityResult
+import com.wenking.samoyedmusic.feature.download.DownloadTierCapabilityResult
 import com.wenking.samoyedmusic.feature.download.DownloadRequestIdentity
 import com.wenking.samoyedmusic.feature.download.DownloadSourceFailure
 import com.wenking.samoyedmusic.feature.download.DownloadSourceResult
@@ -90,6 +91,23 @@ class KugouLiteDownloadD1CounterexampleTest {
         advanceUntilIdle()
         assertTrue(job.await() is DownloadCapabilityResult.Success)
         assertEquals(2, fixture.maxPrivilegeInFlight)
+    }
+
+    @Test
+    fun progressiveAuthRequiredIsBatchFatalEvenWhenAnotherTierAlreadySucceeded() = runTest {
+        val fixture = Fixture(
+            access = Access.Free,
+            privilegeShape = PrivilegeShape.FullRelateGoods,
+            privilegeHttpStatus = { quality -> if (quality == AudioQuality.HighQuality) 401 else 200 },
+        )
+        val updates = mutableMapOf<AudioQuality, DownloadTierCapabilityResult>()
+        val result = fixture.authority.queryCapabilitiesProgressive(
+            requireNotNull(DownloadCapabilityQuery.fromSong(song())),
+        ) { quality, tier -> updates[quality] = tier }
+
+        assertTrue(updates[AudioQuality.Standard] is DownloadTierCapabilityResult.Available)
+        assertTrue(updates[AudioQuality.HighQuality] is DownloadTierCapabilityResult.Failed)
+        assertEquals(DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired), result)
     }
 
     @Test
@@ -838,6 +856,7 @@ class KugouLiteDownloadD1CounterexampleTest {
         private val privilegeShape: PrivilegeShape = PrivilegeShape.ExactTop,
         private val identityStandardHashOverride: String = STD,
         private val privilegeDelay: suspend (AudioQuality) -> Unit = {},
+        private val privilegeHttpStatus: (AudioQuality) -> Int = { 200 },
     ) {
         var current = true
         val calls = mutableListOf<AuthenticatedRequest>()
@@ -895,7 +914,12 @@ class KugouLiteDownloadD1CounterexampleTest {
                 maxPrivilegeInFlight = maxOf(maxPrivilegeInFlight, privilegeInFlight)
                 try {
                     privilegeDelay(quality)
-                    AuthenticatedResponse(200, privilege(quality, access, privilegeShape, requestedHash))
+                    val status = privilegeHttpStatus(quality)
+                    if (status == 200) {
+                        AuthenticatedResponse(200, privilege(quality, access, privilegeShape, requestedHash))
+                    } else {
+                        AuthenticatedResponse(status, "{}")
+                    }
                 } finally {
                     privilegeInFlight -= 1
                 }

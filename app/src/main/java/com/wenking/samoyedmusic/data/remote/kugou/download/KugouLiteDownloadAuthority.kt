@@ -232,6 +232,20 @@ internal class KugouLiteDownloadAuthority(
             )
             return@coroutineScope DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
         }
+        val authFailure = results.firstOrNull { (_, _, result) ->
+            (result as? PrivilegeResult.Failure)?.error == RemoteDataError.AuthRequired
+        }
+        if (authFailure != null) {
+            FourIssuePadDiagnostics.downloadQueryEnd(
+                queryId,
+                result = "FAILURE",
+                firstFailingTier = authFailure.first,
+                capabilityCount = 0,
+                failure = RemoteDataError.AuthRequired,
+                currentness = "STALE",
+            )
+            return@coroutineScope DownloadCapabilityResult.Failure(RemoteDataError.AuthRequired)
+        }
         val capabilities = results.mapNotNull { (_, _, result) ->
             (result as? PrivilegeResult.Success)?.selection?.capability
         }

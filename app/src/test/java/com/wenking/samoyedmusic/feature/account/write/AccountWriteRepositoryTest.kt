@@ -20,6 +20,7 @@ import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteP
 import com.wenking.samoyedmusic.feature.account.auth.MutationAdmission
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
+import com.wenking.samoyedmusic.feature.account.library.AccountLibraryState
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistCreatorIdentity
@@ -30,6 +31,7 @@ import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnap
 import com.wenking.samoyedmusic.feature.account.library.AccountReadFailure
 import com.wenking.samoyedmusic.feature.account.library.AccountReadRepository
 import com.wenking.samoyedmusic.feature.account.library.AccountReadResult
+import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
 import com.wenking.samoyedmusic.feature.account.write.remote.KugouAccountWriteRepository
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
@@ -208,13 +210,31 @@ class AccountWriteRepositoryTest {
 
     @Test
     fun liteSavedUnsave_usesExactMembershipIdWithoutCanonicalPlaylist_andMissingOrDuplicateFailClosed() = runBlocking {
-        val source = LitePlaylistSourceIdentity("99", "1234")
         val saved = playlistRow("9009", AccountPlaylistRelationship.Saved, null).copy(
             providerSource = 1,
             providerType = 1,
             savedResourceKind = AccountSavedResourceKind.Playlist,
-            creator = AccountPlaylistCreatorIdentity("99", "Creator", "1234", null),
+            creator = AccountPlaylistCreatorIdentity("99", "Creator", null, "collection_0_99_1234_0"),
         )
+        val uiPresentation = AccountLibraryPresentationState.from(
+            AccountLibraryState.Content(
+                snapshot = AccountLibrarySnapshot(
+                    accountIdentity = AccountIdentity(AccountProvider.KUGOU, "provider-user-42"),
+                    sessionGeneration = SessionGeneration(7, KugouSessionNamespace.LITE),
+                    totalVersion = 30L,
+                    playlists = listOf(saved),
+                    favorites = null,
+                ),
+                memberships = emptyMap(),
+            ),
+        ) as AccountLibraryPresentationState.Content
+        val uiAction = accountRoutePlaylistWriteAction(
+            uiPresentation.playlist("9009")!!,
+            authenticated = true,
+            writePending = false,
+        )
+        val source = (uiAction as AccountRoutePlaylistWriteAction.UnsaveSaved).liteSourceIdentity!!
+        assertEquals(LitePlaylistSourceIdentity("99", "1234", "collection_0_99_1234_0"), source)
         val gate = LiteAccountCollectionWriteProviderGate(
             releaseAcceptedContracts = emptySet(),
             debugTestableContracts = setOf(LITE_V3_UNSAVE_PLAYLIST_CONTRACT),
@@ -246,6 +266,9 @@ class AccountWriteRepositoryTest {
             emptyList(),
             listOf(saved, saved.copy(providerListId = "9010")),
             listOf(saved.copy(relationship = AccountPlaylistRelationship.Owned, providerType = 0)),
+            listOf(saved.copy(
+                creator = AccountPlaylistCreatorIdentity("99", "Creator", "9999", "collection_0_99_1234_0"),
+            )),
         )) {
             val rejectedRequests = mutableListOf<AuthenticatedRequest>()
             val rejected = KugouAccountWriteRepository(

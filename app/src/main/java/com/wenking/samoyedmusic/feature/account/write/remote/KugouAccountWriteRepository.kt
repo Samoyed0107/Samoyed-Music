@@ -48,6 +48,7 @@ import com.wenking.samoyedmusic.feature.account.write.LitePlaylistSourceIdentity
 import com.wenking.samoyedmusic.feature.account.write.RenameOwnedPlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.matchesSavedPlaylistSource
+import com.wenking.samoyedmusic.feature.account.write.verifiedLitePlaylistSourceIdentity
 import kotlinx.coroutines.CancellationException
 
 internal class KugouAccountWriteRepository(
@@ -1309,16 +1310,18 @@ internal class KugouAccountWriteRepository(
 
     private fun AccountLibrarySnapshot.savedRows(source: LitePlaylistSourceIdentity): List<AccountPlaylistMembership> =
         playlists.filter { row ->
+            val normalized = verifiedLitePlaylistSourceIdentity(
+                creatorUserId = row.creator?.providerUserId,
+                explicitSourceListId = row.creator?.providerListId,
+                sourceGlobalId = row.creator?.providerGid,
+            )
             row.relationship == AccountPlaylistRelationship.Saved &&
                 row.providerType == 1 &&
                 row.providerSource == 1 &&
                 row.savedResourceKind == AccountSavedResourceKind.Playlist &&
-                row.creator?.providerUserId == source.creatorUserId &&
-                if (source.sourceGlobalId != null) {
-                    row.creator.providerGid == source.sourceGlobalId
-                } else {
-                    row.creator.providerListId == source.sourceListId
-                }
+                normalized?.creatorUserId == source.creatorUserId &&
+                normalized.sourceListId == source.sourceListId &&
+                (source.sourceGlobalId == null || normalized.sourceGlobalId == source.sourceGlobalId)
         }
 
     private suspend fun readOwnedTarget(
