@@ -60,14 +60,29 @@ class Code4RepairProductionWiringTest {
     }
 
     @Test
+    fun liteMyFavoriteTabs_useBackendNativeReadAndRealRootWithoutStandardOnlyBlock() {
+        val tabs = File(
+            "src/main/java/com/wenking/samoyedmusic/feature/favorite/AccountFavoritesRelationshipContent.kt",
+        ).readText()
+        val nav = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
+        assertFalse(tabs.contains("backend != KugouBackend.STANDARD"))
+        assertTrue(tabs.contains("KugouArtistFollowReadRepository(isCurrent, backend)"))
+        assertTrue(tabs.contains("MvCollectBackendProfile.Lite3116_11440"))
+        assertTrue(tabs.contains("row.membership.creator?.providerListId"))
+        assertTrue(nav.contains("onAlbumClick = { nativeAlbumId"))
+        assertTrue(nav.contains("AppDestination.RemoteVideoGraph.liteRouteFor("))
+    }
+
+    @Test
     fun liteEmptySavedShellShowsReadOnlyOriginalGidNavigationWithoutReplacingSavedRoute() {
         val nav = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
         val detail = File("src/main/java/com/wenking/samoyedmusic/feature/playlist/PlaylistDetailScreen.kt").readText()
         val source = File("src/main/java/com/wenking/samoyedmusic/feature/playlist/LiteSavedPlaylistEmptyShellSource.kt").readText()
         assertTrue(nav.contains("liteSavedPlaylistSourceOpenCandidate("))
         assertTrue(nav.contains("membershipTracks = authoritativeSnapshot"))
-        assertTrue(nav.contains("onOpenOriginalPublicPlaylist = liteOriginalSource?.let"))
-        assertTrue(nav.contains("AppDestination.PlaylistDetail.routeFor(source.originalPublicRef.canonicalId())"))
+        assertTrue(nav.contains("rememberLiteSavedPublicSourcePreview("))
+        assertTrue(nav.contains("detail = displayedPublicSource ?: projection.detail"))
+        assertTrue(nav.contains("songs.asLitePlaylistPlaybackEntries()"))
         assertTrue(detail.contains("if (onOpenOriginalPublicPlaylist != null)"))
         assertTrue(detail.contains("查看原始公开歌单歌曲"))
         assertTrue(source.contains("root.sessionGeneration.namespace"))

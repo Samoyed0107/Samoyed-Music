@@ -78,6 +78,7 @@ import com.wenking.samoyedmusic.feature.account.write.AccountRoutePlaylistWriteA
 import com.wenking.samoyedmusic.feature.account.write.LitePlaylistSourceIdentity
 import com.wenking.samoyedmusic.feature.playlist.verifiedLitePlaylistSourceFromGid
 import com.wenking.samoyedmusic.feature.playlist.liteSavedPlaylistSourceOpenCandidate
+import com.wenking.samoyedmusic.feature.playlist.rememberLiteSavedPublicSourcePreview
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteMembership
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteSourcePreflightAllowed
@@ -1116,8 +1117,34 @@ fun KcpNavHost(
                         backend = selectedAccountBackend,
                         context = artistFollowContext,
                         savedPlaylists = accountLibraryContent?.saved.orEmpty(),
+                        rootReady = accountLibraryContent != null,
                         onArtistClick = { ref ->
                             navController.navigate(AppDestination.ArtistDetail.routeFor(ref.canonicalId()))
+                        },
+                        onAlbumClick = { nativeAlbumId ->
+                            navController.navigate(
+                                AppDestination.AlbumDetail.routeFor(
+                                    if (selectedAccountBackend == KugouBackend.LITE)
+                                        liteAlbumDetailRouteId(nativeAlbumId)
+                                    else RemoteCatalogRef(
+                                        com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou,
+                                        RemoteCatalogEntityKind.Album, nativeAlbumId,
+                                    ).canonicalId()
+                                )
+                            )
+                        },
+                        onMvClick = { verified ->
+                            navController.navigate(
+                                if (selectedAccountBackend == KugouBackend.LITE)
+                                    AppDestination.RemoteVideoGraph.liteRouteFor(
+                                        verified.video.remoteRef.canonicalId(),
+                                        verified.relatedSongRef?.canonicalId(),
+                                    )
+                                else AppDestination.RemoteVideoGraph.routeFor(
+                                    verified.video.remoteRef.canonicalId(),
+                                    verified.relatedSongRef?.canonicalId(),
+                                )
+                            )
                         },
                     )
                 } else {
@@ -1782,6 +1809,27 @@ fun KcpNavHost(
                             presentation = presentation,
                             membershipTracks = authoritativeSnapshot,
                         )
+                        val emptyLiteSavedShell = selectedAccountBackend == KugouBackend.LITE &&
+                            presentation.membership.relationship == AccountPlaylistRelationship.Saved &&
+                            presentation.membership.providerType == 1 &&
+                            presentation.membership.providerSource == 1 &&
+                            authoritativeSnapshot.providerTotalCount == 0 &&
+                            authoritativeSnapshot.rawRowCount == 0 &&
+                            authoritativeSnapshot.unresolvedRowCount == 0 &&
+                            authoritativeSnapshot.items.isEmpty()
+                        val originalPreview = rememberLiteSavedPublicSourcePreview(
+                            membership = presentation.membership.takeIf { emptyLiteSavedShell },
+                            canPreviewEmptyMembership = emptyLiteSavedShell,
+                            authorityKey = accountLibraryContent?.snapshot?.accountIdentity to
+                                accountLibraryContent?.sessionGeneration,
+                        )
+                        val displayedPublicSource = originalPreview?.detail?.copy(
+                            description = (if (originalPreview.exactSourceGid)
+                                "原始公开歌单曲目；账号收藏副本仍为 0 首。"
+                                else "按名称检索到的公开歌单来源候选；并非账号已复制的歌曲。") +
+                                "\n" + (originalPreview.detail.description.orEmpty()),
+                        )
+                        val displayedSourceIsPublic = displayedPublicSource != null
                         val canRemoveOwned = presentation.membership.relationship == AccountPlaylistRelationship.Owned &&
                             accountPlaylistWriteUiEnabled && !accountWritePending
                         val canAddAccountTracks = accountLibraryContent?.let { content ->
@@ -1792,31 +1840,35 @@ fun KcpNavHost(
                             ).isNotEmpty()
                         } == true
                         PlaylistDetailScreen(
-                            detail = projection.detail,
-                            onOpenOriginalPublicPlaylist = liteOriginalSource?.let { source ->
-                                { navController.navigate(
-                                    AppDestination.PlaylistDetail.routeFor(source.originalPublicRef.canonicalId())
-                                ) }
-                            },
+                            detail = displayedPublicSource ?: projection.detail,
+                            // GID is not a Lite browse specialid. Source songs are
+                            // already rendered above from a verified Search4 target.
+                            onOpenOriginalPublicPlaylist = null,
                             playerState = playerState,
                             onBack = navController::navigateUp,
                             qualifiedPlaybackEntries = { songs ->
-                                songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                if (displayedSourceIsPublic) songs.asLitePlaylistPlaybackEntries()
+                                else songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
                             },
                             onPlayQueue = { songs, index ->
-                                val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                val entries = if (displayedSourceIsPublic)
+                                    songs.asLitePlaylistPlaybackEntries()
+                                else songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
                                 if (entries.size == songs.size && index in entries.indices) {
                                     onPlayerPlayQueueEntries(entries, index)
                                 }
                             },
                             onEnqueueNext = { songs ->
-                                val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                val entries = if (displayedSourceIsPublic)
+                                    songs.asLitePlaylistPlaybackEntries()
+                                else songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
                                 if (entries.size == songs.size) onPlayerQueueNextEntries(entries)
                             },
                             onPlayPause = onPlayerPlayPause,
                             onSongActionRequest = { request ->
-                                val entries = listOf(request.song)
-                                    .asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                val entries = if (displayedSourceIsPublic)
+                                    listOf(request.song).asLitePlaylistPlaybackEntries()
+                                else listOf(request.song).asAccountPlaylistPlaybackEntries(selectedAccountBackend)
                                 if (entries.size == 1) {
                                     resolvedSongActionRequest(request.copy(playbackEntry = entries.single()))
                                 }

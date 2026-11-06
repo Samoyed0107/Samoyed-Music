@@ -93,6 +93,9 @@ internal fun AccountFavoritesRelationshipContent(
     context: AuthenticatedRequestContext?,
     savedPlaylists: List<AccountPlaylistPresentation>,
     onArtistClick: (RemoteCatalogRef) -> Unit,
+    onAlbumClick: (String) -> Unit = {},
+    onMvClick: (SearchVideoResult) -> Unit = {},
+    rootReady: Boolean = true,
 ) {
     val currentContext by rememberUpdatedState(context)
     val authorityKey = context?.let {
@@ -106,7 +109,8 @@ internal fun AccountFavoritesRelationshipContent(
     var reload by remember(authorityKey) { mutableStateOf(0) }
     LaunchedEffect(selected, backend, authorityKey, reload) {
         val captured = context ?: return@LaunchedEffect
-        if (backend != KugouBackend.STANDARD) return@LaunchedEffect
+        // Lite has a separate authenticated Artist/MV read profile.
+        // Do not reject the whole Favorites page before a Provider request.
         val isCurrent: (AuthenticatedRequestContext) -> Boolean = { candidate ->
             val latest = currentContext
             latest != null && candidate.accountIdentity == latest.accountIdentity &&
@@ -116,16 +120,20 @@ internal fun AccountFavoritesRelationshipContent(
         when (selected) {
             AccountFavoriteCategory.Artists -> {
                 if (artistResult == null) {
-                    val result = KugouArtistFollowReadRepository(isCurrent).readAll(captured)
+                    val result = KugouArtistFollowReadRepository(isCurrent, backend).readAll(captured)
                     if (isCurrent(captured)) artistResult = result
                 }
             }
             AccountFavoriteCategory.Mvs -> {
                 if (mvResult != null) return@LaunchedEffect
-                val allowed = if (BuildConfig.DEBUG) setOf(MvCollectBackendProfile.Standard1005_20489)
+                val selectedProfile = when (backend) {
+                    KugouBackend.STANDARD -> MvCollectBackendProfile.Standard1005_20489
+                    KugouBackend.LITE -> MvCollectBackendProfile.Lite3116_11440
+                }
+                val allowed = if (BuildConfig.DEBUG) setOf(selectedProfile)
                 else emptySet()
                 val repository = KugouMvCollectReadRepository(
-                    profile = MvCollectBackendProfile.Standard1005_20489,
+                    profile = selectedProfile,
                     gate = MvCollectProviderGate(readAccepted = allowed),
                     isContextCurrent = isCurrent,
                 )
@@ -195,8 +203,8 @@ internal fun AccountFavoritesRelationshipContent(
     }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp)) {
-        if (backend != KugouBackend.STANDARD || context == null) {
-            Text("当前后端或登录状态暂不支持读取这类账号收藏。")
+        if (context == null) {
+            Text("需要有效账号会话才能读取这类收藏。")
             return@Column
         }
         when (selected) {
@@ -266,7 +274,9 @@ internal fun AccountFavoritesRelationshipContent(
                             items(rows, key = { it.providerMvId }) { mv ->
                                 val matched = mvDetails[mv.providerMvId]
                                 Row(
-                                    Modifier.fillMaxWidth().padding(vertical = 11.dp),
+                                    Modifier.fillMaxWidth()
+                                        .then(if (matched != null) Modifier.clickable { onMvClick(matched) } else Modifier)
+                                        .padding(vertical = 11.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
@@ -295,11 +305,18 @@ internal fun AccountFavoritesRelationshipContent(
                         it.membership.providerType == 1 &&
                         it.membership.providerSource == 2
                 }
-                if (rows.isEmpty()) Text("账号 Root 暂无可验证的专辑收藏记录。")
+                if (!rootReady) Text("正在读取账号 Root，暂无法确认专辑收藏。")
+                else if (rows.isEmpty()) Text("账号 Root 暂无专辑收藏记录。")
                 else LazyColumn {
                     items(rows, key = { it.routeRef.providerListId }) { row ->
+                        val originalAlbumId = row.membership.creator?.providerListId
+                            ?.toLongOrNull()?.takeIf { it > 0L }?.toString()
                         Row(
-                            Modifier.fillMaxWidth().padding(vertical = 11.dp),
+                            Modifier.fillMaxWidth()
+                                .then(if (originalAlbumId != null) Modifier.clickable {
+                                    onAlbumClick(originalAlbumId)
+                                } else Modifier)
+                                .padding(vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
