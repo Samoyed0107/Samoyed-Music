@@ -127,7 +127,8 @@ internal fun RemoteArtistDetailDestination(
             onAlbumClick = onAlbumClick,
             onVideoClick = {},
             onRemoteVideoClick = onRemoteVideoClick,
-            isFavorite = favoritePresentation == ArtistFavoriteReadPresentation.Followed,
+            isFavorite = favoritePresentation == ArtistFavoriteReadPresentation.Followed ||
+                favoritePresentation == ArtistFavoriteReadPresentation.PendingFollow,
             onFavoriteToggle = if (!debugCanInteract ||
                 favoriteOwner?.state is ArtistFollowOwnerState.Pending ||
                 favoritePresentation == ArtistFavoriteReadPresentation.Loading
@@ -149,6 +150,8 @@ internal fun RemoteArtistDetailDestination(
                 ArtistFavoriteReadPresentation.Unknown ->
                     if (debugCanInteract) "状态未知·点此重试" else "状态未知"
                 ArtistFavoriteReadPresentation.Unavailable -> "状态不可用"
+                ArtistFavoriteReadPresentation.PendingFollow -> "关注中 · 待确认"
+                ArtistFavoriteReadPresentation.PendingUnfollow -> "取消关注中 · 待确认"
                 ArtistFavoriteReadPresentation.Followed,
                 ArtistFavoriteReadPresentation.NotFollowed,
                 -> null
@@ -173,6 +176,8 @@ internal fun RemoteArtistDetailDestination(
 
 internal enum class ArtistFavoriteReadPresentation {
     Loading,
+    PendingFollow,
+    PendingUnfollow,
     Followed,
     NotFollowed,
     Unknown,
@@ -187,7 +192,13 @@ internal fun artistFavoriteReadPresentation(
     if (!hasReadAuthority || target == null) return ArtistFavoriteReadPresentation.Unavailable
     return when (ownerState) {
         ArtistFollowOwnerState.Idle -> ArtistFavoriteReadPresentation.Loading
-        is ArtistFollowOwnerState.Pending -> ArtistFavoriteReadPresentation.Loading
+        is ArtistFollowOwnerState.Pending -> if (ownerState.target != target) {
+            ArtistFavoriteReadPresentation.Loading
+        } else when (ownerState.desired) {
+            ArtistFollowRelationState.Followed -> ArtistFavoriteReadPresentation.PendingFollow
+            ArtistFollowRelationState.NotFollowed -> ArtistFavoriteReadPresentation.PendingUnfollow
+            else -> ArtistFavoriteReadPresentation.Loading
+        }
         is ArtistFollowOwnerState.Relation -> {
             if (ownerState.target != target) {
                 ArtistFavoriteReadPresentation.Loading

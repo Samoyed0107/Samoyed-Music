@@ -36,6 +36,28 @@ class MvCollectOwnerTest {
     }
 
     @Test
+    fun collectAndCancelExposeImmediateVisualIntentWithoutClaimingProviderSuccess() {
+        val scope = TestScope(StandardTestDispatcher())
+        val current = context("user-a", 1, KugouSessionNamespace.STANDARD)
+        val read = object : MvCollectReadStateRepository {
+            override suspend fun readState(
+                context: AuthenticatedRequestContext, target: MvCollectIdentity,
+            ): MvCollectState = error("Must not read before immediate Pending feedback")
+        }
+        val owner = MvCollectOwner(
+            reader = read,
+            writer = writer(read) { it === current },
+            currentContext = { current },
+            requestScope = scope,
+        )
+        owner.refreshAuthBinding()
+        owner.collect(target())
+        assertEquals(MvCollectState.Collected, (owner.state as MvCollectOwnerState.Pending).desired)
+        owner.cancel(target())
+        assertEquals(MvCollectState.NotCollected, (owner.state as MvCollectOwnerState.Pending).desired)
+    }
+
+    @Test
     fun currentAuthorityPublishesRelation() {
         val scope = TestScope(StandardTestDispatcher())
         val current = context("user-a", 1, KugouSessionNamespace.STANDARD)

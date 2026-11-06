@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 
 sealed interface ArtistFollowOwnerState {
     data object Idle : ArtistFollowOwnerState
-    data class Pending(val operationGeneration: Long, val target: ArtistFollowTarget) : ArtistFollowOwnerState
+    data class Pending(val operationGeneration: Long, val target: ArtistFollowTarget, val desired: ArtistFollowRelationState? = null) : ArtistFollowOwnerState
     data class Relation(val target: ArtistFollowTarget, val state: ArtistFollowRelationState) : ArtistFollowOwnerState
     data class Failed(val target: ArtistFollowTarget, val failure: ArtistFollowFailure) : ArtistFollowOwnerState
     data class Ambiguous(val target: ArtistFollowTarget, val observedState: ArtistFollowRelationState) : ArtistFollowOwnerState
@@ -76,7 +76,7 @@ class ArtistFollowOwner(
             sameAuthority(captured, currentContext())
         }
         val token = writer.beginIntent(captured, target, mutationAdmission)
-        launchCaptured(target, captured) { context ->
+        launchCaptured(target, captured, ArtistFollowRelationState.Followed) { context ->
             writer.follow(context, target, token)
                 .toOwnerState(target, ArtistFollowRelationState.Followed)
         }
@@ -90,7 +90,7 @@ class ArtistFollowOwner(
             sameAuthority(captured, currentContext())
         }
         val token = writer.beginIntent(captured, target, mutationAdmission)
-        launchCaptured(target, captured) { context ->
+        launchCaptured(target, captured, ArtistFollowRelationState.NotFollowed) { context ->
             writer.unfollow(context, target, token)
                 .toOwnerState(target, ArtistFollowRelationState.NotFollowed)
         }
@@ -101,18 +101,19 @@ class ArtistFollowOwner(
         operation: suspend (AuthenticatedRequestContext) -> ArtistFollowOwnerState,
     ) {
         val captured = currentContext() ?: return
-        launchCaptured(target, captured, operation)
+        launchCaptured(target, captured, operation = operation)
     }
 
     private fun launchCaptured(
         target: ArtistFollowTarget,
         captured: AuthenticatedRequestContext,
+        desired: ArtistFollowRelationState? = null,
         operation: suspend (AuthenticatedRequestContext) -> ArtistFollowOwnerState,
     ) {
         if (!sameAuthority(captured, currentContext())) return
         val generation = operationGeneration.incrementAndGet()
         bind(captured, currentBackendAuthorityRevision())
-        state = ArtistFollowOwnerState.Pending(generation, target)
+        state = ArtistFollowOwnerState.Pending(generation, target, desired)
         (requestScope ?: viewModelScope).launch {
             val result = try {
                 if (!mayPublish(generation, captured)) return@launch

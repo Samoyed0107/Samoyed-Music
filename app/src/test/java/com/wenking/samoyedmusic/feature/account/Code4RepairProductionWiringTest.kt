@@ -36,7 +36,12 @@ class Code4RepairProductionWiringTest {
         assertTrue(destination.contains("val albumAuthorityKey = \"\${accountBackend.name}:\""))
         assertTrue(destination.contains("var relation by remember(catalogAlbum, albumAuthorityKey"))
         assertTrue(destination.contains("LaunchedEffect(catalogAlbum, albumAuthorityKey"))
-        assertTrue(destination.contains("relation = com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation.Unknown"))
+        // Auth/backend changes still invalidate via remember authority key;
+        // unrelated accountWriteState changes must NOT blank a known Album relation.
+        assertTrue(destination.contains("albumReconcileRevision"))
+        assertFalse(destination.contains(
+            "LaunchedEffect(catalogAlbum, albumAuthorityKey, loadedAlbum?.id, accountWriteState)",
+        ))
         assertTrue(destination.contains("accountBackend == KugouBackend.STANDARD"))
         assertFalse(destination.contains("produceState<"))
         assertTrue(nav.contains("accountBackend = selectedAccountBackend"))

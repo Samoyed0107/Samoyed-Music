@@ -22,6 +22,9 @@ sealed interface AccountFavoriteWriteAction {
 enum class AccountFavoriteMembership {
     Favorite,
     NotFavorite,
+    /** Visual-only desired state, not an acknowledged or persisted relationship. */
+    PendingFavorite,
+    PendingUnfavorite,
     Unknown,
 }
 

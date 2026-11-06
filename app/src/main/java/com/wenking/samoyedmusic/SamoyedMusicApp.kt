@@ -853,6 +853,14 @@ fun SamoyedMusicApp(
     var accountPlaylistResolveEpoch by remember { mutableStateOf(0L) }
     var accountFavoriteResolveEpoch by remember { mutableStateOf(0L) }
     var accountFavoriteResolvePending by remember { mutableStateOf(false) }
+    // Visual intent is scoped to the current account/backend/session. Never written
+    // into the Provider snapshot. The same projection is used by player and menus.
+    var optimisticSongFavorite by remember(
+        selectedBackend,
+        authenticatedRequestContext?.accountIdentity,
+        authenticatedRequestContext?.sessionGeneration,
+        authenticatedRequestContext?.sessionNamespace,
+    ) { mutableStateOf<Pair<RemoteCatalogRef, Boolean>?>(null) }
     val accountPlaylistSourceResolver = remember(context.applicationContext) {
         val runtime = ProductionAuthRuntimes.production(context.applicationContext as Application).standard
         val privilegeContext = KugouAnonymousContext()
@@ -965,7 +973,34 @@ fun SamoyedMusicApp(
     fun accountFavoriteMembershipForSong(song: Song): AccountFavoriteMembership {
         if (accountLibraryContent == null) return AccountFavoriteMembership.Unknown
         val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id) ?: return AccountFavoriteMembership.Unknown
-        return accountFavoriteMembership(accountFavoritesMembership, canonicalSong)
+        val serverTruth = accountFavoriteMembership(accountFavoritesMembership, canonicalSong)
+        val intent = optimisticSongFavorite
+        return if (intent?.first == canonicalSong &&
+            accountWriteStateOwner.state is AccountWriteState.Pending
+        ) {
+            // Red heart responds synchronously, while Provider truth stays unchanged.
+            if (intent.second) AccountFavoriteMembership.PendingFavorite else AccountFavoriteMembership.PendingUnfavorite
+        } else if (intent?.first == canonicalSong &&
+            accountWriteStateOwner.state is AccountWriteState.Succeeded
+        ) {
+            // The repository has already confirmed membership. The library's
+            // independent post-mutation refresh may still be in flight.
+            if (intent.second) AccountFavoriteMembership.Favorite else AccountFavoriteMembership.NotFavorite
+        } else serverTruth
+    }
+    LaunchedEffect(accountWriteStateOwner.state, accountFavoritesMembership, optimisticSongFavorite) {
+        val intent = optimisticSongFavorite ?: return@LaunchedEffect
+        val serverState = accountFavoriteMembership(accountFavoritesMembership, intent.first)
+        when (accountWriteStateOwner.state) {
+            is AccountWriteState.Failed, is AccountWriteState.Ambiguous,
+            AccountWriteState.Idle -> optimisticSongFavorite = null
+            is AccountWriteState.Succeeded ->
+                if ((intent.second && serverState == AccountFavoriteMembership.Favorite) ||
+                    (!intent.second && serverState == AccountFavoriteMembership.NotFavorite)
+                ) optimisticSongFavorite = null
+            is AccountWriteState.Partial -> optimisticSongFavorite = null
+            is AccountWriteState.Pending -> Unit
+        }
     }
     fun canStartFavoriteSourcePreflight(song: Song): Boolean =
         selectedBackend == KugouBackend.STANDARD &&
@@ -1097,8 +1132,18 @@ fun SamoyedMusicApp(
         val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id) ?: return
         val action = accountFavoriteAction(song)
         when (action) {
-            is AccountFavoriteWriteAction.Favorite -> accountWriteStateOwner.favoriteSong(current, action.song)
-            is AccountFavoriteWriteAction.Unfavorite -> accountWriteStateOwner.unfavoriteSong(current, action.canonicalSong)
+            is AccountFavoriteWriteAction.Favorite -> {
+                accountWriteStateOwner.favoriteSong(current, action.song)
+                if (accountWriteStateOwner.state is AccountWriteState.Pending) {
+                    optimisticSongFavorite = canonicalSong to true
+                }
+            }
+            is AccountFavoriteWriteAction.Unfavorite -> {
+                accountWriteStateOwner.unfavoriteSong(current, action.canonicalSong)
+                if (accountWriteStateOwner.state is AccountWriteState.Pending) {
+                    optimisticSongFavorite = canonicalSong to false
+                }
+            }
             AccountFavoriteWriteAction.Unavailable -> {
                 if (!canStartFavoriteSourcePreflight(song)) return
                 val captured = current

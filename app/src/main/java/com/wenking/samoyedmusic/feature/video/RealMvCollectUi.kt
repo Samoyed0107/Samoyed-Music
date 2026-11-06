@@ -100,10 +100,16 @@ internal fun rememberRealMvCollectUi(
         )
     }
     val pending = matching && current is MvCollectOwnerState.Pending
+    val pendingDesired = if (pending) (current as MvCollectOwnerState.Pending).desired else null
+    // Visual intent only; the authoritative relation remains in Owner.Relation.
+    val displayedCollected = if (pendingDesired != null) pendingDesired == MvCollectState.Collected
+        else known == MvCollectState.Collected
     val label = when {
         !authorizedDebug -> "收藏状态未开放"
         target == null -> "MV 关系待验证"
-        pending -> "处理中"
+        pending -> if (pendingDesired == MvCollectState.Collected) "收藏中 · 待确认"
+            else if (pendingDesired == MvCollectState.NotCollected) "取消中 · 待确认"
+            else "读取中"
         known == MvCollectState.Collected -> "已收藏"
         known == MvCollectState.NotCollected -> "收藏"
         current is MvCollectOwnerState.Ambiguous && matching -> "结果待核对"
@@ -111,7 +117,7 @@ internal fun rememberRealMvCollectUi(
     }
     return RealMvCollectUi(
         label = label,
-        collected = known == MvCollectState.Collected,
+        collected = displayedCollected,
         enabled = authorizedDebug && target != null && !pending,
         onToggle = {
             val exact = target

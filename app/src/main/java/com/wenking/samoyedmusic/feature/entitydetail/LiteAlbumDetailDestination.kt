@@ -116,23 +116,56 @@ internal fun LiteAlbumDetailDestination(
     var collection by remember(albumId, accountContext?.accountIdentity, accountContext?.sessionGeneration) {
         mutableStateOf<LiteAlbumCollectionRelation>(LiteAlbumCollectionRelation.Unknown)
     }
-    LaunchedEffect(source, accountContext, accountWriteState) {
-        collection = LiteAlbumCollectionRelation.Unknown
+    // Album-scoped pending overlay: unrelated account mutations must not reset
+    // this relation to Unknown or trigger a full Root read.
+    var optimisticDesired by remember(albumId, accountContext?.accountIdentity,
+        accountContext?.sessionGeneration) { mutableStateOf<Boolean?>(null) }
+    var ownWriteEntered by remember(albumId, accountContext?.accountIdentity,
+        accountContext?.sessionGeneration) { mutableStateOf(false) }
+    var reconcileRevision by remember(albumId, accountContext?.accountIdentity,
+        accountContext?.sessionGeneration) { mutableStateOf(0) }
+    LaunchedEffect(accountWriteState, optimisticDesired) {
+        if (optimisticDesired != null) {
+            if (accountWriteState is AccountWriteState.Pending) ownWriteEntered = true
+            else if (ownWriteEntered) {
+                ownWriteEntered = false
+                if (accountWriteState is AccountWriteState.Failed ||
+                    accountWriteState is AccountWriteState.Ambiguous ||
+                    accountWriteState is AccountWriteState.Partial
+                ) optimisticDesired = null
+                reconcileRevision++
+            }
+        }
+    }
+    LaunchedEffect(source, accountContext, reconcileRevision) {
         if (source != null && accountContext != null) {
             collection = resolver.resolve(accountContext, source)
+        }
+        if (reconcileRevision > 0 && accountWriteState !is AccountWriteState.Pending) {
+            optimisticDesired = null
         }
     }
     val permitted = BuildConfig.DEBUG && !accountWritePending &&
         accountContext?.sessionNamespace == KugouSessionNamespace.LITE &&
         accountContext.sessionGeneration.namespace == KugouSessionNamespace.LITE
-    val collectionLabel = when (collection) {
-        LiteAlbumCollectionRelation.Unknown -> "收藏状态待核对"
-        LiteAlbumCollectionRelation.NotCollected -> "收藏"
-        is LiteAlbumCollectionRelation.Collected -> "取消收藏"
+    val collectionLabel = when (optimisticDesired) {
+        true -> "收藏中 · 待确认"
+        false -> "取消收藏中 · 待确认"
+        null -> when (collection) {
+            LiteAlbumCollectionRelation.Unknown -> "收藏状态待核对"
+            LiteAlbumCollectionRelation.NotCollected -> "收藏"
+            is LiteAlbumCollectionRelation.Collected -> "取消收藏"
+        }
     }
-    val collectionAction: (() -> Unit)? = if (permitted && source != null) when (val truth = collection) {
-        LiteAlbumCollectionRelation.NotCollected -> { { onCollectAlbum(source) } }
+    val collectionAction: (() -> Unit)? = if (
+        permitted && source != null && optimisticDesired == null
+    ) when (val truth = collection) {
+        LiteAlbumCollectionRelation.NotCollected -> { {
+            optimisticDesired = true
+            onCollectAlbum(source)
+        } }
         is LiteAlbumCollectionRelation.Collected -> { {
+            optimisticDesired = false
             onUncollectAlbum(
                 RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, source.nativeAlbumId.toString()),
                 truth.membershipListId,

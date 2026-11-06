@@ -337,19 +337,27 @@ internal fun StandardPlayerControls(
             contentDescription = when (favoriteMembership) {
                 AccountFavoriteMembership.Favorite -> "取消收藏"
                 AccountFavoriteMembership.NotFavorite -> "收藏"
+                AccountFavoriteMembership.PendingFavorite -> "收藏中 · 待确认"
+                AccountFavoriteMembership.PendingUnfavorite -> "取消收藏中 · 待确认"
                 AccountFavoriteMembership.Unknown -> "收藏状态未知"
             },
             stateDescription = when (favoriteMembership) {
                 AccountFavoriteMembership.Favorite -> "已收藏"
                 AccountFavoriteMembership.NotFavorite -> "未收藏"
+                AccountFavoriteMembership.PendingFavorite -> "正在收藏，尚未确认"
+                AccountFavoriteMembership.PendingUnfavorite -> "正在取消收藏，尚未确认"
                 AccountFavoriteMembership.Unknown -> "收藏状态未知"
             },
             selectedState = when (favoriteMembership) {
                 AccountFavoriteMembership.Favorite -> true
                 AccountFavoriteMembership.NotFavorite -> false
+                AccountFavoriteMembership.PendingFavorite -> true
+                AccountFavoriteMembership.PendingUnfavorite -> false
                 AccountFavoriteMembership.Unknown -> null
             },
-            enabled = favoriteEnabled && favoriteMembership != AccountFavoriteMembership.Unknown,
+            enabled = favoriteEnabled && favoriteMembership != AccountFavoriteMembership.Unknown &&
+                favoriteMembership != AccountFavoriteMembership.PendingFavorite &&
+                favoriteMembership != AccountFavoriteMembership.PendingUnfavorite,
             onClick = onFavorite,
         )
         StandardPlayerControlButton(

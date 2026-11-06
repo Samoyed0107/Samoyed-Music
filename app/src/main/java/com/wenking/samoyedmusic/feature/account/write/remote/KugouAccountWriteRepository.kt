@@ -36,6 +36,7 @@ import com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountPlayl
 import com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountReadRepository
 import com.wenking.samoyedmusic.feature.account.library.remote.KugouPlaylistRenameReadRepository
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteFailure
+import com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteMultiTargetResult
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteOutcome
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteRepository
@@ -771,6 +772,7 @@ internal class KugouAccountWriteRepository(
             context,
             favorites.providerListId,
             listOf(IndexedWriteSong(0, song)),
+            prevalidatedOwnedTarget = favorites,
         )
     }
 
@@ -786,7 +788,10 @@ internal class KugouAccountWriteRepository(
             favorites.relationship != AccountPlaylistRelationship.Owned ||
             favorites.providerType != 0
         ) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
-        return removeTracksFromOwnedLitePlaylist(context, favorites.providerListId, listOf(song))
+        return removeTracksFromOwnedLitePlaylist(
+            context, favorites.providerListId, listOf(song),
+            prevalidatedOwnedTarget = favorites,
+        )
     }
 
     private suspend fun createLitePlaylist(
@@ -1025,13 +1030,25 @@ internal class KugouAccountWriteRepository(
         context: AuthenticatedRequestContext,
         providerListId: String,
         songs: List<IndexedWriteSong>,
+        prevalidatedOwnedTarget: AccountPlaylistMembership? = null,
     ): AccountWriteOutcome {
         if (songs.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
         if (!liteAuthorityAccepted(context, LITE_V4_ADD_SONGS_CONTRACT)) {
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         }
-        val targetRead = readOwnedTarget(context, providerListId)
-        val target = targetRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(targetRead.failure))
+        // Favorites' authoritative identity/session-bound Root was just read.
+        // Reuse that Owned Favorites target; other callers retain their own Root.
+        val target = if (prevalidatedOwnedTarget != null) {
+            prevalidatedOwnedTarget.takeIf {
+                it.providerListId == providerListId &&
+                    it.relationship == AccountPlaylistRelationship.Owned &&
+                    it.providerType == 0 &&
+                    it.systemKind == AccountPlaylistSystemKind.Favorites
+            } ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        } else {
+            val read = readOwnedTarget(context, providerListId)
+            read.value ?: return AccountWriteOutcome.Failed(requireNotNull(read.failure))
+        }
         val providerType = target.providerType?.takeIf { it == 0 }
             ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val preRead = readMembership(context, providerListId, providerType)
@@ -1090,13 +1107,25 @@ internal class KugouAccountWriteRepository(
         context: AuthenticatedRequestContext,
         providerListId: String,
         songs: List<RemoteCatalogRef>,
+        prevalidatedOwnedTarget: AccountPlaylistMembership? = null,
     ): AccountWriteOutcome {
         if (songs.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
         if (!liteAuthorityAccepted(context, LITE_V4_DELETE_SONGS_CONTRACT)) {
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         }
-        val targetRead = readOwnedTarget(context, providerListId)
-        val target = targetRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(targetRead.failure))
+        // Favorites' authoritative identity/session-bound Root was just read.
+        // Reuse that Owned Favorites target; other callers retain their own Root.
+        val target = if (prevalidatedOwnedTarget != null) {
+            prevalidatedOwnedTarget.takeIf {
+                it.providerListId == providerListId &&
+                    it.relationship == AccountPlaylistRelationship.Owned &&
+                    it.providerType == 0 &&
+                    it.systemKind == AccountPlaylistSystemKind.Favorites
+            } ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        } else {
+            val read = readOwnedTarget(context, providerListId)
+            read.value ?: return AccountWriteOutcome.Failed(requireNotNull(read.failure))
+        }
         val providerType = target.providerType?.takeIf { it == 0 }
             ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val preRead = readMembership(context, providerListId, providerType)
@@ -1229,7 +1258,9 @@ internal class KugouAccountWriteRepository(
         timelenMs != null && sizeBytes != null && providerBitrate != null
 
     private suspend fun readLibrary(context: AuthenticatedRequestContext): ReadValue<AccountLibrarySnapshot> {
-        return when (val result = readRepository.readPlaylists(context)) {
+        val startedMs = FavoriteLatencyLog.nowMs()
+        return try {
+        when (val result = readRepository.readPlaylists(context)) {
             is AccountReadResult.Failure -> ReadValue(failure = mapReadFailure(result.failure))
             is AccountReadResult.Success -> {
                 val value = result.value
@@ -1238,6 +1269,11 @@ internal class KugouAccountWriteRepository(
                 } else {
                     ReadValue(value = value)
                 }
+            }
+        }
+        } finally {
+            FavoriteLatencyLog.emit {
+                "root_read backend=${context.sessionNamespace} elapsedMs=${FavoriteLatencyLog.nowMs() - startedMs}"
             }
         }
     }
@@ -1271,12 +1307,21 @@ internal class KugouAccountWriteRepository(
         context: AuthenticatedRequestContext,
         providerListId: String,
         providerType: Int,
-    ): ReadValue<AccountPlaylistTrackSnapshot> = when (val result = readRepository.readPlaylistMembership(context, providerListId, providerType)) {
+    ): ReadValue<AccountPlaylistTrackSnapshot> {
+        val startedMs = FavoriteLatencyLog.nowMs()
+        return try {
+        when (val result = readRepository.readPlaylistMembership(context, providerListId, providerType)) {
         is AccountReadResult.Failure -> ReadValue(failure = mapReadFailure(result.failure))
         is AccountReadResult.Success -> if (result.value.providerListId == providerListId) {
             ReadValue(value = result.value)
         } else {
             ReadValue(failure = AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        }
+        } finally {
+            FavoriteLatencyLog.emit {
+                "membership_read backend=${context.sessionNamespace} elapsedMs=${FavoriteLatencyLog.nowMs() - startedMs}"
+            }
         }
     }
 
@@ -1285,7 +1330,10 @@ internal class KugouAccountWriteRepository(
         request: AuthenticatedRequest,
         requireProviderListId: Boolean,
         responseParserOverride: ((com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse) -> KugouWriteResponseResult)? = null,
-    ): WriteAttempt = try {
+    ): WriteAttempt {
+        val startedMs = FavoriteLatencyLog.nowMs()
+        FavoriteLatencyLog.emit { "T2 dispatch backend=${context.sessionNamespace}" }
+        return try {
         val response = context.executor.execute(request)
         if (response.statusCode == 599) {
             WriteAttempt.TransportAmbiguous
@@ -1306,6 +1354,11 @@ internal class KugouAccountWriteRepository(
         throw cancelled
     } catch (_: Exception) {
         WriteAttempt.TransportAmbiguous
+    } finally {
+        FavoriteLatencyLog.emit {
+            "T3 provider_ack_or_transport backend=${context.sessionNamespace} elapsedMs=${FavoriteLatencyLog.nowMs() - startedMs}"
+        }
+    }
     }
 
     private fun mapReadFailure(failure: AccountReadFailure): AccountWriteFailure = when (failure) {

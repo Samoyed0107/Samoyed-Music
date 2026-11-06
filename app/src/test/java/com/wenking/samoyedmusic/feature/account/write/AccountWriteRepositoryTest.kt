@@ -14,6 +14,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_CREATE_OWNED_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_DELETE_SONGS_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_ADD_SONGS_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteProviderGate
 import com.wenking.samoyedmusic.feature.account.auth.MutationAdmission
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
@@ -227,6 +228,51 @@ class AccountWriteRepositoryTest {
         )
         assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.FavoritesUnavailable), result)
         assertTrue(requests.isEmpty())
+    }
+
+    @Test
+    fun liteSongFavorite_reusesFreshFavoritesRootWithoutSecondRootRead() = runBlocking {
+        val favorites = playlistRow("43", AccountPlaylistRelationship.Owned, null, AccountPlaylistSystemKind.Favorites)
+            .copy(providerSource = 1, providerType = 0)
+        val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "5566")
+        val song = AccountWriteSong(
+            canonicalSong = songRef,
+            providerHash = "abcdef0123456789abcdef0123456789",
+            name = "Song",
+            timelenMs = 0L,
+            sizeBytes = 0L,
+            providerBitrate = 0,
+        )
+        for (remove in listOf(false, true)) {
+            val reads = FakeReadRepository(
+                playlistReads = ArrayDeque(listOf(liteSuccessLibrary(listOf(favorites), favorites))),
+                membershipReads = if (remove) ArrayDeque(listOf(
+                    liteSuccessMembership("43", 9, membership(songRef, "9123")),
+                    liteSuccessMembership("43", 10),
+                )) else ArrayDeque(listOf(
+                    liteSuccessMembership("43", 9),
+                    liteSuccessMembership("43", 10, membership(songRef, "9123")),
+                )),
+            )
+            val contract = if (remove) LITE_V4_DELETE_SONGS_CONTRACT else LITE_V4_ADD_SONGS_CONTRACT
+            val gate = LiteAccountCollectionWriteProviderGate(
+                releaseAcceptedContracts = emptySet(),
+                debugTestableContracts = setOf(contract),
+                debugBuild = true,
+            )
+            val requests = mutableListOf<AuthenticatedRequest>()
+            val response = if (remove)
+                """{"status":1,"data":{"userid":42,"listid":43,"count":1,"list_ver":10,"pre_list_ver":9}}"""
+                else
+                """{"status":1,"data":{"userid":42,"listid":43,"count":1,"list_ver":10,"pre_list_ver":9,"info":[{"fileid":9123,"sort":1,"hash":"abcdef0123456789abcdef0123456789","code":1}]}}"""
+            val ctx = liteContext(requests, ArrayDeque(listOf(AuthenticatedResponse(200, response))))
+            val repo = KugouAccountWriteRepository(readRepository = reads, liteProviderGate = gate)
+            val result = if (remove) repo.unfavoriteSong(ctx, songRef) else repo.favoriteSong(ctx, song)
+            assertEquals(AccountWriteOutcome.Succeeded(), result)
+            assertEquals("exactly one Root for Lite Favorites", 1, reads.playlistReadCount)
+            assertEquals("pre/post membership still required", 2, reads.membershipReadCount)
+            assertEquals("one mutation only", 1, requests.size)
+        }
     }
 
     @Test

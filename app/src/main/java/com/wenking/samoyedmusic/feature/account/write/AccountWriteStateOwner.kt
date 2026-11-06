@@ -74,18 +74,20 @@ class AccountWriteStateOwner(
     }
 
     fun favoriteSong(context: AuthenticatedRequestContext, song: AccountWriteSong) =
-        launchSingle(context) { repository.favoriteSong(context, song) }
+        launchSingle(context, metricOperation = "song_collect") { repository.favoriteSong(context, song) }
 
     fun unfavoriteSong(context: AuthenticatedRequestContext, song: RemoteCatalogRef) =
-        launchSingle(context) { repository.unfavoriteSong(context, song) }
+        launchSingle(context, metricOperation = "song_uncollect") { repository.unfavoriteSong(context, song) }
 
     fun collectAlbum(context: AuthenticatedRequestContext, command: CollectAlbumCommand) =
-        launchSingle(context) { admission -> repository.collectAlbum(context, command, admission) }
+        launchSingle(context, metricOperation = "album_collect") { admission ->
+            repository.collectAlbum(context, command, admission)
+        }
 
     fun collectLiteAlbum(
         context: AuthenticatedRequestContext,
         candidate: com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate,
-    ) = launchSingle(context) { admission ->
+    ) = launchSingle(context, metricOperation = "lite_album_collect") { admission ->
         repository.collectLiteAlbum(context, candidate, admission)
     }
 
@@ -93,7 +95,7 @@ class AccountWriteStateOwner(
         context: AuthenticatedRequestContext,
         canonicalAlbum: RemoteCatalogRef,
         membershipListId: String,
-    ) = launchSingle(context) { admission ->
+    ) = launchSingle(context, metricOperation = "album_uncollect") { admission ->
         repository.uncollectAlbum(context, canonicalAlbum, membershipListId, admission)
     }
 
@@ -130,16 +132,16 @@ class AccountWriteStateOwner(
         }
 
     fun savePlaylist(context: AuthenticatedRequestContext, command: SavePlaylistCommand) =
-        launchSingle(context) { repository.savePlaylist(context, command) }
+        launchSingle(context, metricOperation = "playlist_save") { repository.savePlaylist(context, command) }
 
     fun unsavePlaylist(context: AuthenticatedRequestContext, canonicalPlaylist: RemoteCatalogRef) =
-        launchSingle(context) { repository.unsavePlaylist(context, canonicalPlaylist) }
+        launchSingle(context, metricOperation = "playlist_unsave") { repository.unsavePlaylist(context, canonicalPlaylist) }
 
     fun unsavePlaylist(
         context: AuthenticatedRequestContext,
         canonicalPlaylist: RemoteCatalogRef,
         liteSourceIdentity: LitePlaylistSourceIdentity,
-    ) = launchSingle(context) {
+    ) = launchSingle(context, metricOperation = "lite_playlist_unsave") {
         repository.unsavePlaylist(context, canonicalPlaylist, liteSourceIdentity)
     }
 
@@ -162,9 +164,12 @@ class AccountWriteStateOwner(
     private fun launchSingle(
         context: AuthenticatedRequestContext,
         refreshIfCreateUnverified: Boolean = false,
+        metricOperation: String = "account_write",
         operation: suspend (MutationAdmission) -> AccountWriteOutcome,
     ) {
         val generation = beginOperation(context) ?: return
+        val startMs = FavoriteLatencyLog.nowMs()
+        FavoriteLatencyLog.emit { "T0 kind=$metricOperation backend=${context.sessionNamespace} seq=$generation" }
         val mutationAdmission = mutationAuthority.capture {
             operationGeneration.get() == generation && isCurrentAuthority(context)
         }
@@ -182,6 +187,9 @@ class AccountWriteStateOwner(
             }
             if (!mayPublish(generation, context)) return@launch
             publish(AccountWritePublishedResult.Single(outcome))
+            FavoriteLatencyLog.emit {
+                "T5 kind=$metricOperation backend=${context.sessionNamespace} seq=$generation elapsedMs=${FavoriteLatencyLog.nowMs() - startMs} outcome=${outcome.javaClass.simpleName}"
+            }
             // A V5 Create can take effect remotely without returning a trusted listid.
             // Refresh Root only, without replaying Create or claiming success by title.
             if (refreshIfCreateUnverified &&

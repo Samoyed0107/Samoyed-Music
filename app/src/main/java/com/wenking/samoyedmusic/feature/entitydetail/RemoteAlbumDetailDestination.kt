@@ -87,17 +87,38 @@ internal fun RemoteAlbumDetailDestination(
                 } == true
         }
     } == true
-    var relation by remember(catalogAlbum, albumAuthorityKey, loadedAlbum?.id, accountWriteState) {
+    // Keep the last confirmed Album relation through unrelated account writes.
+    var optimisticAlbumDesired by remember(catalogAlbum, albumAuthorityKey, loadedAlbum?.id) {
+        mutableStateOf<Boolean?>(null)
+    }
+    var ownMutationObserved by remember(catalogAlbum, albumAuthorityKey, loadedAlbum?.id) {
+        mutableStateOf(false)
+    }
+    var albumReconcileRevision by remember(catalogAlbum, albumAuthorityKey, loadedAlbum?.id) {
+        mutableStateOf(0)
+    }
+    LaunchedEffect(accountWriteState, optimisticAlbumDesired) {
+        if (optimisticAlbumDesired != null) {
+            if (accountWriteState is AccountWriteState.Pending) {
+                ownMutationObserved = true
+            } else if (ownMutationObserved) {
+                ownMutationObserved = false
+                if (accountWriteState is AccountWriteState.Failed ||
+                    accountWriteState is AccountWriteState.Ambiguous ||
+                    accountWriteState is AccountWriteState.Partial
+                ) optimisticAlbumDesired = null
+                albumReconcileRevision++
+            }
+        }
+    }
+    var relation by remember(catalogAlbum, albumAuthorityKey, loadedAlbum?.id) {
         mutableStateOf<com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation>(
             com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation.Unknown(
                 com.wenking.samoyedmusic.feature.account.albumcollect.AlbumRelationUnknownReason.SourceIdentityUnverified,
             ),
         )
     }
-    LaunchedEffect(catalogAlbum, albumAuthorityKey, loadedAlbum?.id, accountWriteState) {
-        relation = com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation.Unknown(
-            com.wenking.samoyedmusic.feature.account.albumcollect.AlbumRelationUnknownReason.SourceIdentityUnverified,
-        )
+    LaunchedEffect(catalogAlbum, albumAuthorityKey, loadedAlbum?.id, albumReconcileRevision) {
         if (accountBackend == KugouBackend.STANDARD &&
             accountContext != null && catalogAlbum != null && loadedAlbum?.id == canonicalAlbumId
         ) {
@@ -114,6 +135,9 @@ internal fun RemoteAlbumDetailDestination(
                 },
             ).resolve(accountContext, catalogAlbum)
             relation = resolved
+            if (albumReconcileRevision > 0 && accountWriteState !is AccountWriteState.Pending) {
+                optimisticAlbumDesired = null
+            }
             if (BuildConfig.DEBUG) {
                 Log.i("Code4AlbumBridge", "state=${when (resolved) {
                     is com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation.Collected -> "MATCHED"
@@ -149,7 +173,7 @@ internal fun RemoteAlbumDetailDestination(
             onSongActionRequest = onSongActionRequest,
             onVideoClick = onVideoClick,
             onRemoteVideoClick = onRemoteVideoClick,
-            isFavorite = relation is AlbumCollectionRelation.Collected,
+            isFavorite = optimisticAlbumDesired ?: (relation is AlbumCollectionRelation.Collected),
             onFavoriteToggle = when {
                 BuildConfig.DEBUG && relation is AlbumCollectionRelation.Collected &&
                     onUncollectAlbum != null && !accountWritePending ->
@@ -159,7 +183,10 @@ internal fun RemoteAlbumDetailDestination(
                     ({ pendingCollectConfirm = relation as AlbumCollectionRelation.NotCollected })
                 else -> null
             },
-            favoriteStatusLabel = when (relation) {
+            favoriteStatusLabel = if (optimisticAlbumDesired != null) {
+                if (optimisticAlbumDesired == true) "收藏中 · 待确认"
+                else "取消收藏中 · 待确认"
+            } else when (relation) {
                 is AlbumCollectionRelation.Collected -> "已收藏"
                 is AlbumCollectionRelation.NotCollected ->
                     if (BuildConfig.DEBUG && onCollectAlbum != null && !accountWritePending && isSingleVerifiedAlbumArtist) "收藏"
@@ -182,7 +209,10 @@ internal fun RemoteAlbumDetailDestination(
                     if (pending == relation && accountBackend == KugouBackend.STANDARD &&
                         accountContext != null && !accountWritePending &&
                         loadedAlbum?.id == canonicalAlbumId
-                    ) onCollectAlbum?.invoke(loadedAlbum, pending)
+                    ) {
+                        optimisticAlbumDesired = true
+                        onCollectAlbum?.invoke(loadedAlbum, pending)
+                    }
                     pendingCollectConfirm = null
                 }) { Text("执行真实收藏") }
             },
@@ -203,7 +233,10 @@ internal fun RemoteAlbumDetailDestination(
                     if (pendingRemove == relation && accountBackend == KugouBackend.STANDARD &&
                         accountContext != null && !accountWritePending &&
                         album != null && album.id == canonicalAlbumId
-                    ) onUncollectAlbum?.invoke(album, pendingRemove)
+                    ) {
+                        optimisticAlbumDesired = false
+                        onUncollectAlbum?.invoke(album, pendingRemove)
+                    }
                     pendingUncollectConfirm = null
                 }) { Text("执行真实取消收藏") }
             },

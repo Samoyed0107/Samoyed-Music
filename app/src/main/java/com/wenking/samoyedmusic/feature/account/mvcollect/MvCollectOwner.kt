@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 
 sealed interface MvCollectOwnerState {
     data object Idle : MvCollectOwnerState
-    data class Pending(val generation: Long, val target: MvCollectIdentity) : MvCollectOwnerState
+    data class Pending(val generation: Long, val target: MvCollectIdentity, val desired: MvCollectState? = null) : MvCollectOwnerState
     data class Relation(val target: MvCollectIdentity, val state: MvCollectState) : MvCollectOwnerState
     data class Failed(val target: MvCollectIdentity, val failure: MvCollectWriteFailure) : MvCollectOwnerState
     data class Ambiguous(val target: MvCollectIdentity, val observed: MvCollectState) : MvCollectOwnerState
@@ -75,7 +75,7 @@ class MvCollectOwner(
             sameAuthority(captured, currentContext())
         }
         val token = writer.beginIntent(captured, target, mutationAdmission)
-        launchCaptured(target, captured) { context ->
+        launchCaptured(target, captured, MvCollectState.Collected) { context ->
             resolveWriteWithBoundedReadback(
                 context, target, MvCollectState.Collected,
                 writer.collect(context, target, token),
@@ -90,7 +90,7 @@ class MvCollectOwner(
             sameAuthority(captured, currentContext())
         }
         val token = writer.beginIntent(captured, target, mutationAdmission)
-        launchCaptured(target, captured) { context ->
+        launchCaptured(target, captured, MvCollectState.NotCollected) { context ->
             resolveWriteWithBoundedReadback(
                 context, target, MvCollectState.NotCollected,
                 writer.cancel(context, target, token),
@@ -131,18 +131,19 @@ class MvCollectOwner(
         operation: suspend (AuthenticatedRequestContext) -> MvCollectOwnerState,
     ) {
         val captured = currentContext() ?: return
-        launchCaptured(target, captured, operation)
+        launchCaptured(target, captured, operation = operation)
     }
 
     private fun launchCaptured(
         target: MvCollectIdentity,
         captured: AuthenticatedRequestContext,
+        desired: MvCollectState? = null,
         operation: suspend (AuthenticatedRequestContext) -> MvCollectOwnerState,
     ) {
         if (!sameAuthority(captured, currentContext())) return
         val generation = operationGeneration.incrementAndGet()
         bind(captured, currentBackendAuthorityRevision())
-        state = MvCollectOwnerState.Pending(generation, target)
+        state = MvCollectOwnerState.Pending(generation, target, desired)
         (requestScope ?: viewModelScope).launch {
             val result = try {
                 if (!mayPublish(generation, captured)) return@launch

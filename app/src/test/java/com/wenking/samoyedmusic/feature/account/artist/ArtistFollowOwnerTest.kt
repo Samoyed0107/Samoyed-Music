@@ -31,6 +31,32 @@ class ArtistFollowOwnerTest {
     }
 
     @Test
+    fun followAndUnfollowExposeImmediateVisualIntentBeforeAnyNetworkRead() {
+        val scope = TestScope(StandardTestDispatcher())
+        val current = context("user-a", 1, KugouSessionNamespace.STANDARD)
+        val read = object : ArtistFollowReadRepository {
+            override suspend fun readExact(
+                context: AuthenticatedRequestContext, target: ArtistFollowTarget,
+            ): ArtistFollowRelationState = error("No read before synchronous feedback")
+            override suspend fun readAll(
+                context: AuthenticatedRequestContext, pageSize: Int,
+            ) = ArtistFollowSnapshotResult.Incomplete
+        }
+        val owner = ArtistFollowOwner(
+            readRepository = read,
+            writeRepository = KugouArtistFollowRepository(read) { it === current },
+            currentContext = { current },
+            requestScope = scope,
+        )
+        owner.refreshAuthBinding()
+        owner.follow(target())
+        assertEquals(ArtistFollowRelationState.Followed, (owner.state as ArtistFollowOwnerState.Pending).desired)
+        owner.unfollow(target())
+        assertEquals(ArtistFollowRelationState.NotFollowed, (owner.state as ArtistFollowOwnerState.Pending).desired)
+        // No dispatch until coroutine scheduling; no local state is server truth.
+    }
+
+    @Test
     fun currentAuthorityPublishesExactRelation() {
         val scope = TestScope(StandardTestDispatcher())
         val current = context("user-a", 1, KugouSessionNamespace.STANDARD)

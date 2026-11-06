@@ -295,10 +295,14 @@ fun songActionsFor(
                 when (favoriteMembership) {
                     AccountFavoriteMembership.Favorite -> "已收藏"
                     AccountFavoriteMembership.NotFavorite -> "收藏"
+                    AccountFavoriteMembership.PendingFavorite -> "收藏中 · 待确认"
+                    AccountFavoriteMembership.PendingUnfavorite -> "取消收藏中 · 待确认"
                     AccountFavoriteMembership.Unknown -> "收藏状态未知"
                 },
                 group = SongActionGroup.PersonalLibrary,
                 enabled = favoriteMembership != AccountFavoriteMembership.Unknown &&
+                    favoriteMembership != AccountFavoriteMembership.PendingFavorite &&
+                    favoriteMembership != AccountFavoriteMembership.PendingUnfavorite &&
                     request.capabilities.favoriteUnavailableReason == null,
                 supportingText = request.capabilities.favoriteUnavailableReason,
             ),
