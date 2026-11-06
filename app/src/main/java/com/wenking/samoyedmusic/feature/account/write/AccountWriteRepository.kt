@@ -16,6 +16,27 @@ interface AccountWriteRepository {
     ): AccountWriteOutcome =
         AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
 
+    suspend fun collectAlbum(
+        context: AuthenticatedRequestContext,
+        command: CollectAlbumCommand,
+        mutationAdmission: MutationAdmission,
+    ): AccountWriteOutcome = collectAlbum(context, command)
+
+    /** Album source=2 exact-membership removal; absent in unsupported repositories. */
+    suspend fun uncollectAlbum(
+        context: AuthenticatedRequestContext,
+        canonicalAlbum: RemoteCatalogRef,
+        membershipListId: String,
+    ): AccountWriteOutcome =
+        AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+
+    suspend fun uncollectAlbum(
+        context: AuthenticatedRequestContext,
+        canonicalAlbum: RemoteCatalogRef,
+        membershipListId: String,
+        mutationAdmission: MutationAdmission,
+    ): AccountWriteOutcome = uncollectAlbum(context, canonicalAlbum, membershipListId)
+
     suspend fun createPlaylist(
         context: AuthenticatedRequestContext,
         command: CreatePlaylistCommand,

@@ -657,11 +657,12 @@ fun SamoyedMusicApp(
         },
     )
     val artistFollowOwner: ArtistFollowOwner = viewModel(
-        factory = remember(authRootViewModel, backendPreferenceOwner) {
+        key = "artist-follow-${selectedBackend.name}",
+        factory = remember(authRootViewModel, backendPreferenceOwner, selectedBackend) {
             ArtistFollowOwner.productionReadOnlyFactory(
                 currentContext = {
                     val backend = backendPreferenceOwner.state.value.backend
-                    accountPrivateAuthorityOrNull(
+                    accountCollectionMutationUiContextOrNull(
                         backend,
                         authRootViewModel.authenticatedRequestContext(backend),
                     )
@@ -669,6 +670,7 @@ fun SamoyedMusicApp(
                 currentBackendAuthorityRevision = {
                     backendPreferenceOwner.state.value.preferenceRevision
                 },
+                backend = selectedBackend,
             )
         },
     )
@@ -1361,6 +1363,15 @@ fun SamoyedMusicApp(
                         if (current != null && selectedBackend == KugouBackend.STANDARD &&
                             accountWriteStateOwner.state !is AccountWriteState.Pending
                         ) accountWriteStateOwner.collectAlbum(current, command)
+                    },
+                    onAccountUncollectAlbum = { canonicalAlbum, membershipListId ->
+                        val current = authenticatedRequestContext
+                        if (BuildConfig.DEBUG && current != null &&
+                            selectedBackend == KugouBackend.STANDARD &&
+                            accountWriteStateOwner.state !is AccountWriteState.Pending
+                        ) {
+                            accountWriteStateOwner.uncollectAlbum(current, canonicalAlbum, membershipListId)
+                        }
                     },
                     onAccountSavePlaylist = { canonicalPlaylist, name ->
                         val current = authenticatedRequestContext

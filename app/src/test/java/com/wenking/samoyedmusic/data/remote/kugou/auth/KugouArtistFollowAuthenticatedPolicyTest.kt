@@ -47,6 +47,68 @@ class KugouArtistFollowAuthenticatedPolicyTest {
     )
 
     @Test
+    fun liteArtistPolicies_areDebugOnlyUseLiteSignerAndRejectStandardCredential() {
+        val policies = productionLiteArtistFollowDebugPolicies()
+        val expected = setOf(
+            ARTIST_FOLLOW_EXACT_READ_PURPOSE, ARTIST_FOLLOW_LIST_READ_PURPOSE,
+            ARTIST_FOLLOW_SINGER_PURPOSE, ARTIST_UNFOLLOW_SINGER_PURPOSE,
+        )
+        if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
+            assertEquals(expected, policies.keys)
+            assertTrue(policies.values.all { it.backend == KugouBackend.LITE })
+        } else {
+            assertTrue(policies.isEmpty())
+        }
+        val liteCredential = credential.copy(protocolProfile = LITE_CREDENTIAL_PROFILE)
+        val exact = KugouArtistLiteExactPolicy(
+            clockSeconds = { 1_700_000_000L }, tempKeyProvider = { "abcdefghijklmnop" },
+        ).prepare(
+            logical(ARTIST_FOLLOW_EXACT_READ_PURPOSE, ARTIST_FOLLOW_INFO_ENDPOINT).copy(backend = KugouBackend.LITE),
+            liteCredential, device,
+        ).request
+        val follow = KugouArtistLiteMutationPolicy(
+            follow = true, clockSeconds = { 1_700_000_000L },
+            tempKeyProvider = { "abcdefghijklmnop" },
+        ).prepare(
+            logical(ARTIST_FOLLOW_SINGER_PURPOSE, ARTIST_FOLLOW_SINGER_ENDPOINT).copy(backend = KugouBackend.LITE),
+            liteCredential, device,
+        ).request
+        val list = KugouArtistLiteListPolicy(clockSeconds = { 1_700_000_000L }).prepare(
+            AuthenticatedRequest(
+                backend = KugouBackend.LITE,
+                purpose = ARTIST_FOLLOW_LIST_READ_PURPOSE,
+                endpoint = ARTIST_FOLLOW_LIST_ENDPOINT,
+                method = "POST",
+                body = """{"page":1,"page_size":30}""",
+            ),
+            liteCredential, device,
+        ).request
+        for (request in listOf(exact, follow, list)) {
+            assertEquals("3116", request.url.queryParameter("appid"))
+            assertEquals("11440", request.url.queryParameter("clientver"))
+            val unsigned = request.url.queryParameterNames
+                .filterNot { it == "signature" }
+                .associateWith { requireNotNull(request.url.queryParameter(it)) }
+            assertEquals(
+                KugouRequestProfiles.ACCEPTED_RECOGNITION_LITE_3116_11440.sign(unsigned, request.bodyText()),
+                request.url.queryParameter("signature"),
+            )
+            assertFalse(request.bodyText().contains("artist-secret-token"))
+        }
+        assertTrue(requireNotNull(follow.body).isOneShot())
+        assertNotNull(follow.tag(KugouNoAutomaticReplay::class.java))
+        expectRejected {
+            KugouArtistLiteMutationPolicy(
+                follow = true, clockSeconds = { 1_700_000_000L },
+                tempKeyProvider = { "abcdefghijklmnop" },
+            ).prepare(
+                logical(ARTIST_FOLLOW_SINGER_PURPOSE, ARTIST_FOLLOW_SINGER_ENDPOINT).copy(backend = KugouBackend.LITE),
+                credential, device,
+            )
+        }
+    }
+
+    @Test
     fun exactFollowAndUnfollow_areDistinctStandardCredentialOwnedPolicies() {
         val exact = KugouArtistFollowInfoAuthenticatedPolicy(
             clockSeconds = { 1_700_000_000L },

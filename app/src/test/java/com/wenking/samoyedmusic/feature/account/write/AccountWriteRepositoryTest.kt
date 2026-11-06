@@ -15,6 +15,7 @@ import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_CREATE_OWNED_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_DELETE_SONGS_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteProviderGate
+import com.wenking.samoyedmusic.feature.account.auth.MutationAdmission
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
@@ -207,6 +208,105 @@ class AccountWriteRepositoryTest {
         assertEquals(2, body["source"].asInt)
         assertEquals("456", body["list_create_listid"].asString)
         assertEquals(2, reads.playlistReadCount)
+    }
+
+    @Test
+    fun albumCollect_epochRevokedBetweenReadAndDispatchEmitsZeroWrites() = runBlocking {
+        val source = playlistRow("991", AccountPlaylistRelationship.Saved, null).copy(
+            providerSource = 2,
+            savedResourceKind = AccountSavedResourceKind.Album,
+            creator = AccountPlaylistCreatorIdentity("1574", null, "123", null),
+        )
+        val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(listOf(source), null, totalVersion = 18L),
+        )))
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val command = CollectAlbumCommand(
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "456"),
+            "第二天堂", 1574L, "123", "991", 18L,
+        )
+        val result = KugouAccountWriteRepository(reads).collectAlbum(
+            context(requests), command, MutationAdmission { false },
+        )
+        assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession), result)
+        assertTrue(requests.isEmpty())
+        assertEquals(1, reads.playlistReadCount)
+    }
+
+    @Test
+    fun albumUncollect_removesOnlyExactSourceTwoMembershipThenVerifiesAbsence() = runBlocking {
+        val anchor = playlistRow("991", AccountPlaylistRelationship.Saved, null).copy(
+            title = "CLANNAD Original Soundtrack",
+            providerSource = 2,
+            savedResourceKind = AccountSavedResourceKind.Album,
+            creator = AccountPlaylistCreatorIdentity("1574", null, "123", null),
+        )
+        val saved = anchor.copy(
+            providerListId = "992",
+            title = "第二天堂",
+            creator = AccountPlaylistCreatorIdentity("1574", null, "456", null),
+        )
+        val album = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "456")
+        val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(listOf(anchor, saved), null, totalVersion = 18L),
+            successLibrary(listOf(anchor), null, totalVersion = 19L),
+        )))
+        val writes = mutableListOf<AuthenticatedRequest>()
+        val outcome = KugouAccountWriteRepository(reads).uncollectAlbum(
+            context(writes, executor = { AuthenticatedResponse(200, successEnvelope()) }),
+            album, "992",
+        )
+        assertEquals(AccountWriteOutcome.Succeeded(), outcome)
+        assertEquals(1, writes.size)
+        assertEquals("https://gateway.kugou.com/v2/delete_list", writes.single().endpoint)
+        val payload = body(writes.single())
+        assertEquals(992, payload["listid"].asInt)
+        assertEquals(18, payload["total_ver"].asInt)
+        assertEquals(saved.providerType, payload["type"].asInt)
+        assertEquals(2, reads.playlistReadCount)
+    }
+
+    @Test
+    fun albumUncollect_epochRevokedBetweenReadAndDispatchEmitsZeroWrites() = runBlocking {
+        val saved = playlistRow("992", AccountPlaylistRelationship.Saved, null).copy(
+            providerSource = 2,
+            savedResourceKind = AccountSavedResourceKind.Album,
+            creator = AccountPlaylistCreatorIdentity("1574", null, "456", null),
+        )
+        val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(listOf(saved), null, totalVersion = 18L),
+        )))
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val result = KugouAccountWriteRepository(reads).uncollectAlbum(
+            context(requests),
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "456"),
+            "992",
+            MutationAdmission { false },
+        )
+        assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession), result)
+        assertTrue(requests.isEmpty())
+        assertEquals(1, reads.playlistReadCount)
+    }
+
+    @Test
+    fun albumUncollect_staleMembershipIdIsRejectedWithoutProviderDispatch() = runBlocking {
+        val saved = playlistRow("992", AccountPlaylistRelationship.Saved, null).copy(
+            providerSource = 2,
+            savedResourceKind = AccountSavedResourceKind.Album,
+            creator = AccountPlaylistCreatorIdentity("1574", null, "456", null),
+        )
+        val writes = mutableListOf<AuthenticatedRequest>()
+        val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(listOf(saved), null, totalVersion = 18L),
+        )))
+        val outcome = KugouAccountWriteRepository(reads).uncollectAlbum(
+            context(writes),
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "456"),
+            "991",
+        )
+        assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState), outcome)
+        assertTrue(writes.isEmpty())
+        assertEquals(1, reads.playlistReadCount)
     }
 
     @Test

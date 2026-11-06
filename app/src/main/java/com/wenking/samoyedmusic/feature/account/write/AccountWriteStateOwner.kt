@@ -80,7 +80,15 @@ class AccountWriteStateOwner(
         launchSingle(context) { repository.unfavoriteSong(context, song) }
 
     fun collectAlbum(context: AuthenticatedRequestContext, command: CollectAlbumCommand) =
-        launchSingle(context) { repository.collectAlbum(context, command) }
+        launchSingle(context) { admission -> repository.collectAlbum(context, command, admission) }
+
+    fun uncollectAlbum(
+        context: AuthenticatedRequestContext,
+        canonicalAlbum: RemoteCatalogRef,
+        membershipListId: String,
+    ) = launchSingle(context) { admission ->
+        repository.uncollectAlbum(context, canonicalAlbum, membershipListId, admission)
+    }
 
     fun createPlaylist(context: AuthenticatedRequestContext, command: CreatePlaylistCommand) =
         launchSingle(context, refreshIfCreateUnverified = true) {

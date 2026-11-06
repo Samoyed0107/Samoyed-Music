@@ -50,6 +50,7 @@ internal fun RemoteAlbumDetailDestination(
     isFavorite: Boolean,
     onFavoriteToggle: ((AlbumDetail) -> Unit)?,
     onCollectAlbum: ((AlbumDetail, AlbumCollectionRelation.NotCollected) -> Unit)? = null,
+    onUncollectAlbum: ((AlbumDetail, AlbumCollectionRelation.Collected) -> Unit)? = null,
     accountWritePending: Boolean = false,
     accountWriteState: AccountWriteState = AccountWriteState.Idle,
     accountContext: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext? = null,
@@ -67,6 +68,9 @@ internal fun RemoteAlbumDetailDestination(
     } ?: "NO_AUTHORITY")
     var pendingCollectConfirm by remember(canonicalAlbumId, albumAuthorityKey) {
         mutableStateOf<AlbumCollectionRelation.NotCollected?>(null)
+    }
+    var pendingUncollectConfirm by remember(canonicalAlbumId, albumAuthorityKey) {
+        mutableStateOf<AlbumCollectionRelation.Collected?>(null)
     }
     val catalogAlbum = androidx.compose.runtime.remember(canonicalAlbumId) {
         com.wenking.samoyedmusic.core.model.RemoteCatalogRef.parseCanonicalId(canonicalAlbumId)
@@ -146,12 +150,15 @@ internal fun RemoteAlbumDetailDestination(
             onVideoClick = onVideoClick,
             onRemoteVideoClick = onRemoteVideoClick,
             isFavorite = relation is AlbumCollectionRelation.Collected,
-            onFavoriteToggle = if (
+            onFavoriteToggle = when {
+                BuildConfig.DEBUG && relation is AlbumCollectionRelation.Collected &&
+                    onUncollectAlbum != null && !accountWritePending ->
+                    ({ pendingUncollectConfirm = relation as AlbumCollectionRelation.Collected })
                 BuildConfig.DEBUG && relation is AlbumCollectionRelation.NotCollected &&
-                onCollectAlbum != null && !accountWritePending && isSingleVerifiedAlbumArtist
-            ) {
-                { pendingCollectConfirm = relation as AlbumCollectionRelation.NotCollected }
-            } else null,
+                    onCollectAlbum != null && !accountWritePending && isSingleVerifiedAlbumArtist ->
+                    ({ pendingCollectConfirm = relation as AlbumCollectionRelation.NotCollected })
+                else -> null
+            },
             favoriteStatusLabel = when (relation) {
                 is AlbumCollectionRelation.Collected -> "已收藏"
                 is AlbumCollectionRelation.NotCollected ->
@@ -182,6 +189,25 @@ internal fun RemoteAlbumDetailDestination(
             dismissButton = {
                 TextButton(onClick = { pendingCollectConfirm = null }) { Text("取消") }
             },
+        )
+    }
+    val pendingRemove = pendingUncollectConfirm
+    if (pendingRemove != null) {
+        AlertDialog(
+            onDismissRequest = { pendingUncollectConfirm = null },
+            title = { Text("确认取消专辑收藏") },
+            text = { Text("Debug 受控操作：将删除 Standard 账号中已核对的专辑收藏关系。只执行一次，结果不明确时不要重复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val album = loadedAlbum
+                    if (pendingRemove == relation && accountBackend == KugouBackend.STANDARD &&
+                        accountContext != null && !accountWritePending &&
+                        album != null && album.id == canonicalAlbumId
+                    ) onUncollectAlbum?.invoke(album, pendingRemove)
+                    pendingUncollectConfirm = null
+                }) { Text("执行真实取消收藏") }
+            },
+            dismissButton = { TextButton(onClick = { pendingUncollectConfirm = null }) { Text("取消") } },
         )
     }
 }

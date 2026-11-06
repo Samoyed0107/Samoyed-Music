@@ -33,16 +33,19 @@ interface ArtistFollowReadRepository {
 
 class KugouArtistFollowReadRepository(
     private val isContextCurrent: (AuthenticatedRequestContext) -> Boolean,
+    private val backend: KugouBackend,
 ) : ArtistFollowReadRepository {
+    constructor(isContextCurrent: (AuthenticatedRequestContext) -> Boolean) :
+        this(isContextCurrent, KugouBackend.STANDARD)
     override suspend fun readExact(
         context: AuthenticatedRequestContext,
         target: ArtistFollowTarget,
     ): ArtistFollowRelationState {
-        if (!hasStandardAuthority(context) || !isContextCurrent(context)) return ArtistFollowRelationState.Unknown
+        if (!hasArtistAuthority(context, backend) || !isContextCurrent(context)) return ArtistFollowRelationState.Unknown
         val response = executeOrNull(
             context,
             AuthenticatedRequest(
-                backend = KugouBackend.STANDARD,
+                backend = backend,
                 purpose = ARTIST_FOLLOW_EXACT_READ_PURPOSE,
                 endpoint = ARTIST_FOLLOW_INFO_ENDPOINT,
                 method = "POST",
@@ -57,7 +60,7 @@ class KugouArtistFollowReadRepository(
         context: AuthenticatedRequestContext,
         pageSize: Int,
     ): ArtistFollowSnapshotResult {
-        if (pageSize !in 1..100 || !hasStandardAuthority(context) || !isContextCurrent(context)) {
+        if (pageSize !in 1..100 || !hasArtistAuthority(context, backend) || !isContextCurrent(context)) {
             return ArtistFollowSnapshotResult.Incomplete
         }
         var page = 1
@@ -72,7 +75,7 @@ class KugouArtistFollowReadRepository(
             val response = executeOrNull(
                 context,
                 AuthenticatedRequest(
-                    backend = KugouBackend.STANDARD,
+                    backend = backend,
                     purpose = ARTIST_FOLLOW_LIST_READ_PURPOSE,
                     endpoint = ARTIST_FOLLOW_LIST_ENDPOINT,
                     method = "POST",
@@ -129,7 +132,10 @@ class KugouArtistFollowReadRepository(
 class KugouArtistFollowRepository(
     private val readRepository: ArtistFollowReadRepository,
     private val isContextCurrent: (AuthenticatedRequestContext) -> Boolean,
+    private val backend: KugouBackend,
 ) {
+    constructor(readRepository: ArtistFollowReadRepository, isContextCurrent: (AuthenticatedRequestContext) -> Boolean) :
+        this(readRepository, isContextCurrent, KugouBackend.STANDARD)
     suspend fun follow(
         context: AuthenticatedRequestContext,
         target: ArtistFollowTarget,
@@ -205,7 +211,7 @@ class KugouArtistFollowRepository(
         operationToken: ArtistFollowOperationToken,
         preliminaryPreRequired: Boolean,
     ): ArtistFollowWriteOutcome {
-        if (!hasStandardAuthority(context) || !isContextCurrent(context)) {
+        if (!hasArtistAuthority(context, backend) || !isContextCurrent(context)) {
             return ArtistFollowWriteOutcome.Failed(ArtistFollowFailure.StaleAuthority)
         }
         if (preliminaryPreRequired) {
@@ -253,7 +259,7 @@ class KugouArtistFollowRepository(
                             ArtistFollowWriteOutcome.Ambiguous()
                         }
                     } else if (!operationToken.tryClaimMutationAdmission {
-                            hasStandardAuthority(context) && isContextCurrent(context)
+                            hasArtistAuthority(context, backend) && isContextCurrent(context)
                         }
                     ) {
                         ArtistFollowWriteOutcome.Ambiguous()
@@ -284,7 +290,7 @@ class KugouArtistFollowRepository(
         val response = try {
             context.executor.execute(
                 AuthenticatedRequest(
-                    backend = KugouBackend.STANDARD,
+                    backend = backend,
                     purpose = purpose,
                     endpoint = endpoint,
                     method = "POST",
@@ -595,8 +601,13 @@ private fun AuthenticatedResponse.toArtistAck(): ArtistFollowAck {
 private fun AuthenticatedResponse.isSuccessfulTransport(): Boolean =
     transportFailure == null && statusCode in 200..299
 
-private fun hasStandardAuthority(context: AuthenticatedRequestContext): Boolean =
-    context.provider == AccountProvider.KUGOU &&
+private fun hasArtistAuthority(context: AuthenticatedRequestContext, backend: KugouBackend): Boolean {
+    val expectedNamespace = when (backend) {
+        KugouBackend.STANDARD -> KugouSessionNamespace.STANDARD
+        KugouBackend.LITE -> KugouSessionNamespace.LITE
+    }
+    return context.provider == AccountProvider.KUGOU &&
         context.accountIdentity.provider == AccountProvider.KUGOU &&
-        context.sessionNamespace == KugouSessionNamespace.STANDARD &&
-        context.sessionGeneration.namespace == KugouSessionNamespace.STANDARD
+        context.sessionNamespace == expectedNamespace &&
+        context.sessionGeneration.namespace == expectedNamespace
+}

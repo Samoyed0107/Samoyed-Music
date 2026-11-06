@@ -296,6 +296,7 @@ fun KcpNavHost(
     onAccountMembershipRetry: (String) -> Unit = {},
     onAccountPlaylistsRefresh: () -> Unit = {},
     onAccountCollectAlbum: (CollectAlbumCommand) -> Unit = {},
+    onAccountUncollectAlbum: (RemoteCatalogRef, String) -> Unit = { _, _ -> },
     onAccountSavePlaylist: (RemoteCatalogRef, String) -> Unit = { _, _ -> },
     onAccountSaveLitePlaylist: (RemoteCatalogRef, String, LitePlaylistSourceIdentity) -> Unit = { _, _, _ -> },
     onAccountDeletePlaylist: (AccountPlaylistRouteRef) -> Unit = {},
@@ -425,8 +426,12 @@ fun KcpNavHost(
     val accountPlaylistWriteUiEnabled =
         (standardPrivateAuthoritySelected || liteDebugPlaylistWritesSelected) &&
             authState.authenticatedAccountIdentityOrNull() != null
-    val artistFollowContext =
-        selectedAuthContext?.takeIf { selectedAccountBackend == KugouBackend.STANDARD }
+    val artistFollowContext = selectedAuthContext?.takeIf {
+        when (selectedAccountBackend) {
+            KugouBackend.STANDARD -> standardPrivateAuthoritySelected
+            KugouBackend.LITE -> BuildConfig.DEBUG && liteAuthoritySelected
+        }
+    }
     val cloudReadAuthorityBinding = cloudReadAuthorityBindingOrNull(
         selectedAccountBackend,
         selectedAuthContext,
@@ -2136,6 +2141,15 @@ fun KcpNavHost(
                                 proofRootVersion = proof.accountTotalVersion,
                             ))
                         }
+                    },
+                    onUncollectAlbum = { detail, relation ->
+                        val exact = RemoteCatalogRef.parseCanonicalId(detail.id)
+                        if (selectedAccountBackend == KugouBackend.STANDARD &&
+                            standardPrivateAuthoritySelected && !accountWritePending &&
+                            exact?.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
+                            exact.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Album &&
+                            relation.providerMembershipListId.toLongOrNull()?.let { it > 0L } == true
+                        ) onAccountUncollectAlbum(exact, relation.providerMembershipListId)
                     },
                     accountWritePending = accountWritePending,
                     accountWriteState = accountWriteState,

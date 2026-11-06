@@ -47,6 +47,43 @@ class ArtistFollowContractTest {
     }
 
     @Test
+    fun liteArtist_exactFollowAndListNeverDispatchToStandardBackend() = runBlocking {
+        val target = requireNotNull(ArtistFollowTarget.from(
+            ref(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Artist, "3520"),
+        ))
+        val payloads = ArrayDeque(listOf(
+            """{"status":1,"error_code":0,"data":{"is_follow":0}}""",
+            """{"status":1,"error_code":0}""",
+            """{"status":1,"error_code":0,"data":{"is_follow":1}}""",
+        ))
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val executor = AuthenticatedRequestExecutor { request ->
+            requests += request
+            AuthenticatedResponse(200, payloads.removeFirst())
+        }
+        val context = AuthenticatedRequestContext(
+            accountIdentity = AccountIdentity(AccountProvider.KUGOU, "42"),
+            sessionGeneration = SessionGeneration(2, KugouSessionNamespace.LITE),
+            provider = AccountProvider.KUGOU,
+            deviceContext = AuthenticatedDeviceContext("mid", "uuid", "dfid", "android"),
+            executor = executor,
+            sessionNamespace = KugouSessionNamespace.LITE,
+        )
+        val reader = KugouArtistFollowReadRepository(isContextCurrent = { true }, backend = com.wenking.samoyedmusic.core.remote.KugouBackend.LITE)
+        val writer = KugouArtistFollowRepository(reader, { true }, com.wenking.samoyedmusic.core.remote.KugouBackend.LITE)
+        val outcome = writer.follow(context, target)
+        assertEquals(ArtistFollowWriteOutcome.Succeeded(ArtistFollowRelationState.Followed), outcome)
+        assertEquals(3, requests.size)
+        assertEquals(listOf(
+            ARTIST_FOLLOW_EXACT_READ_PURPOSE,
+            ARTIST_FOLLOW_SINGER_PURPOSE,
+            ARTIST_FOLLOW_EXACT_READ_PURPOSE,
+        ), requests.map { it.purpose })
+        assertTrue(requests.all { it.backend == com.wenking.samoyedmusic.core.remote.KugouBackend.LITE })
+        assertTrue(payloads.isEmpty())
+    }
+
+    @Test
     fun fullList_mixedRowsCompleteAndDuplicatesOrDriftFailClosed() = runBlocking {
         val target = requireNotNull(ArtistFollowTarget.from(ref(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Artist, "3520")))
         val complete = queueContext(

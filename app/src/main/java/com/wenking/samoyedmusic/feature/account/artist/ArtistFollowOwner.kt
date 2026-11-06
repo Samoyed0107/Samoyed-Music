@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.MutationAuthorityEpoch
@@ -155,6 +156,13 @@ class ArtistFollowOwner(
         fun productionReadOnlyFactory(
             currentContext: () -> AuthenticatedRequestContext?,
             currentBackendAuthorityRevision: () -> Long,
+        ): ViewModelProvider.Factory =
+            productionReadOnlyFactory(currentContext, currentBackendAuthorityRevision, KugouBackend.STANDARD)
+
+        fun productionReadOnlyFactory(
+            currentContext: () -> AuthenticatedRequestContext?,
+            currentBackendAuthorityRevision: () -> Long,
+            backend: KugouBackend,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -166,11 +174,11 @@ class ArtistFollowOwner(
                         candidate.sessionGeneration == current.sessionGeneration &&
                         candidate.sessionNamespace == current.sessionNamespace
                 }
-                val readRepository = KugouArtistFollowReadRepository(isContextCurrent)
+                val readRepository = KugouArtistFollowReadRepository(isContextCurrent, backend)
                 return ArtistFollowOwner(
                     readRepository = readRepository,
                     writeRepository = if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
-                        KugouArtistFollowRepository(readRepository, isContextCurrent)
+                        KugouArtistFollowRepository(readRepository, isContextCurrent, backend)
                     } else null,
                     currentContext = currentContext,
                     currentBackendAuthorityRevision = currentBackendAuthorityRevision,

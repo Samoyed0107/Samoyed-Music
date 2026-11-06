@@ -128,8 +128,16 @@ internal class KugouAccountWriteRepository(
     override suspend fun collectAlbum(
         context: AuthenticatedRequestContext,
         command: CollectAlbumCommand,
+    ): AccountWriteOutcome = collectAlbum(context, command, MutationAdmission.Always)
+
+    override suspend fun collectAlbum(
+        context: AuthenticatedRequestContext,
+        command: CollectAlbumCommand,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
-        if (context.sessionNamespace != KugouSessionNamespace.STANDARD ||
+        // Album V5 source=2 is a controlled Debug candidate until live acceptance.
+        if (!com.wenking.samoyedmusic.BuildConfig.DEBUG ||
+            context.sessionNamespace != KugouSessionNamespace.STANDARD ||
             context.sessionGeneration.namespace != context.sessionNamespace ||
             command.canonicalAlbum.nativeId == command.proofSourceAlbumId
         ) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
@@ -152,6 +160,12 @@ internal class KugouAccountWriteRepository(
         val before = source2.filter { it.catalogAlbum == command.canonicalAlbum }
         if (before.size > 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         if (before.size == 1) return AccountWriteOutcome.NoOpAlreadySatisfied
+
+        if (!mutationAdmission.tryClaim {
+                context.sessionNamespace == KugouSessionNamespace.STANDARD &&
+                    context.sessionGeneration.namespace == context.sessionNamespace
+            }
+        ) return AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession)
 
         // V5 Album body differs from saved Playlist source=1; never reuse it.
         val write = execute(context, requestFactory.collectAlbum(command), requireProviderListId = true)
@@ -176,6 +190,74 @@ internal class KugouAccountWriteRepository(
                 if (write.failure == AccountWriteFailure.InvalidResponse)
                     AccountWriteOutcome.Ambiguous
                 else AccountWriteOutcome.Failed(write.failure)
+            else -> AccountWriteOutcome.Ambiguous
+        }
+    }
+
+    /**
+     * Standard Album uncollect candidate: remove only a uniquely verified
+     * source=2 saved membership. NEVER pass the catalog album id as listid.
+     * Debug-only until a real operation-specific ACK and Root acceptance.
+     */
+    override suspend fun uncollectAlbum(
+        context: AuthenticatedRequestContext,
+        canonicalAlbum: RemoteCatalogRef,
+        membershipListId: String,
+    ): AccountWriteOutcome =
+        uncollectAlbum(context, canonicalAlbum, membershipListId, MutationAdmission.Always)
+
+    override suspend fun uncollectAlbum(
+        context: AuthenticatedRequestContext,
+        canonicalAlbum: RemoteCatalogRef,
+        membershipListId: String,
+        mutationAdmission: MutationAdmission,
+    ): AccountWriteOutcome {
+        if (!com.wenking.samoyedmusic.BuildConfig.DEBUG ||
+            context.sessionNamespace != KugouSessionNamespace.STANDARD ||
+            context.sessionGeneration.namespace != context.sessionNamespace ||
+            canonicalAlbum.provider != RemoteCatalogProvider.Kugou ||
+            canonicalAlbum.entityKind != RemoteCatalogEntityKind.Album ||
+            membershipListId.toLongOrNull()?.let { it > 0L } != true
+        ) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val beforeRead = readLibrary(context)
+        val root = beforeRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(beforeRead.failure))
+        val before = (validateAlbumRelationshipTruth(root.playlists) as? AlbumRelationshipTruthValidation.Complete)
+            ?.albums ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val relations = before.filter { it.catalogAlbum == canonicalAlbum }
+        if (relations.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
+        if (relations.size != 1 || relations.single().membership.providerListId != membershipListId) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        val target = relations.single().membership
+        if (target.relationship != AccountPlaylistRelationship.Saved || target.providerSource != 2) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        if (!mutationAdmission.tryClaim {
+                context.sessionNamespace == KugouSessionNamespace.STANDARD &&
+                    context.sessionGeneration.namespace == context.sessionNamespace
+            }
+        ) return AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession)
+
+        val request = requestFactory.unsavePlaylist(
+            AccountWriteDeleteContext(
+                providerListId = membershipListId.toLong(),
+                totalVersion = root.totalVersion,
+                providerType = target.providerType
+                    ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
+            ),
+        )
+        val write = execute(context, request, requireProviderListId = false)
+        val afterRead = readLibrary(context)
+        val post = afterRead.value ?: return AccountWriteOutcome.Ambiguous
+        val postRelations = (validateAlbumRelationshipTruth(post.playlists) as? AlbumRelationshipTruthValidation.Complete)
+            ?.albums ?: return AccountWriteOutcome.Ambiguous
+        val absent = postRelations.none {
+            it.catalogAlbum == canonicalAlbum || it.membership.providerListId == membershipListId
+        }
+        return when {
+            write is WriteAttempt.Accepted && absent && post.totalVersion > root.totalVersion ->
+                AccountWriteOutcome.Succeeded()
+            write is WriteAttempt.Rejected && !absent -> AccountWriteOutcome.Failed(write.failure)
             else -> AccountWriteOutcome.Ambiguous
         }
     }

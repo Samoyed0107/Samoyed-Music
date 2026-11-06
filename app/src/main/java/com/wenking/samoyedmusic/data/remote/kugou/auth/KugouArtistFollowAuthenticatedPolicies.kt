@@ -5,6 +5,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.data.remote.kugou.KugouAnonymousContext
+import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfile
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRequestProfiles
 import com.wenking.samoyedmusic.data.remote.kugou.kugouAndroidHeaders
 import com.wenking.samoyedmusic.feature.account.artist.ARTIST_FOLLOW_EXACT_READ_PURPOSE
@@ -93,6 +94,59 @@ internal class KugouArtistUnfollowSingerAuthenticatedPolicy(
     )
 }
 
+/**
+ * Lite Artist follow-service candidate: uses the independent Lite app signing profile
+ * and Lite credential namespace. Debug-only pending real Provider read/write proof.
+ * This must never be interpreted as Standard fallback or Release acceptance.
+ */
+internal fun productionLiteArtistFollowDebugPolicies(): Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
+    if (com.wenking.samoyedmusic.BuildConfig.DEBUG) mapOf(
+        ARTIST_FOLLOW_EXACT_READ_PURPOSE to KugouArtistLiteExactPolicy(),
+        ARTIST_FOLLOW_LIST_READ_PURPOSE to KugouArtistLiteListPolicy(),
+        ARTIST_FOLLOW_SINGER_PURPOSE to KugouArtistLiteMutationPolicy(follow = true),
+        ARTIST_UNFOLLOW_SINGER_PURPOSE to KugouArtistLiteMutationPolicy(follow = false),
+    ) else emptyMap()
+
+internal class KugouArtistLiteExactPolicy(
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+    private val tempKeyProvider: () -> String = ::randomArtistTempKey,
+) : KugouAuthenticatedRequestPolicy {
+    override val backend = KugouBackend.LITE
+
+    override fun prepare(
+        request: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): KugouPreparedAuthenticatedRequest = prepareArtistExactWire(
+        request, credential, device, ARTIST_FOLLOW_EXACT_READ_PURPOSE, ARTIST_FOLLOW_INFO_ENDPOINT,
+        mutation = false, clockSeconds = clockSeconds, tempKeyProvider = tempKeyProvider,
+        profile = ARTIST_LITE_CANDIDATE_PROFILE,
+    )
+}
+
+internal class KugouArtistLiteMutationPolicy(
+    private val follow: Boolean,
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+    private val tempKeyProvider: () -> String = ::randomArtistTempKey,
+) : KugouAuthenticatedRequestPolicy {
+    override val backend = KugouBackend.LITE
+
+    override fun prepare(
+        request: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): KugouPreparedAuthenticatedRequest = prepareArtistExactWire(
+        request, credential, device,
+        if (follow) ARTIST_FOLLOW_SINGER_PURPOSE else ARTIST_UNFOLLOW_SINGER_PURPOSE,
+        if (follow) ARTIST_FOLLOW_SINGER_ENDPOINT else ARTIST_UNFOLLOW_SINGER_ENDPOINT,
+        mutation = true, clockSeconds = clockSeconds, tempKeyProvider = tempKeyProvider,
+        profile = ARTIST_LITE_CANDIDATE_PROFILE,
+    )
+}
+
+private val ARTIST_LITE_CANDIDATE_PROFILE =
+    KugouRequestProfiles.ACCEPTED_RECOGNITION_LITE_3116_11440
+
 internal class KugouArtistFollowListAuthenticatedPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
 ) : StandardKugouAuthenticatedRequestPolicy() {
@@ -100,8 +154,32 @@ internal class KugouArtistFollowListAuthenticatedPolicy(
         request: AuthenticatedRequest,
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
-    ): KugouPreparedAuthenticatedRequest {
-        if (request.purpose != ARTIST_FOLLOW_LIST_READ_PURPOSE ||
+    ): KugouPreparedAuthenticatedRequest =
+        prepareArtistListWire(request, credential, device, clockSeconds)
+}
+
+internal class KugouArtistLiteListPolicy(
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
+) : KugouAuthenticatedRequestPolicy {
+    override val backend = KugouBackend.LITE
+    override fun prepare(
+        request: AuthenticatedRequest,
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+    ): KugouPreparedAuthenticatedRequest =
+        prepareArtistListWire(request, credential, device, clockSeconds, ARTIST_LITE_CANDIDATE_PROFILE)
+}
+
+private fun prepareArtistListWire(
+    request: AuthenticatedRequest,
+    credential: AccountCredentialEnvelope,
+    device: InstallDeviceIdentity,
+    clockSeconds: () -> Long,
+    profile: KugouRequestProfile = KugouRequestProfiles.STANDARD_MAIN_1005_20489,
+): KugouPreparedAuthenticatedRequest {
+        if (request.backend != profile.backend ||
+            (profile.backend == KugouBackend.LITE && credential.protocolProfile != LITE_CREDENTIAL_PROFILE) ||
+            request.purpose != ARTIST_FOLLOW_LIST_READ_PURPOSE ||
             request.endpoint != ARTIST_FOLLOW_LIST_ENDPOINT ||
             request.method != "POST" ||
             request.query.isNotEmpty() ||
@@ -145,8 +223,8 @@ internal class KugouArtistFollowListAuthenticatedPolicy(
             extraQuery = mapOf("plat" to "1"),
             noAutomaticReplay = false,
             oneShot = false,
+            profile = profile,
         )
-    }
 }
 
 private fun prepareArtistExactWire(
@@ -158,8 +236,11 @@ private fun prepareArtistExactWire(
     mutation: Boolean,
     clockSeconds: () -> Long,
     tempKeyProvider: () -> String,
+    profile: KugouRequestProfile = KugouRequestProfiles.STANDARD_MAIN_1005_20489,
 ): KugouPreparedAuthenticatedRequest {
-    if (request.purpose != expectedPurpose ||
+    if (request.backend != profile.backend ||
+        (profile.backend == KugouBackend.LITE && credential.protocolProfile != LITE_CREDENTIAL_PROFILE) ||
+        request.purpose != expectedPurpose ||
         request.endpoint != expectedEndpoint ||
         request.method != "POST" ||
         request.query.isNotEmpty() ||
@@ -204,6 +285,7 @@ private fun prepareArtistExactWire(
         router = null,
         noAutomaticReplay = mutation,
         oneShot = mutation,
+        profile = profile,
     )
 }
 
@@ -216,8 +298,8 @@ private fun buildArtistRequest(
     extraQuery: Map<String, String> = emptyMap(),
     noAutomaticReplay: Boolean,
     oneShot: Boolean,
+    profile: KugouRequestProfile = KugouRequestProfiles.STANDARD_MAIN_1005_20489,
 ): KugouPreparedAuthenticatedRequest {
-    val profile = KugouRequestProfiles.STANDARD_MAIN_1005_20489
     val time = clientTime.toString()
     val query = linkedMapOf(
         "appid" to profile.appId,

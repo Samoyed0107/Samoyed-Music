@@ -78,7 +78,7 @@ internal fun RemoteArtistDetailDestination(
         AlertDialog(
             onDismissRequest = { confirmFollow = null },
             title = { Text(if (desired == ArtistFollowRelationState.NotFollowed) "确认关注歌手" else "确认取消关注") },
-            text = { Text("Debug 受控实测：将真实修改当前 Standard 账号的歌手关注关系。仅在明确授权测试该歌手时确认。") },
+            text = { Text("Debug 受控实测：将真实修改当前 ${favoriteContext?.sessionNamespace} 账号的歌手关注关系。仅在明确授权测试该歌手时确认。") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmFollow = null

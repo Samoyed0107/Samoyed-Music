@@ -98,7 +98,8 @@ class Phase3Code4ArtistFavoriteReadWiringTest {
             "src/main/java/com/wenking/samoyedmusic/feature/account/artist/ArtistFollowOwner.kt",
         ).readText()
         assertTrue(owner.contains("writeRepository = if (com.wenking.samoyedmusic.BuildConfig.DEBUG)"))
-        assertTrue(owner.contains("KugouArtistFollowRepository(readRepository, isContextCurrent)"))
+        assertTrue(owner.contains("KugouArtistFollowRepository(readRepository, isContextCurrent, backend)"))
+        assertTrue(owner.contains("KugouArtistFollowReadRepository(isContextCurrent, backend)"))
         assertTrue(owner.contains("} else null"))
         assertTrue(owner.contains("fun productionReadOnlyFactory("))
         assertFalse(owner.contains("fun productionFactory("))
