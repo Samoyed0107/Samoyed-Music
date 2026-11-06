@@ -30,6 +30,7 @@ internal class MutationAuthorityEpoch(
     fun capture(authorityCurrent: () -> Boolean): MutationAdmission {
         val capturedEpoch: Long
         val capturedBackendRevision: Long
+        var claimed = false
         synchronized(lock) {
             capturedEpoch = epoch
             capturedBackendRevision = currentBackendRevision()
@@ -37,13 +38,16 @@ internal class MutationAuthorityEpoch(
         return MutationAdmission { claim ->
             synchronized(lock) {
                 if (
+                    claimed ||
                     epoch != capturedEpoch ||
                     currentBackendRevision() != capturedBackendRevision ||
                     !authorityCurrent()
                 ) {
                     false
                 } else {
-                    claim()
+                    claim().also { accepted ->
+                        if (accepted) claimed = true
+                    }
                 }
             }
         }

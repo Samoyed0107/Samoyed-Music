@@ -12,6 +12,10 @@ import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_ADD_L
 import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_ADD_SONGS_PURPOSE
 import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_DELETE_LIST_PURPOSE
 import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_DELETE_SONGS_PURPOSE
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicInteger
+import okhttp3.OkHttpClient
 import okio.Buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -92,6 +96,7 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
             ),
         )
         assertNotNull(provider.tag(KugouNoAutomaticReplay::class.java))
+        assertTrue(requireNotNull(provider.body).isOneShot())
         assertTrue("last_time" in provider.url.queryParameterNames)
         assertEquals("", provider.url.queryParameter("last_time"))
         assertNotEquals(
@@ -100,6 +105,33 @@ class KugouAccountCloudListAuthenticatedPolicyTest {
         )
         assertRejected(policy, addList(endpoint = "/cloudlist.service/v7/add_song"))
         assertRejected(policy, addList(endpoint = V5_DELETE_SONGS))
+    }
+
+    @Test
+    fun addList_oneShotBodyPrevents503RetryAfterReplay() {
+        val provider = policy(ACCOUNT_WRITE_ADD_LIST_PURPOSE).prepare(addList(), credential, device).request
+        val hits = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext(V5_ADD_LIST) { exchange ->
+                hits.incrementAndGet()
+                exchange.requestBody.readBytes()
+                exchange.responseHeaders.set("Retry-After", "0")
+                exchange.sendResponseHeaders(503, -1)
+                exchange.close()
+            }
+            start()
+        }
+        try {
+            val local = provider.newBuilder()
+                .url("http://127.0.0.1:${server.address.port}$V5_ADD_LIST")
+                .build()
+            OkHttpClient().newCall(local).execute().use { response ->
+                assertEquals(503, response.code)
+            }
+            assertEquals(1, hits.get())
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test

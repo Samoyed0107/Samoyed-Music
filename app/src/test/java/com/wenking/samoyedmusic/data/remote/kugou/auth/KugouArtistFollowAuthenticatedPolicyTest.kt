@@ -31,6 +31,18 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class KugouArtistFollowAuthenticatedPolicyTest {
+    @Test
+    fun exactMutationRsaAuthority_isBackendSpecificPkcs1() {
+        assertEquals(
+            ArtistExactRsaAuthority.StandardPkcs1,
+            artistExactRsaAuthority(KugouRequestProfiles.STANDARD_MAIN_1005_20489),
+        )
+        assertEquals(
+            ArtistExactRsaAuthority.LitePkcs1,
+            artistExactRsaAuthority(KugouRequestProfiles.ACCEPTED_RECOGNITION_LITE_3116_11440),
+        )
+    }
+
     private val credential = AccountCredentialEnvelope(
         accountIdentity = AccountIdentity(AccountProvider.KUGOU, "42"),
         token = "artist-secret-token",
@@ -73,6 +85,13 @@ class KugouArtistFollowAuthenticatedPolicyTest {
             logical(ARTIST_FOLLOW_SINGER_PURPOSE, ARTIST_FOLLOW_SINGER_ENDPOINT).copy(backend = KugouBackend.LITE),
             liteCredential, device,
         ).request
+        val unfollow = KugouArtistLiteMutationPolicy(
+            follow = false, clockSeconds = { 1_700_000_000L },
+            tempKeyProvider = { "abcdefghijklmnop" },
+        ).prepare(
+            logical(ARTIST_UNFOLLOW_SINGER_PURPOSE, ARTIST_UNFOLLOW_SINGER_ENDPOINT).copy(backend = KugouBackend.LITE),
+            liteCredential, device,
+        ).request
         val list = KugouArtistLiteListPolicy(clockSeconds = { 1_700_000_000L }).prepare(
             AuthenticatedRequest(
                 backend = KugouBackend.LITE,
@@ -83,7 +102,7 @@ class KugouArtistFollowAuthenticatedPolicyTest {
             ),
             liteCredential, device,
         ).request
-        for (request in listOf(exact, follow, list)) {
+        for (request in listOf(exact, follow, unfollow, list)) {
             assertEquals("3116", request.url.queryParameter("appid"))
             assertEquals("11440", request.url.queryParameter("clientver"))
             val unsigned = request.url.queryParameterNames
@@ -97,6 +116,8 @@ class KugouArtistFollowAuthenticatedPolicyTest {
         }
         assertTrue(requireNotNull(follow.body).isOneShot())
         assertNotNull(follow.tag(KugouNoAutomaticReplay::class.java))
+        assertTrue(requireNotNull(unfollow.body).isOneShot())
+        assertNotNull(unfollow.tag(KugouNoAutomaticReplay::class.java))
         expectRejected {
             KugouArtistLiteMutationPolicy(
                 follow = true, clockSeconds = { 1_700_000_000L },

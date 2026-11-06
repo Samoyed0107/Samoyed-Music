@@ -48,15 +48,16 @@ class Code4RepairProductionWiringTest {
     }
 
     @Test
-    fun liteSavedAccountDetailUnsave_usesLiteV3NotSilentStandardOnlyCallback() {
+    fun liteSavedAccountDetailUnsave_usesExactRootSourceWithoutCanonicalCatalogDependency() {
         val nav = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
         val app = File("src/main/java/com/wenking/samoyedmusic/SamoyedMusicApp.kt").readText()
-        assertTrue(nav.contains("val liteSavedSource = presentation.membership.takeIf"))
-        assertTrue(nav.contains("verifiedLitePlaylistSourceFromGid(creator.providerUserId, creator.providerGid)"))
-        assertTrue(nav.contains("onAccountUnsaveLitePlaylist(action.canonicalPlaylist, verified)"))
-        assertTrue(nav.contains("KugouBackend.STANDARD -> onAccountUnsavePlaylist(action.canonicalPlaylist)"))
-        assertTrue(app.contains("onAccountUnsaveLitePlaylist = { canonicalPlaylist, source ->"))
-        assertTrue(app.contains("accountWriteStateOwner.unsavePlaylist(current, canonicalPlaylist, source)"))
+        val capabilities = File("src/main/java/com/wenking/samoyedmusic/feature/account/write/AccountProductionWriteCapabilities.kt").readText()
+        assertTrue(capabilities.contains("val liteSource = accountLiteSavedSourceIdentity(presentation.membership)"))
+        assertTrue(capabilities.contains("AccountRoutePlaylistWriteAction.UnsaveSaved(canonical, liteSource)"))
+        assertTrue(nav.contains("action.liteSourceIdentity?.let(onAccountUnsaveLitePlaylist)"))
+        assertTrue(nav.contains("action.canonicalPlaylist?.let(onAccountUnsavePlaylist)"))
+        assertTrue(app.contains("onAccountUnsaveLitePlaylist = { source ->"))
+        assertTrue(app.contains("accountWriteStateOwner.unsaveLitePlaylist(current, source)"))
     }
 
     @Test
@@ -89,7 +90,7 @@ class Code4RepairProductionWiringTest {
         assertTrue(source.contains("membershipTracks.providerTotalCount != 0"))
         assertTrue(source.contains("membershipTracks.unresolvedRowCount != 0"))
         // Account Saved route stays available for exact Lite V3 Unsave.
-        assertTrue(nav.contains("onAccountUnsaveLitePlaylist(action.canonicalPlaylist, verified)"))
+        assertTrue(nav.contains("action.liteSourceIdentity?.let(onAccountUnsaveLitePlaylist)"))
         assertTrue(source.contains("return liteEmptySavedPlaylistSourceOrNull(membership)"))
     }
 

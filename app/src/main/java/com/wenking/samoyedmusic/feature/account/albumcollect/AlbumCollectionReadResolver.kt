@@ -28,11 +28,9 @@ internal sealed interface AlbumCollectionRelation {
     /** Matched a unique source=2 row using an independent Catalog Album detail. */
     data class Collected(val providerMembershipListId: String) : AlbumCollectionRelation
 
-    /** Complete account Root and independently verified source=2 schema sample. */
+    /** Complete account Root proves the target source=2 Album relation is absent. */
     data class NotCollected(
         val accountTotalVersion: Long,
-        val proofMembershipListId: String,
-        val proofCatalogAlbumId: String,
     ) : AlbumCollectionRelation
 }
 
@@ -90,12 +88,7 @@ internal suspend fun reconcileAlbumSource2Relations(
             AlbumCollectionRelation.Collected(row.providerListId)
         } else unknown()
     }
-    val anchorIndex = catalogRefs.indices.take(3).firstOrNull { index ->
-        verifyCatalogSource(catalogRefs[index], source2[index].membership.title)
-    } ?: return unknown()
-    return AlbumCollectionRelation.NotCollected(
-        accountTotalVersion,
-        source2[anchorIndex].membership.providerListId,
-        catalogRefs[anchorIndex].nativeId,
-    )
+    // A complete classified Root is authoritative for target absence. Do not require
+    // an unrelated saved Album as an anchor; that would make first collection impossible.
+    return AlbumCollectionRelation.NotCollected(accountTotalVersion)
 }

@@ -308,7 +308,7 @@ fun KcpNavHost(
     onAccountDeleteOwnedPlaylists: (List<String>) -> Unit = {},
     onAccountRenameOwnedPlaylist: (String, String) -> Unit = { _, _ -> },
     onAccountUnsavePlaylist: (RemoteCatalogRef) -> Unit = {},
-    onAccountUnsaveLitePlaylist: (RemoteCatalogRef, LitePlaylistSourceIdentity) -> Unit = { _, _ -> },
+    onAccountUnsaveLitePlaylist: (LitePlaylistSourceIdentity) -> Unit = {},
     onAccountFavorite: (Song) -> Unit = {},
     onAccountRemoveFromOwned: (String, List<RemoteCatalogRef>) -> Unit = { _, _ -> },
     onAccountUnfavorite: (RemoteCatalogRef) -> Unit = {},
@@ -1775,20 +1775,12 @@ fun KcpNavHost(
                         authenticated = accountPlaylistWriteUiEnabled,
                         writePending = accountWritePending,
                     )
-                    // A Lite Saved account row is NOT a Standard playlist route.
-                    // Reconstruct its verified original source from current Root evidence.
-                    val liteSavedSource = presentation.membership.takeIf { membership ->
-                        selectedAccountBackend == KugouBackend.LITE &&
-                            membership.relationship == AccountPlaylistRelationship.Saved &&
-                            membership.providerType == 1 && membership.providerSource == 1 &&
-                            membership.savedResourceKind ==
-                                com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind.Playlist
-                    }?.creator?.let { creator ->
-                        verifiedLitePlaylistSourceFromGid(creator.providerUserId, creator.providerGid)
+                    val accountUnsaveAction =
+                        routeWriteAction as? AccountRoutePlaylistWriteAction.UnsaveSaved
+                    val showAccountUnsave = when (selectedAccountBackend) {
+                        KugouBackend.STANDARD -> accountUnsaveAction?.canonicalPlaylist != null
+                        KugouBackend.LITE -> BuildConfig.DEBUG && accountUnsaveAction?.liteSourceIdentity != null
                     }
-                    val showAccountUnsave = routeWriteAction is AccountRoutePlaylistWriteAction.UnsaveSaved &&
-                        (selectedAccountBackend == KugouBackend.STANDARD ||
-                            (BuildConfig.DEBUG && liteSavedSource != null))
                     val authoritativeSnapshot = when (membershipState) {
                         is AccountPlaylistMembershipPresentationState.Content -> membershipState.snapshot
                         AccountPlaylistMembershipPresentationState.Empty -> AccountPlaylistTrackSnapshot(
@@ -1914,10 +1906,10 @@ fun KcpNavHost(
                                 val action = routeWriteAction as? AccountRoutePlaylistWriteAction.UnsaveSaved
                                 if (action != null && showAccountUnsave) {
                                     when (selectedAccountBackend) {
-                                        KugouBackend.STANDARD -> onAccountUnsavePlaylist(action.canonicalPlaylist)
-                                        KugouBackend.LITE -> liteSavedSource?.let { verified ->
-                                            onAccountUnsaveLitePlaylist(action.canonicalPlaylist, verified)
-                                        }
+                                        KugouBackend.STANDARD ->
+                                            action.canonicalPlaylist?.let(onAccountUnsavePlaylist)
+                                        KugouBackend.LITE ->
+                                            action.liteSourceIdentity?.let(onAccountUnsaveLitePlaylist)
                                     }
                                 }
                             },
@@ -2031,7 +2023,7 @@ fun KcpNavHost(
                                         is AccountLiteRemotePlaylistWriteAction.Save ->
                                             onAccountSaveLitePlaylist(action.canonicalPlaylist, detail.playlist.title, action.source)
                                         is AccountLiteRemotePlaylistWriteAction.Unsave ->
-                                            onAccountUnsaveLitePlaylist(action.canonicalPlaylist, action.source)
+                                            onAccountUnsaveLitePlaylist(action.source)
                                         AccountLiteRemotePlaylistWriteAction.Unavailable -> Unit
                                     }
                                 },
@@ -2237,7 +2229,7 @@ fun KcpNavHost(
                     },
                     isFavorite = false,
                     onFavoriteToggle = null,
-                    onCollectAlbum = { detail, proof ->
+                    onCollectAlbum = { detail, _ ->
                         val albumRef = RemoteCatalogRef.parseCanonicalId(detail.id)
                         val artistIds = detail.artistRefs.mapNotNull { artist ->
                             RemoteCatalogRef.parseCanonicalId(artist.id)
@@ -2250,15 +2242,12 @@ fun KcpNavHost(
                             standardPrivateAuthoritySelected && !accountWritePending &&
                             albumRef?.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
                             albumRef.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Album &&
-                            artistIds.size == 1 && proof.proofCatalogAlbumId != albumRef.nativeId
+                            artistIds.size == 1
                         ) {
                             onAccountCollectAlbum(CollectAlbumCommand(
                                 canonicalAlbum = albumRef,
                                 albumName = detail.title,
                                 artistProviderId = artistIds.single(),
-                                proofSourceAlbumId = proof.proofCatalogAlbumId,
-                                proofMembershipListId = proof.proofMembershipListId,
-                                proofRootVersion = proof.accountTotalVersion,
                             ))
                         }
                     },

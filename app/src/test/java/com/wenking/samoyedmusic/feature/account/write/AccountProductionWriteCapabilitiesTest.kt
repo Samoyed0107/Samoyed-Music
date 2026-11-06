@@ -394,7 +394,7 @@ class AccountProductionWriteCapabilitiesTest {
             accountRoutePlaylistWriteAction(content.playlist("owned")!!, authenticated = true, writePending = false),
         )
         assertEquals(
-            AccountRoutePlaylistWriteAction.UnsaveSaved(saved.canonicalPlaylist!!),
+            AccountRoutePlaylistWriteAction.UnsaveSaved(saved.canonicalPlaylist!!, null),
             accountRoutePlaylistWriteAction(content.playlist("saved")!!, authenticated = true, writePending = false),
         )
         assertEquals(
@@ -404,6 +404,39 @@ class AccountProductionWriteCapabilitiesTest {
         assertEquals(
             AccountRoutePlaylistWriteAction.Unavailable,
             accountRoutePlaylistWriteAction(content.playlist("owned")!!, authenticated = true, writePending = true),
+        )
+    }
+
+    @Test
+    fun liteSavedRouteCanUnsaveWithoutCanonicalPlaylistWhenRootSourceIdentityIsExact() {
+        val saved = playlist("saved-lite", AccountPlaylistRelationship.Saved, canonical = null).copy(
+            providerType = 1,
+            providerSource = 1,
+            savedResourceKind = AccountSavedResourceKind.Playlist,
+            creator = AccountPlaylistCreatorIdentity("99", "Creator", "1234", null),
+        )
+        val content = content(listOf(saved))
+        assertEquals(
+            AccountRoutePlaylistWriteAction.UnsaveSaved(
+                canonicalPlaylist = null,
+                liteSourceIdentity = LitePlaylistSourceIdentity("99", "1234"),
+            ),
+            accountRoutePlaylistWriteAction(
+                content.playlist("saved-lite")!!,
+                authenticated = true,
+                writePending = false,
+            ),
+        )
+        val mismatchedGid = saved.copy(
+            creator = AccountPlaylistCreatorIdentity("99", "Creator", "1234", "collection_0_100_1234_0"),
+        )
+        assertEquals(
+            AccountRoutePlaylistWriteAction.Unavailable,
+            accountRoutePlaylistWriteAction(
+                content(listOf(mismatchedGid)).playlist("saved-lite")!!,
+                authenticated = true,
+                writePending = false,
+            ),
         )
     }
 

@@ -233,6 +233,14 @@ private fun prepareArtistListWire(
         )
 }
 
+internal enum class ArtistExactRsaAuthority { StandardPkcs1, LitePkcs1 }
+
+internal fun artistExactRsaAuthority(profile: KugouRequestProfile): ArtistExactRsaAuthority =
+    when (profile.backend) {
+        KugouBackend.STANDARD -> ArtistExactRsaAuthority.StandardPkcs1
+        KugouBackend.LITE -> ArtistExactRsaAuthority.LitePkcs1
+    }
+
 private fun prepareArtistExactWire(
     request: AuthenticatedRequest,
     credential: AccountCredentialEnvelope,
@@ -269,12 +277,14 @@ private fun prepareArtistExactWire(
         }.toString(),
         tempKey,
     )
-    val proof = standardRsaPkcs1Encrypt(
-        JsonObject().apply {
-            addProperty("clienttime", clientTime)
-            addProperty("key", tempKey)
-        }.toString().toByteArray(StandardCharsets.UTF_8),
-    ).toByteString().hex()
+    val proofPlaintext = JsonObject().apply {
+        addProperty("clienttime", clientTime)
+        addProperty("key", tempKey)
+    }.toString().toByteArray(StandardCharsets.UTF_8)
+    val proof = when (artistExactRsaAuthority(profile)) {
+        ArtistExactRsaAuthority.StandardPkcs1 -> standardRsaPkcs1Encrypt(proofPlaintext)
+        ArtistExactRsaAuthority.LitePkcs1 -> liteRsaPkcs1Encrypt(proofPlaintext)
+    }.toByteString().hex()
     val providerBody = JsonObject().apply {
         addProperty("plat", 0)
         addProperty("userid", userId)

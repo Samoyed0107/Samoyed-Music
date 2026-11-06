@@ -119,14 +119,12 @@ class AlbumCollectionReadResolverTest {
     }
 
     @Test
-    fun absenceIsDefinitiveOnlyWhenSomeSource2AlbumSchemaIsProven() = runBlocking {
+    fun completeRootAbsenceNeedsNoUnrelatedAlbumAnchor() = runBlocking {
         val rows = listOf(row("991", "123"))
-        val verified = reconcileAlbumSource2Relations(rows, ref("456"), 19) { candidate, name ->
-            candidate == ref("123") && name == "CLANNAD Original Soundtrack"
-        }
-        assertEquals(AlbumCollectionRelation.NotCollected(19, "991", "123"), verified)
-        val unverified = reconcileAlbumSource2Relations(rows, ref("456"), 19) { _, _ -> false }
-        assertTrue(unverified is AlbumCollectionRelation.Unknown)
+        val relation = reconcileAlbumSource2Relations(rows, ref("456"), 19) { _, _ -> false }
+        assertEquals(AlbumCollectionRelation.NotCollected(19), relation)
+        val emptyRoot = reconcileAlbumSource2Relations(emptyList(), ref("456"), 20) { _, _ -> false }
+        assertEquals(AlbumCollectionRelation.NotCollected(20), emptyRoot)
     }
 
     @Test
@@ -139,7 +137,7 @@ class AlbumCollectionReadResolverTest {
         assertTrue(invalid is AlbumCollectionRelation.Unknown)
 
         val absent = reconcileAlbumSource2Relations(emptyList(), ref("456"), 19) { _, _ -> true }
-        assertTrue(absent is AlbumCollectionRelation.Unknown)
+        assertEquals(AlbumCollectionRelation.NotCollected(19), absent)
     }
 
     @Test
@@ -158,14 +156,12 @@ class AlbumCollectionReadResolverTest {
     }
 
     @Test
-    fun aSimilarTitleIsNeverUsedAsAlbumIdentity() = runBlocking {
+    fun unrelatedTitleNeverActsAsAlbumAbsenceAnchor() = runBlocking {
         val relation = reconcileAlbumSource2Relations(
             listOf(row("991", "123", "第二天堂")),
             ref("456"),
             19,
-        ) { candidate, name ->
-            candidate == ref("456") || name == "Another Album"
-        }
-        assertTrue(relation is AlbumCollectionRelation.Unknown)
+        ) { _, _ -> false }
+        assertEquals(AlbumCollectionRelation.NotCollected(19), relation)
     }
 }

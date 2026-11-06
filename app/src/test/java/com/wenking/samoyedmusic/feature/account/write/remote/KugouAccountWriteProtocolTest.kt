@@ -70,9 +70,6 @@ class KugouAccountWriteProtocolTest {
             canonicalAlbum = albumRef,
             albumName = "第二天堂",
             artistProviderId = 1574L,
-            proofSourceAlbumId = "1001",
-            proofMembershipListId = "9902",
-            proofRootVersion = 18L,
         )
         val request = KugouAccountWriteRequestFactory().collectAlbum(command)
         assertEquals("/cloudlist.service/v5/add_list", request.endpoint)

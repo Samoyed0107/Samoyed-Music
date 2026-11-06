@@ -1537,21 +1537,12 @@ fun SamoyedMusicApp(
                             accountWriteStateOwner.unsavePlaylist(current, canonicalPlaylist)
                         }
                     },
-                    onAccountUnsaveLitePlaylist = { canonicalPlaylist, source ->
+                    onAccountUnsaveLitePlaylist = { source ->
                         val current = authenticatedRequestContext
-                        val action = if (current != null && BuildConfig.DEBUG && selectedBackend == KugouBackend.LITE) {
-                            accountLiteRemotePlaylistWriteAction(
-                                presentation = currentAccountLibraryPresentation(),
-                                canonicalPlaylist = canonicalPlaylist,
-                                source = source,
-                                authenticated = true,
-                                writePending = accountWriteStateOwner.state is AccountWriteState.Pending,
-                            )
-                        } else {
-                            AccountLiteRemotePlaylistWriteAction.Unavailable
-                        }
-                        if (current != null && action is AccountLiteRemotePlaylistWriteAction.Unsave) {
-                            accountWriteStateOwner.unsavePlaylist(current, canonicalPlaylist, source)
+                        if (current != null && BuildConfig.DEBUG && selectedBackend == KugouBackend.LITE &&
+                            accountWriteStateOwner.state !is AccountWriteState.Pending
+                        ) {
+                            accountWriteStateOwner.unsaveLitePlaylist(current, source)
                         }
                     },
                     onAccountFavorite = ::toggleAccountFavorite,

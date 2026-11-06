@@ -12,13 +12,17 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.MutationAdmission
+import com.wenking.samoyedmusic.feature.account.auth.MutationAuthorityEpoch
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -413,6 +417,136 @@ class AccountWriteStateOwnerTest {
     }
 
     @Test
+    fun capturedMutationAdmission_isOneShotEvenWhenAuthorityStaysCurrent() {
+        var revision = 7L
+        val authority = MutationAuthorityEpoch { revision }
+        val admission = authority.capture { true }
+        var claims = 0
+        assertTrue(admission.tryClaim { claims += 1; true })
+        assertFalse(admission.tryClaim { claims += 1; true })
+        assertEquals(1, claims)
+    }
+
+    @Test
+    fun songPreSuspended_thenStandardLiteStandardAba_revokesBeforeProviderDispatch() {
+        val scope = TestScope(StandardTestDispatcher())
+        val standard = context("same-user", 31, KugouSessionNamespace.STANDARD)
+        val lite = context("same-user", 31, KugouSessionNamespace.LITE)
+        var current: AuthenticatedRequestContext? = standard
+        var backendRevision = 100L
+        val enteredPre = CompletableDeferred<Unit>()
+        val releasePre = CompletableDeferred<Unit>()
+        var providerDispatches = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> error("legacy path must not be used") },
+                favoriteWithAdmission = { _, _, admission ->
+                    enteredPre.complete(Unit)
+                    releasePre.await()
+                    if (admission.tryClaim { true }) {
+                        providerDispatches += 1
+                        AccountWriteOutcome.Succeeded()
+                    } else {
+                        AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession)
+                    }
+                },
+            ),
+            currentContext = { current },
+            currentBackendAuthorityRevision = { backendRevision },
+            requestScope = scope,
+        )
+        owner.favoriteSong(standard, song())
+        scope.runCurrent()
+        assertTrue("repository PRE must actually be suspended", enteredPre.isCompleted)
+        assertEquals(0, providerDispatches)
+        current = lite
+        backendRevision += 1
+        owner.refreshAuthBinding()
+        current = standard
+        backendRevision += 1
+        owner.refreshAuthBinding()
+        releasePre.complete(Unit)
+        scope.advanceUntilIdle()
+        assertEquals("revoked ABA intent must dispatch zero provider writes", 0, providerDispatches)
+        assertEquals(AccountWriteState.Idle, owner.state)
+    }
+
+    @Test
+    fun createPreSuspended_sameAccountBackendRevisionChange_revokesBeforeDispatch() {
+        val scope = TestScope(StandardTestDispatcher())
+        val standard = context("same-user", 32, KugouSessionNamespace.STANDARD)
+        var backendRevision = 200L
+        val enteredPre = CompletableDeferred<Unit>()
+        val releasePre = CompletableDeferred<Unit>()
+        var providerDispatches = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> error("unexpected") },
+                createWithAdmission = { _, _, admission ->
+                    enteredPre.complete(Unit)
+                    releasePre.await()
+                    if (admission.tryClaim { true }) {
+                        providerDispatches += 1
+                        AccountWriteOutcome.Succeeded("created")
+                    } else {
+                        AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession)
+                    }
+                },
+            ),
+            currentContext = { standard },
+            currentBackendAuthorityRevision = { backendRevision },
+            requestScope = scope,
+        )
+        owner.createPlaylist(standard, CreatePlaylistCommand("Test", 0))
+        scope.runCurrent()
+        assertTrue(enteredPre.isCompleted)
+        backendRevision += 1
+        owner.refreshAuthBinding()
+        releasePre.complete(Unit)
+        scope.advanceUntilIdle()
+        assertEquals(0, providerDispatches)
+        assertEquals(AccountWriteState.Idle, owner.state)
+    }
+
+    @Test
+    fun batchUsesFreshAdmissionPerTargetAfterRevisionChange() {
+        val scope = TestScope(StandardTestDispatcher())
+        val ctx = context("same-user", 33)
+        var revision = 300L
+        var sends = 0
+        lateinit var owner: AccountWriteStateOwner
+        owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> error("unexpected") },
+                removeWithAdmissionFactory = { _, ids, _, nextAdmission ->
+                    val results = mutableListOf<AccountWriteTargetResult>()
+                    if (nextAdmission().tryClaim { true }) {
+                        sends += 1
+                        results += AccountWriteTargetResult(ids[0], AccountWriteOutcome.Succeeded())
+                    }
+                    revision += 1
+                    owner.refreshAuthBinding()
+                    val second = if (nextAdmission().tryClaim { true }) {
+                        sends += 1
+                        AccountWriteOutcome.Succeeded()
+                    } else {
+                        AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession)
+                    }
+                    results += AccountWriteTargetResult(ids[1], second)
+                    AccountWriteMultiTargetResult(results)
+                },
+            ),
+            currentContext = { ctx },
+            currentBackendAuthorityRevision = { revision },
+            requestScope = scope,
+        )
+        owner.removeTracksFromOwnedPlaylists(ctx, listOf("a", "b"), listOf(song().canonicalSong))
+        scope.advanceUntilIdle()
+        assertEquals(1, sends)
+        assertEquals(AccountWriteState.Idle, owner.state)
+    }
+
+    @Test
     fun renameFromOldAccountCannotPublishOrRefreshAfterAuthorityChanges() {
         val scope = TestScope(StandardTestDispatcher())
         val original = context("user-a", 21)
@@ -470,16 +604,36 @@ class AccountWriteStateOwnerTest {
         private val create: suspend (AuthenticatedRequestContext, CreatePlaylistCommand) -> AccountWriteOutcome = { _, _ -> error("unexpected") },
         private val rename: suspend (AuthenticatedRequestContext, RenameOwnedPlaylistCommand) -> AccountWriteOutcome = { _, _ -> error("unexpected") },
         private val remove: suspend (AuthenticatedRequestContext, List<String>, List<RemoteCatalogRef>) -> AccountWriteMultiTargetResult = { _, _, _ -> error("unexpected") },
+        private val favoriteWithAdmission: (suspend (AuthenticatedRequestContext, AccountWriteSong, MutationAdmission) -> AccountWriteOutcome)? = null,
+        private val createWithAdmission: (suspend (AuthenticatedRequestContext, CreatePlaylistCommand, MutationAdmission) -> AccountWriteOutcome)? = null,
+        private val removeWithAdmissionFactory: (suspend (AuthenticatedRequestContext, List<String>, List<RemoteCatalogRef>, () -> MutationAdmission) -> AccountWriteMultiTargetResult)? = null,
     ) : AccountWriteRepository {
         override suspend fun favoriteSong(context: AuthenticatedRequestContext, song: AccountWriteSong) = favorite(context, song)
+        override suspend fun favoriteSong(
+            context: AuthenticatedRequestContext,
+            song: AccountWriteSong,
+            mutationAdmission: MutationAdmission,
+        ) = favoriteWithAdmission?.invoke(context, song, mutationAdmission) ?: favorite(context, song)
         override suspend fun unfavoriteSong(context: AuthenticatedRequestContext, song: RemoteCatalogRef) = unexpected()
         override suspend fun createPlaylist(context: AuthenticatedRequestContext, command: CreatePlaylistCommand) = create(context, command)
+        override suspend fun createPlaylist(
+            context: AuthenticatedRequestContext,
+            command: CreatePlaylistCommand,
+            mutationAdmission: MutationAdmission,
+        ) = createWithAdmission?.invoke(context, command, mutationAdmission) ?: create(context, command)
         override suspend fun renameOwnedPlaylist(context: AuthenticatedRequestContext, command: RenameOwnedPlaylistCommand) = rename(context, command)
         override suspend fun deletePlaylist(context: AuthenticatedRequestContext, providerListId: String) = unexpected()
         override suspend fun savePlaylist(context: AuthenticatedRequestContext, command: SavePlaylistCommand) = unexpected()
         override suspend fun unsavePlaylist(context: AuthenticatedRequestContext, canonicalPlaylist: RemoteCatalogRef) = unexpected()
         override suspend fun addTracksToOwnedPlaylists(context: AuthenticatedRequestContext, destinationProviderListIds: List<String>, songs: List<AccountWriteSong>) = unexpectedTargets()
         override suspend fun removeTracksFromOwnedPlaylists(context: AuthenticatedRequestContext, destinationProviderListIds: List<String>, songs: List<RemoteCatalogRef>) = remove(context, destinationProviderListIds, songs)
+        override suspend fun removeTracksFromOwnedPlaylists(
+            context: AuthenticatedRequestContext,
+            destinationProviderListIds: List<String>,
+            songs: List<RemoteCatalogRef>,
+            mutationAdmissionFactory: () -> MutationAdmission,
+        ) = removeWithAdmissionFactory?.invoke(context, destinationProviderListIds, songs, mutationAdmissionFactory)
+            ?: remove(context, destinationProviderListIds, songs)
 
         private fun unexpected(): AccountWriteOutcome = error("unexpected")
         private fun unexpectedTargets(): AccountWriteMultiTargetResult = error("unexpected")

@@ -17,8 +17,10 @@ import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_ADD_S
 import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_DELETE_SONGS_PURPOSE
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.nio.charset.StandardCharsets
+import okio.BufferedSink
 
 internal class KugouAccountReadAuthenticatedPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },
@@ -185,9 +187,11 @@ private fun prepareAccountCloudListWire(
         dfid = dfid,
         userId = userId,
     )
+    val baseBody = body.toRequestBody(JSON_MEDIA_TYPE)
+    val providerBody = if (noAutomaticReplay) OneShotAccountCloudListRequestBody(baseBody) else baseBody
     val builder = Request.Builder()
         .url(providerUrl)
-        .post(body.toRequestBody(JSON_MEDIA_TYPE))
+        .post(providerBody)
         .kugouAndroidHeaders(
             context = providerContext,
             clientTime = clientTime,
@@ -207,6 +211,15 @@ private fun prepareAccountCloudListWire(
             if (rawResponse) response.bodyBytes else null
         },
     )
+}
+
+private class OneShotAccountCloudListRequestBody(
+    private val delegate: RequestBody,
+) : RequestBody() {
+    override fun contentType() = delegate.contentType()
+    override fun contentLength(): Long = delegate.contentLength()
+    override fun isOneShot(): Boolean = true
+    override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
 }
 
 private fun validateAddSongV7Identities(body: JsonObject) {

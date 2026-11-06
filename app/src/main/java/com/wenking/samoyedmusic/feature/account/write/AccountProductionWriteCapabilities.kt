@@ -6,6 +6,7 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteFavoriteWriteMetadata
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
+import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembership
 import com.wenking.samoyedmusic.feature.account.library.AccountSavedResourceKind
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
@@ -69,7 +70,10 @@ fun accountFavoriteSourcePreflightAllowed(
 
 sealed interface AccountRoutePlaylistWriteAction {
     data class DeleteOwned(val routeRef: AccountPlaylistRouteRef) : AccountRoutePlaylistWriteAction
-    data class UnsaveSaved(val canonicalPlaylist: RemoteCatalogRef) : AccountRoutePlaylistWriteAction
+    data class UnsaveSaved(
+        val canonicalPlaylist: RemoteCatalogRef?,
+        val liteSourceIdentity: LitePlaylistSourceIdentity?,
+    ) : AccountRoutePlaylistWriteAction
     data object Unavailable : AccountRoutePlaylistWriteAction
 }
 
@@ -309,11 +313,38 @@ fun accountRoutePlaylistWriteAction(
     return when (presentation.membership.relationship) {
         AccountPlaylistRelationship.Owned ->
             AccountRoutePlaylistWriteAction.DeleteOwned(presentation.routeRef)
-        AccountPlaylistRelationship.Saved -> presentation.membership.canonicalPlaylist
-            ?.let(AccountRoutePlaylistWriteAction::UnsaveSaved)
-            ?: AccountRoutePlaylistWriteAction.Unavailable
+        AccountPlaylistRelationship.Saved -> {
+            val canonical = presentation.membership.canonicalPlaylist
+            val liteSource = accountLiteSavedSourceIdentity(presentation.membership)
+            if (canonical != null || liteSource != null) {
+                AccountRoutePlaylistWriteAction.UnsaveSaved(canonical, liteSource)
+            } else {
+                AccountRoutePlaylistWriteAction.Unavailable
+            }
+        }
         AccountPlaylistRelationship.Unknown -> AccountRoutePlaylistWriteAction.Unavailable
     }
+}
+
+internal fun accountLiteSavedSourceIdentity(
+    membership: AccountPlaylistMembership,
+): LitePlaylistSourceIdentity? {
+    if (membership.relationship != AccountPlaylistRelationship.Saved ||
+        membership.providerType != 1 || membership.providerSource != 1 ||
+        membership.savedResourceKind != AccountSavedResourceKind.Playlist
+    ) return null
+    val creator = membership.creator ?: return null
+    val userId = creator.providerUserId?.toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
+    val sourceListId = creator.providerListId?.toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
+    val gid = creator.providerGid?.takeIf(String::isNotBlank)
+    if (gid != null) {
+        val parts = gid.split('_')
+        if (parts.size != 5 || parts[0] != "collection") return null
+        val gidUserId = parts[2].toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
+        val gidListId = parts[3].toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
+        if (gidUserId != userId || gidListId != sourceListId) return null
+    }
+    return LitePlaylistSourceIdentity(userId, sourceListId, gid)
 }
 
 fun accountRemotePlaylistWriteAction(

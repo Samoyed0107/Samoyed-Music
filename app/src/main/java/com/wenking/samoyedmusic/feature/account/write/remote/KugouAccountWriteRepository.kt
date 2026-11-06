@@ -62,8 +62,14 @@ internal class KugouAccountWriteRepository(
     override suspend fun favoriteSong(
         context: AuthenticatedRequestContext,
         song: AccountWriteSong,
+    ): AccountWriteOutcome = favoriteSong(context, song, MutationAdmission.Always)
+
+    override suspend fun favoriteSong(
+        context: AuthenticatedRequestContext,
+        song: AccountWriteSong,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
-        if (context.isLiteSession()) return favoriteSongLite(context, song)
+        if (context.isLiteSession()) return favoriteSongLite(context, song, mutationAdmission)
         val libraryRead = readLibrary(context)
         val library = libraryRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(libraryRead.failure))
         val favorites = library.favorites ?: return AccountWriteOutcome.Failed(AccountWriteFailure.FavoritesUnavailable)
@@ -87,7 +93,7 @@ internal class KugouAccountWriteRepository(
         } catch (_: IllegalArgumentException) {
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         }
-        val write = execute(context, request, false)
+        val write = execute(context, request, false, mutationAdmission = mutationAdmission)
         val post = readMembership(context, favorites.providerListId, providerType)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
         return when {
@@ -100,9 +106,15 @@ internal class KugouAccountWriteRepository(
     override suspend fun unfavoriteSong(
         context: AuthenticatedRequestContext,
         song: RemoteCatalogRef,
+    ): AccountWriteOutcome = unfavoriteSong(context, song, MutationAdmission.Always)
+
+    override suspend fun unfavoriteSong(
+        context: AuthenticatedRequestContext,
+        song: RemoteCatalogRef,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
         requireSong(song)
-        if (context.isLiteSession()) return unfavoriteSongLite(context, song)
+        if (context.isLiteSession()) return unfavoriteSongLite(context, song, mutationAdmission)
         val libraryRead = readLibrary(context)
         val library = libraryRead.value ?: return AccountWriteOutcome.Failed(libraryRead.failure!!)
         val favorites = library.favorites ?: return AccountWriteOutcome.NoOpAlreadySatisfied
@@ -122,7 +134,7 @@ internal class KugouAccountWriteRepository(
         } catch (_: IllegalArgumentException) {
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         }
-        val write = execute(context, request, false)
+        val write = execute(context, request, false, mutationAdmission = mutationAdmission)
         val post = readMembership(context, favorites.providerListId, providerType)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
         return if (!postSnapshot.contains(song)) AccountWriteOutcome.Succeeded()
@@ -142,25 +154,14 @@ internal class KugouAccountWriteRepository(
         // Album V5 source=2 is a controlled Debug candidate until live acceptance.
         if (!com.wenking.samoyedmusic.BuildConfig.DEBUG ||
             context.sessionNamespace != KugouSessionNamespace.STANDARD ||
-            context.sessionGeneration.namespace != context.sessionNamespace ||
-            command.canonicalAlbum.nativeId == command.proofSourceAlbumId
+            context.sessionGeneration.namespace != context.sessionNamespace
         ) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
 
         val pre = readLibrary(context)
         val root = pre.value ?: return AccountWriteOutcome.Failed(requireNotNull(pre.failure))
-        if (root.totalVersion < command.proofRootVersion) {
-            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
-        }
         val preTruth = validateAlbumRelationshipTruth(root.playlists)
         val source2 = (preTruth as? AlbumRelationshipTruthValidation.Complete)?.albums
             ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
-        val proof = source2.filter {
-            it.membership.providerListId == command.proofMembershipListId &&
-                it.catalogAlbum.nativeId == command.proofSourceAlbumId
-        }
-        if (proof.size != 1) {
-            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
-        }
         val before = source2.filter { it.catalogAlbum == command.canonicalAlbum }
         if (before.size > 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         if (before.size == 1) return AccountWriteOutcome.NoOpAlreadySatisfied
@@ -379,8 +380,14 @@ internal class KugouAccountWriteRepository(
     override suspend fun createPlaylist(
         context: AuthenticatedRequestContext,
         command: CreatePlaylistCommand,
+    ): AccountWriteOutcome = createPlaylist(context, command, MutationAdmission.Always)
+
+    override suspend fun createPlaylist(
+        context: AuthenticatedRequestContext,
+        command: CreatePlaylistCommand,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
-        if (context.isLiteSession()) return createLitePlaylist(context, command)
+        if (context.isLiteSession()) return createLitePlaylist(context, command, mutationAdmission)
         // Obtain current authoritative root before writing. A repeated create cannot be
         // reconciled by title alone; provider listid is still required for success.
         val pre = readLibrary(context)
@@ -392,6 +399,7 @@ internal class KugouAccountWriteRepository(
             requestFactory.createPlaylist(command),
             requireProviderListId = true,
             responseParserOverride = responseParser::parseCreate,
+            mutationAdmission = mutationAdmission,
         )
         when (write) {
             WriteAttempt.TransportAmbiguous, WriteAttempt.UnknownAcknowledgement ->
@@ -509,8 +517,14 @@ internal class KugouAccountWriteRepository(
     override suspend fun deletePlaylist(
         context: AuthenticatedRequestContext,
         providerListId: String,
+    ): AccountWriteOutcome = deletePlaylist(context, providerListId, MutationAdmission.Always)
+
+    override suspend fun deletePlaylist(
+        context: AuthenticatedRequestContext,
+        providerListId: String,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
-        if (context.isLiteSession()) return deleteLiteOwnedPlaylist(context, providerListId)
+        if (context.isLiteSession()) return deleteLiteOwnedPlaylist(context, providerListId, mutationAdmission)
         if (providerListId.isBlank()) return AccountWriteOutcome.Failed(AccountWriteFailure.TargetMissing)
         val pre = readLibrary(context)
         val snapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
@@ -523,7 +537,10 @@ internal class KugouAccountWriteRepository(
         val target = deleteContext(snapshot, matches.single())
             ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
 
-        val write = execute(context, requestFactory.deletePlaylist(target), false)
+        val write = execute(
+            context, requestFactory.deletePlaylist(target), false,
+            mutationAdmission = mutationAdmission,
+        )
         val post = readLibrary(context)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
         return if (postSnapshot.playlists.none { it.providerListId == providerListId }) {
@@ -536,15 +553,24 @@ internal class KugouAccountWriteRepository(
     override suspend fun savePlaylist(
         context: AuthenticatedRequestContext,
         command: SavePlaylistCommand,
+    ): AccountWriteOutcome = savePlaylist(context, command, MutationAdmission.Always)
+
+    override suspend fun savePlaylist(
+        context: AuthenticatedRequestContext,
+        command: SavePlaylistCommand,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
-        if (context.isLiteSession()) return saveLitePlaylist(context, command)
+        if (context.isLiteSession()) return saveLitePlaylist(context, command, mutationAdmission)
         val pre = readLibrary(context)
         val snapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
         val existing = snapshot.savedRows(command.canonicalPlaylist)
         if (existing.size > 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         if (existing.size == 1) return AccountWriteOutcome.NoOpAlreadySatisfied
 
-        val write = execute(context, requestFactory.savePlaylist(command), requireProviderListId = true)
+        val write = execute(
+            context, requestFactory.savePlaylist(command), requireProviderListId = true,
+            mutationAdmission = mutationAdmission,
+        )
         val post = readLibrary(context)
         val rows = post.value?.savedRows(command.canonicalPlaylist) ?: return AccountWriteOutcome.Ambiguous
         return when {
@@ -570,6 +596,12 @@ internal class KugouAccountWriteRepository(
     override suspend fun unsavePlaylist(
         context: AuthenticatedRequestContext,
         canonicalPlaylist: RemoteCatalogRef,
+    ): AccountWriteOutcome = unsavePlaylist(context, canonicalPlaylist, MutationAdmission.Always)
+
+    override suspend fun unsavePlaylist(
+        context: AuthenticatedRequestContext,
+        canonicalPlaylist: RemoteCatalogRef,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
         requirePlaylist(canonicalPlaylist)
         if (context.isLiteSession()) {
@@ -584,7 +616,10 @@ internal class KugouAccountWriteRepository(
         val deleteTarget = deleteContext(snapshot, target)
             ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
 
-        val write = execute(context, requestFactory.unsavePlaylist(deleteTarget), false)
+        val write = execute(
+            context, requestFactory.unsavePlaylist(deleteTarget), false,
+            mutationAdmission = mutationAdmission,
+        )
         val post = readLibrary(context)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
         return if (
@@ -601,19 +636,48 @@ internal class KugouAccountWriteRepository(
         context: AuthenticatedRequestContext,
         canonicalPlaylist: RemoteCatalogRef,
         liteSourceIdentity: LitePlaylistSourceIdentity,
+    ): AccountWriteOutcome = unsavePlaylist(
+        context, canonicalPlaylist, liteSourceIdentity, MutationAdmission.Always,
+    )
+
+    override suspend fun unsavePlaylist(
+        context: AuthenticatedRequestContext,
+        canonicalPlaylist: RemoteCatalogRef,
+        liteSourceIdentity: LitePlaylistSourceIdentity,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
         requirePlaylist(canonicalPlaylist)
         return if (context.isLiteSession()) {
-            unsaveLitePlaylist(context, liteSourceIdentity)
+            unsaveLitePlaylistInternal(context, liteSourceIdentity, mutationAdmission)
         } else {
-            unsavePlaylist(context, canonicalPlaylist)
+            unsavePlaylist(context, canonicalPlaylist, mutationAdmission)
         }
+    }
+
+    override suspend fun unsaveLitePlaylist(
+        context: AuthenticatedRequestContext,
+        liteSourceIdentity: LitePlaylistSourceIdentity,
+        mutationAdmission: MutationAdmission,
+    ): AccountWriteOutcome {
+        if (!context.isLiteSession()) {
+            return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        }
+        return unsaveLitePlaylistInternal(context, liteSourceIdentity, mutationAdmission)
     }
 
     override suspend fun addTracksToOwnedPlaylists(
         context: AuthenticatedRequestContext,
         destinationProviderListIds: List<String>,
         songs: List<AccountWriteSong>,
+    ): AccountWriteMultiTargetResult = addTracksToOwnedPlaylists(
+        context, destinationProviderListIds, songs, { MutationAdmission.Always },
+    )
+
+    override suspend fun addTracksToOwnedPlaylists(
+        context: AuthenticatedRequestContext,
+        destinationProviderListIds: List<String>,
+        songs: List<AccountWriteSong>,
+        mutationAdmissionFactory: () -> MutationAdmission,
     ): AccountWriteMultiTargetResult {
         val destinations = destinationProviderListIds.distinct()
         if (songs.map { it.canonicalSong }.distinct().size != songs.size) {
@@ -626,24 +690,42 @@ internal class KugouAccountWriteRepository(
         }
         val originalInputCount = songs.size
         val requestedSongs = songs.mapIndexed { index, song -> IndexedWriteSong(index, song) }
-        return AccountWriteMultiTargetResult(destinations.map { providerListId ->
-            AccountWriteTargetResult(
-                providerListId,
-                addTracksToOwnedPlaylist(context, providerListId, requestedSongs, originalInputCount),
+        val results = mutableListOf<AccountWriteTargetResult>()
+        for (providerListId in destinations) {
+            val outcome = addTracksToOwnedPlaylist(
+                context, providerListId, requestedSongs, originalInputCount, mutationAdmissionFactory(),
             )
-        })
+            results += AccountWriteTargetResult(providerListId, outcome)
+            if (outcome == AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession)) break
+        }
+        return AccountWriteMultiTargetResult(results)
     }
 
     override suspend fun removeTracksFromOwnedPlaylists(
         context: AuthenticatedRequestContext,
         destinationProviderListIds: List<String>,
         songs: List<RemoteCatalogRef>,
+    ): AccountWriteMultiTargetResult = removeTracksFromOwnedPlaylists(
+        context, destinationProviderListIds, songs, { MutationAdmission.Always },
+    )
+
+    override suspend fun removeTracksFromOwnedPlaylists(
+        context: AuthenticatedRequestContext,
+        destinationProviderListIds: List<String>,
+        songs: List<RemoteCatalogRef>,
+        mutationAdmissionFactory: () -> MutationAdmission,
     ): AccountWriteMultiTargetResult {
         val requestedSongs = songs.onEach(::requireSong).distinct()
         val destinations = destinationProviderListIds.distinct()
-        return AccountWriteMultiTargetResult(destinations.map { providerListId ->
-            AccountWriteTargetResult(providerListId, removeTracksFromOwnedPlaylist(context, providerListId, requestedSongs))
-        })
+        val results = mutableListOf<AccountWriteTargetResult>()
+        for (providerListId in destinations) {
+            val outcome = removeTracksFromOwnedPlaylist(
+                context, providerListId, requestedSongs, mutationAdmissionFactory(),
+            )
+            results += AccountWriteTargetResult(providerListId, outcome)
+            if (outcome == AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession)) break
+        }
+        return AccountWriteMultiTargetResult(results)
     }
 
     private suspend fun addTracksToOwnedPlaylist(
@@ -651,8 +733,11 @@ internal class KugouAccountWriteRepository(
         providerListId: String,
         songs: List<IndexedWriteSong>,
         originalInputCount: Int,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
-        if (context.isLiteSession()) return addTracksToOwnedLitePlaylist(context, providerListId, songs)
+        if (context.isLiteSession()) return addTracksToOwnedLitePlaylist(
+            context, providerListId, songs, mutationAdmission = mutationAdmission,
+        )
         if (songs.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
         val targetRead = readOwnedTarget(context, providerListId)
         val target = targetRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(targetRead.failure))
@@ -685,7 +770,7 @@ internal class KugouAccountWriteRepository(
         } catch (_: IllegalArgumentException) {
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         }
-        val write = execute(context, request, false)
+        val write = execute(context, request, false, mutationAdmission = mutationAdmission)
 
         val post = readMembership(context, providerListId, providerType)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
@@ -699,8 +784,11 @@ internal class KugouAccountWriteRepository(
         context: AuthenticatedRequestContext,
         providerListId: String,
         songs: List<RemoteCatalogRef>,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
-        if (context.isLiteSession()) return removeTracksFromOwnedLitePlaylist(context, providerListId, songs)
+        if (context.isLiteSession()) return removeTracksFromOwnedLitePlaylist(
+            context, providerListId, songs, mutationAdmission = mutationAdmission,
+        )
         if (songs.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
         val targetRead = readOwnedTarget(context, providerListId)
         val target = targetRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(targetRead.failure))
@@ -740,7 +828,7 @@ internal class KugouAccountWriteRepository(
         } catch (_: IllegalArgumentException) {
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         }
-        val write = execute(context, request, false)
+        val write = execute(context, request, false, mutationAdmission = mutationAdmission)
 
         val post = readMembership(context, providerListId, providerType)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
@@ -758,6 +846,7 @@ internal class KugouAccountWriteRepository(
     private suspend fun favoriteSongLite(
         context: AuthenticatedRequestContext,
         song: AccountWriteSong,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
         val rootRead = readLibrary(context)
         val root = rootRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(rootRead.failure))
@@ -773,12 +862,14 @@ internal class KugouAccountWriteRepository(
             favorites.providerListId,
             listOf(IndexedWriteSong(0, song)),
             prevalidatedOwnedTarget = favorites,
+            mutationAdmission = mutationAdmission,
         )
     }
 
     private suspend fun unfavoriteSongLite(
         context: AuthenticatedRequestContext,
         song: RemoteCatalogRef,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
         val rootRead = readLibrary(context)
         val root = rootRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(rootRead.failure))
@@ -791,12 +882,14 @@ internal class KugouAccountWriteRepository(
         return removeTracksFromOwnedLitePlaylist(
             context, favorites.providerListId, listOf(song),
             prevalidatedOwnedTarget = favorites,
+            mutationAdmission = mutationAdmission,
         )
     }
 
     private suspend fun createLitePlaylist(
         context: AuthenticatedRequestContext,
         command: CreatePlaylistCommand,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
         if (command.providerPrivateFlag != 0 || !liteAuthorityAccepted(context, LITE_V4_CREATE_OWNED_CONTRACT)) {
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
@@ -813,6 +906,7 @@ internal class KugouAccountWriteRepository(
             request,
             requireProviderListId = true,
             responseParserOverride = liteResponseParser::parseAddList,
+            mutationAdmission = mutationAdmission,
         )
         if (write !is WriteAttempt.Accepted) {
             return when (write) {
@@ -850,6 +944,7 @@ internal class KugouAccountWriteRepository(
     private suspend fun saveLitePlaylist(
         context: AuthenticatedRequestContext,
         command: SavePlaylistCommand,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
         val source = command.liteSourceIdentity
         if (source == null) {
@@ -892,6 +987,7 @@ internal class KugouAccountWriteRepository(
             request,
             requireProviderListId = true,
             responseParserOverride = liteResponseParser::parseAddList,
+            mutationAdmission = mutationAdmission,
         )
         traceLiteSave("ack", when (write) {
             is WriteAttempt.Accepted -> "accepted"
@@ -934,6 +1030,7 @@ internal class KugouAccountWriteRepository(
     private suspend fun deleteLiteOwnedPlaylist(
         context: AuthenticatedRequestContext,
         providerListId: String,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
         if (providerListId.isBlank() || !liteAuthorityAccepted(context, LITE_V3_DELETE_OWNED_CONTRACT)) {
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
@@ -967,6 +1064,7 @@ internal class KugouAccountWriteRepository(
             request,
             requireProviderListId = false,
             responseParserOverride = liteResponseParser::parseDeleteList,
+            mutationAdmission = mutationAdmission,
         )
         val postRead = readLibrary(context)
         val post = postRead.value ?: return AccountWriteOutcome.Ambiguous
@@ -979,9 +1077,10 @@ internal class KugouAccountWriteRepository(
         }
     }
 
-    private suspend fun unsaveLitePlaylist(
+    private suspend fun unsaveLitePlaylistInternal(
         context: AuthenticatedRequestContext,
         source: LitePlaylistSourceIdentity,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
         if (!liteAuthorityAccepted(context, LITE_V3_UNSAVE_PLAYLIST_CONTRACT)) {
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
@@ -989,7 +1088,6 @@ internal class KugouAccountWriteRepository(
         val preRead = readLibrary(context)
         val pre = preRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(preRead.failure))
         val rows = pre.savedRows(source)
-        if (rows.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
         if (rows.size != 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val target = rows.single()
         if (target.providerType != 1 || target.relationship != AccountPlaylistRelationship.Saved) {
@@ -1012,6 +1110,7 @@ internal class KugouAccountWriteRepository(
             request,
             requireProviderListId = false,
             responseParserOverride = liteResponseParser::parseDeleteList,
+            mutationAdmission = mutationAdmission,
         )
         val postRead = readLibrary(context)
         val post = postRead.value ?: return AccountWriteOutcome.Ambiguous
@@ -1031,6 +1130,7 @@ internal class KugouAccountWriteRepository(
         providerListId: String,
         songs: List<IndexedWriteSong>,
         prevalidatedOwnedTarget: AccountPlaylistMembership? = null,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
         if (songs.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
         if (!liteAuthorityAccepted(context, LITE_V4_ADD_SONGS_CONTRACT)) {
@@ -1085,6 +1185,7 @@ internal class KugouAccountWriteRepository(
             request,
             requireProviderListId = false,
             responseParserOverride = liteResponseParser::parseAddSongs,
+            mutationAdmission = mutationAdmission,
         )
         val postRead = readMembership(context, providerListId, providerType)
         val post = postRead.value ?: return AccountWriteOutcome.Ambiguous
@@ -1108,6 +1209,7 @@ internal class KugouAccountWriteRepository(
         providerListId: String,
         songs: List<RemoteCatalogRef>,
         prevalidatedOwnedTarget: AccountPlaylistMembership? = null,
+        mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
         if (songs.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
         if (!liteAuthorityAccepted(context, LITE_V4_DELETE_SONGS_CONTRACT)) {
@@ -1167,6 +1269,7 @@ internal class KugouAccountWriteRepository(
             request,
             requireProviderListId = false,
             responseParserOverride = liteResponseParser::parseDeleteSongs,
+            mutationAdmission = mutationAdmission,
         )
         val postRead = readMembership(context, providerListId, providerType)
         val post = postRead.value ?: return AccountWriteOutcome.Ambiguous
@@ -1330,7 +1433,12 @@ internal class KugouAccountWriteRepository(
         request: AuthenticatedRequest,
         requireProviderListId: Boolean,
         responseParserOverride: ((com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse) -> KugouWriteResponseResult)? = null,
+        mutationAdmission: MutationAdmission = MutationAdmission.Always,
     ): WriteAttempt {
+        if (!mutationAdmission.tryClaim {
+                context.sessionGeneration.namespace == context.sessionNamespace
+            }
+        ) return WriteAttempt.Rejected(AccountWriteFailure.StaleSession)
         val startedMs = FavoriteLatencyLog.nowMs()
         FavoriteLatencyLog.emit { "T2 dispatch backend=${context.sessionNamespace}" }
         return try {

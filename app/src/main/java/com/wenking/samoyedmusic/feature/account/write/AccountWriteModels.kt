@@ -60,14 +60,11 @@ data class CreatePlaylistCommand(
     }
 }
 
-/** Explicit Album V5 attempt requiring independent source=2 Root evidence. */
+/** Standard Album V5 attempt. Current Root truth is re-read immediately before mutation. */
 data class CollectAlbumCommand(
     val canonicalAlbum: RemoteCatalogRef,
     val albumName: String,
     val artistProviderId: Long,
-    val proofSourceAlbumId: String,
-    val proofMembershipListId: String,
-    val proofRootVersion: Long,
 ) {
     init {
         require(canonicalAlbum.provider == RemoteCatalogProvider.Kugou)
@@ -75,9 +72,6 @@ data class CollectAlbumCommand(
         require(canonicalAlbum.nativeId.toLongOrNull()?.let { it > 0L } == true)
         require(albumName.isNotBlank())
         require(artistProviderId > 0)
-        require(proofSourceAlbumId.toLongOrNull()?.let { it > 0L } == true)
-        require(proofMembershipListId.toLongOrNull()?.let { it > 0L } == true)
-        require(proofRootVersion >= 0L)
     }
 }
 

@@ -10,6 +10,10 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
 import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_ADD_SONGS_PURPOSE
 import com.wenking.samoyedmusic.feature.account.write.remote.ACCOUNT_WRITE_DELETE_LIST_PURPOSE
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.util.concurrent.atomic.AtomicInteger
+import okhttp3.OkHttpClient
 import java.nio.charset.StandardCharsets
 import okio.Buffer
 import okio.ByteString.Companion.decodeBase64
@@ -51,6 +55,7 @@ class KugouAccountDeleteListAuthenticatedPolicyTest {
         assertFalse(provider.url.toString().contains("/cloudlist.service/v3/delete_list"))
         assertFalse(provider.url.toString().startsWith("http://"))
         assertNotNull(provider.tag(KugouNoAutomaticReplay::class.java))
+        assertTrue(requireNotNull(provider.body).isOneShot())
 
         val encodedBody = provider.bodyText()
         val encrypted = requireNotNull(encodedBody.decodeBase64()).toByteArray()
@@ -76,6 +81,33 @@ class KugouAccountDeleteListAuthenticatedPolicyTest {
         assertNull(provider.url.queryParameter("uuid"))
         assertNull(provider.url.queryParameter("userid"))
         assertNull(provider.url.queryParameter("token"))
+    }
+
+    @Test
+    fun secureDelete_oneShotBodyPrevents503RetryAfterReplay() {
+        val provider = policy("aB3dE9").prepare(logicalDelete(), credential, device).request
+        val hits = AtomicInteger(0)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/v2/delete_list") { exchange ->
+                hits.incrementAndGet()
+                exchange.requestBody.readBytes()
+                exchange.responseHeaders.set("Retry-After", "0")
+                exchange.sendResponseHeaders(503, -1)
+                exchange.close()
+            }
+            start()
+        }
+        try {
+            val local = provider.newBuilder()
+                .url("http://127.0.0.1:${server.address.port}/v2/delete_list")
+                .build()
+            OkHttpClient().newCall(local).execute().use { response ->
+                assertEquals(503, response.code)
+            }
+            assertEquals(1, hits.get())
+        } finally {
+            server.stop(0)
+        }
     }
 
     @Test

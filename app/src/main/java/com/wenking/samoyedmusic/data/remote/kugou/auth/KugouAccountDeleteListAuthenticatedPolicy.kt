@@ -19,8 +19,10 @@ import java.security.SecureRandom
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okio.ByteString.Companion.toByteString
+import okio.BufferedSink
 
 /** Secure Account DELETE_LIST policy registered by Account Auth A2. */
 internal class KugouAccountDeleteListAuthenticatedPolicy(
@@ -79,9 +81,11 @@ internal class KugouAccountDeleteListAuthenticatedPolicy(
             dfid = dfid,
             userId = userId.toString(),
         )
+        val replayableBody = encryptedBody.toRequestBody(DELETE_JSON_MEDIA_TYPE)
+        val oneShotBody = OneShotAccountDeleteListRequestBody(replayableBody)
         val providerRequest = Request.Builder()
             .url(providerUrl)
-            .post(encryptedBody.toRequestBody(DELETE_JSON_MEDIA_TYPE))
+            .post(oneShotBody)
             .header("Accept", "application/json")
             .kugouAndroidHeaders(
                 router = ACCOUNT_DELETE_LIST_ROUTER,
@@ -186,6 +190,15 @@ private fun requireDeleteSeed(seed: String) {
     if (seed.length != 6 || seed.any { it !in DELETE_SEED_ALPHABET }) {
         rejectDeleteList("Account DELETE_LIST AES seed must be six alphanumeric ASCII characters.")
     }
+}
+
+private class OneShotAccountDeleteListRequestBody(
+    private val delegate: RequestBody,
+) : RequestBody() {
+    override fun contentType() = delegate.contentType()
+    override fun contentLength(): Long = delegate.contentLength()
+    override fun isOneShot(): Boolean = true
+    override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
 }
 
 private fun randomAccountDeleteSeed(random: SecureRandom): String = buildString(6) {
