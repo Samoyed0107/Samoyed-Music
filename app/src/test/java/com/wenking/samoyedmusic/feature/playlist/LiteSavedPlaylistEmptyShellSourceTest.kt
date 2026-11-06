@@ -53,6 +53,57 @@ class LiteSavedPlaylistEmptyShellSourceTest {
     }
 
     @Test
+    fun originalSourceNavigationRequiresFreshLiteRootAndVerifiedZeroSongMembership() {
+        val identity = com.wenking.samoyedmusic.feature.account.auth.AccountIdentity(
+            com.wenking.samoyedmusic.feature.account.auth.AccountProvider.KUGOU, "account-7",
+        )
+        val root = com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot(
+            accountIdentity = identity,
+            sessionGeneration = com.wenking.samoyedmusic.feature.account.auth.SessionGeneration(
+                2, com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE,
+            ),
+            totalVersion = 13,
+            playlists = listOf(savedShell()),
+            favorites = null,
+        )
+        val presentation =
+            com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistPresentation.from(
+                identity, savedShell(),
+            )
+        val tracks = com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot(
+            providerListId = "9001",
+            providerTotalCount = 0,
+            rawRowCount = 0,
+            unresolvedRowCount = 0,
+            items = emptyList(),
+        )
+        fun selection(
+            backend: com.wenking.samoyedmusic.core.remote.KugouBackend =
+                com.wenking.samoyedmusic.core.remote.KugouBackend.LITE,
+            accountRoot: com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot? = root,
+            selectedTracks: com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot = tracks,
+        ) = liteSavedPlaylistSourceOpenCandidate(backend, accountRoot, presentation, selectedTracks)
+
+        assertEquals(sourceGid, requireNotNull(selection()).originalPublicRef.nativeId)
+        assertEquals("9001", requireNotNull(selection()).accountMembershipListId)
+        assertNull(selection(backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD))
+        assertNull(selection(accountRoot = null))
+        assertNull(selection(accountRoot = root.copy(sessionGeneration =
+            com.wenking.samoyedmusic.feature.account.auth.SessionGeneration(
+                2, com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.STANDARD,
+            ))))
+        assertNull(selection(accountRoot = root.copy(accountIdentity =
+            identity.copy(nativeUserId = "another-account"))))
+        assertNull(selection(accountRoot = root.copy(playlists = emptyList())))
+        assertNull(selection(accountRoot = root.copy(playlists = listOf(savedShell(), savedShell()))))
+        assertNull(selection(accountRoot = root.copy(playlists = listOf(savedShell().copy(trackCount = 1)))))
+        assertNull(selection(selectedTracks = tracks.copy(providerListId = "other")))
+        assertNull(selection(selectedTracks = tracks.copy(providerTotalCount = 1)))
+        assertNull(selection(selectedTracks = tracks.copy(rawRowCount = 1)))
+        assertNull(selection(selectedTracks = tracks.copy(rawRowCount = 1, unresolvedRowCount = 1)))
+    }
+
+    @Test
     fun differentResourceKindsOwnedAndNonzeroMembershipNeverFallThrough() {
         val baseline = savedShell()
         val bad = listOf(

@@ -76,6 +76,7 @@ import com.wenking.samoyedmusic.feature.account.write.AccountLiteRemotePlaylistW
 import com.wenking.samoyedmusic.feature.account.write.AccountRoutePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.LitePlaylistSourceIdentity
 import com.wenking.samoyedmusic.feature.playlist.verifiedLitePlaylistSourceFromGid
+import com.wenking.samoyedmusic.feature.playlist.liteSavedPlaylistSourceOpenCandidate
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteMembership
 import com.wenking.samoyedmusic.feature.account.write.accountFavoriteSourcePreflightAllowed
@@ -1773,6 +1774,12 @@ fun KcpNavHost(
                     }
                     if (authoritativeSnapshot != null) {
                         val projection = accountPlaylistDetailProjection(presentation, authoritativeSnapshot)
+                        val liteOriginalSource = liteSavedPlaylistSourceOpenCandidate(
+                            backend = selectedAccountBackend,
+                            accountRoot = accountLibraryContent?.snapshot,
+                            presentation = presentation,
+                            membershipTracks = authoritativeSnapshot,
+                        )
                         val canRemoveOwned = presentation.membership.relationship == AccountPlaylistRelationship.Owned &&
                             accountPlaylistWriteUiEnabled && !accountWritePending
                         val canAddAccountTracks = accountLibraryContent?.let { content ->
@@ -1784,6 +1791,11 @@ fun KcpNavHost(
                         } == true
                         PlaylistDetailScreen(
                             detail = projection.detail,
+                            onOpenOriginalPublicPlaylist = liteOriginalSource?.let { source ->
+                                { navController.navigate(
+                                    AppDestination.PlaylistDetail.routeFor(source.originalPublicRef.canonicalId())
+                                ) }
+                            },
                             playerState = playerState,
                             onBack = navController::navigateUp,
                             qualifiedPlaybackEntries = { songs ->

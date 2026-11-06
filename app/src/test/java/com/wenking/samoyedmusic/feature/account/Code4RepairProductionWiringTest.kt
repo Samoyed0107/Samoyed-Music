@@ -55,6 +55,25 @@ class Code4RepairProductionWiringTest {
     }
 
     @Test
+    fun liteEmptySavedShellShowsReadOnlyOriginalGidNavigationWithoutReplacingSavedRoute() {
+        val nav = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
+        val detail = File("src/main/java/com/wenking/samoyedmusic/feature/playlist/PlaylistDetailScreen.kt").readText()
+        val source = File("src/main/java/com/wenking/samoyedmusic/feature/playlist/LiteSavedPlaylistEmptyShellSource.kt").readText()
+        assertTrue(nav.contains("liteSavedPlaylistSourceOpenCandidate("))
+        assertTrue(nav.contains("membershipTracks = authoritativeSnapshot"))
+        assertTrue(nav.contains("onOpenOriginalPublicPlaylist = liteOriginalSource?.let"))
+        assertTrue(nav.contains("AppDestination.PlaylistDetail.routeFor(source.originalPublicRef.canonicalId())"))
+        assertTrue(detail.contains("if (onOpenOriginalPublicPlaylist != null)"))
+        assertTrue(detail.contains("查看原始公开歌单歌曲"))
+        assertTrue(source.contains("root.sessionGeneration.namespace"))
+        assertTrue(source.contains("membershipTracks.providerTotalCount != 0"))
+        assertTrue(source.contains("membershipTracks.unresolvedRowCount != 0"))
+        // Account Saved route stays available for exact Lite V3 Unsave.
+        assertTrue(nav.contains("onAccountUnsaveLitePlaylist(action.canonicalPlaylist, verified)"))
+        assertTrue(source.contains("return liteEmptySavedPlaylistSourceOrNull(membership)"))
+    }
+
+    @Test
     fun ownedPlaylistRename_isWiredFromMyManagementUiToExistingOwner() {
         val dialog = File(
             "src/main/java/com/wenking/samoyedmusic/feature/library/OwnedPlaylistManagementDialog.kt",

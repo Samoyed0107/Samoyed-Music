@@ -18,6 +18,35 @@ internal data class LiteSavedPlaylistEmptyShellSource(
     val actualSavedSongCount: Int,
 )
 
+/**
+ * UI admission is derived from the same selected Root and the exact membership
+ * read, not the public catalog title or a locally cached optimistic state.
+ * A stale backend/identity/epoch or any track evidence disables source navigation.
+ */
+internal fun liteSavedPlaylistSourceOpenCandidate(
+    backend: com.wenking.samoyedmusic.core.remote.KugouBackend,
+    accountRoot: com.wenking.samoyedmusic.feature.account.library.AccountLibrarySnapshot?,
+    presentation: com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistPresentation,
+    membershipTracks: com.wenking.samoyedmusic.feature.account.library.AccountPlaylistTrackSnapshot,
+): LiteSavedPlaylistEmptyShellSource? {
+    if (backend != com.wenking.samoyedmusic.core.remote.KugouBackend.LITE) return null
+    val root = accountRoot ?: return null
+    if (root.sessionGeneration.namespace !=
+            com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE ||
+        root.accountIdentity != presentation.routeRef.accountIdentity ||
+        membershipTracks.providerListId != presentation.routeRef.providerListId ||
+        membershipTracks.providerTotalCount != 0 ||
+        membershipTracks.rawRowCount != 0 ||
+        membershipTracks.unresolvedRowCount != 0 ||
+        membershipTracks.items.isNotEmpty()
+    ) return null
+    val membership = root.playlists.singleOrNull {
+        it.providerListId == presentation.routeRef.providerListId
+    } ?: return null
+    if (membership != presentation.membership) return null
+    return liteEmptySavedPlaylistSourceOrNull(membership)
+}
+
 internal fun liteEmptySavedPlaylistSourceOrNull(
     membership: AccountPlaylistMembership,
 ): LiteSavedPlaylistEmptyShellSource? {

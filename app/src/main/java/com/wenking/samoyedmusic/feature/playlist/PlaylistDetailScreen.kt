@@ -102,6 +102,8 @@ fun PlaylistDetailScreen(
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     isSaved: Boolean = false,
     onToggleSaved: () -> Unit = {},
+    /** View the verified original public playlist; never treats source tracks as saved-copy members. */
+    onOpenOriginalPublicPlaylist: (() -> Unit)? = null,
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     onRemoveFromPlaylist: (Collection<String>) -> Int = { 0 },
     showSaveAction: Boolean? = null,
@@ -254,6 +256,14 @@ fun PlaylistDetailScreen(
                     },
                     catalogActionsEnabled = catalogActionsEnabled,
                 )
+                if (onOpenOriginalPublicPlaylist != null) {
+                    androidx.compose.material3.TextButton(
+                        onClick = onOpenOriginalPublicPlaylist,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.md),
+                    ) {
+                        Text("查看原始公开歌单歌曲（当前收藏副本仍为 0 首）")
+                    }
+                }
                 if (detail.searchReportedSongCount != null) {
                     Text(
                         text = detail.songCountLabel,
