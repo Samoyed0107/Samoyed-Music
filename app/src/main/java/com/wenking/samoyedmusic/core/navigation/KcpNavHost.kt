@@ -943,6 +943,31 @@ fun KcpNavHost(
                 onAlbumClick = { album ->
                     navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
                 },
+                canSaveLiteGidOnlyPlaylist = { candidate ->
+                    selectedAccountBackend == KugouBackend.LITE &&
+                        liteDebugPlaylistWritesSelected && authenticatedAccountIdentity != null &&
+                        accountLiteRemotePlaylistWriteAction(
+                            presentation = accountLibraryPresentation,
+                            canonicalPlaylist = candidate.canonicalPlaylist,
+                            source = candidate.source,
+                            authenticated = true,
+                            writePending = accountWritePending,
+                        ) is AccountLiteRemotePlaylistWriteAction.Save
+                },
+                onSaveLiteGidOnlyPlaylist = { candidate ->
+                    if (selectedAccountBackend == KugouBackend.LITE &&
+                        liteDebugPlaylistWritesSelected && authenticatedAccountIdentity != null &&
+                        accountLiteRemotePlaylistWriteAction(
+                            presentation = accountLibraryPresentation,
+                            canonicalPlaylist = candidate.canonicalPlaylist,
+                            source = candidate.source,
+                            authenticated = true,
+                            writePending = accountWritePending,
+                        ) is AccountLiteRemotePlaylistWriteAction.Save
+                    ) {
+                        onAccountSaveLitePlaylist(candidate.canonicalPlaylist, candidate.name, candidate.source)
+                    }
+                },
                 onPlaylistClick = { result ->
                     if (result.playlist.id.startsWith("lite-public-search-specialid:")) {
                         val selected = result.qualifiedLiteSelection

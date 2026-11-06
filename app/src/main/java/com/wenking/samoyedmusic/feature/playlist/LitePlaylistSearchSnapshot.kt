@@ -46,22 +46,7 @@ data class LitePlaylistSearchSnapshot(
      */
     fun verifiedSaveSourceOrNull(): LitePlaylistSourceIdentity? {
         if (!matches(canonicalId)) return null
-        val author = creatorId?.takeIf { it.toLongOrNull()?.let { id -> id > 0L } == true }
-            ?: return null
-        // Source global_collection_id is collection_<type>_<creator>_<original-listid>_<suffix>.
-        // The public Search specialid is only a detail route and must not be substituted.
-        val gid = sourceGlobalId
-            ?.takeIf { it.length in 16..120 && Regex("collection_[0-9]+_[0-9]+_[0-9]+_[0-9]+").matches(it) }
-            ?: return null
-        val segments = gid.split('_')
-        val gidAuthor = segments[2].toLongOrNull()?.takeIf { it > 0L } ?: return null
-        val sourceList = segments[3].toLongOrNull()?.takeIf { it > 0L } ?: return null
-        if (gidAuthor.toString() != author) return null
-        return LitePlaylistSourceIdentity(
-            creatorUserId = author,
-            sourceListId = sourceList.toString(),
-            sourceGlobalId = gid,
-        )
+        return verifiedLitePlaylistSourceFromGid(creatorId, sourceGlobalId)
     }
 
     fun summary(): PlaylistDetail = PlaylistDetail(

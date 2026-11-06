@@ -68,6 +68,8 @@ internal fun SearchScreen(
     onArtistClick: (ArtistRef) -> Unit,
     onAlbumClick: (SearchAlbumResult) -> Unit,
     onPlaylistClick: (SearchPlaylistResult) -> Unit,
+    canSaveLiteGidOnlyPlaylist: ((com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate) -> Boolean)? = null,
+    onSaveLiteGidOnlyPlaylist: ((com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate) -> Unit)? = null,
     backendPreferenceState: KugouBackendPreferenceState = KugouBackendPreferenceState(),
     modifier: Modifier = Modifier,
     onCanonicalVideoClick: ((SearchVideoResult) -> Unit)? = null,
@@ -443,6 +445,19 @@ internal fun SearchScreen(
                                 val routed = remoteState.routedResults
                                 val standardActions = routed?.routeBinding?.actualBackend == KugouBackend.STANDARD
                                 val liteDetail = routed?.routeBinding?.actualBackend == KugouBackend.LITE
+                                val gidOnlySaveCandidates = if (
+                                    liteDetail && routed != null &&
+                                    canSaveLiteGidOnlyPlaylist != null && onSaveLiteGidOnlyPlaylist != null
+                                ) {
+                                    routed.playlists.mapNotNull { row ->
+                                        val candidate = com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate
+                                            .fromQualifiedSearchRow(row.result, row.qualifiedRowKey, activeOperation.query)
+                                        if (candidate != null &&
+                                            row.remoteBinding.nativeIdentity.value == candidate.canonicalPlaylist.nativeId &&
+                                            canSaveLiteGidOnlyPlaylist(candidate)
+                                        ) row.result.playlist.id to candidate else null
+                                    }.toMap()
+                                } else emptyMap()
                                 SearchResultsPlaylists(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results.playlists,
@@ -462,6 +477,13 @@ internal fun SearchScreen(
                                         }
                                         else -> null
                                     },
+                                    gidOnlySaveEligible = gidOnlySaveCandidates.keys,
+                                    onGidOnlySave = if (onSaveLiteGidOnlyPlaylist != null) { result ->
+                                        val candidate = gidOnlySaveCandidates[result.playlist.id]
+                                        if (candidate != null && canSaveLiteGidOnlyPlaylist?.invoke(candidate) == true) {
+                                            onSaveLiteGidOnlyPlaylist(candidate)
+                                        }
+                                    } else null,
                                     qualifiedRowKeys = routed?.playlists
                                         ?.associate { row -> row.result.playlist.id to row.qualifiedRowKey }
                                         .orEmpty(),

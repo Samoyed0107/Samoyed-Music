@@ -20,6 +20,12 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -45,6 +51,8 @@ internal fun SearchResultsPlaylists(
     results: List<SearchPlaylistResult>,
     onPlaylistClick: ((SearchPlaylistResult) -> Unit)?,
     qualifiedRowKeys: Map<String, String> = emptyMap(),
+    gidOnlySaveEligible: Set<String> = emptySet(),
+    onGidOnlySave: ((SearchPlaylistResult) -> Unit)? = null,
     pagination: SearchPaginationState? = null,
     onLoadMore: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -84,6 +92,9 @@ internal fun SearchResultsPlaylists(
                     onClick = onPlaylistClick
                         ?.takeIf { result.detailActionEnabled }
                         ?.let { callback -> { callback(result) } },
+                    onGidOnlySave = onGidOnlySave
+                        ?.takeIf { !result.detailActionEnabled && result.playlist.id in gidOnlySaveEligible }
+                        ?.let { callback -> { callback(result) } },
                 )
             }
             if (pagination != null && onLoadMore != null) {
@@ -102,8 +113,24 @@ internal fun SearchResultsPlaylists(
 private fun SearchPlaylistCard(
     result: SearchPlaylistResult,
     onClick: (() -> Unit)?,
+    onGidOnlySave: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    var confirmGidOnlySave by remember(result.playlist.id) { mutableStateOf(false) }
+    if (confirmGidOnlySave && onGidOnlySave != null) {
+        AlertDialog(
+            onDismissRequest = { confirmGidOnlySave = false },
+            title = { Text("确认收藏公开歌单") },
+            text = { Text("此歌单只有酷狗 GID，无法打开详情。Debug 受控操作将尝试真实收藏，并根据账号 Root 回读核对结果；结果不明确时不要重复提交。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmGidOnlySave = false
+                    onGidOnlySave()
+                }) { Text("执行真实收藏") }
+            },
+            dismissButton = { TextButton(onClick = { confirmGidOnlySave = false }) { Text("取消") } },
+        )
+    }
     val cardModifier = modifier
         .fillMaxWidth()
         .clip(RoundedCornerShape(KcpRadii.md))
@@ -194,6 +221,15 @@ private fun SearchPlaylistCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (onGidOnlySave != null) {
+                Text(
+                    text = "收藏到账号",
+                    modifier = Modifier.clickable(role = Role.Button) { confirmGidOnlySave = true },
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = KcpTheme.colors.textPrimary,
+                )
+            }
         }
     }
 }
