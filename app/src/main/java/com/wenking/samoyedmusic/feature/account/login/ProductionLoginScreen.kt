@@ -9,21 +9,27 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.google.zxing.BarcodeFormat
@@ -54,6 +60,10 @@ fun ProductionLoginScreen(
     val state = owner.state
     val scope = rememberCoroutineScope()
 
+    DisposableEffect(owner) {
+        onDispose { owner.deactivate() }
+    }
+
     LaunchedEffect(state.mode) {
         if (state.mode == LoginMode.Qr && owner.state.qrChallenge == null) {
             owner.createQrChallenge()
@@ -78,10 +88,21 @@ fun ProductionLoginScreen(
         }
     }
 
+    LaunchedEffect(state.mode, state.smsSendState) {
+        if (state.mode != LoginMode.Phone) return@LaunchedEffect
+        while (isActive) {
+            val sent = owner.state.smsSendState as? SmsSendUiState.Sent ?: break
+            if ((sent.resendAfterSeconds ?: 0) <= 0) break
+            delay(SMS_COOLDOWN_TICK_MS)
+            owner.refreshSmsCooldown()
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(KcpTheme.colors.background)
+            .imePadding()
             .padding(KcpSpacing.xl),
     ) {
         Column(
@@ -97,7 +118,11 @@ fun ProductionLoginScreen(
                 style = MaterialTheme.typography.headlineMedium,
                 color = KcpTheme.colors.textPrimary,
             )
-            LoginModeButtons(state.mode, owner::selectMode)
+            LoginModeButtons(
+                mode = state.mode,
+                phoneLoginEnabled = owner.phoneLoginEnabled,
+                onModeSelected = owner::selectMode,
+            )
             KcpGlassSurface(
                 level = GlassLevel.Level2,
                 shape = RoundedCornerShape(KcpRadii.xxl),
@@ -108,7 +133,13 @@ fun ProductionLoginScreen(
                         state = state,
                         onRefresh = { scope.launch { owner.refreshQr() } },
                     )
-                    LoginMode.Phone -> ProductionSmsUnavailableContent()
+                    LoginMode.Phone -> ProductionPhoneLoginContent(
+                        state = state,
+                        onPhoneChanged = owner::updatePhone,
+                        onCodeChanged = owner::updateVerificationCode,
+                        onRequestCode = { scope.launch { owner.sendSmsCode() } },
+                        onLogin = { scope.launch { owner.submitSmsLogin() } },
+                    )
                 }
             }
             state.error?.let { error ->
@@ -133,11 +164,12 @@ fun ProductionLoginScreen(
 @Composable
 private fun LoginModeButtons(
     mode: LoginMode,
+    phoneLoginEnabled: Boolean,
     onModeSelected: (LoginMode) -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
         LoginMode.entries.forEach { candidate ->
-            val enabled = candidate == LoginMode.Qr
+            val enabled = candidate == LoginMode.Qr || phoneLoginEnabled
             if (candidate == mode) {
                 Button(
                     enabled = enabled,
@@ -198,22 +230,77 @@ private fun ProductionQrLoginContent(
 }
 
 @Composable
-private fun ProductionSmsUnavailableContent() {
+private fun ProductionPhoneLoginContent(
+    state: ProductionLoginUiState,
+    onPhoneChanged: (String) -> Unit,
+    onCodeChanged: (String) -> Unit,
+    onRequestCode: () -> Unit,
+    onLogin: () -> Unit,
+) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(KcpSpacing.xxl),
         verticalArrangement = Arrangement.spacedBy(KcpSpacing.md),
     ) {
         Text(LoginCopy.phoneTitle, style = MaterialTheme.typography.titleLarge)
-        Text(
-            text = "手机号验证码登录暂不可用",
-            style = MaterialTheme.typography.titleMedium,
-            color = KcpTheme.colors.textPrimary,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+        ) {
+            Text("+86", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+                value = state.phone,
+                onValueChange = onPhoneChanged,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("手机号") },
+                placeholder = { Text("11 位手机号") },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Phone,
+                    imeAction = ImeAction.Next,
+                ),
+                enabled = state.smsSendState !is SmsSendUiState.Sending && !state.submitting,
+            )
+        }
+        OutlinedTextField(
+            value = state.verificationCode,
+            onValueChange = onCodeChanged,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("验证码") },
+            placeholder = { Text("6 位验证码") },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.NumberPassword,
+                imeAction = ImeAction.Done,
+            ),
+            enabled = !state.submitting,
         )
-        Text(
-            text = "服务商短信字段契约仍待确认；当前仅开放扫码登录。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = KcpTheme.colors.textSecondary,
-        )
+        val sent = state.smsSendState as? SmsSendUiState.Sent
+        val requestLabel = when {
+            state.smsSendState is SmsSendUiState.Sending -> "正在发送…"
+            (sent?.resendAfterSeconds ?: 0) > 0 -> "${sent?.resendAfterSeconds} 秒后可重发"
+            else -> "获取验证码"
+        }
+        OutlinedButton(
+            onClick = onRequestCode,
+            enabled = state.canRequestSmsCode,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(requestLabel) }
+        when (state.smsSendState) {
+            SmsSendUiState.Idle -> Unit
+            SmsSendUiState.Sending -> Text("正在向服务商请求验证码…", color = KcpTheme.colors.textSecondary)
+            is SmsSendUiState.Sent -> Text(
+                "验证码请求已被服务商接受，请查看短信后输入验证码。",
+                color = KcpTheme.colors.textSecondary,
+            )
+            is SmsSendUiState.Failed -> Unit
+        }
+        Button(
+            onClick = onLogin,
+            enabled = state.canSubmitSmsLogin,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(if (state.submitting) "正在登录…" else "登录")
+        }
     }
 }
 
@@ -261,5 +348,6 @@ private fun renderQrBitmap(payload: String): Bitmap? = runCatching {
 }.getOrNull()
 
 private const val QR_POLL_INTERVAL_MS = 2_000L
+private const val SMS_COOLDOWN_TICK_MS = 1_000L
 private const val QR_BITMAP_SIZE = 720
 private const val LITE_QR_PAYLOAD_PREFIX = "https://h5.kugou.com/apps/loginQRCode/html/index.html?"

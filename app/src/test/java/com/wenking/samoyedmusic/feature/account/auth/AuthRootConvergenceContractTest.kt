@@ -48,7 +48,7 @@ class AuthRootConvergenceContractTest {
     }
 
     @Test
-    fun productionLoginRouteUsesRealAuthAndSmsRemainsUnavailable() {
+    fun productionLoginRouteUsesRealAuthAndLiteSmsProductionOperations() {
         val navigation = source("java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt")
         val productionLogin = source("java/com/wenking/samoyedmusic/feature/account/login/ProductionLoginScreen.kt")
 
@@ -58,8 +58,9 @@ class AuthRootConvergenceContractTest {
         assertFalse(Regex("(?<!Production)LoginScreen\\s*\\(").containsMatchIn(loginRoute))
         listOf("submitFakeLogin", "markFakeQrScanned", "requestFakeCode")
             .forEach { fake -> assertFalse(fake, loginRoute.contains(fake)) }
-        assertTrue(productionLogin.contains("LoginMode.Phone -> ProductionSmsUnavailableContent"))
-        assertFalse(productionLogin.contains("onRequestCode = { scope.launch { owner.sendSmsCode() } }"))
+        assertTrue(productionLogin.contains("LoginMode.Phone -> ProductionPhoneLoginContent"))
+        assertTrue(productionLogin.contains("onRequestCode = { scope.launch { owner.sendSmsCode() } }"))
+        assertTrue(productionLogin.contains("onLogin = { scope.launch { owner.submitSmsLogin() } }"))
         listOf(
             "ProductionAuthState.Restoring",
             "ProductionAuthState.Validating",

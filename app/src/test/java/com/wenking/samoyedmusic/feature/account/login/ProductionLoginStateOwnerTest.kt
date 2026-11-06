@@ -71,11 +71,13 @@ class ProductionLoginStateOwnerTest {
     }
 
     @Test
-    fun smsSend_usesProviderRetryEvidence_andOnlyThatEvidenceDrivesUxCountdown() = runTest {
+    fun smsSend_usesProviderRetryEvidence_withDeadlineBasedCooldown() = runTest {
         val operations = FakeLoginOperations(
             smsSend = AuthGatewayResult.Success(SmsSendReceipt(resendAfterSeconds = 45)),
         )
-        val owner = ProductionLoginStateOwner(operations)
+        var now = 1_000L
+        val owner = ProductionLoginStateOwner(operations, monotonicMillis = { now })
+        owner.selectMode(LoginMode.Phone)
         owner.updatePhone("13800138000")
 
         owner.sendSmsCode()
@@ -83,25 +85,33 @@ class ProductionLoginStateOwnerTest {
         assertEquals(45, owner.state.providerResendAfterSeconds)
         assertFalse(owner.state.canRequestSmsCode)
 
-        repeat(44) { owner.advanceProviderResendCountdown() }
+        now += 44_000L
+        owner.refreshSmsCooldown()
         assertEquals(1, owner.state.providerResendAfterSeconds)
         assertFalse(owner.state.canRequestSmsCode)
-        owner.advanceProviderResendCountdown()
+        now += 1_000L
+        owner.refreshSmsCooldown()
         assertEquals(0, owner.state.providerResendAfterSeconds)
         assertTrue(owner.state.canRequestSmsCode)
     }
 
     @Test
-    fun smsSend_withoutProviderRetryEvidence_doesNotInventCountdown() = runTest {
+    fun smsSend_withoutProviderRetryEvidence_usesBoundedLocalFallbackDeadline() = runTest {
+        var now = 2_000L
         val owner = ProductionLoginStateOwner(
             FakeLoginOperations(smsSend = AuthGatewayResult.Success(SmsSendReceipt(resendAfterSeconds = null))),
+            monotonicMillis = { now },
         )
+        owner.selectMode(LoginMode.Phone)
         owner.updatePhone("13800138000")
 
         owner.sendSmsCode()
-        owner.advanceProviderResendCountdown()
+        assertEquals(60, owner.state.providerResendAfterSeconds)
+        assertFalse(owner.state.canRequestSmsCode)
+        now += 60_000L
+        owner.refreshSmsCooldown()
 
-        assertNull(owner.state.providerResendAfterSeconds)
+        assertEquals(0, owner.state.providerResendAfterSeconds)
         assertTrue(owner.state.canRequestSmsCode)
     }
 
@@ -110,6 +120,7 @@ class ProductionLoginStateOwnerTest {
         val failure = AuthFailure.ProviderFailure(29999, "provider truth")
         val operations = FakeLoginOperations(smsLogin = AuthGatewayResult.Failure(failure))
         val owner = ProductionLoginStateOwner(operations)
+        owner.selectMode(LoginMode.Phone)
         owner.updatePhone("13800138000")
         owner.updateVerificationCode("123456")
 

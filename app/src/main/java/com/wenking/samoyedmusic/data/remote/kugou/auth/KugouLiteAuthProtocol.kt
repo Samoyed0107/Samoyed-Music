@@ -58,6 +58,11 @@ internal data class LitePairRequest(
     val expectedUserId: String,
 )
 
+internal data class LiteSmsLoginRequest(
+    val request: Request,
+    val responseDecryptSeed: String,
+)
+
 private data class LiteMachineHeaders(
     val deviceEnvelope: String,
     val clientTimeMs: String,
@@ -71,6 +76,8 @@ internal class KugouLiteAuthRequestFactory(
         ByteArray(8).also(random::nextBytes).toByteString().hex().uppercase()
     },
     private val machineModel: (() -> String)? = null,
+    private val originAndroidId: (() -> String)? = null,
+    private val loginUserAgent: (() -> String)? = null,
     private val gson: Gson = Gson(),
 ) {
     fun createQrChallenge(device: InstallDeviceIdentity): Request {
@@ -171,6 +178,117 @@ internal class KugouLiteAuthRequestFactory(
             .build()
         check(request.url.isHttps && request.url.host == "gateway.kugou.com")
         return LitePairRequest(request, seed, uid)
+    }
+
+    fun sendSmsCode(phone: MainlandChinaPhone, device: InstallDeviceIdentity): Request {
+        val now = clockMillis() / 1_000L
+        val stamp = now.toString()
+        val seed = responseSeed().also { require(it.matches(Regex("[0-9A-F]{16}"))) }
+        val pk = rawRsaNoPadding(
+            gson.toJson(linkedMapOf("clienttime_ms" to stamp, "key" to seed))
+                .toByteArray(StandardCharsets.UTF_8),
+        ).toByteString().hex().uppercase()
+        val body = gson.toJson(
+            linkedMapOf<String, Any>(
+                "plat" to "1",
+                "businessid" to 5,
+                "clienttime_ms" to stamp,
+                "pk" to pk,
+                "mobile" to phone.maskedForProvider(),
+                "params" to encryptResponseParams(
+                    gson.toJson(linkedMapOf("mobile" to phone.digits)),
+                    seed,
+                ),
+            ),
+        )
+        val query = liteBaseQuery(device, now, LITE_PAIR_CLIENT_VERSION).toMutableMap()
+        query["signature"] = liteSignedQuery(query, body)
+        return Request.Builder()
+            .url(LITE_SMS_SEND_URL.toHttpUrl().newBuilder().addQuery(query).build())
+            .post(body.toRequestBody(JSON))
+            .header("Content-Type", "application/json; charset=UTF-8")
+            .header("X-Router", LITE_SMS_SEND_ROUTER)
+            .boundedLiteAuthResponse()
+            .build()
+            .also { request ->
+                check(request.url.isHttps && request.url.host == "gateway.kugou.com")
+            }
+    }
+
+    fun loginBySms(
+        phone: MainlandChinaPhone,
+        verificationCode: String,
+        device: InstallDeviceIdentity,
+    ): LiteSmsLoginRequest {
+        require(verificationCode.matches(Regex("[0-9]{6}"))) { "Invalid Lite SMS verification code shape." }
+        val queryTimeSeconds = clockMillis() / 1_000L
+        val t1Clock = clockMillis()
+        val t2Clock = clockMillis()
+        val nativeClock = clockMillis()
+        val model = requireNotNull(machineModel) {
+            "Lite SMS verification requires source-backed machine model authority."
+        }.invoke().trim().also {
+            require(it.isNotEmpty() && '|' !in it && it.none(Char::isISOControl)) {
+                "Invalid Lite SMS machine model."
+            }
+        }
+        val androidId = requireNotNull(originAndroidId) {
+            "Lite SMS verification requires the current app-scoped Android id."
+        }.invoke().trim().also {
+            require(it.matches(Regex("[0-9A-Fa-f]{16}")) && !it.equals(LITE_LEGACY_BAD_ANDROID_ID, true)) {
+                "Invalid Lite SMS app-scoped Android id."
+            }
+        }
+        val t1 = aesHex("|$t1Clock", LITE_T1_KEY, LITE_T1_IV)
+        val component1 = md5Hex(androidId)
+        val component2 = md5Hex(LITE_DEFAULT_MAC)
+        val t2 = aesHex(
+            "$component1|$component2|$LITE_DEFAULT_MAC|$model|$t2Clock",
+            LITE_T2_KEY,
+            LITE_T2_IV,
+        )
+        var residue = 0
+        t2.toByteArray(StandardCharsets.US_ASCII).forEach { residue = (31 * residue + (it.toInt() and 0xff)) % 677 }
+        val clientTimeMs = Math.addExact(nativeClock, residue.toLong())
+        val stamp = clientTimeMs.toString()
+        val seed = responseSeed().also { require(it.matches(Regex("[0-9A-F]{16}"))) }
+        val pk = rawRsaNoPadding(
+            gson.toJson(linkedMapOf("clienttime_ms" to stamp, "key" to seed))
+                .toByteArray(StandardCharsets.UTF_8),
+        ).toByteString().hex().uppercase()
+        val inner = gson.toJson(linkedMapOf("mobile" to phone.digits, "code" to verificationCode))
+        val body = gson.toJson(
+            linkedMapOf<String, Any>(
+                "t1" to t1,
+                "t2" to t2,
+                "clienttime_ms" to stamp,
+                "dfid" to (device.dfid ?: "-"),
+                "plat" to 1,
+                "pk" to pk,
+                "mobile" to phone.maskedForProvider(),
+                "support_multi" to 1,
+                "key" to liteCloudSignParamsKey(LITE_APP_ID, LITE_PAIR_CLIENT_VERSION, stamp),
+                "dev" to model,
+                "gitversion" to LITE_GIT_VERSION,
+                "params" to encryptResponseParams(inner, seed),
+            ),
+        )
+        val query = liteBaseQuery(device, queryTimeSeconds, LITE_PAIR_CLIENT_VERSION).toMutableMap()
+        query["signature"] = liteSignedQuery(query, body)
+        val request = Request.Builder()
+            .url(LITE_SMS_VERIFY_URL.toHttpUrl().newBuilder().addQuery(query).build())
+            .post(body.toRequestBody(JSON))
+            .header("Content-Type", "application/json; charset=UTF-8")
+            .header(
+                "User-Agent",
+                requireNotNull(loginUserAgent) { "Lite SMS verification requires LOGIN User-Agent authority." }
+                    .invoke().trim().also { require(it.isNotEmpty()) },
+            )
+            .header("SUPPORT-CALM", "1")
+            .boundedLiteAuthResponse()
+            .build()
+        check(request.url.isHttps && request.url.host == "loginserviceretry.kugou.com")
+        return LiteSmsLoginRequest(request, seed)
     }
 
     /**
@@ -671,17 +789,60 @@ internal class KugouLiteAuthProviderGateway(
     override suspend fun sendSmsCode(
         phone: MainlandChinaPhone,
         device: InstallDeviceIdentity,
-    ): AuthGatewayResult<SmsSendReceipt> = AuthGatewayResult.Failure(
-        AuthFailure.ProviderFailure(null, "Lite SMS login is outside the accepted Concept 5.2.9 contract."),
-    )
+    ): AuthGatewayResult<SmsSendReceipt> {
+        val request = try {
+            requestFactory.sendSmsCode(phone, device)
+        } catch (_: IllegalArgumentException) {
+            return AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+        }
+        return execute(request) { response ->
+            parseEnvelope(response).flatMap { root ->
+                val data = root.objectValue("data") ?: root
+                val retryAfter = data.intValue("retry_after")
+                    ?: data.intValue("retry_after_seconds")
+                    ?: root.intValue("retry_after")
+                AuthGatewayResult.Success(SmsSendReceipt(retryAfter?.coerceAtLeast(0)))
+            }
+        }
+    }
 
     override suspend fun loginBySms(
         phone: MainlandChinaPhone,
         verificationCode: String,
         device: InstallDeviceIdentity,
-    ): AuthGatewayResult<AccountCredentialEnvelope> = AuthGatewayResult.Failure(
-        AuthFailure.ProviderFailure(null, "Lite SMS login is outside the accepted Concept 5.2.9 contract."),
-    )
+    ): AuthGatewayResult<AccountCredentialEnvelope> {
+        val prepared = try {
+            requestFactory.loginBySms(phone, verificationCode, device)
+        } catch (_: IllegalArgumentException) {
+            return AuthGatewayResult.Failure(AuthFailure.InvalidCredentials)
+        } catch (_: IllegalStateException) {
+            return AuthGatewayResult.Failure(AuthFailure.SecureValidationUnavailable)
+        }
+        return execute(prepared.request) { response ->
+            parseEnvelope(response).flatMap { root ->
+                val data = root.objectValue("data") ?: root
+                val returnedUid = data.firstStringValue("userid", "uid")
+                    ?.takeIf { it.matches(Regex("[1-9][0-9]{0,19}")) }
+                    ?: return@flatMap AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+                val token = data.stringValue("token")?.takeIf(::isAcceptableLiteToken)
+                    ?: data.stringValue("secu_params")?.let { encrypted ->
+                        requestFactory.decryptSecuParams(encrypted, prepared.responseDecryptSeed)
+                            ?.let(::parseObject)
+                            ?.stringValue("token")
+                            ?.takeIf(::isAcceptableLiteToken)
+                    }
+                    ?: return@flatMap AuthGatewayResult.Failure(AuthFailure.InvalidResponse)
+                AuthGatewayResult.Success(
+                    AccountCredentialEnvelope(
+                        accountIdentity = AccountIdentity(AccountProvider.KUGOU, returnedUid),
+                        token = token,
+                        protocolProfile = LITE_CREDENTIAL_PROFILE,
+                        credentialVersion = 1L,
+                    ),
+                )
+            }
+        }
+    }
 
     override fun authenticatedExecutor(
         credential: AccountCredentialEnvelope,
@@ -1059,6 +1220,7 @@ private fun rawRsaNoPadding(input: ByteArray): ByteArray {
 private fun md5Hex(value: String): String = md5Bytes(value).toByteString().hex()
 private fun md5Bytes(value: String): ByteArray = MessageDigest.getInstance("MD5").digest(value.toByteArray(StandardCharsets.UTF_8))
 private fun String.hexBytes(): ByteArray = chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+private fun MainlandChinaPhone.maskedForProvider(): String = digits.take(3) + "*****" + digits.takeLast(3)
 
 private const val LITE_APP_ID = "3116"
 private const val LITE_QR_OUTER_APP_ID = "1001"
@@ -1078,10 +1240,14 @@ private const val LITE_QR_POLL_URL = "https://login-user.kugou.com/v2/get_userin
 private const val LITE_QR_DISPLAY_BASE = "https://h5.kugou.com/apps/loginQRCode/html/index.html"
 private const val LITE_PAIR_URL = "https://gateway.kugou.com/v5/login_by_token"
 private const val LITE_PAIR_ROUTER = "login.user.kugou.com"
+private const val LITE_SMS_SEND_URL = "https://gateway.kugou.com/v8/send_mobile_code"
+private const val LITE_SMS_SEND_ROUTER = "loginservice.kugou.com"
+private const val LITE_SMS_VERIFY_URL = "https://loginserviceretry.kugou.com/v7/login_by_verifycode"
 private const val LITE_PROFILE_URL = "https://gateway.kugou.com/v3/get_my_info"
 private const val LITE_PROFILE_ROUTER = "usercenter.kugou.com"
 private const val LITE_QR_USER_AGENT = "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi"
 private const val LITE_DEFAULT_MAC = "02:00:00:00:00:00"
+private const val LITE_LEGACY_BAD_ANDROID_ID = "9774d56d682e549c"
 private const val MAX_RESPONSE_BYTES = 65_536
 private val LITE_SAFE_PROVIDER_RESPONSE_HEADERS = setOf("ssa-code", "ssaCode", "eventid", "event-id")
 internal const val LITE_RSA_PUBLIC_KEY_BASE64 = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDECi0Np2UR87scwrvTr72L6oO01rBbbBPriSDFPxr3Z5syug0O24QyQO8bg27+0+4kBzTBTBOZ/WWU0WryL1JSXRTXLgFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ08/q6ifSioBszvb3QiwIDAQAB"

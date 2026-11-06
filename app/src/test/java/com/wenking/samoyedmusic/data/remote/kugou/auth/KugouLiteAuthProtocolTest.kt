@@ -577,12 +577,71 @@ class KugouLiteAuthProtocolTest {
         assertEquals(409, response.statusCode)
     }
 
+    @Test
+    fun smsSend_requiresProviderSuccess_andPreservesRetryAfter() = runTest {
+        val phone = requireNotNull(com.wenking.samoyedmusic.feature.account.auth.MainlandChinaPhone.parse("13800138000"))
+        val acceptedTransport = LiteProtocolQueueTransport(
+            success("""{"status":1,"error_code":0,"data":{"retry_after":45}}"""),
+        )
+        val acceptedGateway = KugouLiteAuthProviderGateway(fixedFactory(), acceptedTransport)
+
+        assertEquals(
+            AuthGatewayResult.Success(com.wenking.samoyedmusic.feature.account.auth.SmsSendReceipt(45)),
+            acceptedGateway.sendSmsCode(phone, device),
+        )
+        assertEquals("/v8/send_mobile_code", acceptedTransport.requests.single().url.encodedPath)
+
+        val rejected = KugouLiteAuthProviderGateway(
+            fixedFactory(),
+            LiteProtocolQueueTransport(
+                success("""{"status":0,"error_code":20010,"error_msg":"fixture rejected"}"""),
+            ),
+        ).sendSmsCode(phone, device)
+        val failure = (rejected as AuthGatewayResult.Failure).error as AuthFailure.ProviderFailure
+        assertEquals(20010, failure.code)
+    }
+
+    @Test
+    fun smsVerify_returnsLiteCredential_andKeepsProviderRiskClassificationsDistinct() = runTest {
+        val phone = requireNotNull(com.wenking.samoyedmusic.feature.account.auth.MainlandChinaPhone.parse("13800138000"))
+        val successTransport = LiteProtocolQueueTransport(
+            success("""{"status":1,"error_code":0,"data":{"userid":42,"token":"fixture-valid-token"}}"""),
+        )
+        val successGateway = KugouLiteAuthProviderGateway(fixedFactory(), successTransport)
+
+        val result = successGateway.loginBySms(phone, "123456", device) as AuthGatewayResult.Success
+        assertEquals(AccountIdentity(AccountProvider.KUGOU, "42"), result.value.accountIdentity)
+        assertEquals("fixture-valid-token", result.value.token)
+        assertEquals(LITE_CREDENTIAL_PROFILE, result.value.protocolProfile)
+        assertEquals(1L, result.value.credentialVersion)
+        assertEquals("/v7/login_by_verifycode", successTransport.requests.single().url.encodedPath)
+
+        val code30709 = KugouLiteAuthProviderGateway(
+            fixedFactory(),
+            LiteProtocolQueueTransport(
+                success("""{"status":0,"error_code":30709,"error_msg":"fixture provider challenge"}"""),
+            ),
+        ).loginBySms(phone, "123456", device)
+        val providerFailure = (code30709 as AuthGatewayResult.Failure).error as AuthFailure.ProviderFailure
+        assertEquals(30709, providerFailure.code)
+
+        val risk20028 = KugouLiteAuthProviderGateway(
+            fixedFactory(),
+            LiteProtocolQueueTransport(
+                success("""{"status":0,"error_code":20028,"error_msg":"fixture risk","ssaCode":"fixture-event"}"""),
+            ),
+        ).loginBySms(phone, "123456", device)
+        assertTrue((risk20028 as AuthGatewayResult.Failure).error is AuthFailure.RiskVerificationRequired)
+    }
+
     private fun fixedFactory(seed: String = "0011223344556677"): KugouLiteAuthRequestFactory {
         var now = 1_700_000_000_000L
         return KugouLiteAuthRequestFactory(
             clockMillis = { now++ },
             responseSeed = { seed },
             machineModel = { "sdk_gphone_x86" },
+            originAndroidId = { "0123456789abcdef" },
+            loginUserAgent = { "Android14-1070-11590-201-0-LOGIN-wifi" },
         )
     }
 

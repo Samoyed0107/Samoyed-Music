@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_CREDENTIAL_PROFILE
 import java.io.FileNotFoundException
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.test.runTest
@@ -64,6 +65,70 @@ class ProductionAuthDurableSessionLifecycleTest {
     }
 
     @Test
+    fun lite11590SmsPolicy_allowsStableNoDfidIdentityWithoutProviderRegistration() = runTest {
+        val liteCredential = AccountCredentialEnvelope(
+            identity,
+            "fixture-lite-credential",
+            protocolProfile = LITE_CREDENTIAL_PROFILE,
+            credentialVersion = 1,
+        )
+        val credentialStore = SharedCredentialStore()
+        val installStore = SharedInstallStore(testDevice(dfid = null))
+        val events = mutableListOf<String>()
+        val gateway = LifecycleGateway(
+            events = events,
+            registrationFailure = AuthFailure.SecureValidationUnavailable,
+            loginCredential = liteCredential,
+        )
+        val controller = controller(
+            credentialStore,
+            installStore,
+            gateway,
+            RecordingValidator(events),
+            deviceRegistrationPolicy = liteSms11590Policy(),
+        )
+
+        val result = controller.loginBySms(requireNotNull(MainlandChinaPhone.parse("13800138000")), "123456")
+
+        assertEquals(AuthGatewayResult.Success(liteCredential), result)
+        assertEquals(listOf("login:null", "executor:null"), events)
+        assertEquals(0, gateway.registrationCalls)
+        assertNull((controller.state as ProductionAuthState.LoggedIn).context.deviceContext.dfid)
+        assertEquals(liteCredential, credentialStore.load())
+    }
+
+    @Test
+    fun lite11590RestorePolicy_skipsRegistrationButStillRequiresSecureValidation() = runTest {
+        val liteCredential = AccountCredentialEnvelope(
+            identity,
+            "fixture-lite-restore",
+            protocolProfile = LITE_CREDENTIAL_PROFILE,
+            credentialVersion = 3,
+        )
+        val credentialStore = SharedCredentialStore(liteCredential)
+        val events = mutableListOf<String>()
+        val gateway = LifecycleGateway(
+            events = events,
+            registrationFailure = AuthFailure.SecureValidationUnavailable,
+        )
+        val validator = RecordingValidator(events)
+        val controller = controller(
+            credentialStore,
+            SharedInstallStore(testDevice(dfid = null)),
+            gateway,
+            validator,
+            deviceRegistrationPolicy = liteSms11590Policy(),
+        )
+
+        controller.restore()
+
+        assertEquals(listOf("validate:null", "executor:null"), events)
+        assertEquals(1, validator.calls)
+        assertEquals(0, gateway.registrationCalls)
+        assertTrue(controller.state is ProductionAuthState.LoggedIn)
+    }
+
+    @Test
     fun smsLoginTransientRegistrationFailure_preservesNewCredential_withoutPublishingExecutor() = runTest {
         val credentialStore = SharedCredentialStore()
         val installStore = SharedInstallStore(testDevice(dfid = null))
@@ -100,6 +165,60 @@ class ProductionAuthDurableSessionLifecycleTest {
         assertTrue(result is AuthGatewayResult.Success)
         assertEquals(listOf("qr-create:null", "qr-poll:null", "register:null", "executor:qr-dfid"), events)
         assertEquals("qr-dfid", (controller.state as ProductionAuthState.LoggedIn).context.deviceContext.dfid)
+    }
+
+    @Test
+    fun lite11590Policy_doesNotBypassQrRegistration() = runTest {
+        val liteCredential = AccountCredentialEnvelope(
+            identity,
+            "fixture-lite-qr",
+            protocolProfile = LITE_CREDENTIAL_PROFILE,
+            credentialVersion = 4,
+        )
+        val events = mutableListOf<String>()
+        val gateway = LifecycleGateway(
+            events = events,
+            registrationDfid = "qr-still-registers",
+            qrCredential = liteCredential,
+        )
+        val controller = controller(
+            SharedCredentialStore(),
+            SharedInstallStore(testDevice(dfid = null)),
+            gateway,
+            RecordingValidator(events),
+            deviceRegistrationPolicy = liteSms11590Policy(),
+        )
+        val challenge = (controller.createQrChallenge() as AuthGatewayResult.Success).value
+
+        controller.pollQrChallenge(challenge)
+
+        assertEquals(1, gateway.registrationCalls)
+        assertTrue(events.contains("register:null"))
+        assertEquals(
+            "qr-still-registers",
+            (controller.state as ProductionAuthState.LoggedIn).context.deviceContext.dfid,
+        )
+    }
+
+    @Test
+    fun revokedSmsAttemptAtCommitBoundary_cannotPersistOrPublishOldCredential() = runTest {
+        val credentialStore = SharedCredentialStore()
+        lateinit var controller: ProductionAuthController
+        controller = controller(
+            credentialStore,
+            SharedInstallStore(testDevice(dfid = "existing-dfid")),
+            LifecycleGateway(loginCredential = credential),
+            RecordingValidator(),
+            commitProbe = AuthCommitProbe { kind, _ ->
+                if (kind == AuthCommitKind.NewLogin) controller.cancelSmsAttempt()
+            },
+        )
+
+        val result = controller.loginBySms(requireNotNull(MainlandChinaPhone.parse("13800138000")), "123456")
+
+        assertEquals(AuthGatewayResult.Failure(AuthFailure.ChallengeExpired), result)
+        assertNull(credentialStore.load())
+        assertFalse(controller.state is ProductionAuthState.LoggedIn)
     }
 
     @Test
@@ -279,6 +398,9 @@ class ProductionAuthDurableSessionLifecycleTest {
         installStore: InstallDeviceIdentityStore,
         gateway: AuthProviderGateway,
         validator: SecureSessionValidator,
+        deviceRegistrationPolicy: AuthDeviceRegistrationPolicy =
+            AuthDeviceRegistrationPolicy.RequireProviderRegistration,
+        commitProbe: AuthCommitProbe = AuthCommitProbe.None,
     ): ProductionAuthController = ProductionAuthController(
         installIdentityOwner = InstallDeviceIdentityOwner(
             installStore,
@@ -291,7 +413,14 @@ class ProductionAuthDurableSessionLifecycleTest {
         credentialStore = credentialStore,
         gateway = gateway,
         secureSessionValidator = validator,
+        deviceRegistrationPolicy = deviceRegistrationPolicy,
+        commitProbe = commitProbe,
     )
+
+    private fun liteSms11590Policy() = AuthDeviceRegistrationPolicy { use, candidate ->
+        candidate?.protocolProfile == LITE_CREDENTIAL_PROFILE &&
+            use in setOf(AuthDeviceRegistrationUse.SmsLogin, AuthDeviceRegistrationUse.RestoreValidation)
+    }
 
     private fun testDevice(dfid: String?) = InstallDeviceIdentity(
         installationId = "install",

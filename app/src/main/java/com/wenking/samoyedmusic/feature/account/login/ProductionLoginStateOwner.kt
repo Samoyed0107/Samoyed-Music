@@ -22,6 +22,7 @@ interface ProductionLoginOperations {
         phone: MainlandChinaPhone,
         verificationCode: String,
     ): AuthGatewayResult<AccountCredentialEnvelope>
+    fun cancelSmsAttempt() = Unit
 }
 
 class ProductionAuthLoginOperations(
@@ -40,23 +41,46 @@ class ProductionAuthLoginOperations(
         phone: MainlandChinaPhone,
         verificationCode: String,
     ): AuthGatewayResult<AccountCredentialEnvelope> = controller.loginBySms(phone, verificationCode)
+
+    override fun cancelSmsAttempt() = controller.cancelSmsAttempt()
 }
 
 class ProductionLoginStateOwner(
     private val operations: ProductionLoginOperations,
     initialState: ProductionLoginUiState = ProductionLoginUiState(),
+    val phoneLoginEnabled: Boolean = true,
+    private val monotonicMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     private val qrCreateSequence = AtomicLong(0L)
+    private val smsSequence = AtomicLong(0L)
 
     var state: ProductionLoginUiState by mutableStateOf(initialState)
         private set
 
     fun selectMode(mode: LoginMode) {
-        state = state.selectMode(mode)
+        if (mode == LoginMode.Phone && !phoneLoginEnabled) return
+        if (state.mode == mode) return
+        qrCreateSequence.incrementAndGet()
+        smsSequence.incrementAndGet()
+        operations.cancelSmsAttempt()
+        state = state.selectMode(mode).copy(
+            verificationCode = "",
+            smsSendState = SmsSendUiState.Idle,
+            submitting = false,
+        )
     }
 
     fun updatePhone(value: String) {
-        state = state.updatePhone(value)
+        val updated = state.updatePhone(value)
+        if (updated.phone != state.phone) {
+            smsSequence.incrementAndGet()
+            operations.cancelSmsAttempt()
+            state = updated.copy(
+                verificationCode = "",
+                smsSendState = SmsSendUiState.Idle,
+                submitting = false,
+            )
+        }
     }
 
     fun updateVerificationCode(value: String) {
@@ -108,46 +132,84 @@ class ProductionLoginStateOwner(
     }
 
     suspend fun sendSmsCode() {
+        if (!phoneLoginEnabled || state.mode != LoginMode.Phone) return
         val phone = state.parsedPhone ?: return
         if (!state.canRequestSmsCode) return
+        val requestSequence = smsSequence.incrementAndGet()
+        val requestedDigits = phone.digits
         state = state.copy(smsSendState = SmsSendUiState.Sending, error = null)
         when (val result = operations.sendSmsCode(phone)) {
-            is AuthGatewayResult.Success -> state = state.copy(
-                smsSendState = SmsSendUiState.Sent(result.value.resendAfterSeconds),
-                error = null,
-            )
-            is AuthGatewayResult.Failure -> state = state.copy(
-                smsSendState = SmsSendUiState.Failed(result.error),
-                error = result.error,
-            )
+            is AuthGatewayResult.Success -> {
+                if (!isCurrentSmsUiAttempt(requestSequence, requestedDigits)) return
+                val cooldownSeconds = result.value.resendAfterSeconds?.coerceAtLeast(1)
+                    ?: LOCAL_SMS_COOLDOWN_SECONDS
+                val deadline = Math.addExact(monotonicMillis(), cooldownSeconds * 1_000L)
+                state = state.copy(
+                    smsSendState = SmsSendUiState.Sent(cooldownSeconds, deadline),
+                    error = null,
+                )
+            }
+            is AuthGatewayResult.Failure -> {
+                if (!isCurrentSmsUiAttempt(requestSequence, requestedDigits)) return
+                state = state.copy(
+                    smsSendState = SmsSendUiState.Failed(result.error),
+                    error = result.error,
+                )
+            }
         }
     }
 
-    fun advanceProviderResendCountdown() {
+    fun refreshSmsCooldown() {
         val sent = state.smsSendState as? SmsSendUiState.Sent ?: return
-        val remaining = sent.resendAfterSeconds ?: return
-        if (remaining <= 0) return
+        val deadline = sent.cooldownDeadlineMillis ?: return
+        val remainingMillis = (deadline - monotonicMillis()).coerceAtLeast(0L)
+        val remaining = ((remainingMillis + 999L) / 1_000L).toInt()
         state = state.copy(
-            smsSendState = SmsSendUiState.Sent((remaining - 1).coerceAtLeast(0)),
+            smsSendState = sent.copy(resendAfterSeconds = remaining),
         )
     }
 
+    @Deprecated("Cooldown is deadline-based; use refreshSmsCooldown().")
+    fun advanceProviderResendCountdown() = refreshSmsCooldown()
+
     suspend fun submitSmsLogin() {
+        if (!phoneLoginEnabled || state.mode != LoginMode.Phone) return
         val phone = state.parsedPhone ?: return
         if (!state.canSubmitSmsLogin) return
         val code = state.verificationCode
+        val requestSequence = smsSequence.get()
+        val requestedDigits = phone.digits
         state = state.copy(submitting = true, error = null)
         when (val result = operations.loginBySms(phone, code)) {
-            is AuthGatewayResult.Success -> state = state.copy(
-                submitting = false,
-                verificationCode = "",
-                error = null,
-            )
-            is AuthGatewayResult.Failure -> state = state.copy(
-                submitting = false,
-                error = result.error,
-            )
+            is AuthGatewayResult.Success -> {
+                if (!isCurrentSmsUiAttempt(requestSequence, requestedDigits)) return
+                state = state.copy(submitting = false, verificationCode = "", error = null)
+            }
+            is AuthGatewayResult.Failure -> {
+                if (!isCurrentSmsUiAttempt(requestSequence, requestedDigits)) return
+                state = state.copy(submitting = false, error = result.error)
+            }
         }
+    }
+
+    fun deactivate() {
+        qrCreateSequence.incrementAndGet()
+        smsSequence.incrementAndGet()
+        operations.cancelSmsAttempt()
+        state = state.copy(
+            smsSendState = SmsSendUiState.Idle,
+            submitting = false,
+            error = null,
+        )
+    }
+
+    private fun isCurrentSmsUiAttempt(sequence: Long, phoneDigits: String): Boolean =
+        smsSequence.get() == sequence &&
+            state.mode == LoginMode.Phone &&
+            state.phone == phoneDigits
+
+    private companion object {
+        const val LOCAL_SMS_COOLDOWN_SECONDS = 60
     }
 }
 

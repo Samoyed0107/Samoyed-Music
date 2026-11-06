@@ -59,7 +59,7 @@ class ProductionLoginUiStateTest {
     }
 
     @Test
-    fun productionLoginScreen_hasNoSimulationPath_andKeepsSmsUnavailableWhileQrRemainsProductionEnabled() {
+    fun productionLoginScreen_hasNoSimulationPath_andWiresRealPhoneOperations() {
         val screen = File("src/main/java/com/wenking/samoyedmusic/feature/account/login/ProductionLoginScreen.kt").readText()
 
         listOf(
@@ -70,8 +70,9 @@ class ProductionLoginUiStateTest {
             "FakeQrArtwork",
         ).forEach { prohibited -> assertFalse(screen.contains(prohibited)) }
         assertTrue(screen.contains("LoginMode.Qr -> ProductionQrLoginContent"))
-        assertTrue(screen.contains("LoginMode.Phone -> ProductionSmsUnavailableContent"))
-        assertTrue(screen.contains("val enabled = candidate == LoginMode.Qr"))
-        assertFalse(screen.contains("owner.sendSmsCode()"))
+        assertTrue(screen.contains("LoginMode.Phone -> ProductionPhoneLoginContent"))
+        assertTrue(screen.contains("candidate == LoginMode.Qr || phoneLoginEnabled"))
+        assertTrue(screen.contains("onRequestCode = { scope.launch { owner.sendSmsCode() } }"))
+        assertTrue(screen.contains("onLogin = { scope.launch { owner.submitSmsLogin() } }"))
     }
 }

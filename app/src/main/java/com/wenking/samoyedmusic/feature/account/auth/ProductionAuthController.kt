@@ -9,6 +9,24 @@ internal enum class AuthInvalidationStage { CURRENT_MATCHED }
 @JvmInline
 internal value class AuthTransitionRevision(val value: Long)
 
+internal enum class AuthDeviceRegistrationUse {
+    RestoreValidation,
+    QrAuthorization,
+    SmsLogin,
+    Explicit,
+}
+
+internal fun interface AuthDeviceRegistrationPolicy {
+    fun mayUseStableIdentityWithoutProviderRegistration(
+        use: AuthDeviceRegistrationUse,
+        credential: AccountCredentialEnvelope?,
+    ): Boolean
+
+    companion object {
+        val RequireProviderRegistration = AuthDeviceRegistrationPolicy { _, _ -> false }
+    }
+}
+
 internal data class CanonicalAuthSnapshot(
     val revision: AuthTransitionRevision,
     val state: ProductionAuthState,
@@ -47,6 +65,8 @@ class ProductionAuthController internal constructor(
     internal val generationAuthority: SessionGenerationAuthority = SessionGenerationAuthority(),
     internal val commitProbe: AuthCommitProbe = AuthCommitProbe.None,
     internal val invalidationProbe: (AuthInvalidationStage) -> Unit = {},
+    private val deviceRegistrationPolicy: AuthDeviceRegistrationPolicy =
+        AuthDeviceRegistrationPolicy.RequireProviderRegistration,
 ) {
     val sessionNamespace: KugouSessionNamespace = generationAuthority.namespace
     private val credentialStore: AccountCredentialStore = credentialStore.boundTo(sessionNamespace)
@@ -58,6 +78,8 @@ class ProductionAuthController internal constructor(
     private var activeValidationAdmissionRevision: AuthTransitionRevision? = null
     private var nextQrEpoch: Long = 0L
     private var activeQrChallenge: ActiveQrChallenge? = null
+    private var nextSmsEpoch: Long = 0L
+    private var activeSmsAttempt: ActiveSmsAttempt? = null
 
     private inline fun <T> withTransition(action: () -> T): T = try {
         synchronized(transitionLock) { action() }
@@ -69,6 +91,7 @@ class ProductionAuthController internal constructor(
         check(Thread.holdsLock(transitionLock))
         activeValidationOperationId = null
         activeValidationAdmissionRevision = null
+        invalidateSmsAttemptLocked()
         val generation = generationAuthority.advance()
         dispatchCoordinator.detachSupersededLocked()
         return generation
@@ -290,7 +313,13 @@ class ProductionAuthController internal constructor(
         val initialDevice = installIdentityOwner.getOrCreate()
         val mayRegister = withTransition { isValidationCurrentLocked(start) }
         if (!mayRegister) return
-        val device = when (val registration = registerDeviceIfNeeded(initialDevice, start.credential)) {
+        val device = when (
+            val registration = registerDeviceIfNeeded(
+                initialDevice,
+                start.credential,
+                AuthDeviceRegistrationUse.RestoreValidation,
+            )
+        ) {
             is AuthGatewayResult.Success -> registration.value
             is AuthGatewayResult.Failure -> {
                 withTransition {
@@ -355,14 +384,18 @@ class ProductionAuthController internal constructor(
     suspend fun registerDeviceIfNeeded(): AuthGatewayResult<InstallDeviceIdentity> {
         val device = installIdentityOwner.getOrCreate()
         val credential = withTransition { credentialStore.load() }
-        return registerDeviceIfNeeded(device, credential)
+        return registerDeviceIfNeeded(device, credential, AuthDeviceRegistrationUse.Explicit)
     }
 
     private suspend fun registerDeviceIfNeeded(
         device: InstallDeviceIdentity,
         credential: AccountCredentialEnvelope?,
+        use: AuthDeviceRegistrationUse,
     ): AuthGatewayResult<InstallDeviceIdentity> {
         if (device.dfid?.let(com.wenking.samoyedmusic.core.lite.LiteDfidRules::isValid) == true) {
+            return AuthGatewayResult.Success(device)
+        }
+        if (deviceRegistrationPolicy.mayUseStableIdentityWithoutProviderRegistration(use, credential)) {
             return AuthGatewayResult.Success(device)
         }
         val result = gateway.registerDevice(device, credential)
@@ -426,7 +459,9 @@ class ProductionAuthController internal constructor(
             }
             if (preRegistrationFailure != null) return AuthGatewayResult.Failure(preRegistrationFailure)
         }
-        val registration = authorized?.let { registerDeviceIfNeeded(device, it.credential) }
+        val registration = authorized?.let {
+            registerDeviceIfNeeded(device, it.credential, AuthDeviceRegistrationUse.QrAuthorization)
+        }
         val finalDevice = (registration as? AuthGatewayResult.Success)?.value
         val providerExecutor = if (authorized != null && finalDevice != null) {
             gateway.authenticatedExecutor(authorized.credential, finalDevice)
@@ -476,13 +511,24 @@ class ProductionAuthController internal constructor(
     }
 
     suspend fun sendSmsCode(phone: MainlandChinaPhone): AuthGatewayResult<SmsSendReceipt> {
-        val operationGeneration = withTransition { generationAuthority.current() }
+        val reservation = withTransition {
+            val generation = generationAuthority.current()
+            val epoch = ++nextSmsEpoch
+            activeSmsAttempt = ActiveSmsAttempt(epoch, phone.digits, generation)
+            SmsReservation(generation, epoch, phone.digits)
+        }
         val result = gateway.sendSmsCode(phone, installIdentityOwner.getOrCreate())
         return withTransition {
-            if (!generationAuthority.isCurrent(operationGeneration)) {
+            if (!generationAuthority.isCurrent(reservation.generation)) {
                 return@withTransition AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
             }
-            if (result is AuthGatewayResult.Failure) publishInteractiveFailureLocked(result.error, null)
+            if (!isCurrentSmsAttemptLocked(reservation)) {
+                return@withTransition AuthGatewayResult.Failure(AuthFailure.ChallengeExpired)
+            }
+            if (result is AuthGatewayResult.Failure) {
+                activeSmsAttempt = null
+                publishInteractiveFailureLocked(result.error, null)
+            }
             result
         }
     }
@@ -492,34 +538,57 @@ class ProductionAuthController internal constructor(
         verificationCode: String,
     ): AuthGatewayResult<AccountCredentialEnvelope> {
         require(verificationCode.isNotBlank()) { "Verification code must be nonblank." }
-        val operationGeneration = withTransition { generationAuthority.current() }
+        val reservation = withTransition {
+            val generation = generationAuthority.current()
+            val existing = activeSmsAttempt
+            if (
+                existing != null &&
+                existing.phoneDigits == phone.digits &&
+                existing.generation == generation
+            ) {
+                SmsReservation(generation, existing.epoch, phone.digits)
+            } else {
+                val epoch = ++nextSmsEpoch
+                activeSmsAttempt = ActiveSmsAttempt(epoch, phone.digits, generation)
+                SmsReservation(generation, epoch, phone.digits)
+            }
+        }
         val device = installIdentityOwner.getOrCreate()
         val result = gateway.loginBySms(phone, verificationCode, device)
 
         if (result is AuthGatewayResult.Failure) {
             return withTransition {
-                if (!generationAuthority.isCurrent(operationGeneration)) {
+                if (!generationAuthority.isCurrent(reservation.generation)) {
                     return@withTransition AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
+                }
+                if (!isCurrentSmsAttemptLocked(reservation)) {
+                    return@withTransition AuthGatewayResult.Failure(AuthFailure.ChallengeExpired)
                 }
                 publishInteractiveFailureLocked(result.error, null)
                 result
             }
         }
         val credential = (result as AuthGatewayResult.Success).value
-        commitProbe.beforeCommit(AuthCommitKind.NewLogin, credential.accountIdentity)
-        val mayRegister = withTransition { generationAuthority.isCurrent(operationGeneration) }
+        val mayRegister = withTransition {
+            generationAuthority.isCurrent(reservation.generation) && isCurrentSmsAttemptLocked(reservation)
+        }
         if (!mayRegister) return AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
-        val registration = registerDeviceIfNeeded(device, credential)
+        commitProbe.beforeCommit(AuthCommitKind.NewLogin, credential.accountIdentity)
+        val registration = registerDeviceIfNeeded(device, credential, AuthDeviceRegistrationUse.SmsLogin)
         val providerExecutor = (registration as? AuthGatewayResult.Success)?.let {
             gateway.authenticatedExecutor(credential, it.value)
         }
 
         return withTransition {
-            if (!generationAuthority.isCurrent(operationGeneration)) {
+            if (!generationAuthority.isCurrent(reservation.generation)) {
                 return@withTransition AuthGatewayResult.Failure(AuthFailure.ReAuthRequired)
+            }
+            if (!isCurrentSmsAttemptLocked(reservation)) {
+                return@withTransition AuthGatewayResult.Failure(AuthFailure.ChallengeExpired)
             }
             when (registration) {
                 is AuthGatewayResult.Success -> {
+                    activeSmsAttempt = null
                     acceptNewLoginCredentialLocked(
                         credential = credential,
                         device = registration.value,
@@ -534,6 +603,10 @@ class ProductionAuthController internal constructor(
                 }
             }
         }
+    }
+
+    fun cancelSmsAttempt() {
+        withTransition { invalidateSmsAttemptLocked() }
     }
 
     fun logout() {
@@ -782,6 +855,20 @@ class ProductionAuthController internal constructor(
         nextQrEpoch += 1L
     }
 
+    private fun invalidateSmsAttemptLocked() {
+        check(Thread.holdsLock(transitionLock))
+        activeSmsAttempt = null
+        nextSmsEpoch += 1L
+    }
+
+    private fun isCurrentSmsAttemptLocked(reservation: SmsReservation): Boolean {
+        check(Thread.holdsLock(transitionLock))
+        val active = activeSmsAttempt ?: return false
+        return active.epoch == reservation.epoch &&
+            active.phoneDigits == reservation.phoneDigits &&
+            active.generation == reservation.generation
+    }
+
     private data class RestoreStart(
         val credential: AccountCredentialEnvelope,
         val generation: SessionGeneration,
@@ -798,5 +885,17 @@ class ProductionAuthController internal constructor(
     private data class ActiveQrChallenge(
         val epoch: Long,
         val key: String?,
+    )
+
+    private data class SmsReservation(
+        val generation: SessionGeneration,
+        val epoch: Long,
+        val phoneDigits: String,
+    )
+
+    private data class ActiveSmsAttempt(
+        val epoch: Long,
+        val phoneDigits: String,
+        val generation: SessionGeneration,
     )
 }

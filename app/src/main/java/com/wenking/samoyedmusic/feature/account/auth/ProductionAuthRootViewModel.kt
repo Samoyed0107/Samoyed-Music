@@ -130,10 +130,11 @@ class ProductionAuthRootViewModel private constructor(
 
     private fun newLoginStateOwner(backend: KugouBackend): ProductionLoginStateOwner =
         ProductionLoginStateOwner(
-            when (backend) {
+            operations = when (backend) {
                 KugouBackend.STANDARD -> standardLoginOperations
                 KugouBackend.LITE -> liteLoginOperations
             },
+            phoneLoginEnabled = backend == KugouBackend.LITE,
         )
 
     private data class Dependencies(

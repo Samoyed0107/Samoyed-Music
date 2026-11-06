@@ -8,7 +8,10 @@ import com.wenking.samoyedmusic.feature.account.auth.QrLoginChallenge
 sealed interface SmsSendUiState {
     data object Idle : SmsSendUiState
     data object Sending : SmsSendUiState
-    data class Sent(val resendAfterSeconds: Int?) : SmsSendUiState
+    data class Sent(
+        val resendAfterSeconds: Int?,
+        val cooldownDeadlineMillis: Long? = null,
+    ) : SmsSendUiState
     data class Failed(val error: AuthFailure) : SmsSendUiState
 }
 

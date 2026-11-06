@@ -1,7 +1,11 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
+import android.provider.Settings
 import com.wenking.samoyedmusic.core.lite.Lite529MidDeriver
 import com.wenking.samoyedmusic.core.lite.LiteDfidRules
 import com.wenking.samoyedmusic.core.lite.MidProvenance
@@ -11,6 +15,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthProviderGateway
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthRequestFactory
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouLiteAuthProviderGateway
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouLiteAuthRequestFactory
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_CREDENTIAL_PROFILE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouStandardSecureSessionValidator
 import com.wenking.samoyedmusic.data.remote.kugou.auth.productionAuthenticatedRequestPolicies
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginOperations
@@ -497,6 +502,10 @@ class ProductionAuthRuntimes private constructor(
             val liteGateway = KugouLiteAuthProviderGateway(
                 requestFactory = KugouLiteAuthRequestFactory(
                     machineModel = { Build.MODEL },
+                    originAndroidId = {
+                        Settings.Secure.getString(application.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
+                    },
+                    loginUserAgent = { liteLoginUserAgent(application) },
                 ),
             )
             val standardController = ProductionAuthController(
@@ -512,6 +521,14 @@ class ProductionAuthRuntimes private constructor(
                 gateway = liteGateway,
                 secureSessionValidator = liteGateway,
                 generationAuthority = SessionGenerationAuthority(namespace = KugouSessionNamespace.LITE),
+                deviceRegistrationPolicy = AuthDeviceRegistrationPolicy { use, credential ->
+                    credential?.protocolProfile == LITE_CREDENTIAL_PROFILE &&
+                        credential.accountIdentity.provider == AccountProvider.KUGOU &&
+                        use in setOf(
+                            AuthDeviceRegistrationUse.SmsLogin,
+                            AuthDeviceRegistrationUse.RestoreValidation,
+                        )
+                },
             )
             lateinit var registry: KugouRuntimeSessionRegistry
             val standardRuntime = ProductionAuthRuntime(
@@ -536,4 +553,19 @@ class ProductionAuthRuntimes private constructor(
             return ProductionAuthRuntimes(standardRuntime, liteRuntime, registry)
         }
     }
+}
+
+private fun liteLoginUserAgent(application: Application): String {
+    val osComponent = Build.VERSION.RELEASE.replace(".", "").ifBlank { "unknown" }
+    val networkClass = runCatching {
+        val manager = application.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val capabilities = manager.getNetworkCapabilities(manager.activeNetwork)
+        when {
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "cellular"
+            capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
+            else -> "unknown"
+        }
+    }.getOrDefault("unknown")
+    return "Android$osComponent-1070-11590-201-0-LOGIN-$networkClass"
 }
