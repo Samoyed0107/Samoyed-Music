@@ -21,9 +21,15 @@ class SongRowRecoveryContractTest {
 
         assertFalse(search.contains("LibraryTableHeaderCell(text = \"专辑\""))
         assertFalse(search.contains("LibraryMetadataCell(result.albumTitle.orEmpty()"))
-        assertTrue(search.contains("LibraryQualityVipCell("))
+        // G08 now projects both fields into the shared canonical visual row rather than
+        // drawing a separate quality/VIP column owned by SearchResultsSongs.
+        assertTrue(search.contains("LibrarySongRow("))
+        assertTrue(search.contains("compactDisplay = CanonicalSongRowDisplay("))
+        assertTrue(search.contains("highestKnownQuality = presentation.highestKnownQuality"))
+        assertTrue(search.contains("vipLabel = presentation.vipLabel"))
         assertTrue(shared.contains("fun RowScope.LibraryQualityVipCell("))
-        assertTrue(shared.contains("vipLabel?.takeIf(String::isNotBlank)?.let { LibraryVipBadge(it) }"))
+        assertTrue(shared.contains("LibraryQualityBadge(compactDisplay.highestKnownQuality, showStandard = false)"))
+        assertTrue(shared.contains("compactDisplay.vipLabel?.takeIf(String::isNotBlank)?.let { LibraryVipBadge(it) }"))
     }
 
     @Test

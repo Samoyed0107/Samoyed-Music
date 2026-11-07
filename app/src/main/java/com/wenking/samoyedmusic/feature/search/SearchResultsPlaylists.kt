@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.search
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,29 +9,32 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -39,10 +43,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.wenking.samoyedmusic.core.design.KcpRadii
+import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
-import coil3.compose.AsyncImage
 import java.util.Locale
 
 @Composable
@@ -56,23 +59,28 @@ internal fun SearchResultsPlaylists(
     pagination: SearchPaginationState? = null,
     onLoadMore: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    scrollHeader: (@Composable () -> Unit)? = null,
 ) {
     if (results.isEmpty()) {
-        SearchPlaylistsEmptyState(
-            submittedQuery = submittedQuery,
-            modifier = modifier,
-        )
+        Column(modifier = modifier.fillMaxWidth()) {
+            scrollHeader?.invoke()
+            SearchPlaylistsEmptyState(
+                submittedQuery = submittedQuery,
+                modifier = Modifier.weight(1f),
+            )
+        }
         return
     }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = KcpSpacing.lg),
+            .padding(top = KcpSpacing.md),
     ) {
         val columnCount = when {
-            maxWidth >= 960.dp -> 4
-            maxWidth >= 680.dp -> 3
+            maxWidth >= 960.dp -> 5
+            maxWidth >= 720.dp -> 4
+            maxWidth >= 520.dp -> 3
             else -> 2
         }
 
@@ -80,9 +88,16 @@ internal fun SearchResultsPlaylists(
             columns = GridCells.Fixed(columnCount),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = KcpSpacing.xl),
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xl),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item(key = "search-playlists-scrollable-header", span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    scrollHeader?.invoke()
+                    PlaylistResultsHeader(totalCount = results.size)
+                    Spacer(modifier = Modifier.height(KcpSpacing.sm))
+                }
+            }
             items(
                 items = results,
                 key = { result -> qualifiedRowKeys[result.playlist.id] ?: result.playlist.id },
@@ -110,6 +125,23 @@ internal fun SearchResultsPlaylists(
 }
 
 @Composable
+private fun PlaylistResultsHeader(totalCount: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "找到 $totalCount 个相关歌单",
+            style = MaterialTheme.typography.titleMedium,
+            color = Color(0xFF64748B),
+            fontWeight = FontWeight.Normal,
+        )
+    }
+}
+
+@Composable
 private fun SearchPlaylistCard(
     result: SearchPlaylistResult,
     onClick: (() -> Unit)?,
@@ -131,104 +163,105 @@ private fun SearchPlaylistCard(
             dismissButton = { TextButton(onClick = { confirmGidOnlySave = false }) { Text("取消") } },
         )
     }
+
+    val creatorLabel = result.creator?.takeIf(String::isNotBlank)?.let { "来自 $it" }
+    val playCountLabel = result.playCount?.let { "播放 ${formatPlaylistPlayCount(it)}" }
+    val songCountLabel = result.playlist.songCount?.let { "$it 首" }
+    val subtitle = listOfNotNull(creatorLabel, playCountLabel ?: songCountLabel).joinToString(" · ")
+        .ifEmpty { songCountLabel.orEmpty() }
+
+    val cardShape = RoundedCornerShape(18.dp)
     val cardModifier = modifier
         .fillMaxWidth()
-        .clip(RoundedCornerShape(KcpRadii.md))
+        .shadow(
+            elevation = 2.dp,
+            shape = cardShape,
+            spotColor = Color(0x1F0D1A33),
+            ambientColor = Color(0x0A00A8FF),
+        )
+        .border(1.dp, Color(0xE5E0EBF5), cardShape)
+        .clip(cardShape)
+        .background(Color(0xD9FFFFFF))
         .let { base ->
-            if (onClick == null) {
-                base
-            } else {
+            if (onClick != null) {
                 base
                     .clickable(role = Role.Button, onClick = onClick)
                     .semantics {
                         role = Role.Button
                         contentDescription = buildString {
-                            append("打开歌单").append(result.playlist.title)
+                            append("打开歌单：").append(result.playlist.title)
                             result.playlist.songCount?.let { append("，").append(it).append(" 首") }
+                            result.creator?.let { append("，创建者 ").append(it) }
                         }
                     }
+            } else {
+                base
             }
         }
+        .padding(top = 16.dp, start = 16.dp, end = 16.dp, bottom = 18.dp)
+
     Column(
         modifier = cardModifier,
-        verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1.22f),
-        ) {
-            if (result.artworkUrl != null || result.artworkIdentity == null) {
-                SearchRemotePlaylistArtwork(
-                    title = result.playlist.title,
-                    artworkUrl = result.artworkUrl,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                SearchResultArtwork(
-                    identity = result.artworkIdentity,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+        val artworkModifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(14.dp))
+
+        if (result.artworkUrl != null || result.artworkIdentity == null) {
+            SearchRemotePlaylistArtwork(
+                title = result.playlist.title,
+                artworkUrl = result.artworkUrl,
+                modifier = artworkModifier,
+            )
+        } else {
+            SearchResultArtwork(
+                identity = result.artworkIdentity,
+                modifier = artworkModifier,
+            )
         }
-        Text(
-            text = result.playlist.title,
-            modifier = Modifier.padding(top = KcpSpacing.xxs),
-            style = MaterialTheme.typography.bodyLarge,
-            color = KcpTheme.colors.textPrimary,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        result.creator?.let { creator ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clip(CircleShape)
-                        .background(KcpTheme.colors.accentSoft),
-                )
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = result.playlist.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color(0xFF111827),
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotBlank()) {
                 Text(
-                    text = creator,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = KcpTheme.colors.textSecondary,
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFF73859E),
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-        val metadata = listOfNotNull(
-            result.playlist.songCount?.let { "$it 首" },
-            result.playCount?.let { "${formatPlaylistPlayCount(it)}播放" },
-        ).joinToString(" · ")
-        metadata.takeIf(String::isNotEmpty)?.let { value ->
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodySmall,
-                color = KcpTheme.colors.textSecondary.copy(alpha = 0.86f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (!result.detailActionEnabled) {
-            Text(
-                text = "当前条目暂不支持打开",
-                style = MaterialTheme.typography.bodySmall,
-                color = KcpTheme.colors.textSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (onGidOnlySave != null) {
+            if (!result.detailActionEnabled) {
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "收藏到账号",
-                    modifier = Modifier.clickable(role = Role.Button) { confirmGidOnlySave = true },
+                    text = "当前条目暂不支持打开",
                     style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = KcpTheme.colors.textPrimary,
+                    color = Color(0xFF73859E),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (onGidOnlySave != null) {
+                    Text(
+                        text = "收藏到账号",
+                        modifier = Modifier.clickable(role = Role.Button) { confirmGidOnlySave = true },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KcpTheme.colors.accent,
+                    )
+                }
             }
         }
     }
@@ -242,12 +275,12 @@ private fun SearchRemotePlaylistArtwork(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(KcpRadii.md))
-            .background(KcpTheme.colors.accentSoft),
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFFF2F2F2)),
     ) {
-        artworkUrl?.let { url ->
+        if (!artworkUrl.isNullOrBlank()) {
             AsyncImage(
-                model = url,
+                model = artworkUrl,
                 contentDescription = title,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,

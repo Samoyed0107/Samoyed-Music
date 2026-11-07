@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.common.KcpPage
@@ -27,6 +28,8 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
+import com.wenking.samoyedmusic.core.sharing.launchSystemShare
+import com.wenking.samoyedmusic.core.sharing.textSharePayload
 
 @Composable
 fun AlbumDetailScreen(
@@ -46,10 +49,18 @@ fun AlbumDetailScreen(
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     var notice by remember { mutableStateOf<String?>(null) }
     var selectionState by remember(detail.id) { mutableStateOf(CollectionSelectionState<String>()) }
     val capabilities = remoteAlbumCollectionCapabilities()
-    val selectionPolicy = CollectionSelectionPolicies.readOnlyDetail
+    // Standard Album has no production download admission callback. Do not expose a fake
+    // multi-selection download action or claim that files were downloaded.
+    val selectionPolicy = CollectionSelectionPolicies.readOnlyDetail.copy(
+        actions = CollectionSelectionPolicies.readOnlyDetail.actions.map { action ->
+            if (action.id == CollectionSelectionActionId.Download) action.copy(available = false)
+            else action
+        },
+    )
     val selectedSongs = detail.songs.filter { it.id in selectionState.selectedIds }
     val providerTruthState = rememberProviderSongTruthForSongs(detail.songs)
 
@@ -74,15 +85,14 @@ fun AlbumDetailScreen(
         onBack = onBack,
         onArtistClick = detail.artistRef?.let { artistRef -> { onArtistClick(artistRef) } },
         headerActions = listOf(
-            SharedAlbumAction("播放全部", LibraryIconGraphic.Play, { onPlayQueue(detail.songs, 0) }, emphasized = true),
-            SharedAlbumAction("下载", LibraryIconGraphic.Download, { notice = "已选择整张专辑下载" }),
-            SharedAlbumAction("分享", LibraryIconGraphic.Share, { notice = "分享面板准备就绪" }),
+            SharedAlbumAction("分享", LibraryIconGraphic.Share, {
+                context.launchSystemShare(
+                    textSharePayload(detail.title, detail.artist, "分享专辑"),
+                )
+            }),
             SharedAlbumAction(favoriteStatusLabel ?: if (isFavorite) "已收藏" else "收藏", LibraryIconGraphic.EmptyCollection, onFavoriteToggle),
         ),
         headerNotice = notice,
-        trailing = {
-            LibraryCircleAction(LibraryIconGraphic.More, "专辑更多操作", { notice = "暂无更多可用操作" }, glass = false)
-        },
         songCount = detail.songs.size,
         playAllEnabled = detail.songs.isNotEmpty(),
         onPlayAll = { if (detail.songs.isNotEmpty()) onPlayQueue(detail.songs, 0) },
@@ -130,6 +140,7 @@ fun AlbumDetailScreen(
                     )
                     LibrarySongRow(
                         rowNumber = index + 1,
+                        indexWidth = songIndexColumnWidthForTotal(detail.songs.size),
                         title = presentation.title,
                         isCurrentSong = current,
                         isPlaying = current && playerState.isPlaying,
@@ -154,6 +165,12 @@ fun AlbumDetailScreen(
                         onMv = providerTruth?.mvTarget
                             ?.takeIf { it.video != null && onRemoteVideoClick != null }
                             ?.let { target -> { onRemoteVideoClick?.invoke(target) } },
+                        compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                            artist = presentation.artist,
+                            highestKnownQuality = presentation.highestKnownQuality,
+                            vipLabel = presentation.vipLabel,
+                            durationLabel = presentation.durationLabel,
+                        ),
                         selection = if (selectionState.isActive) {
                             LibrarySongRowSelection(
                                 selected = song.id in selectionState.selectedIds,
@@ -187,7 +204,7 @@ fun AlbumDetailScreen(
                                 onEnqueueNext(selectedSongs)
                                 notice = "已将 ${selectedSongs.size} 首加入下一首播放"
                             }
-                            CollectionSelectionActionId.Download -> notice = "已选择 ${selectedSongs.size} 首歌曲下载"
+                            CollectionSelectionActionId.Download -> Unit // Unavailable until real Standard Album download wiring exists.
                             CollectionSelectionActionId.AddTo -> PlaylistAddRequest.of(selectedSongs)
                                 ?.let(onAddToPlaylist)
                             else -> Unit

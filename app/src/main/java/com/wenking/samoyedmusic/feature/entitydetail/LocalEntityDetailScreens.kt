@@ -301,6 +301,13 @@ private fun LocalGroupedSongsScreen(
                             titleMatchRanges = collection.titleMatches[track.id].orEmpty(),
                             isCurrentSong = current,
                             isPlaying = current && playerState.isPlaying,
+                            compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                                artist = if (track is LocalExternalTrack && !track.isPlayable) {
+                                    "${track.artist} · ${track.availabilityLabel ?: "不可播放"}"
+                                } else track.artist,
+                                highestKnownQuality = track.quality,
+                                durationLabel = formatLibraryDuration(track.durationMs),
+                            ),
                             onRowPlayback = {
                                 val request = localPlaybackRequest(visibleTracks, track.id)
                                 if (request != null) {
@@ -327,9 +334,7 @@ private fun LocalGroupedSongsScreen(
                                     )
                                 }
                             },
-                            onMv = (track as? DownloadedKugouTrack)?.let {
-                                FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) }
-                            },
+                            onMv = null,
                             selection = selection.takeIf { it.isActive }?.let {
                                 LibrarySongRowSelection(track.id in it.selectedIds) { selection = selection.toggle(track.id) }
                             },

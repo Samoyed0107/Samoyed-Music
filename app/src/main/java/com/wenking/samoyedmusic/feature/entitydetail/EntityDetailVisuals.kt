@@ -125,4 +125,5 @@ internal fun DetailNotice(text: String?) {
 }
 
 @Composable
-internal fun DetailSongTableHeader() = CanonicalCollectionSongTableHeader()
+internal fun DetailSongTableHeader() =
+    com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()

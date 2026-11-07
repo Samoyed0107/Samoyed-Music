@@ -329,7 +329,7 @@ private fun PublicRankContent(
                             playAllContentDescription = "播放全部" + snapshot.selectedRank.name + "歌曲",
                         )
                     }
-                    CanonicalCollectionSongTableHeader()
+                    com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
                 }
             }
             if (providerTruthState.loading) {
@@ -353,6 +353,12 @@ private fun PublicRankContent(
                     title = song.title,
                     isCurrentSong = isCurrent,
                     isPlaying = isCurrent && playerState.isPlaying,
+                    compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                        artist = song.artist,
+                        highestKnownQuality = providerTruth?.highestKnownQuality ?: AudioQuality.Unknown,
+                        vipLabel = if (providerTruth?.playbackAccess == PlaybackAccess.VipRequired) "VIP" else null,
+                        durationLabel = formatLibraryDuration(song.durationMs),
+                    ),
                     onRowPlayback = {
                         entry?.let { selected ->
                             val queueIndex = playableQueue.indexOfFirst { it.rankIdentityKey == selected.rankIdentityKey }

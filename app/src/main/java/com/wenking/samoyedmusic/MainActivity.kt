@@ -5,11 +5,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import com.wenking.samoyedmusic.core.design.KugouConceptTheme
 import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadRootViewModel
 import com.wenking.samoyedmusic.feature.search.SearchHistoryStateOwner
+import com.wenking.samoyedmusic.feature.splash.SamoyedBrandSplash
 import com.wenking.samoyedmusic.playback.PlaybackConnectionViewModel
 
 class MainActivity : ComponentActivity() {
@@ -23,16 +27,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         FourIssuePadDiagnostics.activityCreate(savedInstanceState != null)
+        // Do not replay the launch animation on Activity recreation.
+        val showBrandSplash = savedInstanceState == null
         enableEdgeToEdge()
         setContent {
             KugouConceptTheme {
-                SamoyedMusicApp(
-                    playerController = playbackConnectionViewModel.playerController,
-                    playerLyrics = playbackConnectionViewModel.playerLyrics,
-                    searchHistoryStateOwner = searchHistoryStateOwner,
-                    authRootViewModel = productionAuthRootViewModel,
-                    downloadRootViewModel = productionDownloadRootViewModel,
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    SamoyedMusicApp(
+                        playerController = playbackConnectionViewModel.playerController,
+                        playerLyrics = playbackConnectionViewModel.playerLyrics,
+                        searchHistoryStateOwner = searchHistoryStateOwner,
+                        authRootViewModel = productionAuthRootViewModel,
+                        downloadRootViewModel = productionDownloadRootViewModel,
+                    )
+                    if (showBrandSplash) SamoyedBrandSplash()
+                }
             }
         }
     }

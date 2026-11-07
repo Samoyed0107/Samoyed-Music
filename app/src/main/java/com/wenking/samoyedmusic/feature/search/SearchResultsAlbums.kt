@@ -6,15 +6,17 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -26,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -33,12 +36,15 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import java.util.Locale
@@ -52,28 +58,45 @@ internal fun SearchResultsAlbums(
     pagination: SearchPaginationState? = null,
     onLoadMore: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    scrollHeader: (@Composable () -> Unit)? = null,
 ) {
     if (results.albums.isEmpty()) {
-        SearchAlbumsNoResults(
-            submittedQuery = submittedQuery,
-            modifier = modifier,
-        )
+        Column(modifier = modifier.fillMaxWidth()) {
+            scrollHeader?.invoke()
+            SearchAlbumsNoResults(
+                submittedQuery = submittedQuery,
+                modifier = Modifier.weight(1f),
+            )
+        }
         return
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .padding(top = KcpSpacing.md),
     ) {
-        AlbumResultsHeader(totalCount = results.totalCount)
-        Spacer(modifier = Modifier.size(KcpSpacing.sm))
+        val columnCount = when {
+            maxWidth >= 960.dp -> 5
+            maxWidth >= 720.dp -> 4
+            maxWidth >= 520.dp -> 3
+            else -> 2
+        }
+
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 176.dp),
+            columns = GridCells.Fixed(columnCount),
             modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xl),
+            contentPadding = PaddingValues(bottom = KcpSpacing.xl),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item(key = "search-albums-scrollable-header", span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    scrollHeader?.invoke()
+                    AlbumResultsHeader(totalCount = results.totalCount)
+                    Spacer(modifier = Modifier.height(KcpSpacing.sm))
+                }
+            }
             items(
                 items = results.albums,
                 key = { album -> qualifiedRowKeys[album.id] ?: album.id },
@@ -104,34 +127,60 @@ private fun AlbumResultsHeader(totalCount: Int) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "相关专辑",
-            style = MaterialTheme.typography.titleLarge,
-            color = KcpTheme.colors.textPrimary,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            text = "共 $totalCount 个结果",
-            modifier = Modifier.padding(start = KcpSpacing.md),
-            style = MaterialTheme.typography.bodyMedium,
-            color = KcpTheme.colors.textSecondary.copy(alpha = 0.72f),
+            text = "找到 $totalCount 张相关专辑",
+            style = MaterialTheme.typography.titleMedium,
+            color = Color(0xFF64748B),
+            fontWeight = FontWeight.Normal,
         )
     }
 }
 
 @Composable
 private fun SearchAlbumItem(album: SearchAlbumResult, onClick: (() -> Unit)?) {
-    val metadata = listOfNotNull(
-        album.releaseLabel,
-        album.songCount?.let { count -> "$count 首" },
-    ).joinToString(separator = " · ")
-    val itemModifier = Modifier.fillMaxWidth().let { base ->
-        if (onClick != null) base.clickable(onClick = onClick) else base
-    }
+    val subtitle = listOfNotNull(
+        album.artist?.takeIf(String::isNotBlank),
+        album.releaseLabel?.takeIf(String::isNotBlank) ?: album.songCount?.let { "$it 首" },
+    ).joinToString(" · ")
+
+    val cardShape = RoundedCornerShape(18.dp)
+    val cardModifier = Modifier
+        .fillMaxWidth()
+        .shadow(
+            elevation = 2.dp,
+            shape = cardShape,
+            spotColor = Color(0x1F0D1A33),
+            ambientColor = Color(0x0A00A8FF),
+        )
+        .border(1.dp, Color(0xE5E0EBF5), cardShape)
+        .clip(cardShape)
+        .background(Color(0xD9FFFFFF))
+        .let { base ->
+            if (onClick != null) {
+                base
+                    .clickable(role = Role.Button, onClick = onClick)
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = buildString {
+                            append("打开专辑：").append(album.title)
+                            album.artist?.let { append("，").append(it) }
+                            album.releaseLabel?.let { append("，").append(it) }
+                        }
+                    }
+            } else {
+                base
+            }
+        }
+        .padding(top = 16.dp, start = 16.dp, end = 16.dp, bottom = 18.dp)
+
     Column(
-        modifier = itemModifier,
-        verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+        modifier = cardModifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val artworkModifier = Modifier.fillMaxWidth().aspectRatio(1f)
+        val artworkModifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(14.dp))
+
         if (album.artworkUrl != null || album.artworkIdentity == null) {
             SearchRemoteAlbumArtwork(
                 title = album.title,
@@ -145,45 +194,29 @@ private fun SearchAlbumItem(album: SearchAlbumResult, onClick: (() -> Unit)?) {
                 modifier = artworkModifier,
             )
         }
-        Text(
-            text = album.title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = KcpTheme.colors.textPrimary,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        album.artist?.let { artist ->
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             Text(
-                text = artist,
-                style = MaterialTheme.typography.bodyMedium,
-                color = KcpTheme.colors.textSecondary,
+                text = album.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = Color(0xFF111827),
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            metadata.takeIf(String::isNotEmpty)?.let { value ->
+            if (subtitle.isNotBlank()) {
                 Text(
-                    text = value,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = KcpTheme.colors.textSecondary.copy(alpha = 0.76f),
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFF73859E),
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(modifier = Modifier.weight(1f))
-            album.typeLabel?.let { badge ->
-                AlbumMetadataBadge(label = badge)
-                Spacer(modifier = Modifier.size(KcpSpacing.xs))
-            }
-            SearchResultIcon(
-                glyph = SearchResultGlyph.More,
-                tint = KcpTheme.colors.textSecondary,
-                modifier = Modifier.size(18.dp),
-            )
         }
     }
 }
@@ -214,12 +247,12 @@ private fun SearchRemoteAlbumArtwork(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(KcpRadii.sm))
-            .background(KcpTheme.colors.accentSoft),
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFFF2F2F2)),
     ) {
-        artworkUrl?.let { url ->
+        if (!artworkUrl.isNullOrBlank()) {
             AsyncImage(
-                model = url,
+                model = artworkUrl,
                 contentDescription = title,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
@@ -237,7 +270,7 @@ private fun SearchAlbumArtwork(
     val palette = albumArtworkPalettes[identity.ordinal % albumArtworkPalettes.size]
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(KcpRadii.sm))
+            .clip(RoundedCornerShape(14.dp))
             .background(Brush.linearGradient(palette)),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {

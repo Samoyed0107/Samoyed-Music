@@ -601,7 +601,7 @@ private fun LocalSongsContent(
                 playAllContentDescription = "播放当前本地或下载歌曲",
                         )
                     }
-                    ResponsiveCanonicalCollectionSongTableHeader(columnPolicy)
+                    com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
                 }
             }
             if (activeDownloads.isNotEmpty()) {
@@ -684,6 +684,13 @@ private fun LazyListScope.localTrackRows(
                         titleMatchRanges = collection.titleMatches[track.id].orEmpty(),
                         isCurrentSong = current,
                         isPlaying = current && playerState.isPlaying,
+                        compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                            artist = if (track is LocalExternalTrack && !track.isPlayable) {
+                                "${track.artist} · ${track.availabilityLabel ?: "不可播放"}"
+                            } else track.artist,
+                            highestKnownQuality = track.quality,
+                            durationLabel = formatLibraryDuration(track.durationMs),
+                        ),
                         onRowPlayback = { onPlayTrack(track) },
                         onOverflow = { anchor -> onTrackOverflow(track, anchor) },
                         artwork = { LocalArtwork(track) },
@@ -697,10 +704,8 @@ private fun LazyListScope.localTrackRows(
                                 )
                             }
                         },
-                        onMv = (track as? DownloadedKugouTrack)?.let {
-                            FakeEntityDetailCatalog.videoForSong(song.id)
-                                ?.let { video -> ({ onVideoClick(video.id) }) }
-                        },
+                        // A local file has no verified online MV identity by default.
+                        onMv = null,
                         selection = if (selectionState.isActive) LibrarySongRowSelection(
                             selected = track.id in selectionState.selectedIds,
                             onToggle = { onToggleSelection(track) },

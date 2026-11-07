@@ -332,7 +332,7 @@ private fun FavoriteSongsContent(
                     playAllContentDescription = "播放全部收藏歌曲",
                             )
                         }
-                        ResponsiveCanonicalCollectionSongTableHeader(columnPolicy)
+                        com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
                     }
                 }
                 when {
@@ -440,6 +440,12 @@ private fun LazyListScope.favoriteSongRows(
                         titleMatchRanges = titlePresentation.matchRanges,
                         isCurrentSong = playback.isCurrent,
                         isPlaying = playback.isPlaying,
+                        compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                            artist = artistPresentation.label,
+                            highestKnownQuality = presentation.highestKnownQuality,
+                            vipLabel = presentation.vipLabel,
+                            durationLabel = presentation.durationLabel,
+                        ),
                         onRowPlayback = {
                             dispatchCollectionSongRowPlayback(
                                 collectionQueue = displayedSongs,
@@ -458,8 +464,7 @@ private fun LazyListScope.favoriteSongRows(
                                 ),
                             )
                         },
-                        onMv = FakeEntityDetailCatalog.videoForSong(song.id)
-                            ?.let { video -> ({ onVideoClick(video.id) }) },
+                        onMv = null,
                         selection = state.selection.takeIf { it.isActive }?.let { selection ->
                             LibrarySongRowSelection(
                                 selected = song.id in selection.selectedIds,

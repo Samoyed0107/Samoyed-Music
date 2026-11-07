@@ -38,13 +38,12 @@ class AlbumSharedPresentationR4Test {
         var shareCalls = 0
         val actions = liteAlbumHeaderActions { shareCalls++ }
 
-        assertEquals(listOf("播放全部", "下载", "分享", "收藏"), actions.map { it.label })
+        assertEquals(listOf("下载", "分享", "收藏"), actions.map { it.label })
         assertNull(actions[0].onClick)
-        assertNull(actions[1].onClick)
-        assertNotNull(actions[2].onClick)
-        assertNull(actions[3].onClick)
+        assertNotNull(actions[1].onClick)
+        assertNull(actions[2].onClick)
 
-        actions[2].onClick?.invoke()
+        actions[1].onClick?.invoke()
         assertEquals(1, shareCalls)
     }
 
@@ -76,14 +75,14 @@ class AlbumSharedPresentationR4Test {
             "SharedAlbumHeader(",
             "SharedAlbumActionStrip(",
             "LibraryListToolbar(",
-            "DetailSongTableHeader()",
+            "CanonicalCompactSongTableHeader(",
             "LazyColumn(",
         ).forEach { assertTrue("Shared scaffold must own $it", shared.contains(it)) }
 
-        assertTrue(lite.contains("playbackEnabled = index in queue.indices"))
-        assertTrue(lite.contains("onRowPlayback = { playAt(index) }"))
+        assertTrue(lite.contains("playbackEnabled = localEntry != null || index in queue.indices"))
+        assertTrue(lite.contains("if (localEntry != null) onPlayQueueEntries(listOf(localEntry), 0)"))
         assertTrue(lite.contains("onPlayQueueEntries(queue, index)"))
         assertTrue(lite.contains("dimTitleWhenPlaybackUnavailable = false"))
-        assertTrue(lite.contains("onOverflow = liteAlbumDownloadCandidate(detail, member)"))
+        assertTrue(lite.contains("onOverflow = providerEntry?.let"))
     }
 }

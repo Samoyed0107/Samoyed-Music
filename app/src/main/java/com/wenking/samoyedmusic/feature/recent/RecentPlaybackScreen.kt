@@ -313,7 +313,7 @@ private fun RecentSongsContent(
                     playAllContentDescription = "播放全部最近播放歌曲",
                             )
                         }
-                        ResponsiveCanonicalCollectionSongTableHeader(columnPolicy)
+                        com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
                     }
                 }
                 when {
@@ -429,6 +429,12 @@ private fun LazyListScope.recentSongRows(
                         titleMatchRanges = titlePresentation.matchRanges,
                         isCurrentSong = current,
                         isPlaying = current && playerState.isPlaying,
+                        compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                            artist = artistPresentation.label,
+                            highestKnownQuality = presentation.highestKnownQuality,
+                            vipLabel = presentation.vipLabel,
+                            durationLabel = presentation.durationLabel,
+                        ),
                         onRowPlayback = {
                             if (current) onPlayPause() else onPlayQueue(queue, index)
                         },

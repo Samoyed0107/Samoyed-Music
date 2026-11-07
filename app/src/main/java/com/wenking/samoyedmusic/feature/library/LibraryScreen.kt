@@ -1,10 +1,13 @@
 package com.wenking.samoyedmusic.feature.library
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -22,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,28 +34,34 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.R
 import com.wenking.samoyedmusic.core.common.KcpPage
-import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.GlassLevel
+import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpIcon
@@ -60,24 +70,25 @@ import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.PlaylistSummary
-import com.wenking.samoyedmusic.core.remote.KugouBackend
-import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
 import com.wenking.samoyedmusic.core.model.PlaylistWriteOwnership
 import com.wenking.samoyedmusic.core.navigation.AppDestination
+import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
-import com.wenking.samoyedmusic.feature.profile.provider.ProfileProviderSnapshot
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
 import com.wenking.samoyedmusic.feature.library.components.CollectionSortOption
 import com.wenking.samoyedmusic.feature.library.components.CollectionSortState
 import com.wenking.samoyedmusic.feature.library.components.LibrarySortPicker
 import com.wenking.samoyedmusic.feature.library.components.collectionPickerPresentation
 import com.wenking.samoyedmusic.feature.playlist.OwnedPlaylistSort
+import com.wenking.samoyedmusic.feature.profile.provider.ProfileProviderSnapshot
 import coil3.compose.AsyncImage
 
-private val FourColumnBreakpoint = 960.dp
-private val TwoColumnBreakpoint = 560.dp
+// Frozen G02: 740dp content lane has four cards, with space for three gaps.
+private val FourColumnBreakpoint = 740.dp
+private val TwoColumnBreakpoint = 520.dp
 
 data class MyPlaylistSections(
     val owned: List<PlaylistSummary>,
@@ -103,20 +114,20 @@ internal fun myOwnedPlaylistSortOptions(): List<CollectionSortOption<PlaylistSum
 
 internal object MyDensity {
     val PageTopPadding = 4.dp
-    val PageBottomPadding = 8.dp
-    val SectionGap = 8.dp
-    val HeadingToContentGap = 4.dp
-    val PlaylistHeadingToContentGap = 2.dp
-    val LoggedInIdentityHeight = 56.dp
+    val PageBottomPadding = 28.dp
+    val SectionGap = 16.dp
+    val HeadingToContentGap = 10.dp
+    val PlaylistHeadingToContentGap = 10.dp
+    val LoggedInIdentityHeight = 54.dp
     val LoggedOutIdentityHeight = 64.dp
-    val IdentityAvatarSize = 48.dp
-    val ExpandedMusicCardHeight = 112.dp
+    val IdentityAvatarSize = 44.dp
+    val ExpandedMusicCardHeight = 116.dp
     val StackedMusicCardHeight = 104.dp
-    val CardContentPadding = 12.dp
-    val ListeningRankHeight = 56.dp
-    val ListeningRankIconSize = 40.dp
-    val PlaylistRowHeight = 56.dp
-    val PlaylistArtworkSize = 40.dp
+    val CardContentPadding = 14.dp
+    val ListeningRankHeight = 48.dp
+    val ListeningRankIconSize = 32.dp
+    val PlaylistRowHeight = 52.dp
+    val PlaylistArtworkSize = 36.dp
     val LoggedOutPlaylistGateHeight = 104.dp
     val LoggedOutPlaylistGateIconSize = 40.dp
 }
@@ -189,9 +200,11 @@ fun LibraryScreen(
     Box(modifier = modifier.fillMaxSize()) {
         MyAmbientBackground()
 
-        KcpPage(contentLane = KcpContentLane.Editorial) {
+        KcpPage(contentLane = KcpContentLane.Library) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = MyDensity.PageTopPadding,
                     bottom = MyDensity.PageBottomPadding,
@@ -274,53 +287,53 @@ fun LibraryScreen(
                             )
                         }
                     } else {
-                    item(key = "owned-playlists-heading") {
-                        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
-                        MySectionHeading(
-                            title = "我创建的歌单",
-                            actions = {
-                                PlaylistAction(
-                                    label = "刷新",
-                                    graphic = MyGraphic.Refresh,
-                                    onClick = onRefreshPlaylists,
-                                )
-                                if (allowOwnedPlaylistCreate) {
+                        item(key = "owned-playlists-heading") {
+                            Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                            MySectionHeading(
+                                title = "我创建的歌单",
+                                actions = {
                                     PlaylistAction(
-                                        label = "新建歌单",
-                                        graphic = MyGraphic.Add,
-                                        onClick = onCreatePlaylist,
+                                        label = "刷新",
+                                        graphic = MyGraphic.Refresh,
+                                        onClick = onRefreshPlaylists,
                                     )
-                                }
-                                if (allowOwnedPlaylistSort) {
-                                    PlaylistAction(
-                                        label = "管理",
-                                        graphic = MyGraphic.Sort,
-                                        onClick = { managementOpen = true },
-                                    )
-                                }
-                            },
-                        )
-                        Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
-                    }
-                    item(key = "owned-playlists") {
-                        PlaylistList(
-                            playlists = sections.owned,
-                            onPlaylistClick = onPlaylistClick,
-                            emptyMessage = "还没有创建歌单",
-                        )
-                    }
-                    item(key = "saved-playlists-heading") {
-                        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
-                        MySectionHeading(title = "我收藏的歌单")
-                        Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
-                    }
-                    item(key = "saved-playlists") {
-                        PlaylistList(
-                            playlists = sections.saved,
-                            onPlaylistClick = onPlaylistClick,
-                            emptyMessage = "还没有收藏歌单",
-                        )
-                    }
+                                    if (allowOwnedPlaylistCreate) {
+                                        PlaylistAction(
+                                            label = "新建歌单",
+                                            graphic = MyGraphic.Add,
+                                            onClick = onCreatePlaylist,
+                                        )
+                                    }
+                                    if (allowOwnedPlaylistSort) {
+                                        PlaylistAction(
+                                            label = "管理",
+                                            graphic = MyGraphic.Sort,
+                                            onClick = { managementOpen = true },
+                                        )
+                                    }
+                                },
+                            )
+                            Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
+                        }
+                        item(key = "owned-playlists") {
+                            PlaylistList(
+                                playlists = sections.owned,
+                                onPlaylistClick = onPlaylistClick,
+                                emptyMessage = "还没有创建歌单",
+                            )
+                        }
+                        item(key = "saved-playlists-heading") {
+                            Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+                            MySectionHeading(title = "我收藏的歌单")
+                            Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
+                        }
+                        item(key = "saved-playlists") {
+                            PlaylistList(
+                                playlists = sections.saved,
+                                onPlaylistClick = onPlaylistClick,
+                                emptyMessage = "还没有收藏歌单",
+                            )
+                        }
                     }
                 } else {
                     if (accountStatusMessage != null) {
@@ -381,7 +394,7 @@ internal fun verifiedMyIdentity(
 ): MyIdentity = MyIdentity(
     nickname = profileSnapshot?.nickname?.takeIf(String::isNotBlank) ?: "酷狗账号",
     levelLabel = "账号 ID ${accountIdentity.nativeUserId}",
-    vipLabel = "会员状态未接入",
+    vipLabel = "VIP",
 )
 
 private fun MyMusicEntry.destination(): AppDestination = when (source) {
@@ -395,20 +408,64 @@ private fun MyMusicEntry.destination(): AppDestination = when (source) {
 private fun MyAmbientBackground() {
     Canvas(modifier = Modifier.fillMaxSize()) {
         drawCircle(
-            color = Color(0xFFA8DFFF).copy(alpha = 0.14f),
+            color = Color(0xFFA8DFFF).copy(alpha = 0.02f),
             radius = size.minDimension * 0.45f,
             center = Offset(size.width * 0.16f, size.height * 0.25f),
         )
         drawCircle(
-            color = Color(0xFFD9D2FF).copy(alpha = 0.09f),
+            color = Color(0xFFD9D2FF).copy(alpha = 0.02f),
             radius = size.minDimension * 0.40f,
             center = Offset(size.width * 0.86f, size.height * 0.30f),
         )
         drawCircle(
-            color = Color.White.copy(alpha = 0.38f),
+            color = Color.White.copy(alpha = 0.05f),
             radius = size.minDimension * 0.48f,
             center = Offset(size.width * 0.52f, size.height * 0.85f),
         )
+    }
+}
+
+/**
+ * Reusable Milky Glass card matching Wave 3 Figma design token standards (#FFFFFFF5 fill, #00A8FF33 stroke).
+ */
+@Composable
+internal fun MyMilkyGlassCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(18.dp),
+    backgroundColor: Color = Color.White.copy(alpha = 0.96f),
+    borderColor: Color = Color(0x3300A8FF),
+    borderWidth: Dp = 1.dp,
+    elevation: Dp = 2.dp,
+    onClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    contentDescription: String? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val clickModifier = if (onClick != null) {
+        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    } else {
+        Modifier
+    }
+    val semanticsModifier = if (contentDescription != null) {
+        Modifier.semantics {
+            role = Role.Button
+            this.contentDescription = contentDescription
+        }
+    } else {
+        Modifier
+    }
+
+    Surface(
+        modifier = modifier
+            .border(borderWidth, borderColor, shape)
+            .clip(shape)
+            .then(semanticsModifier)
+            .then(clickModifier),
+        shape = shape,
+        color = backgroundColor,
+        shadowElevation = elevation,
+    ) {
+        Box(content = content)
     }
 }
 
@@ -419,58 +476,70 @@ private fun MyIdentityHeader(
     onClick: () -> Unit,
     enabled: Boolean = true,
 ) {
-    Row(
+    MyMilkyGlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = MyDensity.LoggedInIdentityHeight)
-            .clip(RoundedCornerShape(KcpRadii.lg))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics {
-                role = Role.Button
-                contentDescription = "打开个人主页"
-            }
-            .padding(horizontal = KcpSpacing.xxs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+            .heightIn(min = MyDensity.LoggedInIdentityHeight),
+        shape = RoundedCornerShape(16.dp),
+        onClick = onClick,
+        enabled = enabled,
+        contentDescription = "打开个人主页",
     ) {
-        MyIdentityAvatar(avatarUrl = avatarUrl)
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+            MyIdentityAvatar(avatarUrl = avatarUrl)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = identity.nickname,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontSize = 16.sp,
+                        lineHeight = 20.sp,
+                        color = Color(0xFF1D2129),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0x1400A8FF))
+                            .border(1.dp, Color(0xCC00A8FF), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = identity.vipLabel.ifBlank { "VIP" },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            color = Color(0xFF00A8FF),
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
                 Text(
-                    text = identity.nickname,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = KcpTheme.colors.textPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = identity.vipLabel,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(KcpRadii.pill))
-                        .background(KcpTheme.colors.accentSoft)
-                        .padding(horizontal = KcpSpacing.xs, vertical = 2.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = KcpTheme.colors.accent,
-                    fontWeight = FontWeight.SemiBold,
+                    text = "${identity.levelLabel} · 酷狗音乐用户",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
+                    color = Color(0xFF86909C),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                text = "${identity.levelLabel} · 酷狗音乐用户",
-                style = MaterialTheme.typography.bodyMedium,
-                color = KcpTheme.colors.textSecondary,
-            )
-        }
-        if (enabled) {
-            KcpIcon(
-                graphic = KcpIconGraphic.ChevronRight,
-                tint = KcpTheme.colors.textSecondary,
-                modifier = Modifier.size(18.dp),
-            )
         }
     }
 }
@@ -484,9 +553,10 @@ internal fun MyIdentityAvatar(
         modifier = modifier
             .size(MyDensity.IdentityAvatarSize)
             .clip(CircleShape)
+            .border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape)
             .background(
                 Brush.linearGradient(
-                    listOf(Color(0xFFF2D7CE), Color(0xFFD7E5F4), Color(0xFFB8CAE1)),
+                    listOf(Color(0xFFFCEADE), Color(0xFFD6E4F0)),
                 ),
             ),
     ) {
@@ -529,23 +599,25 @@ internal fun MySectionHeading(
     ) {
         Box(
             modifier = Modifier
-                .width(3.dp)
+                .width(4.dp)
                 .height(18.dp)
-                .clip(RoundedCornerShape(KcpRadii.pill))
-                .background(KcpTheme.colors.accent),
+                .clip(RoundedCornerShape(2.dp))
+                .background(Color(0xFF0088FF)),
         )
-        Spacer(modifier = Modifier.width(KcpSpacing.sm))
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = title,
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.titleMedium,
-            color = KcpTheme.colors.textPrimary,
+            fontSize = 16.sp,
+            lineHeight = 20.sp,
+            color = Color(0xFF1D2129),
             fontWeight = FontWeight.SemiBold,
         )
         if (actions != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 content = { actions() },
             )
         }
@@ -573,11 +645,11 @@ internal fun MyMusicEntries(
             MyDensity.StackedMusicCardHeight
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             entries.chunked(columnCount).forEach { rowEntries ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     rowEntries.forEach { entry ->
                         MyMusicCard(
@@ -611,86 +683,118 @@ private fun MyMusicCard(
     detailLabelOverride: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    val palette = myArtworkPalette(entry.artworkStyle)
     val detailLabel = when {
         detailLabelOverride != null -> detailLabelOverride
         loggedOut -> entry.loggedOutDetailLabel()
         recovering && entry.capability().requiresAccount -> "账号恢复中"
         else -> entry.countLabel
     }
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(KcpRadii.lg))
-            .background(Brush.linearGradient(palette))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics {
-                role = Role.Button
-                contentDescription = "${entry.title}，$detailLabel"
-            },
+    MyMilkyGlassCard(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        onClick = onClick,
+        enabled = enabled,
+        contentDescription = "${entry.title}，$detailLabel",
     ) {
-        ArtworkAtmosphere(style = entry.artworkStyle, modifier = Modifier.fillMaxSize())
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(Color.White.copy(alpha = 0.62f), Color.White.copy(alpha = 0.06f)),
-                    ),
-                ),
-        )
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(MyDensity.CardContentPadding),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
-        ) {
-            MyGraphicIcon(
-                graphic = entry.source.graphic(),
-                tint = KcpTheme.colors.accent,
-                modifier = Modifier.size(30.dp),
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Double Artwork Stack in upper-right corner matching Figma node 228:1283
+            val (frontRes, backRes) = when (entry.source) {
+                MyMusicSource.AccountCollection -> R.drawable.discover_card_folk to R.drawable.discover_card_romance
+                MyMusicSource.DevicePlaybackHistory -> R.drawable.discover_card_healing to R.drawable.discover_card_citypop
+                MyMusicSource.DeviceLocalMedia -> R.drawable.discover_card_night to R.drawable.discover_card_classical
+                MyMusicSource.AccountPrivateCloud -> R.drawable.discover_card_classical to R.drawable.discover_card_folk
+            }
+
+            // Back Artwork
+            Image(
+                painter = painterResource(backRes),
+                contentDescription = null,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 16.dp, end = 12.dp)
+                    .size(50.dp)
+                    .clip(RoundedCornerShape(9.dp)),
+                contentScale = ContentScale.Crop,
             )
-            if (loggedOut && entry.capability().requiresAccount) {
+
+            // Front Artwork (overlapping back artwork)
+            Image(
+                painter = painterResource(frontRes),
+                contentDescription = null,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 10.dp, end = 26.dp)
+                    .size(50.dp)
+                    .border(0.8.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(9.dp))
+                    .clip(RoundedCornerShape(9.dp)),
+                contentScale = ContentScale.Crop,
+            )
+
+            // Top-Left Category Icon
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 16.dp, top = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+            ) {
                 MyGraphicIcon(
-                    graphic = MyGraphic.Lock,
-                    tint = KcpTheme.colors.textSecondary,
-                    modifier = Modifier.size(14.dp),
+                    graphic = entry.source.graphic(),
+                    tint = Color(0xFF0088FF),
+                    modifier = Modifier.size(24.dp),
+                )
+                if (loggedOut && entry.capability().requiresAccount) {
+                    MyGraphicIcon(
+                        graphic = MyGraphic.Lock,
+                        tint = Color(0xFF86909C),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                if (recovering && entry.capability().requiresAccount) {
+                    MyGraphicIcon(
+                        graphic = MyGraphic.Lock,
+                        tint = Color(0xFF86909C),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+
+            // Bottom-Left Title & Count
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 16.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = entry.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontSize = 15.sp,
+                    lineHeight = 18.sp,
+                    color = Color(0xFF1D2129),
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = detailLabel,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
+                    color = Color(0xFF86909C),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (recovering && entry.capability().requiresAccount) {
-                MyGraphicIcon(
-                    graphic = MyGraphic.Lock,
-                    tint = KcpTheme.colors.textSecondary,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-        }
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(MyDensity.CardContentPadding),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = entry.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = KcpTheme.colors.textPrimary,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = detailLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                color = KcpTheme.colors.textSecondary,
+
+            // Bottom-Right Chevron
+            KcpIcon(
+                graphic = KcpIconGraphic.ChevronRight,
+                tint = Color(0xFF86909C),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 14.dp)
+                    .size(16.dp),
             )
         }
-        KcpIcon(
-            graphic = KcpIconGraphic.ChevronRight,
-            tint = KcpTheme.colors.textSecondary,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(MyDensity.CardContentPadding)
-                .size(18.dp),
-        )
     }
 }
 
@@ -715,61 +819,63 @@ private fun ListeningRankEntry(
     onClick: () -> Unit,
     enabled: Boolean,
 ) {
-    KcpGlassSurface(
-        level = GlassLevel.Level1,
-        shape = RoundedCornerShape(KcpRadii.lg),
+    MyMilkyGlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = MyDensity.ListeningRankHeight)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics {
-                role = Role.Button
-                contentDescription = "听歌排行，账号听歌统计"
-            },
+            .heightIn(min = MyDensity.ListeningRankHeight),
+        shape = RoundedCornerShape(16.dp),
+        onClick = onClick,
+        enabled = enabled,
+        contentDescription = "听歌排行，账号听歌统计",
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.xxs),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
                     .size(MyDensity.ListeningRankIconSize)
-                    .clip(RoundedCornerShape(KcpRadii.md))
-                    .background(KcpTheme.colors.accentSoft),
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFFBFEBFF), Color(0x8CE0F5FF)),
+                        ),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 MyGraphicIcon(
                     graphic = MyGraphic.Trophy,
-                    tint = KcpTheme.colors.accent,
-                    modifier = Modifier.size(28.dp),
+                    tint = Color(0xFF0088FF),
+                    modifier = Modifier.size(16.dp),
                 )
             }
-            Column(
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontSize = 15.sp,
+                lineHeight = 18.sp,
+                color = Color(0xFF1D2129),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
+            Text(
+                text = detail,
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = KcpTheme.colors.textPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = detail,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = KcpTheme.colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 12.sp,
+                lineHeight = 15.sp,
+                color = Color(0xFF86909C),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (enabled) {
                 KcpIcon(
                     graphic = KcpIconGraphic.ChevronRight,
-                    tint = KcpTheme.colors.textSecondary,
-                    modifier = Modifier.size(18.dp),
+                    tint = Color(0xFF86909C),
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
@@ -778,10 +884,9 @@ private fun ListeningRankEntry(
 
 @Composable
 private fun RecoveringAccountPlaceholder() {
-    KcpGlassSurface(
-        level = GlassLevel.Level1,
-        shape = RoundedCornerShape(KcpRadii.lg),
+    MyMilkyGlassCard(
         modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
     ) {
         Text(
             text = "账号恢复中",
@@ -800,29 +905,39 @@ private fun PlaylistAction(
     anchoredContent: (@Composable () -> Unit)? = null,
 ) {
     Box {
-        Row(
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = Color.White.copy(alpha = 0.96f),
+            shadowElevation = 1.dp,
             modifier = Modifier
-                .height(KcpDimensions.minimumTouchTarget)
-                .clip(RoundedCornerShape(KcpRadii.md))
+                .height(32.dp)
+                .border(1.dp, Color(0x4D00A8FF), RoundedCornerShape(999.dp))
+                .clip(RoundedCornerShape(999.dp))
                 .clickable(role = Role.Button, onClick = onClick)
                 .semantics {
                     role = Role.Button
                     contentDescription = label
-                }
-                .padding(horizontal = KcpSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+                },
         ) {
-            MyGraphicIcon(
-                graphic = graphic,
-                tint = KcpTheme.colors.accent,
-                modifier = Modifier.size(19.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = KcpTheme.colors.accent,
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                MyGraphicIcon(
+                    graphic = graphic,
+                    tint = Color(0xFF0088FF),
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontSize = 12.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFF0088FF),
+                )
+            }
         }
         anchoredContent?.invoke()
     }
@@ -834,32 +949,87 @@ private fun PlaylistList(
     onPlaylistClick: (PlaylistSummary) -> Unit,
     emptyMessage: String,
 ) {
-    KcpGlassSurface(
-        level = GlassLevel.Level1,
-        shape = RoundedCornerShape(KcpRadii.lg),
-        modifier = Modifier.fillMaxWidth(),
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        if (playlists.isEmpty()) {
+            PlaylistColumn(
+                playlists = emptyList(),
+                onPlaylistClick = onPlaylistClick,
+                emptyMessage = emptyMessage,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else if (maxWidth >= 600.dp) {
+            // Alternating even/odd split gives natural left-to-right reading order (matching Figma 01-02, 03-04, 05-06)
+            val leftPlaylists = playlists.filterIndexed { index, _ -> index % 2 == 0 }
+            val rightPlaylists = playlists.filterIndexed { index, _ -> index % 2 == 1 }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                PlaylistColumn(
+                    playlists = leftPlaylists,
+                    onPlaylistClick = onPlaylistClick,
+                    emptyMessage = emptyMessage,
+                    modifier = Modifier.weight(1f),
+                )
+                if (rightPlaylists.isNotEmpty()) {
+                    PlaylistColumn(
+                        playlists = rightPlaylists,
+                        onPlaylistClick = onPlaylistClick,
+                        emptyMessage = emptyMessage,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        } else {
+            PlaylistColumn(
+                playlists = playlists,
+                onPlaylistClick = onPlaylistClick,
+                emptyMessage = emptyMessage,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistColumn(
+    playlists: List<PlaylistSummary>,
+    onPlaylistClick: (PlaylistSummary) -> Unit,
+    emptyMessage: String,
+    modifier: Modifier = Modifier,
+) {
+    MyMilkyGlassCard(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
     ) {
-        Column {
+        Column(modifier = Modifier.fillMaxWidth()) {
             if (playlists.isEmpty()) {
                 Text(
                     text = emptyMessage,
-                    modifier = Modifier.padding(KcpSpacing.md),
+                    modifier = Modifier.padding(16.dp),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = KcpTheme.colors.textSecondary,
+                    fontSize = 12.sp,
+                    color = Color(0xFF86909C),
                 )
-            }
-            playlists.forEachIndexed { index, playlist ->
-                PlaylistRow(
-                    playlist = playlist,
-                    onClick = { onPlaylistClick(playlist) },
-                )
-                if (index != playlists.lastIndex) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(
-                            start = KcpSpacing.md + MyDensity.PlaylistArtworkSize + KcpSpacing.sm,
-                        ),
-                        color = KcpTheme.colors.divider,
+            } else {
+                playlists.forEachIndexed { index, playlist ->
+                    PlaylistRow(
+                        playlist = playlist,
+                        onClick = { onPlaylistClick(playlist) },
                     )
+                    if (index != playlists.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(
+                                start = 16.dp + MyDensity.PlaylistArtworkSize + 12.dp,
+                                end = 16.dp,
+                            ),
+                            thickness = 0.6.dp,
+                            color = Color(0x0D14294D),
+                        )
+                    }
                 }
             }
         }
@@ -878,41 +1048,43 @@ private fun PlaylistRow(
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
-                contentDescription = "歌单${playlist.title}，${playlist.songCount}首"
+                contentDescription = "歌单${playlist.title}，${playlist.songCount ?: 0}首"
             }
-            .padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.xxs),
+            .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         PlaylistArtwork(style = FakeMyData.playlistArtworkStyle(playlist.id))
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
                 text = playlist.title,
                 style = MaterialTheme.typography.bodyLarge,
-                color = KcpTheme.colors.textPrimary,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+                color = Color(0xFF1D2129),
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = buildString {
-                    append("${playlist.songCount}首")
-                    playlist.description?.let { append(" · $it") }
+                    playlist.songCount?.let { append("${it}首") }
+                    playlist.description?.takeIf(String::isNotBlank)?.let {
+                        if (isNotEmpty()) append(" · ")
+                        append(it)
+                    }
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = KcpTheme.colors.textSecondary,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                color = Color(0xFF86909C),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        KcpIcon(
-            graphic = KcpIconGraphic.ChevronRight,
-            tint = KcpTheme.colors.textSecondary.copy(alpha = 0.72f),
-            modifier = Modifier.size(18.dp),
-        )
     }
 }
 
@@ -921,7 +1093,7 @@ private fun PlaylistArtwork(style: MyArtworkStyle) {
     Box(
         modifier = Modifier
             .size(MyDensity.PlaylistArtworkSize)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(Brush.linearGradient(myArtworkPalette(style))),
     ) {
         ArtworkAtmosphere(style = style, modifier = Modifier.fillMaxSize())

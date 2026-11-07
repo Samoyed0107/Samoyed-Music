@@ -282,7 +282,7 @@ private fun DiscoverReadOnlyCollectionScreen(
                                 playAllContentDescription = "播放全部${collection.title}歌曲",
                             )
                         }
-                        CanonicalCollectionSongTableHeader()
+                        com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
                     }
                 }
                 itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
@@ -292,6 +292,11 @@ private fun DiscoverReadOnlyCollectionScreen(
                         title = song.title,
                         isCurrentSong = isCurrent,
                         isPlaying = isCurrent && playerState.isPlaying,
+                        compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                            artist = song.artist,
+                            // Catalog-only quality does not establish highest Provider rendition.
+                            durationLabel = formatLibraryDuration(song.durationMs),
+                        ),
                         onRowPlayback = {
                             dispatchCollectionSongRowPlayback(
                                 collectionQueue = songs,
@@ -311,8 +316,7 @@ private fun DiscoverReadOnlyCollectionScreen(
                                 ),
                             )
                         },
-                        onMv = FakeEntityDetailCatalog.videoForSong(song.id)
-                            ?.let { video -> ({ onVideoClick(video.id) }) },
+                        onMv = null,
                         selection = if (selection.isActive) {
                             LibrarySongRowSelection(
                                 selected = song.id in selection.selectedIds,

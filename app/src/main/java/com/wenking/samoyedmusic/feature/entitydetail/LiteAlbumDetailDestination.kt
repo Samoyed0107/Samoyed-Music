@@ -34,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -59,6 +60,8 @@ import com.wenking.samoyedmusic.feature.localmusic.DownloadedKugouTrack
 import com.wenking.samoyedmusic.feature.localmusic.asPlaybackQueueEntry
 import com.wenking.samoyedmusic.feature.metadata.metadataDurationLabel
 import com.wenking.samoyedmusic.feature.songaction.*
+import com.wenking.samoyedmusic.core.sharing.launchSystemShare
+import com.wenking.samoyedmusic.core.sharing.textSharePayload
 import kotlinx.coroutines.launch
 
 private data class PendingLiteAlbumProviderNativeAction(
@@ -380,6 +383,7 @@ private fun LiteAlbumReadOnlyPresentation(
             onDismiss = { pendingActionConfirmation = null },
         )
     }
+    val context = LocalContext.current
     val title = detail.name?.takeIf(String::isNotBlank) ?: "专辑"
     val artist = buildList {
         detail.authorName?.takeIf(String::isNotBlank)?.let(::add)
@@ -406,7 +410,9 @@ private fun LiteAlbumReadOnlyPresentation(
         headerActions = liteAlbumHeaderActions(
             onCollectionAction = collectionAction,
             collectionLabel = collectionLabel,
-            onShare = { notice = "分享面板准备就绪" }, onPlayAll = if (queue.isNotEmpty()) ({ playAt(0) }) else null,
+            onShare = {
+                context.launchSystemShare(textSharePayload(title, artist, "分享专辑"))
+            },
             onDownload = if (availableDownloadCandidates.isNotEmpty()) ({
                 downloadSelection = availableDownloadCandidates
             }) else null),
@@ -441,9 +447,14 @@ private fun LiteAlbumReadOnlyPresentation(
                         }
                         com.wenking.samoyedmusic.feature.library.components.LibrarySongRow(
                             rowNumber = index + 1,
+                            indexWidth = songIndexColumnWidthForTotal(members.size),
                             title = member.title,
                             isCurrentSong = playerState.currentOccurrence?.sourceContext == rowSourceContext,
                             isPlaying = playerState.isPlaying && playerState.currentOccurrence?.sourceContext == rowSourceContext,
+                            compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                                artist = member.artist,
+                                durationLabel = metadataDurationLabel(member.durationMs),
+                            ),
                             onRowPlayback = {
                                 if (localEntry != null) onPlayQueueEntries(listOf(localEntry), 0)
                                 else playAt(index)
@@ -574,14 +585,12 @@ private fun LiteAlbumDownloadStatusCell(
 }
 
 internal fun liteAlbumHeaderActions(
-    onPlayAll: (() -> Unit)? = null,
     onDownload: (() -> Unit)? = null,
     onCollectionAction: (() -> Unit)? = null,
     collectionLabel: String = "收藏",
     onShare: () -> Unit,
 ): List<SharedAlbumAction> =
     listOf(
-        SharedAlbumAction("播放全部", LibraryIconGraphic.Play, onClick = onPlayAll, emphasized = true),
         SharedAlbumAction("下载", LibraryIconGraphic.Download, onClick = onDownload),
         SharedAlbumAction("分享", LibraryIconGraphic.Share, onClick = onShare),
         SharedAlbumAction(collectionLabel, LibraryIconGraphic.EmptyCollection, onClick = onCollectionAction),

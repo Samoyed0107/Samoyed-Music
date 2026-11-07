@@ -989,6 +989,11 @@ private fun CloudProviderRow(
     LibrarySongRow(
         rowNumber = index + 1,
         title = displayName,
+        compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+            artist = metadataPresentation.artist,
+            highestKnownQuality = song?.quality ?: com.wenking.samoyedmusic.core.model.AudioQuality.Unknown,
+            durationLabel = metadataPresentation.durationLabel,
+        ),
         isCurrentSong = (playerState.currentOccurrence?.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)?.membershipId == item.membershipId,
         isPlaying = (playerState.currentOccurrence?.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)?.membershipId == item.membershipId && playerState.isPlaying,
         onRowPlayback = {
@@ -1132,14 +1137,7 @@ internal fun cloudProviderDurationLabel(item: CloudProviderItem): String =
 
 @Composable
 private fun CloudSongTableHeader() {
-    LibrarySongTableHeader {
-        LibraryTableHeaderCell("#", Modifier.width(CanonicalSongColumnMetrics.indexWidth))
-        LibraryTableHeaderCell("歌曲", Modifier.weight(CanonicalSongColumnMetrics.titleWeight))
-        LibraryTableHeaderCell("歌手", Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
-        LibraryTableHeaderCell("专辑", Modifier.weight(CanonicalSongColumnMetrics.qualityWeight))
-        LibraryTableHeaderCell("时长", Modifier.weight(CanonicalSongColumnMetrics.durationWeight))
-        LibraryTableHeaderCell("操作", Modifier.width(CanonicalSongColumnMetrics.actionWidth))
-    }
+    com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
 }
 
 @Composable

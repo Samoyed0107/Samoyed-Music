@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.search
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -40,6 +46,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
@@ -144,6 +151,50 @@ internal fun SearchScreen(
         }
     }
 
+    val songResultState = songStateOwner.state
+    val songResultsOwnScrollHeader = isShowingResults &&
+        effectiveResultCategory == SearchResultCategory.Songs &&
+        submittedOperation != null &&
+        songResultState.requestIdentity?.matches(submittedOperation) == true &&
+        (songResultState is SearchSongRemoteState.Content || songResultState is SearchSongRemoteState.Empty)
+    val albumResultState = albumStateOwner.state
+    val playlistResultState = playlistStateOwner.state
+    val videoResultState = videoStateOwner.state
+    val albumsOwnScrollHeader = isShowingResults &&
+        effectiveResultCategory == SearchResultCategory.Albums &&
+        submittedOperation != null &&
+        albumResultState.requestIdentity?.matches(submittedOperation, SearchResultCategory.Albums) == true &&
+        albumResultState is SearchAlbumRemoteState.Content
+    val playlistsOwnScrollHeader = isShowingResults &&
+        effectiveResultCategory == SearchResultCategory.Playlists &&
+        submittedOperation != null &&
+        playlistResultState.requestIdentity?.matches(submittedOperation, SearchResultCategory.Playlists) == true &&
+        playlistResultState is SearchPlaylistRemoteState.Content
+    val videosOwnScrollHeader = isShowingResults &&
+        effectiveResultCategory == SearchResultCategory.Videos &&
+        submittedOperation != null &&
+        videoResultState.requestIdentity?.matches(submittedOperation, SearchResultCategory.Videos) == true &&
+        videoResultState is SearchVideoRemoteState.Content
+    val resultsOwnScrollHeader = songResultsOwnScrollHeader || albumsOwnScrollHeader ||
+        playlistsOwnScrollHeader || videosOwnScrollHeader
+    val scrollableSearchHeader: @Composable () -> Unit = {
+        SearchHeader(
+            query = state.query,
+            onQueryChange = updateQuery,
+            onClearQuery = clearQuery,
+            onBack = onBack,
+            onCancel = onCancel,
+            onSubmit = submitSelectedText,
+        )
+        SearchResultTabs(
+            selectedCategory = effectiveResultCategory,
+            enabledCategories = enabledCategoriesForOperation,
+            onCategorySelected = { category ->
+                state.selectResultCategory(category, enabledCategoriesForOperation)
+            },
+        )
+    }
+
     SearchScaffold(
         query = state.query,
         onQueryChange = updateQuery,
@@ -151,7 +202,8 @@ internal fun SearchScreen(
         onBack = onBack,
         onCancel = onCancel,
         onSubmit = submitSelectedText,
-        resultTabs = if (isShowingResults) {
+        headerInContent = resultsOwnScrollHeader,
+        resultTabs = if (isShowingResults && !resultsOwnScrollHeader) {
             {
                 SearchResultTabs(
                     selectedCategory = effectiveResultCategory,
@@ -222,6 +274,7 @@ internal fun SearchScreen(
                                 onPlayResult = {},
                                 onSongActionRequest = onSongActionRequest,
                                 onArtistClick = onArtistClick,
+                                scrollHeader = if (songResultsOwnScrollHeader) scrollableSearchHeader else null,
                                 modifier = Modifier.weight(1f),
                             )
 
@@ -332,6 +385,7 @@ internal fun SearchScreen(
                                         }
                                     },
                                     pagination = remoteState.pagination,
+                                    scrollHeader = if (songResultsOwnScrollHeader) scrollableSearchHeader else null,
                                     onLoadMore = {
                                         songStateOwner.loadMoreSubmittedOperation(activeOperation)
                                     },
@@ -382,6 +436,7 @@ internal fun SearchScreen(
                                 SearchResultsAlbums(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results,
+                                    scrollHeader = if (albumsOwnScrollHeader) scrollableSearchHeader else null,
                                     onAlbumClick = routed?.let { routedResults ->
                                         { album ->
                                             val row = routedResults.albums.singleOrNull {
@@ -461,6 +516,7 @@ internal fun SearchScreen(
                                 SearchResultsPlaylists(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results.playlists,
+                                    scrollHeader = if (playlistsOwnScrollHeader) scrollableSearchHeader else null,
                                     onPlaylistClick = when {
                                         standardActions -> onPlaylistClick
                                         liteDetail -> { result ->
@@ -555,6 +611,7 @@ internal fun SearchScreen(
                                 SearchResultsVideos(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results,
+                                    scrollHeader = if (videosOwnScrollHeader) scrollableSearchHeader else null,
                                     onCanonicalVideoClick = routedClick,
                                     qualifiedRowKeys = routed?.videos
                                         ?.associate { row -> row.result.video.id to row.qualifiedRowKey }
@@ -654,35 +711,56 @@ private fun SearchInitialContent(
     onRecentSearchClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val cardShape = RoundedCornerShape(20.dp)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = KcpSpacing.xxl),
+            .padding(top = 12.dp)
+            .shadow(
+                elevation = 6.dp,
+                shape = cardShape,
+                ambientColor = Color(0x0A0D1A33),
+                spotColor = Color(0x1400CCD1),
+            )
+            .clip(cardShape)
+            .background(Color(0xD9FFFFFF))
+            .border(1.2.dp, Color(0xBFE0E8F2), cardShape),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = KcpDimensions.minimumTouchTarget),
+                .heightIn(min = 52.dp)
+                .padding(horizontal = 24.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = "最近搜索",
-                style = MaterialTheme.typography.titleLarge,
-                color = KcpTheme.colors.textPrimary,
-                fontWeight = FontWeight.SemiBold,
+                style = TextStyle(
+                    fontFamily = FontFamily.Default,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    color = Color(0xFF0F172A),
+                ),
             )
             Spacer(modifier = Modifier.weight(1f))
             if (recentSearches.isNotEmpty()) {
                 TextButton(
                     onClick = onClearHistory,
                     modifier = Modifier
-                        .height(KcpDimensions.minimumTouchTarget)
+                        // The Pad uses font_scale=1.6; a fixed 36.dp button clips its label.
+                        // Keep the original typography and allow the button to measure its text.
+                        .heightIn(min = 48.dp)
                         .semantics { contentDescription = "清空最近搜索" },
                 ) {
                     Text(
                         text = "清空",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = KcpTheme.colors.textSecondary,
+                        style = TextStyle(
+                            fontFamily = FontFamily.Default,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 14.sp,
+                            color = Color(0xFF64748B),
+                        ),
                     )
                 }
             }
@@ -692,20 +770,23 @@ private fun SearchInitialContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(160.dp),
+                    .height(180.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "暂无最近搜索",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = KcpTheme.colors.textSecondary,
+                    style = TextStyle(
+                        fontFamily = FontFamily.Default,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 16.sp,
+                        color = Color(0xFF94A3B8),
+                    ),
                 )
             }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = KcpSpacing.xs),
-                verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+                contentPadding = PaddingValues(bottom = KcpSpacing.sm),
             ) {
                 items(
                     items = recentSearches,
@@ -714,6 +795,10 @@ private fun SearchInitialContent(
                     RecentSearchRow(
                         recentSearch = recentSearch,
                         onClick = { onRecentSearchClick(recentSearch.text) },
+                    )
+                    HorizontalDivider(
+                        color = Color(0x66E2E8F0),
+                        thickness = 1.dp,
                     )
                 }
             }
@@ -731,32 +816,36 @@ private fun RecentSearchRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .clip(RoundedCornerShape(KcpRadii.lg))
-            .background(KcpTheme.colors.glassSubtle.copy(alpha = 0.72f))
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = "使用最近搜索：${recentSearch.text}"
             }
-            .padding(horizontal = KcpSpacing.md),
+            .padding(horizontal = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         SearchGlyphIcon(
             glyph = SearchGlyph.History,
-            tint = KcpTheme.colors.textSecondary.copy(alpha = 0.78f),
-            modifier = Modifier.size(22.dp),
+            tint = Color(0xFF94A3B8),
+            modifier = Modifier.size(20.dp),
         )
         Text(
             text = recentSearch.text,
-            style = MaterialTheme.typography.bodyLarge,
-            color = KcpTheme.colors.textPrimary,
+            style = TextStyle(
+                fontFamily = FontFamily.Default,
+                fontWeight = FontWeight.Normal,
+                fontSize = 17.sp,
+                color = Color(0xFF0F172A),
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         SearchGlyphIcon(
             glyph = SearchGlyph.Enter,
-            tint = KcpTheme.colors.textSecondary.copy(alpha = 0.72f),
-            modifier = Modifier.size(22.dp),
+            tint = Color(0xFF94A3B8),
+            modifier = Modifier.size(18.dp),
         )
     }
 }
@@ -769,18 +858,34 @@ private fun SearchSuggestionsContent(
     onSuggestionClick: (SearchSuggestion) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val cardShape = RoundedCornerShape(20.dp)
+
     if (suggestions.isEmpty()) {
         if (showEmptyState) {
             Box(
                 modifier = modifier
                     .fillMaxWidth()
-                    .padding(top = KcpSpacing.giant),
-                contentAlignment = Alignment.TopCenter,
+                    .padding(top = 12.dp)
+                    .shadow(
+                        elevation = 6.dp,
+                        shape = cardShape,
+                        ambientColor = Color(0x0A0D1A33),
+                        spotColor = Color(0x1400CCD1),
+                    )
+                    .clip(cardShape)
+                    .background(Color(0xD9FFFFFF))
+                    .border(1.2.dp, Color(0xBFE0E8F2), cardShape)
+                    .height(180.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "暂无相关搜索建议",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = KcpTheme.colors.textSecondary,
+                    style = TextStyle(
+                        fontFamily = FontFamily.Default,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 16.sp,
+                        color = Color(0xFF94A3B8),
+                    ),
                 )
             }
         } else {
@@ -790,8 +895,17 @@ private fun SearchSuggestionsContent(
         LazyColumn(
             modifier = modifier
                 .fillMaxWidth()
-                .padding(top = KcpSpacing.xl),
-            contentPadding = PaddingValues(bottom = KcpSpacing.xl),
+                .padding(top = 12.dp)
+                .shadow(
+                    elevation = 6.dp,
+                    shape = cardShape,
+                    ambientColor = Color(0x0A0D1A33),
+                    spotColor = Color(0x1400CCD1),
+                )
+                .clip(cardShape)
+                .background(Color(0xD9FFFFFF))
+                .border(1.2.dp, Color(0xBFE0E8F2), cardShape),
+            contentPadding = PaddingValues(bottom = KcpSpacing.sm),
         ) {
             items(
                 items = suggestions,
@@ -803,7 +917,7 @@ private fun SearchSuggestionsContent(
                     onClick = { onSuggestionClick(suggestion) },
                 )
                 HorizontalDivider(
-                    color = KcpTheme.colors.divider,
+                    color = Color(0x80E2E8F0),
                     thickness = 1.dp,
                 )
             }
@@ -821,28 +935,32 @@ private fun SuggestionRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 62.dp)
+            .heightIn(min = 58.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = "搜索建议：${suggestion.text}"
             }
-            .padding(horizontal = KcpSpacing.xxs),
+            .padding(horizontal = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         KcpIcon(
             graphic = KcpIconGraphic.Search,
-            tint = KcpTheme.colors.textSecondary.copy(alpha = 0.55f),
-            modifier = Modifier.size(22.dp),
+            tint = Color(0xFF64748B),
+            modifier = Modifier.size(20.dp),
         )
         Text(
             text = highlightedSuggestionText(
                 text = suggestion.text,
                 query = query,
             ),
-            style = MaterialTheme.typography.bodyLarge,
-            color = KcpTheme.colors.textPrimary,
+            style = TextStyle(
+                fontFamily = FontFamily.Default,
+                fontSize = 17.sp,
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
     }
@@ -853,19 +971,45 @@ private fun highlightedSuggestionText(
     text: String,
     query: String,
 ): AnnotatedString {
-    val match = findSearchTextMatch(text, query) ?: return AnnotatedString(text)
-    val accent = KcpTheme.colors.accent
-
-    return buildAnnotatedString {
-        append(text.substring(0, match.start))
+    val match = findSearchTextMatch(text, query) ?: return buildAnnotatedString {
         withStyle(
             SpanStyle(
-                color = accent,
-                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF111827),
+                fontWeight = FontWeight.Normal,
+            ),
+        ) {
+            append(text)
+        }
+    }
+
+    return buildAnnotatedString {
+        if (match.start > 0) {
+            withStyle(
+                SpanStyle(
+                    color = Color(0xFF111827),
+                    fontWeight = FontWeight.Normal,
+                ),
+            ) {
+                append(text.substring(0, match.start))
+            }
+        }
+        withStyle(
+            SpanStyle(
+                color = Color(0xFF0AA4EC),
+                fontWeight = FontWeight.Medium,
             ),
         ) {
             append(text.substring(match.start, match.endExclusive))
         }
-        append(text.substring(match.endExclusive))
+        if (match.endExclusive < text.length) {
+            withStyle(
+                SpanStyle(
+                    color = Color(0xFF111827),
+                    fontWeight = FontWeight.Normal,
+                ),
+            ) {
+                append(text.substring(match.endExclusive))
+            }
+        }
     }
 }

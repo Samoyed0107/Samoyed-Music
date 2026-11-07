@@ -136,6 +136,11 @@ fun PlaylistDetailScreen(
     }
     val effectiveCanRemoveFromSource = canRemoveFromSource ?: capabilities.canRemoveFromSource
     val sortOptions = remember(detail.id) { playlistSortOptions(detail.tracks) }
+    // Local browsing does not mutate a remote/read-only playlist. Keep the source-write
+    // capabilities unchanged while allowing search/sort of tracks already in memory.
+    val canBrowseSearch = capabilities.canSearch || detail.tracks.isNotEmpty()
+    val canBrowseSort = capabilities.canSort ||
+        (detail.tracks.isNotEmpty() && sortOptions.count { it.isSelectable } > 1)
     val selectionPolicy = remember(detail.id, canAddToPlaylist, effectiveCanRemoveFromSource) {
         playlistSelectionPolicy(detail.playlist).copy(
             actions = playlistSelectionPolicy(detail.playlist).actions.map { action ->
@@ -206,7 +211,7 @@ fun PlaylistDetailScreen(
         selectedPlaylistTracks(displayedTracks, selectionState.selectedIds)
     }
     LibraryCollectionSearchActivity(
-        isActive = capabilities.canSearch && searchState.isActive,
+        isActive = canBrowseSearch && searchState.isActive,
         onActiveChange = onCollectionSearchActiveChange,
     )
 
@@ -281,7 +286,7 @@ fun PlaylistDetailScreen(
                     )
                     }
                 }
-                stickyHeader("playlist-toolbar") {
+                item("playlist-toolbar") {
                     Column(Modifier.background(KcpTheme.colors.background)) {
                     Box(Modifier.fillMaxWidth()) {
                     when {
@@ -311,13 +316,13 @@ fun PlaylistDetailScreen(
                                 if (displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
                             },
                             actions = buildList {
-                                if (capabilities.canSearch) {
+                                if (canBrowseSearch) {
                                     add(LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = {
                                         sortPickerOpen = false
                                         searchState = searchState.activate()
                                     }))
                                 }
-                                if (capabilities.canSort) {
+                                if (canBrowseSort) {
                                     add(LibraryToolbarAction("排序", LibraryIconGraphic.Sort, onClick = {
                                         sortPickerOpen = true
                                     }, triggerAnchoredContent = {
@@ -345,7 +350,7 @@ fun PlaylistDetailScreen(
                         )
                     }
                     }
-                    CanonicalCollectionSongTableHeader(indexWidth = playlistIndexWidth)
+                    com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader(indexWidth = playlistIndexWidth)
                     }
                 }
                 if (searchResults.isExplicitNoResult) {
@@ -388,9 +393,16 @@ fun PlaylistDetailScreen(
                                 rowNumber = playlistDisplayedIndex(collectionIndex),
                                 indexWidth = playlistIndexWidth,
                                 title = titlePresentation.label,
+                                titleMatchRanges = titlePresentation.matchRanges,
                                 isCurrentSong = current,
                                 isPlaying = current && playerState.isPlaying,
                                 playbackEnabled = catalogActionsEnabled,
+                                compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                                    artist = artistPresentation.label,
+                                    highestKnownQuality = presentation.highestKnownQuality,
+                                    vipLabel = presentation.vipLabel,
+                                    durationLabel = presentation.durationLabel,
+                                ),
                                 onRowPlayback = {
                                     dispatchCollectionSongRowPlayback(
                                         collectionQueue = sortedTracks,

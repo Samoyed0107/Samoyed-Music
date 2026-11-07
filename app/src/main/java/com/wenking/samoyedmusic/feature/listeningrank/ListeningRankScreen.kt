@@ -330,7 +330,7 @@ private fun ListeningRankContent(
         } else if (entries.isNotEmpty()) {
         stickyHeader("listening-rank-columns") {
             Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {
-                CanonicalCollectionSongTableHeader()
+                com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
             }
         }
         itemsIndexed(entries, key = { _, entry -> entry.providerListeningRankStableKey() }) { index, entry ->
@@ -343,6 +343,12 @@ private fun ListeningRankContent(
                             title = metadataTitleLabel(entry.title),
                             isCurrentSong = current,
                             isPlaying = current && playerState.isPlaying,
+                            compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                                artist = metadataArtistLabel(entry.artist),
+                                highestKnownQuality = providerTruth?.highestKnownQuality ?: entry.quality,
+                                vipLabel = if (providerTruth?.playbackAccess == PlaybackAccess.VipRequired) "VIP" else null,
+                                durationLabel = formatLibraryDuration(entry.durationMs),
+                            ),
                             onRowPlayback = {
                                 dispatchListeningRankRowPlayback(
                                     entry = entry,

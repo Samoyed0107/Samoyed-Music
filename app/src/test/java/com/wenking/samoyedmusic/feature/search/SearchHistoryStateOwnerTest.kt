@@ -11,7 +11,7 @@ import org.junit.Test
 
 class SearchHistoryStateOwnerTest {
     @Test
-    fun historySemantics_areTrimmedNewestFirstDeduplicatedUncappedAndClearable() {
+    fun historySemantics_areTrimmedNewestFirstDeduplicatedCappedAt21AndClearable() {
         val owner = SearchHistoryStateOwner()
 
         assertTrue(owner.recentSearches.isEmpty())
@@ -25,10 +25,24 @@ class SearchHistoryStateOwnerTest {
         assertEquals(listOf("A", "B"), owner.texts())
 
         (1..100).forEach { index -> owner.recordSubmittedQuery("Q$index") }
-        assertEquals(102, owner.recentSearches.size)
+        assertEquals(21, owner.recentSearches.size)
+        assertEquals("Q100", owner.recentSearches.first().text)
+        assertEquals("Q80", owner.recentSearches.last().text)
 
         owner.clear()
         assertTrue(owner.recentSearches.isEmpty())
+    }
+
+    @Test
+    fun oldPersistedHistory_isCompactedTo21WithoutChangingOrder() {
+        val repo = InMemorySearchHistoryRepository((100 downTo 1).map { "Q$it" })
+        val owner = SearchHistoryStateOwner(repo)
+        assertEquals(21, owner.recentSearches.size)
+        assertEquals((100 downTo 80).map { "Q$it" }, repo.load())
+        owner.recordSubmittedQuery("Q98")
+        assertEquals("Q98", repo.load().first())
+        assertEquals(21, repo.load().size)
+        assertEquals(repo.load().size, repo.load().distinct().size)
     }
 
     @Test

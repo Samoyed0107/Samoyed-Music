@@ -4,7 +4,19 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -26,16 +38,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.PlaylistOrigin
-import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryIcon
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
-import coil3.compose.AsyncImage
 
 @Composable
 internal fun PlaylistHeader(
@@ -52,84 +64,165 @@ internal fun PlaylistHeader(
     catalogActionsEnabled: Boolean = true,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val compact = maxWidth < 1_020.dp
-        val coverSize = if (compact) 116.dp else 128.dp
-        val horizontalGap = if (compact) KcpSpacing.sm else KcpSpacing.md
-        Row(
-            Modifier.fillMaxWidth().padding(bottom = KcpSpacing.xs),
-            verticalAlignment = Alignment.Top,
+        val compact = maxWidth < 920.dp
+        val coverSize = if (compact) 96.dp else 108.dp
+        val cardRadius = 14.dp
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = KcpSpacing.sm),
         ) {
-            LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
-            Spacer(Modifier.width(horizontalGap))
-            PlaylistArtwork(
-                identity = detail.artworkIdentity,
-                title = detail.title,
-                size = coverSize,
-                artworkUrl = detail.artworkUrl,
-                neutralFallback = detail.playlist.origin == PlaylistOrigin.RemoteCatalog,
-            )
-            Spacer(Modifier.width(horizontalGap))
-            Column(
-                Modifier.weight(1f).heightIn(min = coverSize),
-                verticalArrangement = Arrangement.Center,
+            // 1. Separate Back Button Strip (G09 Header_Bar 826:5501)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp)
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    detail.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = KcpTheme.colors.textPrimary,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(KcpSpacing.xxs))
-                detail.description?.takeIf(String::isNotBlank)?.let { description ->
-                    Text(
-                        description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = KcpTheme.colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                PlaylistBackButton(onClick = onBack)
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // 2. Large Milky Glass Hero Section (G09 Hero_Section 112:614)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(cardRadius))
+                    .background(Color.White.copy(alpha = 0.96f))
+                    .border(
+                        width = 1.dp,
+                        color = Color(0xFF00A8FF).copy(alpha = 0.20f),
+                        shape = RoundedCornerShape(cardRadius),
                     )
-                    Spacer(Modifier.height(KcpSpacing.xxs))
-                }
-                if (!detail.creator.isNullOrBlank() || detail.tags.isNotEmpty()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+                    .padding(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    PlaylistArtwork(
+                        identity = detail.artworkIdentity,
+                        title = detail.title,
+                        size = coverSize,
+                        cornerRadius = 14.dp,
+                        artworkUrl = detail.artworkUrl,
+                        neutralFallback = detail.playlist.origin == PlaylistOrigin.RemoteCatalog,
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = coverSize),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        detail.creator?.takeIf(String::isNotBlank)?.let { creator ->
-                            PlaylistCreator(
-                                creator = creator,
-                                artworkUrl = detail.creatorArtworkUrl,
-                                verified = detail.creatorVerified,
-                                neutralFallback = detail.playlist.origin == PlaylistOrigin.RemoteCatalog,
+                        Text(
+                            text = detail.title,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = if (compact) 16.sp else 18.sp,
+                                lineHeight = if (compact) 22.sp else 24.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = Color(0xFF0F172A),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        detail.description?.takeIf(String::isNotBlank)?.let { description ->
+                            Text(
+                                text = description,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                ),
+                                color = Color(0xFF64748B),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        PlaylistTags(detail.tags.take(if (compact) 3 else 4))
+                        if (!detail.creator.isNullOrBlank() || detail.tags.isNotEmpty()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+                            ) {
+                                detail.creator?.takeIf(String::isNotBlank)?.let { creator ->
+                                    PlaylistCreator(
+                                        creator = creator,
+                                        artworkUrl = detail.creatorArtworkUrl,
+                                        verified = detail.creatorVerified,
+                                        neutralFallback = detail.playlist.origin == PlaylistOrigin.RemoteCatalog,
+                                    )
+                                }
+                                PlaylistTags(detail.tags.take(if (compact) 3 else 4))
+                            }
+                        }
+                        if (catalogActionsEnabled) {
+                            Row(
+                                modifier = Modifier.padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (showSaveAction) {
+                                    PlaylistAction(
+                                        label = if (isSaved) "已收藏" else "收藏",
+                                        graphic = LibraryIconGraphic.EmptyCollection,
+                                        emphasized = isSaved,
+                                        onClick = onToggleSaved,
+                                    )
+                                }
+                                PlaylistAction(
+                                    label = "下载",
+                                    graphic = LibraryIconGraphic.Download,
+                                    emphasized = false,
+                                    onClick = onDownload,
+                                )
+                                PlaylistAction(
+                                    label = "分享",
+                                    graphic = LibraryIconGraphic.Share,
+                                    emphasized = false,
+                                    onClick = onShare,
+                                )
+                                if (showDeleteAction) {
+                                    PlaylistAction(
+                                        label = "删除",
+                                        graphic = LibraryIconGraphic.EmptyCollection,
+                                        emphasized = false,
+                                        onClick = onDeletePlaylist,
+                                    )
+                                }
+                            }
+                        }
                     }
-                    Spacer(Modifier.height(KcpSpacing.xxs))
-                }
-                if (catalogActionsEnabled) Row(
-                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PlaylistAction("播放全部", LibraryIconGraphic.Play, detail.tracks.isNotEmpty(), onPlayAll)
-                    PlaylistAction("下载", LibraryIconGraphic.Download, false, onDownload)
-                    if (showSaveAction) {
-                        PlaylistAction(
-                            if (isSaved) "取消收藏" else "收藏",
-                            LibraryIconGraphic.EmptyCollection,
-                            false,
-                            onToggleSaved,
-                        )
-                    }
-                    if (showDeleteAction) {
-                        PlaylistAction("删除", LibraryIconGraphic.EmptyCollection, false, onDeletePlaylist)
-                    }
-                    PlaylistAction("分享", LibraryIconGraphic.Share, false, onShare)
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun PlaylistBackButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.85f))
+            .border(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.80f), CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "返回"
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        LibraryIcon(
+            graphic = LibraryIconGraphic.Back,
+            tint = Color(0xFF111827),
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 
@@ -155,12 +248,17 @@ private fun PlaylistCreator(
     verified: Boolean,
     neutralFallback: Boolean,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         Box(
-            Modifier.size(24.dp).clip(CircleShape)
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
                 .then(
                     if (neutralFallback) {
-                        Modifier.background(KcpTheme.colors.surfaceElevated)
+                        Modifier.background(Color(0xFFD1DBE5))
                     } else {
                         Modifier.background(Brush.linearGradient(listOf(Color(0xFFB9DFF4), Color(0xFFD8CCE9))))
                     },
@@ -169,8 +267,8 @@ private fun PlaylistCreator(
         ) {
             Text(
                 creator.take(1),
-                style = MaterialTheme.typography.labelMedium,
-                color = KcpTheme.colors.textPrimary,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = Color(0xFF1E293B),
                 fontWeight = FontWeight.SemiBold,
             )
             artworkUrl?.let { url ->
@@ -182,10 +280,31 @@ private fun PlaylistCreator(
                 )
             }
         }
-        Text(creator, style = MaterialTheme.typography.labelLarge, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Medium)
+        Text(
+            creator,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = Color(0xFF1E293B),
+        )
         if (verified) {
-            Box(Modifier.size(14.dp).clip(CircleShape).background(KcpTheme.colors.accent), contentAlignment = Alignment.Center) {
-                Text("✓", style = MaterialTheme.typography.labelSmall, color = Color.White, fontWeight = FontWeight.Bold)
+            Box(
+                modifier = Modifier
+                    .size(12.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF0AA4EC)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "✓",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = Color.White,
+                )
             }
         }
     }
@@ -193,14 +312,24 @@ private fun PlaylistCreator(
 
 @Composable
 private fun PlaylistTags(tags: List<String>) {
-    Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         tags.forEach { tag ->
             Box(
-                Modifier.clip(RoundedCornerShape(KcpRadii.pill))
-                    .border(1.dp, KcpTheme.colors.divider, RoundedCornerShape(KcpRadii.pill))
-                    .padding(horizontal = KcpSpacing.xs, vertical = 1.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(KcpRadii.pill))
+                    .background(Color(0xFFF1F5F9))
+                    .border(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.50f), RoundedCornerShape(KcpRadii.pill))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
             ) {
-                Text(tag, style = MaterialTheme.typography.labelSmall, color = KcpTheme.colors.textSecondary)
+                Text(
+                    tag,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = Color(0xFF64748B),
+                )
             }
         }
     }
@@ -214,25 +343,38 @@ private fun PlaylistAction(
     onClick: () -> Unit,
 ) {
     Row(
-        Modifier.height(KcpDimensions.minimumTouchTarget)
+        modifier = Modifier
+            .height(28.dp)
             .clip(RoundedCornerShape(KcpRadii.pill))
-            .background(if (emphasized) KcpTheme.colors.accentSoft else KcpTheme.colors.glassSubtle)
+            .background(Color.White.copy(alpha = 0.95f))
             .border(
-                1.dp,
-                if (emphasized) KcpTheme.colors.accent.copy(alpha = .14f) else KcpTheme.colors.glassBorder,
-                RoundedCornerShape(KcpRadii.pill),
+                width = 1.dp,
+                color = if (emphasized) Color(0xFF00A8FF).copy(alpha = 0.40f) else Color(0xFFE0EDFA),
+                shape = RoundedCornerShape(KcpRadii.pill),
             )
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = label
             }
-            .padding(horizontal = KcpSpacing.md),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        LibraryIcon(graphic, if (emphasized) KcpTheme.colors.accent else KcpTheme.colors.textPrimary, Modifier.size(19.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, color = if (emphasized) KcpTheme.colors.accent else KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
+        LibraryIcon(
+            graphic = graphic,
+            tint = if (emphasized) Color(0xFF00A8FF) else Color(0xFF64748B),
+            modifier = Modifier.size(13.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            color = if (emphasized) Color(0xFF00A8FF) else Color(0xFF0F172A),
+        )
     }
 }
 
@@ -241,7 +383,7 @@ internal fun PlaylistArtwork(
     identity: String,
     title: String,
     size: Dp,
-    cornerRadius: Dp = KcpRadii.lg,
+    cornerRadius: Dp = 14.dp,
     artworkUrl: String? = null,
     neutralFallback: Boolean = false,
 ) {
@@ -253,13 +395,16 @@ internal fun PlaylistArtwork(
     )
     val colors = palettes[(identity.hashCode() and Int.MAX_VALUE) % palettes.size]
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(cornerRadius)).then(
-            if (neutralFallback) {
-                Modifier.background(KcpTheme.colors.surfaceElevated)
-            } else {
-                Modifier.background(Brush.linearGradient(colors))
-            },
-        ),
+        Modifier
+            .size(size)
+            .clip(RoundedCornerShape(cornerRadius))
+            .then(
+                if (neutralFallback) {
+                    Modifier.background(KcpTheme.colors.surfaceElevated)
+                } else {
+                    Modifier.background(Brush.linearGradient(colors))
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (!neutralFallback) {

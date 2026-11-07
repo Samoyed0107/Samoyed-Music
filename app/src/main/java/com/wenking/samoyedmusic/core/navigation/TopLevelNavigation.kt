@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.common.pageHorizontalPadding
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpIcon
@@ -96,6 +97,8 @@ fun TopLevelNavigation(
                             text = destination.label,
                             modifier = Modifier.align(Alignment.Center),
                             style = MaterialTheme.typography.titleLarge,
+                            fontSize = 15.sp,
+                            lineHeight = 18.sp,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                             color = if (isSelected) {
                                 KcpTheme.colors.textPrimary
@@ -151,8 +154,8 @@ fun TopLevelNavigation(
                                     TopLevelAction.Recognition -> KcpIconGraphic.Recognition
                                     TopLevelAction.Settings -> KcpIconGraphic.Settings
                                 },
-                                tint = KcpTheme.colors.textPrimary,
-                                modifier = Modifier.size(25.dp),
+                                tint = KcpTheme.colors.accent,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }

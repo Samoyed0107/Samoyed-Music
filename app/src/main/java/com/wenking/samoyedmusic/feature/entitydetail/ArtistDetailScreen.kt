@@ -191,6 +191,12 @@ fun ArtistDetailScreen(
                             onMv = providerTruth?.mvTarget
                                 ?.takeIf { it.video != null && onRemoteVideoClick != null }
                                 ?.let { target -> { onRemoteVideoClick?.invoke(target) } },
+                            compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                                artist = presentation.artist,
+                                highestKnownQuality = presentation.highestKnownQuality,
+                                vipLabel = presentation.vipLabel,
+                                durationLabel = presentation.durationLabel,
+                            ),
                             metadata = {
                                 LibraryMetadataCell(presentation.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
                                 LibraryQualityVipCell(

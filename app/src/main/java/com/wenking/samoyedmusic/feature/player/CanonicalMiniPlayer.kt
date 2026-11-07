@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -120,12 +122,12 @@ fun CanonicalMiniPlayer(
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val outerPadding = when {
-            maxWidth >= KcpDimensions.expandedWindowWidth -> KcpSpacing.xxl
-            maxWidth >= KcpDimensions.mediumWindowWidth -> KcpSpacing.xl
-            else -> KcpSpacing.md
+            maxWidth >= KcpDimensions.expandedWindowWidth -> 50.dp
+            maxWidth >= KcpDimensions.mediumWindowWidth -> 24.dp
+            else -> 12.dp
         }
         val useSingleRow = maxWidth >= 1_050.dp
-        val shape = RoundedCornerShape(KcpRadii.xl)
+        val shape = RoundedCornerShape(14.dp)
         val playerSurfaceAction = if (presentation.hasCurrentSong) {
             Modifier
                 .clickable(
@@ -148,7 +150,8 @@ fun CanonicalMiniPlayer(
             shape = shape,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = outerPadding, vertical = KcpSpacing.sm)
+                .padding(horizontal = outerPadding, vertical = 6.dp)
+                .shadow(12.dp, shape)
                 .clip(shape)
                 .then(playerSurfaceAction),
         ) {
@@ -193,14 +196,14 @@ private fun SingleRowPlayer(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.sm),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
     ) {
         SongInfo(
             song = song,
             presentation = presentation,
-            artworkSize = 56.dp,
+            artworkSize = 40.dp,
             modifier = Modifier.weight(1f),
         )
         PlayerControls(
@@ -290,6 +293,8 @@ private fun SongInfo(
             Text(
                 text = presentation.title,
                 style = MaterialTheme.typography.bodyLarge,
+                fontSize = 13.sp,
+                lineHeight = 15.sp,
                 fontWeight = FontWeight.Medium,
                 color = KcpTheme.colors.textPrimary,
                 maxLines = 1,
@@ -298,6 +303,8 @@ private fun SongInfo(
             Text(
                 text = presentation.secondaryText,
                 style = MaterialTheme.typography.bodyMedium,
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
                 color = KcpTheme.colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -443,7 +450,7 @@ private fun PlayerControlButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
-            .size(if (prominent) 56.dp else KcpDimensions.minimumTouchTarget)
+            .size(if (prominent) 48.dp else KcpDimensions.minimumTouchTarget)
             .alpha(if (enabled) 1f else 0.38f)
             .semantics {
                 this.contentDescription = contentDescription
@@ -452,9 +459,9 @@ private fun PlayerControlButton(
     ) {
         if (prominent) {
             Surface(
-                modifier = Modifier.size(52.dp),
+                modifier = Modifier.size(44.dp),
                 shape = CircleShape,
-                color = KcpTheme.colors.accentSoft,
+                color = Color.White.copy(alpha = 0.94f),
                 shadowElevation = 2.dp,
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -480,13 +487,15 @@ private fun ProgressInfo(
         Text(
             text = formatTime(state.currentPositionMs),
             style = MaterialTheme.typography.bodyMedium,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
             color = KcpTheme.colors.textSecondary,
         )
         LinearProgressIndicator(
             progress = { state.progress },
             modifier = Modifier
                 .weight(1f)
-                .height(2.dp),
+                .height(3.dp),
             color = KcpTheme.colors.accent,
             trackColor = KcpTheme.colors.divider,
             strokeCap = StrokeCap.Round,
@@ -494,6 +503,8 @@ private fun ProgressInfo(
         Text(
             text = formatPlayerDurationTime(state.durationMs),
             style = MaterialTheme.typography.bodyMedium,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
             color = KcpTheme.colors.textSecondary,
         )
     }

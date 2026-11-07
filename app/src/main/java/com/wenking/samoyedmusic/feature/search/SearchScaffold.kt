@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -25,6 +29,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -33,10 +39,15 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpDimensions
@@ -57,6 +68,7 @@ fun SearchScaffold(
     modifier: Modifier = Modifier,
     onSubmit: ((String) -> Unit)? = null,
     resultTabs: (@Composable () -> Unit)? = null,
+    headerInContent: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Box(
@@ -72,15 +84,17 @@ fun SearchScaffold(
                     .fillMaxSize()
                     .padding(vertical = KcpSpacing.xl),
             ) {
-                SearchHeader(
-                    query = query,
-                    onQueryChange = onQueryChange,
-                    onClearQuery = onClearQuery,
-                    onBack = onBack,
-                    onCancel = onCancel,
-                    onSubmit = onSubmit,
-                )
-                resultTabs?.invoke()
+                if (!headerInContent) {
+                    SearchHeader(
+                        query = query,
+                        onQueryChange = onQueryChange,
+                        onClearQuery = onClearQuery,
+                        onBack = onBack,
+                        onCancel = onCancel,
+                        onSubmit = onSubmit,
+                    )
+                    resultTabs?.invoke()
+                }
                 content()
             }
         }
@@ -88,7 +102,7 @@ fun SearchScaffold(
 }
 
 @Composable
-private fun SearchHeader(
+internal fun SearchHeader(
     query: String,
     onQueryChange: (String) -> Unit,
     onClearQuery: () -> Unit,
@@ -98,23 +112,36 @@ private fun SearchHeader(
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val compact = maxWidth < 720.dp
-        val headerSpacing = if (compact) KcpSpacing.xs else KcpSpacing.lg
+        val headerSpacing = if (compact) 12.dp else 18.dp
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(headerSpacing),
         ) {
-            IconButton(
-                onClick = onBack,
+            Box(
                 modifier = Modifier
-                    .size(KcpDimensions.minimumTouchTarget)
+                    .size(44.dp)
+                    .shadow(
+                        elevation = 3.dp,
+                        shape = CircleShape,
+                        ambientColor = Color(0x0F0D1A33),
+                        spotColor = Color(0x1400D1EB),
+                    )
+                    .clip(CircleShape)
+                    .background(Color(0xD9FFFFFF))
+                    .border(1.dp, Color(0xB2D9EBFA), CircleShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClick = onBack,
+                    )
                     .semantics { contentDescription = "返回" },
+                contentAlignment = Alignment.Center,
             ) {
                 KcpIcon(
                     graphic = KcpIconGraphic.Back,
-                    tint = KcpTheme.colors.textPrimary,
-                    modifier = Modifier.size(24.dp),
+                    tint = Color(0xFF111827),
+                    modifier = Modifier.size(20.dp),
                 )
             }
 
@@ -133,8 +160,12 @@ private fun SearchHeader(
             ) {
                 Text(
                     text = "取消",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = KcpTheme.colors.textPrimary,
+                    style = TextStyle(
+                        fontFamily = FontFamily.Default,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 16.sp,
+                        color = Color(0xFF111827),
+                    ),
                 )
             }
         }
@@ -151,12 +182,20 @@ private fun SearchInput(
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
-    val shape = RoundedCornerShape(KcpRadii.pill)
+    val pillShape = RoundedCornerShape(KcpRadii.pill)
 
-    KcpGlassSurface(
-        level = GlassLevel.Level1,
-        shape = shape,
-        modifier = modifier.height(if (compact) 56.dp else 64.dp),
+    Box(
+        modifier = modifier
+            .height(if (compact) 48.dp else 52.dp)
+            .shadow(
+                elevation = 3.dp,
+                shape = pillShape,
+                ambientColor = Color(0x0D0D1F38),
+                spotColor = Color(0x1F00D1EB),
+            )
+            .clip(pillShape)
+            .background(Color(0xE5FAFCFF))
+            .border(1.2.dp, Color(0xE5D1E8FA), pillShape),
     ) {
         BasicTextField(
             value = query,
@@ -164,10 +203,13 @@ private fun SearchInput(
             modifier = Modifier
                 .fillMaxSize()
                 .semantics { contentDescription = "搜索输入框" },
-            textStyle = MaterialTheme.typography.titleLarge.copy(
-                color = KcpTheme.colors.textPrimary,
+            textStyle = TextStyle(
+                fontFamily = FontFamily.Default,
+                fontWeight = FontWeight.Normal,
+                fontSize = 16.sp,
+                color = Color(0xFF111827),
             ),
-            cursorBrush = SolidColor(KcpTheme.colors.accent),
+            cursorBrush = SolidColor(Color(0xFF0AA4EC)),
             singleLine = true,
             keyboardOptions = KeyboardOptions(
                 imeAction = searchImeActionFor(hasSubmitHandler = onSubmit != null),
@@ -188,14 +230,14 @@ private fun SearchInput(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = KcpSpacing.lg, end = KcpSpacing.xs),
+                        .padding(start = 18.dp, end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     KcpIcon(
                         graphic = KcpIconGraphic.Search,
-                        tint = KcpTheme.colors.textSecondary,
-                        modifier = Modifier.size(24.dp),
+                        tint = Color(0xFF64748B),
+                        modifier = Modifier.size(20.dp),
                     )
                     Box(
                         modifier = Modifier
@@ -205,9 +247,13 @@ private fun SearchInput(
                     ) {
                         if (query.isEmpty()) {
                             Text(
-                                text = "搜索歌曲、歌手、专辑或歌单",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = KcpTheme.colors.textSecondary.copy(alpha = 0.72f),
+                                text = "搜索音乐、歌手、专辑、歌单",
+                                style = TextStyle(
+                                    fontFamily = FontFamily.Default,
+                                    fontWeight = FontWeight.Normal,
+                                    fontSize = 16.sp,
+                                    color = Color(0xFF94A3B8),
+                                ),
                             )
                         }
                         innerTextField()
@@ -216,13 +262,13 @@ private fun SearchInput(
                         IconButton(
                             onClick = onClearQuery,
                             modifier = Modifier
-                                .size(KcpDimensions.minimumTouchTarget)
+                                .size(36.dp)
                                 .semantics { contentDescription = "清空搜索内容" },
                         ) {
                             SearchGlyphIcon(
                                 glyph = SearchGlyph.Close,
-                                tint = KcpTheme.colors.textSecondary.copy(alpha = 0.72f),
-                                modifier = Modifier.size(22.dp),
+                                tint = Color(0xFF94A3B8),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -341,7 +387,7 @@ internal fun SearchGlyphIcon(
 
 @Composable
 private fun SearchAmbientBackground(modifier: Modifier = Modifier) {
-    val background = KcpTheme.colors.background
+    val background = Color(0xFFF8FCFF)
     Canvas(modifier = modifier) {
         drawRect(
             brush = Brush.linearGradient(

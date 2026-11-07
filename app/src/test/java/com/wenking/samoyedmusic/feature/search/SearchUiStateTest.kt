@@ -57,14 +57,16 @@ class SearchUiStateTest {
     }
 
     @Test
-    fun unresolvedDownloadProjectionKeepsAcceptedSearchPlaybackControlsAndAddsNoAccessBadge() {
+    fun searchProjectionKeepsPlaybackControlsAndUsesProviderBackedAccessEvidence() {
         val source = File("src/main/java/com/wenking/samoyedmusic/feature/search/SearchResultsSongs.kt").readText()
 
         assertTrue(source.contains("SearchPlayAllButton(onClick = onPlayAll)"))
         assertTrue(source.contains("onPlayPause = { onPlayResult(index) }"))
-        assertFalse(source.contains("PlaybackAccess"))
+        // A verified access state is allowed; do not paint unconditional VIP/denial UI.
+        assertTrue(source.contains("providerTruth?.playbackAccess"))
+        assertTrue(source.contains("providerTruth?.highestKnownQuality"))
         assertTrue(source.contains("remoteSongActionRequest("))
-        assertFalse(source.contains("VIP"))
+        assertFalse(source.contains("vipLabel = \"VIP\""))
         assertFalse(source.contains("无版权"))
         assertFalse(source.contains("不可播放"))
     }

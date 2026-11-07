@@ -81,7 +81,7 @@ class LibrarySongRowGrammarTest {
         assertEquals(canonicalExpandedSongColumnPolicy, favoritesExpanded)
         assertEquals(favoritesExpanded, recentExpanded)
         assertEquals(recentExpanded, localExpanded)
-        assertEquals(2.2f, CanonicalSongColumnMetrics.titleWeight)
+        assertEquals(2.4f, CanonicalSongColumnMetrics.titleWeight)
         assertEquals(1.2f, CanonicalSongColumnMetrics.artistWeight)
         assertEquals(.72f, CanonicalSongColumnMetrics.qualityWeight)
         assertEquals(.72f, CanonicalSongColumnMetrics.durationWeight)
@@ -102,7 +102,7 @@ class LibrarySongRowGrammarTest {
         val width154 = songIndexColumnWidthForTotal(154)
         val width1000 = songIndexColumnWidthForTotal(1000)
 
-        assertEquals(LibraryDensity.indexColumnWidth, width9)
+        assertEquals(CanonicalSongColumnMetrics.indexWidth, width9)
         assertEquals(width9, width99)
         assertTrue(width100 > width99)
         assertEquals(width100, width154)
@@ -110,18 +110,18 @@ class LibrarySongRowGrammarTest {
     }
 
     @Test
-    fun indexCellContractIsSingleLineAndRightAligned() {
+    fun indexCellContractIsSingleLineAndCenterAlignedWithCanonicalHeader() {
         val table = source("library/components/LibrarySongTable.kt")
         val indexCell = section(
             table,
-            "text = rowNumber.toString(),",
+            "text = paddedIndex,",
             "Row(\n                    modifier = Modifier",
         )
 
         assertTrue(indexCell.contains("maxLines = 1"))
         assertTrue(indexCell.contains("softWrap = false"))
-        assertTrue(indexCell.contains("textAlign = TextAlign.End"))
-        assertTrue(table.contains("contentAlignment = Alignment.CenterEnd"))
+        assertTrue(indexCell.contains("textAlign = TextAlign.Center"))
+        assertTrue(table.contains("contentAlignment = Alignment.Center"))
     }
 
     @Test
