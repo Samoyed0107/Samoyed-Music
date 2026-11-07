@@ -332,15 +332,7 @@ private fun PublicRankContent(
                     com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
                 }
             }
-            if (providerTruthState.loading) {
-                item("rank-provider-metadata-loading") {
-                    Text(
-                        "正在加载歌曲详情…",
-                        modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
-                        color = KcpTheme.colors.textSecondary,
-                    )
-                }
-            } else {
+            // Public rank rows are independent of optional metadata loading.
             itemsIndexed(snapshot.songs, key = { index, song ->
                 rowEntries[index]?.rankIdentityKey ?: "rank-unqualified:" + index + ":" + song.providerAlbumAudioId.orEmpty()
             }) { index, song ->
@@ -419,7 +411,6 @@ private fun PublicRankContent(
                 )
             }
             if (!snapshot.endReached) {
-            }
                 item("rank-load-more") {
                     Text(
                         if (state.loadingNextPage) "正在加载更多…" else "加载更多",

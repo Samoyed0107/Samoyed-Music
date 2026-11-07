@@ -319,15 +319,8 @@ private fun ListeningRankContent(
             is ListeningRankState.Content,
             -> Unit
         }
-        if (entries.isNotEmpty() && providerTruthState.loading) {
-            item("listening-rank-provider-metadata-loading") {
-                Text(
-                    "正在加载歌曲详情…",
-                    modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
-                    color = KcpTheme.colors.textSecondary,
-                )
-            }
-        } else if (entries.isNotEmpty()) {
+        if (entries.isNotEmpty()) {
+        // Display verified ranking rows before optional metadata.
         stickyHeader("listening-rank-columns") {
             Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {
                 com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()

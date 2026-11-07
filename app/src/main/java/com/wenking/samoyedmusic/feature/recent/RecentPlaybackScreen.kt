@@ -330,15 +330,8 @@ private fun RecentSongsContent(
                         LibrarySearchNoResults(query = results.query, modifier = Modifier.fillMaxWidth())
                     }
 
-                    else -> if (providerTruthState.loading) {
-                        item("recent-provider-metadata-loading") {
-                            Text(
-                                "正在加载歌曲详情…",
-                                modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
-                                color = KcpTheme.colors.textSecondary,
-                            )
-                        }
-                    } else {
+                    else -> {
+                        // History rows can render without waiting for auxiliary metadata.
                         recentSongRows(
                             state = state,
                             entries = displayedEntries,

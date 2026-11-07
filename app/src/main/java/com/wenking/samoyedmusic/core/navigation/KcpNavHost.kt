@@ -295,6 +295,9 @@ fun KcpNavHost(
     accountLibraryState: AccountLibraryState = AccountLibraryState.Idle,
     accountWritePending: Boolean = false,
     accountWriteState: AccountWriteState = AccountWriteState.Idle,
+    // The App Owner projects authority-scoped pending intent for Player and Lyrics.
+    favoriteMembershipForSong: (Song) -> AccountFavoriteMembership = { AccountFavoriteMembership.Unknown },
+    favoriteActionEnabledForSong: (Song) -> Boolean = { false },
     accountMembershipInvalidationRevision: (String) -> Long = { 0L },
     onAccountMembershipLoad: (String) -> Unit = {},
     onAccountMembershipRetry: (String) -> Unit = {},
@@ -501,66 +504,6 @@ fun KcpNavHost(
         accountLibraryState,
     )
     val accountLibraryContent = accountLibraryPresentation as? AccountLibraryPresentationState.Content
-    fun accountFavoriteAction(song: Song): AccountFavoriteWriteAction {
-        val content = accountLibraryContent ?: return AccountFavoriteWriteAction.Unavailable
-        val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id)
-            ?: return AccountFavoriteWriteAction.Unavailable
-        val favoritesMembership = content.favorites?.let { favorites ->
-            content.membership(favorites.routeRef.providerListId)
-        }
-        val currentPlaybackSong = playerState.currentSong
-        val currentPlaybackCanonicalSong = currentPlaybackSong
-            ?.let { RemoteCatalogRef.parseCanonicalId(it.id) }
-        val commonArgs = {
-            accountFavoriteWriteAction(
-                authenticated = accountPlaylistWriteUiEnabled,
-                writePending = accountWritePending,
-                favoritesMembership = favoritesMembership,
-                canonicalSong = canonicalSong,
-                writeSongEvidence = accountWriteSongEvidence(content, song.id)
-                    ?: if (liteDebugPlaylistWritesSelected) accountLiteWriteSongEvidence(song) else null,
-            )
-        }
-        val currentResolvedPlaybackSong = currentPlaybackSong?.takeIf {
-            currentPlaybackCanonicalSong == canonicalSong &&
-                playerState.hasCurrentResolvedRemoteSourceAuthority
-        } ?: return commonArgs()
-        return accountFavoriteWriteAction(
-            authenticated = accountPlaylistWriteUiEnabled,
-            writePending = accountWritePending,
-            favoritesMembership = favoritesMembership,
-            canonicalSong = canonicalSong,
-            writeSongEvidence = accountWriteSongEvidence(content, song.id)
-                ?: if (liteDebugPlaylistWritesSelected) accountLiteWriteSongEvidence(song) else null,
-            currentPlaybackWriteSongEvidence = accountResolvedPlaybackWriteSongEvidence(
-                song = currentResolvedPlaybackSong,
-                metadata = playerState.currentFavoriteWriteMetadata,
-            ) ?: if (liteDebugPlaylistWritesSelected) accountLiteWriteSongEvidence(currentResolvedPlaybackSong) else null,
-        )
-    }
-    fun accountFavoriteMembershipForSong(song: Song): AccountFavoriteMembership {
-        val content = accountLibraryContent ?: return AccountFavoriteMembership.Unknown
-        val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id) ?: return AccountFavoriteMembership.Unknown
-        val favoritesMembership = content.favorites?.let { content.membership(it.routeRef.providerListId) }
-        return accountFavoriteMembership(favoritesMembership, canonicalSong)
-    }
-    fun isAccountFavoriteActionEnabled(song: Song): Boolean =
-        accountFavoriteAction(song) !is AccountFavoriteWriteAction.Unavailable ||
-            (standardPrivateAuthoritySelected && authenticatedAccountIdentity != null &&
-                accountFavoriteSourcePreflightAllowed(
-                    song,
-                    accountFavoriteMembershipForSong(song),
-                    authenticated = true,
-                    writePending = accountWritePending,
-                ))
-    fun toggleAccountFavorite(song: Song) {
-        when (val action = accountFavoriteAction(song)) {
-            is AccountFavoriteWriteAction.Favorite -> onAccountFavorite(song)
-            is AccountFavoriteWriteAction.Unfavorite -> onAccountUnfavorite(action.canonicalSong)
-            AccountFavoriteWriteAction.Unavailable ->
-                if (isAccountFavoriteActionEnabled(song)) onAccountFavorite(song)
-        }
-    }
     val externalLocalLibrary = localLibraryProjectionOwner.externalLibrary
     val coordinatorFactory = remember(context.applicationContext, localLibraryProjectionOwner) {
         LocalImportCoordinator.productionFactory(
@@ -1002,9 +945,9 @@ fun KcpNavHost(
             StandardPlayerScreen(
                 playerState = playerState,
                 lyricsState = lyricsState,
-                favoriteMembership = ::accountFavoriteMembershipForSong,
-                isFavoriteActionEnabled = ::isAccountFavoriteActionEnabled,
-                onFavorite = ::toggleAccountFavorite,
+                favoriteMembership = favoriteMembershipForSong,
+                isFavoriteActionEnabled = favoriteActionEnabledForSong,
+                onFavorite = onAccountFavorite,
                 lyricTypography = projectedSettingsUiState.pageLyricsTypography,
                 onBack = navController::navigateUp,
                 onDismissPlayer = navController::navigateUp,
@@ -1033,9 +976,9 @@ fun KcpNavHost(
             ImmersiveLyricsScreen(
                 playerState = playerState,
                 lyricsState = lyricsState,
-                favoriteMembership = ::accountFavoriteMembershipForSong,
-                isFavoriteActionEnabled = ::isAccountFavoriteActionEnabled,
-                onFavorite = ::toggleAccountFavorite,
+                favoriteMembership = favoriteMembershipForSong,
+                isFavoriteActionEnabled = favoriteActionEnabledForSong,
+                onFavorite = onAccountFavorite,
                 lyricTypography = projectedSettingsUiState.pageLyricsTypography,
                 onBack = navController::navigateUp,
                 onDismissPlayer = {

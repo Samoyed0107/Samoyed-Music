@@ -359,16 +359,8 @@ fun PlaylistDetailScreen(
                         LibrarySearchNoResults(searchResults.query, Modifier.fillMaxWidth())
                     }
                     }
-                } else if (providerTruthState.loading) {
-                    item("playlist-provider-metadata-loading") {
-                        Text(
-                            "正在加载歌曲详情…",
-                            modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
-                            color = KcpTheme.colors.textSecondary,
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
                 } else {
+                    // Render known base tracks immediately; optional metadata must not gate the list.
                         itemsIndexed(visibleResults, key = { _, result -> result.item.id }) { _, result ->
                             val row = result.item.value
                             val track = row.song

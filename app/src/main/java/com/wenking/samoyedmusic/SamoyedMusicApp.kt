@@ -1017,6 +1017,9 @@ fun SamoyedMusicApp(
                 authenticatedRequestContext != null,
                 accountWritePending,
             )
+    fun isAccountFavoriteActionEnabled(song: Song): Boolean =
+        accountFavoriteAction(song) !is AccountFavoriteWriteAction.Unavailable ||
+            canStartFavoriteSourcePreflight(song)
     fun accountPlaylistSongEvidence(
         content: AccountLibraryPresentationState.Content,
         song: Song,
@@ -1199,7 +1202,13 @@ fun SamoyedMusicApp(
                     )
                     if (admitted is AccountFavoriteWriteAction.Favorite &&
                         accountWriteStateOwner.state !is AccountWriteState.Pending
-                    ) accountWriteStateOwner.favoriteSong(latest, admitted.song)
+                    ) {
+                        accountWriteStateOwner.favoriteSong(latest, admitted.song)
+                        if (accountWriteStateOwner.state is AccountWriteState.Pending) {
+                            // Preflight is READ-ONLY; only mark visual intent after write admission.
+                            optimisticSongFavorite = canonicalSong to true
+                        }
+                    }
                 }
             }
         }
@@ -1406,6 +1415,8 @@ fun SamoyedMusicApp(
                     accountLibraryState = presentedAccountLibraryState,
                     accountWritePending = accountWritePending,
                     accountWriteState = accountWriteStateOwner.state,
+                    favoriteMembershipForSong = ::accountFavoriteMembershipForSong,
+                    favoriteActionEnabledForSong = ::isAccountFavoriteActionEnabled,
                     accountMembershipInvalidationRevision = accountLibraryStateOwner::membershipInvalidationRevision,
                     onAccountMembershipLoad = accountLibraryStateOwner::loadMembership,
                     onAccountMembershipRetry = accountLibraryStateOwner::retryMembership,

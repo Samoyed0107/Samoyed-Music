@@ -118,15 +118,7 @@ fun AlbumDetailScreen(
             null
         },
         rows = {
-            if (providerTruthState.loading) {
-                item("album-provider-metadata-loading") {
-                    Text(
-                        "正在加载歌曲详情…",
-                        modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
-                        color = KcpTheme.colors.textSecondary,
-                    )
-                }
-            } else {
+            // Render album members before optional privilege/MV/duration enrichment completes.
                 itemsIndexed(detail.songs, key = { _, song -> song.id }) { index, song ->
                     val current = playerState.currentSong?.id == song.id
                     val providerTruth = providerTruthState.rows[song.id]
@@ -191,7 +183,6 @@ fun AlbumDetailScreen(
                         },
                     )
                 }
-            }
         },
         bottomBar = {
             if (capabilities.canMultiSelect && selectionState.isActive) {

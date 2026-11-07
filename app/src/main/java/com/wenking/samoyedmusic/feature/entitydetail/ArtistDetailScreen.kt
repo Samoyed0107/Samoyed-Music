@@ -155,15 +155,7 @@ fun ArtistDetailScreen(
             }
             when (tab) {
                 ArtistDetailTab.Songs -> {
-                    if (providerTruthState.loading) {
-                        item("artist-provider-metadata-loading") {
-                            Text(
-                                "正在加载歌曲详情…",
-                                modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
-                                color = KcpTheme.colors.textSecondary,
-                            )
-                        }
-                    } else {
+                    // Base songs stay visible during optional row enrichment.
                     itemsIndexed(detail.songs, key = { index, song -> "${song.id}#$index" }) { index, song ->
                         val current = playerState.currentSong?.id == song.id
                         val providerTruth = providerTruthState.rows[song.id]
@@ -211,7 +203,6 @@ fun ArtistDetailScreen(
                                 )
                             },
                         )
-                    }
                     }
                     if (songsHasMore || songLoadMoreError != null) {
                         item("artist-songs-pagination") {

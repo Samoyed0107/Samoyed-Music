@@ -355,7 +355,8 @@ internal fun StandardPlayerControls(
                 AccountFavoriteMembership.PendingUnfavorite -> false
                 AccountFavoriteMembership.Unknown -> null
             },
-            enabled = favoriteEnabled && favoriteMembership != AccountFavoriteMembership.Unknown &&
+            // Unknown alone is not a disable reason: App owns admission/preflight safety.
+            enabled = favoriteEnabled &&
                 favoriteMembership != AccountFavoriteMembership.PendingFavorite &&
                 favoriteMembership != AccountFavoriteMembership.PendingUnfavorite,
             onClick = onFavorite,
