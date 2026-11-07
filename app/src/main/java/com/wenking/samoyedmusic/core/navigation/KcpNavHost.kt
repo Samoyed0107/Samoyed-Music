@@ -89,9 +89,19 @@ import com.wenking.samoyedmusic.feature.account.write.accountResolvedPlaybackWri
 import com.wenking.samoyedmusic.feature.account.write.accountRemotePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountRoutePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountWriteSongEvidence
+import androidx.compose.foundation.background
+import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.feature.favorite.AccountFavoriteCategory
 import com.wenking.samoyedmusic.feature.favorite.AccountFavoriteCategoryTabs
 import com.wenking.samoyedmusic.feature.favorite.AccountFavoritesRelationshipContent
+import com.wenking.samoyedmusic.feature.favorite.AccountPurchasedCategory
+import com.wenking.samoyedmusic.feature.favorite.AccountPurchasedCategoryTabs
+import com.wenking.samoyedmusic.feature.favorite.FavoriteCollectionSegment
+import com.wenking.samoyedmusic.feature.favorite.PadFavoritesHeader
+import com.wenking.samoyedmusic.feature.favorite.PadFavoritesSongsView
+import com.wenking.samoyedmusic.feature.favorite.PadPurchasedContent
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginScreen
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginStateOwner
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState
@@ -1048,91 +1058,52 @@ fun KcpNavHost(
                     onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
                 )
             } else {
+                var selectedCollection by rememberSaveable {
+                    mutableStateOf(FavoriteCollectionSegment.Favorites)
+                }
                 var favoriteCategory by remember(favoritesPresentationScope) {
                     mutableStateOf(AccountFavoriteCategory.Songs)
                 }
-                Column(Modifier.fillMaxSize()) {
-                    AccountFavoriteCategoryTabs(favoriteCategory) { favoriteCategory = it }
-                    Box(Modifier.weight(1f)) {
-                if (favoriteCategory != AccountFavoriteCategory.Songs) {
-                    AccountFavoritesRelationshipContent(
-                        selected = favoriteCategory,
-                        backend = selectedAccountBackend,
-                        context = artistFollowContext,
-                        savedPlaylists = accountLibraryContent?.saved.orEmpty(),
-                        rootReady = accountLibraryContent != null,
-                        onArtistClick = { ref ->
-                            navController.navigate(AppDestination.ArtistDetail.routeFor(ref.canonicalId()))
-                        },
-                        onAlbumClick = { nativeAlbumId ->
-                            navController.navigate(
-                                AppDestination.AlbumDetail.routeFor(
-                                    if (selectedAccountBackend == KugouBackend.LITE)
-                                        liteAlbumDetailRouteId(nativeAlbumId)
-                                    else RemoteCatalogRef(
-                                        com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou,
-                                        RemoteCatalogEntityKind.Album, nativeAlbumId,
-                                    ).canonicalId()
-                                )
-                            )
-                        },
-                        onMvClick = { verified ->
-                            navController.navigate(
-                                if (selectedAccountBackend == KugouBackend.LITE)
-                                    AppDestination.RemoteVideoGraph.liteRouteFor(
-                                        verified.video.remoteRef.canonicalId(),
-                                        verified.relatedSongRef?.canonicalId(),
-                                    )
-                                else AppDestination.RemoteVideoGraph.routeFor(
-                                    verified.video.remoteRef.canonicalId(),
-                                    verified.relatedSongRef?.canonicalId(),
-                                )
-                            )
-                        },
-                    )
-                } else {
-                val favorites = accountLibraryContent?.favorites
-                if (favorites == null) {
-                    MySecondaryPlaceholderScreen(
-                        title = AppDestination.Favorites.label,
-                        message = when (accountLibraryPresentation) {
-                            AccountLibraryPresentationState.Idle,
-                            AccountLibraryPresentationState.Loading,
-                            -> "正在加载账号收藏。"
-                            AccountLibraryPresentationState.Empty -> "账号收藏为空。"
-                            is AccountLibraryPresentationState.Error,
-                            AccountLibraryPresentationState.InvalidSnapshot,
-                            -> "账号收藏暂时无法加载。"
-                            is AccountLibraryPresentationState.Content -> "账号未返回可用的收藏歌单。"
-                        },
+                var purchasedCategory by remember(favoritesPresentationScope) {
+                    mutableStateOf(AccountPurchasedCategory.Albums)
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFFF8FCFF)),
+                ) {
+                    PadFavoritesHeader(
+                        selectedCollection = selectedCollection,
+                        onCollectionSelected = { selectedCollection = it },
                         onBack = navController::navigateUp,
                     )
-                } else {
-                    val membershipState = accountLibraryContent.membership(favorites.routeRef.providerListId)
-                    LaunchedEffect(favorites.routeRef.segment, accountLibraryContent.sessionGeneration) {
-                        if (membershipState == AccountPlaylistMembershipPresentationState.NotLoaded) {
-                            onAccountMembershipLoad(favorites.routeRef.providerListId)
+                    when (selectedCollection) {
+                        FavoriteCollectionSegment.Favorites -> {
+                            AccountFavoriteCategoryTabs(
+                                selected = favoriteCategory,
+                                onSelected = { favoriteCategory = it },
+                            )
+                        }
+                        FavoriteCollectionSegment.Purchased -> {
+                            AccountPurchasedCategoryTabs(
+                                selected = purchasedCategory,
+                                onSelected = { purchasedCategory = it },
+                            )
                         }
                     }
-                    when (membershipState) {
-                        is AccountPlaylistMembershipPresentationState.Content -> {
-                            val projection = accountPlaylistDetailProjection(favorites, membershipState.snapshot)
-                            PlaylistDetailScreen(
-                                detail = projection.detail,
+                    Box(Modifier.weight(1f)) {
+                        if (selectedCollection == FavoriteCollectionSegment.Purchased) {
+                            PadPurchasedContent(
+                                selectedCategory = purchasedCategory,
+                                context = artistFollowContext,
                                 playerState = playerState,
-                                onBack = navController::navigateUp,
-                                qualifiedPlaybackEntries = { songs ->
-                                    songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
-                                },
                                 onPlayQueue = { songs, index ->
                                     val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
                                     if (entries.size == songs.size && index in entries.indices) {
-                                        com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
-                                            .playbackSelection("FAVORITES", entries[index])
                                         onPlayerPlayQueueEntries(entries, index)
                                     }
                                 },
-                                onEnqueueNext = { songs ->
+                                onQueueNext = { songs ->
                                     val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
                                     if (entries.size == songs.size) onPlayerQueueNextEntries(entries)
                                 },
@@ -1143,72 +1114,138 @@ fun KcpNavHost(
                                         resolvedSongActionRequest(request.copy(playbackEntry = entries.single()))
                                     }
                                 },
-                                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
-                                onRemoteVideoClick = { target ->
+                                downloadLibrary = downloadLibrary,
+                                onAddToPlaylist = onAddToPlaylist,
+                                onAlbumClick = { nativeAlbumId ->
                                     navController.navigate(
-                                        if (selectedAccountBackend == KugouBackend.LITE) {
-                                            AppDestination.RemoteVideoGraph.liteRouteFor(
-                                                videoRef = target.videoRef.canonicalId(),
-                                                relationSongRef = target.songRef.canonicalId(),
-                                            )
-                                        } else {
-                                            AppDestination.RemoteVideoGraph.routeFor(
-                                                videoRef = target.videoRef.canonicalId(),
-                                                relationSongRef = target.songRef.canonicalId(),
-                                            )
-                                        },
+                                        AppDestination.AlbumDetail.routeFor(
+                                            if (selectedAccountBackend == KugouBackend.LITE)
+                                                liteAlbumDetailRouteId(nativeAlbumId)
+                                            else RemoteCatalogRef(
+                                                com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou,
+                                                RemoteCatalogEntityKind.Album, nativeAlbumId,
+                                            ).canonicalId()
+                                        )
                                     )
                                 },
-                                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
-                                onAddToPlaylist = onAddToPlaylist,
-                                canAddToPlaylist = selectedAccountBackend == KugouBackend.STANDARD &&
-                                    accountLibraryContent.owned.isNotEmpty() && !accountWritePending,
-                                canRemoveFromSource = false,
-                                canRemoveTrack = { false },
-                                showSaveAction = false,
-                                isDownloadRootReady = downloadLibrary.isRootReady,
-                                downloadQualityCapabilityRepository = if (selectedAccountBackend == KugouBackend.LITE) {
-                                    downloadLibrary.liteDownloadCapabilities
-                                } else {
-                                    downloadLibrary.standardDownloadCapabilities
-                                },
-                                downloadQualityPolicy = if (selectedAccountBackend == KugouBackend.LITE) {
-                                    PlaylistDownloadQualityPolicy.LiteSingleTruthful
-                                } else {
-                                    PlaylistDownloadQualityPolicy.ProviderCapabilities
-                                },
-                                onDownloadsAdmitted = if (selectedAccountBackend == KugouBackend.LITE) {
-                                    downloadLibrary::admitLiteDownloads
-                                } else {
-                                    downloadLibrary::admitDownloads
-                                },
-                                presentationState = favoritesPresentationState,
-                                listState = favoritesListState,
+                                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                             )
+                        } else if (favoriteCategory != AccountFavoriteCategory.Songs) {
+                            AccountFavoritesRelationshipContent(
+                                selected = favoriteCategory,
+                                backend = selectedAccountBackend,
+                                context = artistFollowContext,
+                                savedPlaylists = accountLibraryContent?.saved.orEmpty(),
+                                rootReady = accountLibraryContent != null,
+                                onArtistClick = { ref ->
+                                    navController.navigate(AppDestination.ArtistDetail.routeFor(ref.canonicalId()))
+                                },
+                                onAlbumClick = { nativeAlbumId ->
+                                    navController.navigate(
+                                        AppDestination.AlbumDetail.routeFor(
+                                            if (selectedAccountBackend == KugouBackend.LITE)
+                                                liteAlbumDetailRouteId(nativeAlbumId)
+                                            else RemoteCatalogRef(
+                                                com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou,
+                                                RemoteCatalogEntityKind.Album, nativeAlbumId,
+                                            ).canonicalId()
+                                        )
+                                    )
+                                },
+                                onMvClick = { verified ->
+                                    navController.navigate(
+                                        if (selectedAccountBackend == KugouBackend.LITE)
+                                            AppDestination.RemoteVideoGraph.liteRouteFor(
+                                                verified.video.remoteRef.canonicalId(),
+                                                verified.relatedSongRef?.canonicalId(),
+                                            )
+                                        else AppDestination.RemoteVideoGraph.routeFor(
+                                            verified.video.remoteRef.canonicalId(),
+                                            verified.relatedSongRef?.canonicalId(),
+                                        )
+                                    )
+                                },
+                                onPlaylistClick = { playlistId ->
+                                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlistId))
+                                },
+                            )
+                        } else {
+                            val favorites = accountLibraryContent?.favorites
+                            if (favorites == null) {
+                                MySecondaryPlaceholderScreen(
+                                    title = AppDestination.Favorites.label,
+                                    message = when (accountLibraryPresentation) {
+                                        AccountLibraryPresentationState.Idle,
+                                        AccountLibraryPresentationState.Loading,
+                                        -> "正在加载账号收藏…"
+                                        AccountLibraryPresentationState.Empty -> "账号收藏为空。"
+                                        is AccountLibraryPresentationState.Error,
+                                        AccountLibraryPresentationState.InvalidSnapshot,
+                                        -> "账号收藏暂时无法加载。"
+                                        is AccountLibraryPresentationState.Content -> "账号未返回可用的收藏歌单。"
+                                    },
+                                    onBack = navController::navigateUp,
+                                )
+                            } else {
+                                val membershipState = accountLibraryContent.membership(favorites.routeRef.providerListId)
+                                LaunchedEffect(favorites.routeRef.segment, accountLibraryContent.sessionGeneration) {
+                                    if (membershipState == AccountPlaylistMembershipPresentationState.NotLoaded) {
+                                        onAccountMembershipLoad(favorites.routeRef.providerListId)
+                                    }
+                                }
+                                when (membershipState) {
+                                    is AccountPlaylistMembershipPresentationState.Content -> {
+                                        val projection = accountPlaylistDetailProjection(favorites, membershipState.snapshot)
+                                        PadFavoritesSongsView(
+                                            songs = projection.detail.tracks,
+                                            playerState = playerState,
+                                            onPlayQueue = { songs, index ->
+                                                val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                                if (entries.size == songs.size && index in entries.indices) {
+                                                    com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
+                                                        .playbackSelection("FAVORITES", entries[index])
+                                                    onPlayerPlayQueueEntries(entries, index)
+                                                }
+                                            },
+                                            onQueueNext = { songs ->
+                                                val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                                if (entries.size == songs.size) onPlayerQueueNextEntries(entries)
+                                            },
+                                            onPlayPause = onPlayerPlayPause,
+                                            onSongActionRequest = { request ->
+                                                val entries = listOf(request.song).asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                                if (entries.size == 1) {
+                                                    resolvedSongActionRequest(request.copy(playbackEntry = entries.single()))
+                                                }
+                                            },
+                                            downloadLibrary = downloadLibrary,
+                                            onAddToPlaylist = onAddToPlaylist,
+                                            onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                                        )
+                                    }
+                                    AccountPlaylistMembershipPresentationState.Empty -> MySecondaryPlaceholderScreen(
+                                        title = AppDestination.Favorites.label,
+                                        message = "账号收藏为空。",
+                                        onBack = navController::navigateUp,
+                                    )
+                                    is AccountPlaylistMembershipPresentationState.Error -> MySecondaryPlaceholderScreen(
+                                        title = AppDestination.Favorites.label,
+                                        message = "账号收藏暂时无法加载。",
+                                        onBack = navController::navigateUp,
+                                        actionLabel = "重试",
+                                        onAction = { onAccountMembershipRetry(favorites.routeRef.providerListId) },
+                                    )
+                                    AccountPlaylistMembershipPresentationState.Loading,
+                                    AccountPlaylistMembershipPresentationState.NotLoaded,
+                                    null,
+                                    -> MySecondaryPlaceholderScreen(
+                                        title = AppDestination.Favorites.label,
+                                        message = "正在加载账号收藏…",
+                                        onBack = navController::navigateUp,
+                                    )
+                                }
+                            }
                         }
-                        AccountPlaylistMembershipPresentationState.Empty -> MySecondaryPlaceholderScreen(
-                            title = AppDestination.Favorites.label,
-                            message = "账号收藏为空。",
-                            onBack = navController::navigateUp,
-                        )
-                        is AccountPlaylistMembershipPresentationState.Error -> MySecondaryPlaceholderScreen(
-                            title = AppDestination.Favorites.label,
-                            message = "账号收藏暂时无法加载。",
-                            onBack = navController::navigateUp,
-                            actionLabel = "重试",
-                            onAction = { onAccountMembershipRetry(favorites.routeRef.providerListId) },
-                        )
-                        AccountPlaylistMembershipPresentationState.Loading,
-                        AccountPlaylistMembershipPresentationState.NotLoaded,
-                        null,
-                        -> MySecondaryPlaceholderScreen(
-                            title = AppDestination.Favorites.label,
-                            message = "正在加载账号收藏。",
-                            onBack = navController::navigateUp,
-                        )
-                    }
-                }
-                }
                     }
                 }
             }
