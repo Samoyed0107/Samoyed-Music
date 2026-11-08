@@ -165,7 +165,7 @@ fun RecentPlaybackScreen(
                         songsState = songsState.cancelSearch().exitSelection()
                         selectedCategory = it
                     },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 48.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             if (selectedCategory == RecentPlaybackCategory.Songs) {
@@ -265,7 +265,7 @@ private fun RecentSongsContent(
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                 item("recent-header") { header() }
                 stickyHeader("recent-song-controls") {
-                    Column(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {
+                    Column(Modifier.fillMaxWidth()) {
                         categoryTabs()
                         when {
                             state.search.isActive -> LibraryScopedSearchBar(

@@ -1,6 +1,5 @@
 package com.wenking.samoyedmusic.feature.recent
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -15,12 +14,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.design.KcpSpacing
-import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.feature.favorite.PlaylistGridCard
 import com.wenking.samoyedmusic.feature.favorite.AlbumGridCard
 import com.wenking.samoyedmusic.feature.favorite.MvGridCard
 import com.wenking.samoyedmusic.feature.library.components.LibraryBrowseCount
 import com.wenking.samoyedmusic.feature.library.components.LibraryEmptyState
+
+/** Each grid-row key is scoped by category and the first real item identity. */
+internal fun recentBrowseGridRowKey(category: String, firstItemKey: String): String =
+    "$category:$firstItemKey"
 
 /** Recent preserves its own navigation/provenance while sharing accepted Favourite grids. */
 @Composable
@@ -37,13 +39,13 @@ internal fun RecentBrowseContent(
     LazyColumn(modifier = modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item("recent-header") { header() }
         stickyHeader("recent-categories") {
-            Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) { categoryTabs() }
+            Box(Modifier.fillMaxWidth()) { categoryTabs() }
         }
         when (category) {
             RecentPlaybackCategory.Playlists -> {
-                item { LibraryBrowseCount("\${projection.playlists.size}个歌单") }
+                item { LibraryBrowseCount("${projection.playlists.size}个歌单") }
                 if (projection.playlists.isEmpty()) item { LibraryEmptyState("暂无最近播放歌单", "从歌单播放歌曲后会显示在这里") }
-                items(projection.playlists.chunked(5), key = { "playlist:\${it.first().key}" }) { row ->
+                items(projection.playlists.chunked(5), key = { recentBrowseGridRowKey("playlist", it.first().key) }) { row ->
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -51,7 +53,7 @@ internal fun RecentBrowseContent(
                         row.forEach { entry ->
                             PlaylistGridCard(
                                 title = entry.title,
-                                subtitle = "\${entry.playlist.songCount ?: 0}首 · \${entry.creator.orEmpty()}",
+                                subtitle = "${entry.playlist.songCount ?: 0}首 · ${entry.creator.orEmpty()}",
                                 artworkUrl = entry.artworkUrl,
                                 onClick = { onPlaylistSelected(entry) },
                                 modifier = Modifier.weight(1f),
@@ -62,9 +64,9 @@ internal fun RecentBrowseContent(
                 }
             }
             RecentPlaybackCategory.Albums -> {
-                item { LibraryBrowseCount("\${projection.albums.size}张专辑") }
+                item { LibraryBrowseCount("${projection.albums.size}张专辑") }
                 if (projection.albums.isEmpty()) item { LibraryEmptyState("暂无最近播放专辑", "从专辑播放歌曲后会显示在这里") }
-                items(projection.albums.chunked(5), key = { "album:\${it.first().key}" }) { row ->
+                items(projection.albums.chunked(5), key = { recentBrowseGridRowKey("album", it.first().key) }) { row ->
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -83,9 +85,9 @@ internal fun RecentBrowseContent(
                 }
             }
             RecentPlaybackCategory.Videos -> {
-                item { LibraryBrowseCount("\${projection.videos.size}个视频") }
+                item { LibraryBrowseCount("${projection.videos.size}个视频") }
                 if (projection.videos.isEmpty()) item { LibraryEmptyState("暂无最近播放视频", "观看视频后会显示在这里") }
-                items(projection.videos.chunked(4), key = { "video:\${it.first().key}" }) { row ->
+                items(projection.videos.chunked(4), key = { recentBrowseGridRowKey("video", it.first().key) }) { row ->
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 24.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),

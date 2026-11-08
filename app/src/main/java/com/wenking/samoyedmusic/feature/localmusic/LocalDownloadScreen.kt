@@ -561,7 +561,7 @@ private fun LocalSongsContent(
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             item("local-header") { header() }
             stickyHeader("local-song-controls") {
-                Column(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {
+                Column(Modifier.fillMaxWidth()) {
                     categoryTabs()
                     when {
                         searchState.isActive -> LibraryScopedSearchBar(
@@ -842,7 +842,7 @@ private fun DownloadedVideosContent(
     ) {
         item("local-header") { header() }
         stickyHeader("download-video-categories") {
-            Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) { categoryTabs() }
+            Box(Modifier.fillMaxWidth()) { categoryTabs() }
         }
         when (state) {
             VideoDownloadLibraryState.Loading -> item("download-video-loading") {
@@ -1099,7 +1099,7 @@ private fun LocalBrowseGrid(
     LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item("local-header") { header() }
         stickyHeader("local-categories") {
-            Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) { categoryTabs() }
+            Box(Modifier.fillMaxWidth()) { categoryTabs() }
         }
         items((0 until itemCount).chunked(5)) { indices ->
             Row(
