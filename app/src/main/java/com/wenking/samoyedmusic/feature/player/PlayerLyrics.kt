@@ -24,12 +24,22 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+/** A timed KRC word. Offsets are relative to the parent line's startPositionMs. */
+@Immutable
+data class TimedLyricWord(
+    val text: String,
+    val offsetMs: Long,
+    val durationMs: Long,
+)
+
 @Immutable
 data class TimedLyricLine(
     val text: String,
     val startPositionMs: Long,
     val translation: String? = null,
     val romanization: String? = null,
+    val lineDurationMs: Long? = null,
+    val words: List<TimedLyricWord> = emptyList(),
 )
 
 @Immutable
@@ -67,6 +77,8 @@ data class PresentedLyricLine(
     val startPositionMs: Long? = null,
     val translation: String? = null,
     val romanization: String? = null,
+    val lineDurationMs: Long? = null,
+    val words: List<TimedLyricWord> = emptyList(),
 )
 
 @Immutable
@@ -107,6 +119,8 @@ fun TimedLyricLine.toPresented(sourceIndex: Int): PresentedLyricLine = Presented
     startPositionMs = startPositionMs,
     translation = translation,
     romanization = romanization,
+    lineDurationMs = lineDurationMs,
+    words = words,
 )
 
 @Immutable
@@ -164,14 +178,27 @@ internal fun ParsedLyricDocument.toPlayerLyrics(): LyricsContent {
         val projected = timedRows
             .groupBy(ParsedLyricLine::startPositionMs)
             .map { (startPositionMs, equalTimestampRows) ->
+                val displayText = equalTimestampRows.map(ParsedLyricLine::text)
+                    .coalescedDisplayValue()!!
+                // If distinct source texts are merged for one timestamp, word
+                // offsets are no longer reliably aligned to the resulting text.
+                val timedSource = equalTimestampRows.firstOrNull { it.text.trim() == displayText }
+                val timedWords = timedSource?.words.orEmpty()
+                    .filter { word ->
+                        word.text.isNotBlank() && word.offsetMs >= 0L &&
+                            word.durationMs > 0L && word.offsetMs <= Long.MAX_VALUE - word.durationMs
+                    }
+                    .map { word -> TimedLyricWord(word.text, word.offsetMs, word.durationMs) }
                 TimedLyricLine(
-                    text = equalTimestampRows.map(ParsedLyricLine::text).coalescedDisplayValue()!!,
+                    text = displayText,
                     startPositionMs = checkNotNull(startPositionMs),
                     translation = equalTimestampRows.mapNotNull(ParsedLyricLine::translation)
                         .coalescedDisplayValue(),
                     romanization = equalTimestampRows
                         .mapNotNull { line -> line.romanization.coalescedRomanizationValue() }
                         .coalescedDisplayValue(),
+                    lineDurationMs = timedSource?.lineDurationMs?.takeIf { it >= 0L },
+                    words = timedWords,
                 )
             }
         return LyricsContent.Timed(projected)

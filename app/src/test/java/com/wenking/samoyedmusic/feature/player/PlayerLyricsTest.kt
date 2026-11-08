@@ -65,6 +65,63 @@ class PlayerLyricsTest {
     }
 
     @Test
+    fun krcTimedWordsAndDurationSurvivePlayerAndPreviewProjection() {
+        val document = ParsedLyricDocument(
+            listOf(
+                ParsedLyricLine(
+                    text = "你握住我",
+                    startPositionMs = 25_000L,
+                    lineDurationMs = 1_900L,
+                    words = listOf(
+                        ParsedLyricWord("你", 0L, 300L),
+                        ParsedLyricWord("握住", 300L, 800L),
+                        ParsedLyricWord("我", 1_100L, 800L),
+                    ),
+                    translation = "You hold me",
+                    romanization = listOf("ni", "wo", "zhu", "wo"),
+                    providerOrder = 0,
+                ),
+            ),
+        )
+        val timed = document.toPlayerLyrics() as LyricsContent.Timed
+        val line = timed.lines.single()
+        assertEquals(25_000L, line.startPositionMs)
+        assertEquals(1_900L, line.lineDurationMs)
+        assertEquals(3, line.words.size)
+        assertEquals(TimedLyricWord("握住", 300L, 800L), line.words[1])
+        assertEquals("You hold me", line.translation)
+        assertEquals("ni wo zhu wo", line.romanization)
+        val preview = line.toPresented(sourceIndex = 0)
+        assertEquals(line.words, preview.words)
+        assertEquals(line.lineDurationMs, preview.lineDurationMs)
+    }
+
+    @Test
+    fun coalescedDifferentTextsDoNotClaimUnalignedWordTimings() {
+        val timed = ParsedLyricDocument(
+            listOf(
+                ParsedLyricLine(
+                    text = "原文 A",
+                    startPositionMs = 1_000L,
+                    lineDurationMs = 800L,
+                    words = listOf(ParsedLyricWord("原文", 0L, 800L)),
+                    providerOrder = 0,
+                ),
+                ParsedLyricLine(
+                    text = "原文 B",
+                    startPositionMs = 1_000L,
+                    lineDurationMs = 500L,
+                    words = listOf(ParsedLyricWord("原文", 0L, 500L)),
+                    providerOrder = 1,
+                ),
+            ),
+        ).toPlayerLyrics() as LyricsContent.Timed
+        assertEquals("原文 A\n原文 B", timed.lines.single().text)
+        assertTrue(timed.lines.single().words.isEmpty())
+        assertNull(timed.lines.single().lineDurationMs)
+    }
+
+    @Test
     fun missingAndUnknownLyrics_useTruthfulNoneState() {
         assertEquals(LyricsContent.None, PlayerLyricsCatalog.forSong("song-008"))
         assertEquals(LyricsContent.None, PlayerLyricsCatalog.forSong("unknown-song"))
