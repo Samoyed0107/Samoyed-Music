@@ -67,6 +67,7 @@ import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSon
 import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
 import com.wenking.samoyedmusic.feature.localmusic.managedDownloadBatchNotice
 import com.wenking.samoyedmusic.feature.metadata.MetadataQualityEvidence
+import com.wenking.samoyedmusic.feature.metadata.rememberProviderSongTruthForSongs
 import com.wenking.samoyedmusic.feature.metadata.metadataArtistPresentation
 import com.wenking.samoyedmusic.feature.metadata.metadataTitlePresentation
 import com.wenking.samoyedmusic.feature.metadata.songMetadataPresentation
@@ -124,6 +125,8 @@ internal fun PadFavoritesSongsView(
         val selectedSongs = sortedSongs.filter { it.id in selectedIds }
         val downloadPlan = downloadLibrary.planDownloads(selectedSongs)
         val columnPolicy = canonicalResponsiveSongColumnPolicy(maxWidth.value)
+        // Enrich verified privilege, duration and MV evidence without hiding base rows.
+        val providerTruthState = rememberProviderSongTruthForSongs(songs, enrichMissingDuration = true)
 
         pendingDownloadPlan?.let { pendingPlan ->
             StandardManagedBatchDownloadQualitySurface(
@@ -245,8 +248,14 @@ internal fun PadFavoritesSongsView(
                         itemsIndexed(displayedSongs, key = { _, song -> song.id }) { index, song ->
                             val playback = favoriteSongPlaybackState(song, playerState)
                             val result = results.items.firstOrNull { it.item.id == song.id }
+                            val providerTruth = providerTruthState.rows[song.id]
+                            val presentationSong = song.copy(
+                                quality = providerTruth?.highestKnownQuality ?: song.quality,
+                                playbackAccess = providerTruth?.playbackAccess ?: song.playbackAccess,
+                                durationMs = providerTruth?.durationMs ?: song.durationMs,
+                            )
                             val presentation = songMetadataPresentation(
-                                song,
+                                presentationSong,
                                 MetadataQualityEvidence.CatalogWithoutDefaultStandard,
                             )
                             val titlePresentation = metadataTitlePresentation(

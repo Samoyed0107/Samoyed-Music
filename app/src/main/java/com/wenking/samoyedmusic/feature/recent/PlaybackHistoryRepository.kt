@@ -16,6 +16,32 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
+internal const val RECENT_SONG_LIMIT = 999
+internal const val RECENT_COLLECTION_LIMIT = 721
+
+/** Trim by last-played order, preserving each retained Song's valid collection references. */
+internal fun boundedPlaybackHistory(state: PlaybackHistoryPersistentState): PlaybackHistoryPersistentState {
+    fun <T> Map<String, T>.latest(limit: Int, sequence: (T) -> Long): Map<String, T> =
+        if (size <= limit) this else entries.sortedWith(
+            compareByDescending<Map.Entry<String, T>> { sequence(it.value) }.thenBy { it.key },
+        ).take(limit).associate { it.key to it.value }
+    val playlists = state.playlistsByKey.latest(RECENT_COLLECTION_LIMIT, PlaybackHistoryPlaylist::lastPlayedSequence)
+    val albums = state.albumsByKey.latest(RECENT_COLLECTION_LIMIT, PlaybackHistoryAlbum::lastPlayedSequence)
+    val songs = state.songsByKey.latest(RECENT_SONG_LIMIT, PlaybackHistorySong::lastPlayedSequence)
+        .mapValues { (_, song) ->
+            song.copy(
+                playlistHistoryKey = song.playlistHistoryKey?.takeIf(playlists::containsKey),
+                albumHistoryKey = song.albumHistoryKey?.takeIf(albums::containsKey),
+            )
+        }
+    return state.copy(
+        songsByKey = songs,
+        playlistsByKey = playlists,
+        albumsByKey = albums,
+        videosByKey = state.videosByKey.latest(RECENT_COLLECTION_LIMIT, PlaybackHistoryVideo::lastPlayedSequence),
+    )
+}
+
 interface PlaybackHistoryRepository {
     fun snapshot(): PlaybackHistorySnapshot
     fun recordAudio(command: PlaybackHistoryAudioCommand): PlaybackHistoryWriteResult
@@ -169,7 +195,8 @@ class AtomicFilePlaybackHistoryRepository private constructor(
                 return@withLock PlaybackHistoryWriteResult.StorageFailure(readFailure)
             }
             val current = currentSnapshot.state
-            val candidate = transform(current)
+            val transformed = transform(current)
+            val candidate = transformed.copy(state = boundedPlaybackHistory(transformed.state))
             if (!writeWhenUnchanged && candidate.state == current) return@withLock candidate.result
             validatePlaybackHistoryPersistentState(candidate.state)
             try {
@@ -227,7 +254,7 @@ class AtomicFilePlaybackHistoryRepository private constructor(
         return try {
             val state = codec.decode(payload)
             validatePlaybackHistoryPersistentState(state)
-            PlaybackHistorySnapshot(state)
+            PlaybackHistorySnapshot(boundedPlaybackHistory(state))
         } catch (error: Exception) {
             PlaybackHistorySnapshot(
                 PlaybackHistoryPersistentState(),
