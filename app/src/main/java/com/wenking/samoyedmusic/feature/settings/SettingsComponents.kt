@@ -24,6 +24,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.wenking.samoyedmusic.feature.player.PlayerAppearanceAvailability
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -173,6 +174,10 @@ internal fun SettingsContentPanel(
                         row = row,
                         choiceExpanded = activeChoice == row.control,
                         selectedChoiceId = selectedChoiceId(state, row.control),
+                        choiceOptions = choiceOptionsFor(
+                            row.control,
+                            PlayerAppearanceAvailability(state.applePadRendererReady),
+                        ),
                         onActivate = { onControlActivated(row.control) },
                         onChoiceSelected = { optionId ->
                             onChoiceSelected(row.control, optionId)
@@ -217,6 +222,7 @@ private fun SettingsRow(
     row: SettingsRowUiModel,
     choiceExpanded: Boolean,
     selectedChoiceId: String?,
+    choiceOptions: List<SettingsChoiceOption>,
     onActivate: () -> Unit,
     onChoiceSelected: (String) -> Unit,
     onChoiceDismissed: () -> Unit,
@@ -308,7 +314,7 @@ private fun SettingsRow(
             if (row.interaction == SettingsControlInteraction.Choice) {
                 SettingsChoiceCard(
                     expanded = choiceExpanded,
-                    options = choiceOptionsFor(row.control),
+                    options = choiceOptions,
                     selectedOptionId = selectedChoiceId,
                     onSelect = onChoiceSelected,
                     onDismiss = onChoiceDismissed,

@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
@@ -183,6 +184,9 @@ import com.wenking.samoyedmusic.feature.player.LyricsDisplayCapabilities
 import com.wenking.samoyedmusic.feature.player.LyricsDisplayMode
 import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
 import com.wenking.samoyedmusic.feature.player.StandardPlayerScreen
+import com.wenking.samoyedmusic.feature.player.PlayerSurface
+import com.wenking.samoyedmusic.feature.player.PlayerAppearance
+import com.wenking.samoyedmusic.feature.player.apple.ApplePadPlayerScreen
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetail
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetailRouteSource
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetailScreen
@@ -520,9 +524,12 @@ fun KcpNavHost(
     var playerAppearancePreference by remember(playerAppearancePreferenceStore) {
         mutableStateOf(playerAppearancePreferenceStore.read())
     }
-    // Renderer readiness stays FALSE until the Pad Apple UI is integrated.
-    // The preference remains independent from Media3, queue and playhead.
-    val playerAppearanceAvailability = PlayerAppearanceAvailability(applePadRendererReady = false)
+    // The Apple renderer is implemented only for Pad windows in this release.
+    // Small windows fail closed to Native while preserving the user's durable preference.
+    val playerConfiguration = LocalConfiguration.current
+    val playerAppearanceAvailability = PlayerAppearanceAvailability(
+        applePadRendererReady = playerConfiguration.smallestScreenWidthDp >= 600,
+    )
     val playerAppearanceForRenderer = playerAppearanceAvailability.effective(playerAppearancePreference)
     val authenticatedAccountIdentity = authState.authenticatedAccountIdentityOrNull()
     fun myCapabilityAccess(capability: MyCapability): MyCapabilityAccess =
@@ -564,7 +571,7 @@ fun KcpNavHost(
     val projectedSettingsUiState = settingsUiState
         .projectPlaybackAudioPreference(playbackAudioPreference)
         .projectPageLyricsTypography(pageLyricsTypography)
-        .projectPlayerAppearance(playerAppearanceForRenderer)
+        .projectPlayerAppearance(playerAppearanceForRenderer, playerAppearanceAvailability)
         .projectPlaybackQualityPreference(globalPlaybackQualityPreference)
         .projectDefaultMusicService(kugouBackendPreference.backend)
     val messageCenterState = remember { Stage1MessageCenterState() }
@@ -1002,6 +1009,35 @@ fun KcpNavHost(
             popEnterTransition = { EnterTransition.None },
             popExitTransition = { ExitTransition.None },
         ) {
+            if (playerAppearanceForRenderer == PlayerAppearance.AppleMusic) {
+            ApplePadPlayerScreen(
+                surface = PlayerSurface.Standard,
+                playerState = playerState,
+                lyricsState = lyricsState,
+                lyricsDisplayCapabilities = lyricsDisplayCapabilities,
+                lyricsDisplayMode = lyricsDisplayMode,
+                onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
+                favoriteMembership = favoriteMembershipForSong,
+                isFavoriteActionEnabled = favoriteActionEnabledForSong,
+                onFavorite = onAccountFavorite,
+                lyricTypography = projectedSettingsUiState.pageLyricsTypography,
+                onBack = navController::navigateUp,
+                onDismissPlayer = navController::navigateUp,
+                onMore = resolvedPlayerMore,
+                onArtistClick = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
+                },
+                commentsEnabled = playerCommentsEnabled,
+                onComments = onPlayerComments,
+                onLyrics = navController::navigateToImmersiveLyrics,
+                onPlayPause = onPlayerPlayPause,
+                onPrevious = onPlayerPrevious,
+                onNext = onPlayerNext,
+                onRepeat = onPlayerRepeat,
+                onSeek = onPlayerSeek,
+                onQueue = onPlayerQueue,
+            )
+            } else {
             StandardPlayerScreen(
                 playerState = playerState,
                 lyricsState = lyricsState,
@@ -1028,6 +1064,7 @@ fun KcpNavHost(
                 onSeek = onPlayerSeek,
                 onQueue = onPlayerQueue,
             )
+            }
         }
         composable(
             route = AppDestination.ImmersiveLyrics.route,
@@ -1036,6 +1073,37 @@ fun KcpNavHost(
             popEnterTransition = { EnterTransition.None },
             popExitTransition = { ExitTransition.None },
         ) {
+            if (playerAppearanceForRenderer == PlayerAppearance.AppleMusic) {
+            ApplePadPlayerScreen(
+                surface = PlayerSurface.ImmersiveLyrics,
+                playerState = playerState,
+                lyricsState = lyricsState,
+                lyricsDisplayCapabilities = lyricsDisplayCapabilities,
+                lyricsDisplayMode = lyricsDisplayMode,
+                onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
+                favoriteMembership = favoriteMembershipForSong,
+                isFavoriteActionEnabled = favoriteActionEnabledForSong,
+                onFavorite = onAccountFavorite,
+                lyricTypography = projectedSettingsUiState.pageLyricsTypography,
+                onBack = navController::navigateUp,
+                onDismissPlayer = {
+                    navController.popBackStack(AppDestination.FullPlayer.route, inclusive = true)
+                },
+                onMore = resolvedPlayerMore,
+                onArtistClick = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
+                },
+                onLyrics = navController::navigateToImmersiveLyrics,
+                commentsEnabled = playerCommentsEnabled,
+                onComments = onPlayerComments,
+                onPlayPause = onPlayerPlayPause,
+                onPrevious = onPlayerPrevious,
+                onNext = onPlayerNext,
+                onRepeat = onPlayerRepeat,
+                onSeek = onPlayerSeek,
+                onQueue = onPlayerQueue,
+            )
+            } else {
             ImmersiveLyricsScreen(
                 playerState = playerState,
                 lyricsState = lyricsState,
@@ -1060,6 +1128,7 @@ fun KcpNavHost(
                 onSeek = onPlayerSeek,
                 onQueue = onPlayerQueue,
             )
+            }
         }
         composable(AppDestination.RecentPlayback.route) {
             RecentPlaybackScreen(

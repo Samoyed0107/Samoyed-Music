@@ -173,6 +173,10 @@ class SettingsUiStateTest {
         assertEquals(listOf(PlayerAppearance.Native.name, PlayerAppearance.AppleMusic.name), choices.map { it.id })
         assertTrue(choices[0].available)
         assertFalse(choices[1].available)
+        assertTrue(
+            choiceOptionsFor(SettingsControl.PlayerAppearance, PlayerAppearanceAvailability(applePadRendererReady = true))
+                .last().available,
+        )
         val appleAction = SettingsAction.SelectChoice(SettingsControl.PlayerAppearance, PlayerAppearance.AppleMusic.name)
         assertEquals(null, appleAction.playerAppearanceEditOrNull())
         assertEquals(
@@ -187,6 +191,12 @@ class SettingsUiStateTest {
             rows(projected, SettingsCategory.Personalization)
                 .single { it.control == SettingsControl.PlayerAppearance }.value,
         )
+        val ready = state.projectPlayerAppearance(
+            PlayerAppearance.AppleMusic,
+            PlayerAppearanceAvailability(applePadRendererReady = true),
+        )
+        assertTrue(ready.applePadRendererReady)
+        assertEquals(PlayerAppearance.AppleMusic, ready.playerAppearance)
     }
 
     @Test fun pageLyricsEditsAreDurableStoreEditsRatherThanDetachedLocalMutation() {

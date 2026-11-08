@@ -100,11 +100,18 @@ data class SettingsUiState(
     val playbackQualityPreference: GlobalPlaybackQualityPreference = GlobalPlaybackQualityPreference.Default,
     val defaultMusicServiceBackend: KugouBackend = KugouBackend.STANDARD,
     val playerAppearance: PlayerAppearance = PlayerAppearance.Native,
+    val applePadRendererReady: Boolean = false,
 )
 
 fun SettingsUiState.projectPlayerAppearance(
     appearance: PlayerAppearance,
-): SettingsUiState = if (playerAppearance == appearance) this else copy(playerAppearance = appearance)
+    available: PlayerAppearanceAvailability = PlayerAppearanceAvailability(),
+): SettingsUiState = if (
+    playerAppearance == appearance && applePadRendererReady == available.applePadRendererReady
+) this else copy(
+    playerAppearance = appearance,
+    applePadRendererReady = available.applePadRendererReady,
+)
 
 fun SettingsAction.playerAppearanceEditOrNull(
     available: PlayerAppearanceAvailability = PlayerAppearanceAvailability(),
@@ -204,17 +211,22 @@ data class SettingsChoiceOption(
     val available: Boolean = true,
 )
 
-fun choiceOptionsFor(control: SettingsControl): List<SettingsChoiceOption> = when (control) {
+fun choiceOptionsFor(
+    control: SettingsControl,
+    available: PlayerAppearanceAvailability = PlayerAppearanceAvailability(),
+): List<SettingsChoiceOption> = when (control) {
     SettingsControl.PlayerAppearance -> PlayerAppearance.entries.map { appearance ->
         SettingsChoiceOption(
             id = appearance.name,
             label = appearance.label,
-            supportingText = if (appearance == PlayerAppearance.AppleMusic) {
+            supportingText = if (appearance == PlayerAppearance.AppleMusic && !available.applePadRendererReady) {
                 "Pad Apple 视觉实现与工程验收完成后开放"
+            } else if (appearance == PlayerAppearance.AppleMusic) {
+                "使用 Pad Apple Music 播放器外观"
             } else {
                 "当前可用的原生播放器视觉"
             },
-            available = PlayerAppearanceAvailability().permits(appearance),
+            available = available.permits(appearance),
         )
     }
     SettingsControl.DefaultMusicService -> listOf(

@@ -34,9 +34,11 @@ class PlayerAppearancePreferenceContractTest {
     fun rootOwnsPersistentAppearanceWithoutTouchingPlaybackServiceOrQueue() {
         val nav = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
         assertTrue(nav.contains("PlayerAppearancePreferenceStore(context.applicationContext)"))
-        assertTrue(nav.contains("projectPlayerAppearance(playerAppearanceForRenderer)"))
+        assertTrue(nav.contains("projectPlayerAppearance(playerAppearanceForRenderer, playerAppearanceAvailability)"))
         assertTrue(nav.contains("playerAppearanceEditOrNull(playerAppearanceAvailability)"))
         assertTrue(nav.contains("playerAppearancePreferenceStore.set(playerAppearanceEdit)"))
-        assertTrue(nav.contains("applePadRendererReady = false"))
+        assertTrue(nav.contains("applePadRendererReady = playerConfiguration.smallestScreenWidthDp >= 600"))
+        assertTrue(nav.contains("playerAppearanceForRenderer == PlayerAppearance.AppleMusic"))
+        assertTrue(nav.contains("ApplePadPlayerScreen("))
     }
 }
