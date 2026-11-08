@@ -318,7 +318,7 @@ class PlayerMoreContractTest {
         assertTrue(source.contains("onPlaybackModeSelected"))
         assertTrue(source.contains("itemsIndexed(state.queueEntries, key = { _, entry -> entry.occurrenceId.value })"))
         assertFalse(source.contains("itemsIndexed(state.queue, key ="))
-        assertEquals(1, Regex("Text\\(\"清空队列\"\\)").findAll(source).count())
+        assertEquals(1, source.lineSequence().count { it.contains("text = \"清空队列\"") })
         listOf("顺序播放", "列表随机", "单曲循环").forEach { label ->
             assertTrue(PlaybackMode.entries.any { it.displayLabel == label })
         }

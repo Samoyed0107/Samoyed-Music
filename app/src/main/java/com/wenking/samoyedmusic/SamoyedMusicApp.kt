@@ -1820,6 +1820,7 @@ fun SamoyedMusicApp(
                 onRemoveIndex = playerController::removeQueueItem,
                 onClearQueue = playerController::clearQueue,
                 onPlaybackModeSelected = playerController::setPlaybackMode,
+                appearance = if (applePlayerChrome) PlayerAppearance.AppleMusic else PlayerAppearance.Native,
             )
 
             activePlayerMoreRequest?.let { pendingRequest ->
