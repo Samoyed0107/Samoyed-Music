@@ -119,10 +119,11 @@ fun AppleAmbientBackground(
             ),
         )
 
-        // 2. Ambient Glow Layers with radial gradients (blur simulation)
+        // 2. Full-viewport radial glow rectangles; never clip a gradient to
+        // a default drawCircle boundary (which produced a giant hard oval).
         if (isLandscape) {
             // Landscape Glow: Sunset on left, Cool on right, Depth in center
-            drawCircle(
+            drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         glowSunset.copy(alpha = 0.55f),
@@ -133,7 +134,7 @@ fun AppleAmbientBackground(
                     radius = w * 0.45f,
                 ),
             )
-            drawCircle(
+            drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         glowCool.copy(alpha = 0.48f),
@@ -144,7 +145,7 @@ fun AppleAmbientBackground(
                     radius = w * 0.42f,
                 ),
             )
-            drawCircle(
+            drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         glowDepth.copy(alpha = 0.40f),
@@ -157,7 +158,7 @@ fun AppleAmbientBackground(
             )
         } else {
             // Portrait Glow: Sunset top-right, Cool top-left, Depth mid-bottom
-            drawCircle(
+            drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         glowSunset.copy(alpha = 0.60f),
@@ -168,7 +169,7 @@ fun AppleAmbientBackground(
                     radius = w * 0.65f,
                 ),
             )
-            drawCircle(
+            drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         glowCool.copy(alpha = 0.50f),
@@ -179,7 +180,7 @@ fun AppleAmbientBackground(
                     radius = w * 0.60f,
                 ),
             )
-            drawCircle(
+            drawRect(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         glowDepth.copy(alpha = 0.45f),

@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic
 
 import android.app.Application
+import android.app.Activity
 
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
@@ -24,9 +25,11 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.core.view.WindowCompat
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigationevent.NavigationEventDispatcher
@@ -35,6 +38,8 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.feature.player.PlayerAppearance
+import com.wenking.samoyedmusic.feature.player.PlayerAppearancePreferenceStore
 import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.core.navigation.KcpNavHost
 import com.wenking.samoyedmusic.core.navigation.TopLevelNavigation
@@ -893,6 +898,20 @@ fun SamoyedMusicApp(
     val videoController = remember { FakeVideoPlaybackController() }
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
+    // Player-only system bar treatment. The rest of the app retains its light
+    // surface and inset contract; no global edge-to-edge layout rewrite.
+    val playerPageVisible = currentRoute == AppDestination.FullPlayer.route ||
+        currentRoute == AppDestination.ImmersiveLyrics.route
+    val applePlayerChrome = remember(currentRoute, context.applicationContext) {
+        playerPageVisible && PlayerAppearancePreferenceStore(context.applicationContext).read() ==
+            PlayerAppearance.AppleMusic
+    } && LocalConfiguration.current.smallestScreenWidthDp >= 600
+    SideEffect {
+        (context as? Activity)?.let { activity ->
+            WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                .isAppearanceLightStatusBars = !applePlayerChrome
+        }
+    }
     // Refresh after returning to My so playlists created on another device appear
     // without restarting the app. Single-flight protects concurrent Root reads.
     LaunchedEffect(
@@ -1364,12 +1383,12 @@ fun SamoyedMusicApp(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = KcpTheme.colors.background,
+        color = if (applePlayerChrome) Color(0xFF21363D) else KcpTheme.colors.background,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
                 modifier = Modifier.safeDrawingPadding(),
-                containerColor = KcpTheme.colors.background,
+                containerColor = if (applePlayerChrome) Color.Transparent else KcpTheme.colors.background,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 topBar = {

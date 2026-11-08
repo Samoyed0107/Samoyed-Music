@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -117,6 +119,7 @@ private fun PlayerCommentAvatar(author: CommentAuthor) {
 @Composable
 fun PlayerCommentsOverlay(
     isOpen: Boolean,
+    applePlayerAppearance: Boolean = false,
     title: String,
     state: PlayerCommentsState,
     repliesState: PlayerRepliesState,
@@ -147,7 +150,10 @@ fun PlayerCommentsOverlay(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xFFEAF3FF).copy(alpha = 0.58f))
+                    .background(
+                        if (applePlayerAppearance) Color(0x6607131B)
+                        else Color(0xFFEAF3FF).copy(alpha = 0.58f),
+                    )
                     .clickable(
                         interactionSource = interactionSource,
                         indication = null,
@@ -161,21 +167,19 @@ fun PlayerCommentsOverlay(
                     },
             )
 
-            KcpGlassSurface(
-                level = GlassLevel.Level2,
-                shape = RoundedCornerShape(
-                    topStart = KcpRadii.xl,
-                    bottomStart = KcpRadii.xl,
-                    topEnd = KcpRadii.sm,
-                    bottomEnd = KcpRadii.sm,
-                ),
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(paneWidth)
-                    .fillMaxHeight()
-                    .safeDrawingPadding()
-                    .padding(start = KcpSpacing.xs, top = KcpSpacing.xs, bottom = KcpSpacing.xs),
-            ) {
+            val panelShape = RoundedCornerShape(
+                topStart = KcpRadii.xl,
+                bottomStart = KcpRadii.xl,
+                topEnd = KcpRadii.sm,
+                bottomEnd = KcpRadii.sm,
+            )
+            val panelModifier = Modifier
+                .align(Alignment.CenterEnd)
+                .width(paneWidth)
+                .fillMaxHeight()
+                .safeDrawingPadding()
+                .padding(start = KcpSpacing.xs, top = KcpSpacing.xs, bottom = KcpSpacing.xs)
+            val panelContent: @Composable () -> Unit = {
                 if (repliesState is PlayerRepliesState.Closed) {
                     CommentsPaneContent(
                         title = title,
@@ -196,6 +200,23 @@ fun PlayerCommentsOverlay(
                         onAppend = onAppendReplies,
                     )
                 }
+            }
+            if (applePlayerAppearance) {
+                Surface(
+                    modifier = panelModifier,
+                    shape = panelShape,
+                    color = Color(0xE5EDF5FA),
+                    border = BorderStroke(1.dp, Color(0xB3FFFFFF)),
+                    shadowElevation = 12.dp,
+                    content = panelContent,
+                )
+            } else {
+                KcpGlassSurface(
+                    level = GlassLevel.Level2,
+                    shape = panelShape,
+                    modifier = panelModifier,
+                    content = panelContent,
+                )
             }
         }
     }

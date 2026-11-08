@@ -2778,6 +2778,7 @@ fun KcpNavHost(
     }
     PlayerCommentsOverlay(
         isOpen = commentsOpen && playerCommentsEnabled,
+        applePlayerAppearance = playerAppearanceForRenderer == PlayerAppearance.AppleMusic,
         title = playerState.currentPresentation?.title ?: "当前歌曲",
         state = playerCommentsPresentedState,
         repliesState = playerCommentsOwner.repliesState,

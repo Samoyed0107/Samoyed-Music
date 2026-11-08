@@ -212,6 +212,7 @@ fun ApplePadLandscapePresentation(
                         AppleImmersiveLyricsView(
                             lyricsState = lyricsState,
                             playbackPositionMs = playerState.currentPositionMs,
+                            playbackIsPlaying = playerState.isPlaying,
                             lyricTypography = lyricTypography,
                             onSeek = onSeek,
                             textAlign = TextAlign.Start,

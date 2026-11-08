@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,6 +77,8 @@ import com.wenking.samoyedmusic.feature.player.LyricsDisplayMode
 import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
 import com.wenking.samoyedmusic.feature.player.TimedLyricLine
 import com.wenking.samoyedmusic.feature.player.TimedLyricWord
+import com.wenking.samoyedmusic.feature.player.StableKaraokeText
+import com.wenking.samoyedmusic.feature.player.rememberKaraokeFramePosition
 import com.wenking.samoyedmusic.feature.player.formatPlayerTime
 import com.wenking.samoyedmusic.feature.player.presentationMessage
 import com.wenking.samoyedmusic.feature.player.withPageLyricsTypography
@@ -180,59 +183,22 @@ fun AppleLyricsDisplayToggle(
 fun AppleWordByWordText(
     words: List<TimedLyricWord>,
     lineStartMs: Long,
-    playbackPositionMs: Long,
+    framePosition: State<Long>,
     baseStyle: TextStyle,
     textAlign: TextAlign = TextAlign.Start,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = if (textAlign == TextAlign.Center) Arrangement.Center else Arrangement.Start,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        for (word in words) {
-            val wordStart = lineStartMs + word.offsetMs
-            val wordEnd = wordStart + word.durationMs
-            val wordDuration = word.durationMs.coerceAtLeast(1L)
-
-            if (playbackPositionMs >= wordEnd) {
-                // Completed word: fully illuminated white
-                Text(
-                    text = word.text,
-                    style = baseStyle.copy(
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                )
-            } else if (playbackPositionMs < wordStart) {
-                // Future word: dim translucent white
-                Text(
-                    text = word.text,
-                    style = baseStyle.copy(
-                        color = Color(0x73FFFFFF),
-                        fontWeight = FontWeight.Normal,
-                    ),
-                )
-            } else {
-                // Active singing word: smooth progressive gradient brush
-                val progress = ((playbackPositionMs - wordStart).toFloat() / wordDuration.toFloat()).coerceIn(0.01f, 0.99f)
-                Text(
-                    text = word.text,
-                    style = baseStyle.copy(
-                        brush = Brush.horizontalGradient(
-                            colorStops = arrayOf(
-                                0.00f to Color.White,
-                                progress to Color.White,
-                                (progress + 0.04f).coerceAtMost(1f) to Color(0x73FFFFFF),
-                                1.00f to Color(0x73FFFFFF),
-                            ),
-                        ),
-                        fontWeight = FontWeight.Bold,
-                    ),
-                )
-            }
-        }
-    }
+    // One whole line layout; avoids crushing late English words into a narrow Row slot.
+    StableKaraokeText(
+        words = words,
+        lineStartMs = lineStartMs,
+        framePosition = framePosition,
+        activeColor = Color.White,
+        inactiveColor = Color(0x82FFFFFF),
+        textStyle = baseStyle,
+        textAlign = textAlign,
+        modifier = modifier,
+    )
 }
 
 /**
@@ -244,7 +210,7 @@ fun AppleTimedLyricRow(
     distanceFromActive: Int,
     isActive: Boolean,
     isCandidate: Boolean,
-    playbackPositionMs: Long,
+    framePosition: State<Long>,
     lyricTypography: PageLyricsTypographyPreference,
     onSeekCandidate: () -> Unit,
     modifier: Modifier = Modifier,
@@ -281,35 +247,14 @@ fun AppleTimedLyricRow(
         label = "lyricColor",
     )
 
-    // Cascading blur effect: distant lines are softly blurred
-    val blurRadius: Dp = when {
-        isActive || isCandidate || distanceFromActive <= 1 -> 0.dp
-        distanceFromActive == 2 -> 0.6.dp
-        distanceFromActive == 3 -> 1.2.dp
-        else -> 2.0.dp
-    }
-
-    // Font size matching Figma (Pad Portrait A/B focal ~34sp, landscape C ~38sp)
-    val baseFontSize = if (isLandscape) {
-        when {
-            isActive -> 36.sp
-            distanceFromActive == 1 -> 28.sp
-            distanceFromActive == 2 -> 24.sp
-            else -> 20.sp
-        }
-    } else {
-        when {
-            isActive -> 32.sp
-            distanceFromActive == 1 -> 26.sp
-            distanceFromActive == 2 -> 22.sp
-            else -> 18.sp
-        }
-    }
+    // Preserve identical glyph metrics as the lyric gains/loses focus:
+    // previously each focus change remeasured 18..36sp Text + per-row Blur.
+    val baseFontSize = 26.sp
 
     val lyricStyle = TextStyle(
         fontSize = baseFontSize,
         lineHeight = (baseFontSize.value * 1.35f).sp,
-        fontWeight = if (isActive || isCandidate) FontWeight.Bold else FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
     ).withPageLyricsTypography(lyricTypography)
 
     Column(
@@ -319,7 +264,6 @@ fun AppleTimedLyricRow(
                 scaleX = animatedScale
                 scaleY = animatedScale
             }
-            .then(if (blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier)
             .padding(vertical = 12.dp),
         horizontalAlignment = if (textAlign == TextAlign.Center) Alignment.CenterHorizontally else Alignment.Start,
     ) {
@@ -383,7 +327,7 @@ fun AppleTimedLyricRow(
             AppleWordByWordText(
                 words = line.words,
                 lineStartMs = line.startPositionMs,
-                playbackPositionMs = playbackPositionMs,
+                framePosition = framePosition,
                 baseStyle = lyricStyle,
                 textAlign = textAlign,
             )
@@ -393,19 +337,7 @@ fun AppleTimedLyricRow(
                 style = lyricStyle,
                 color = animatedColor,
                 textAlign = textAlign,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(
-                        if (isActive) {
-                            Modifier.shadow(
-                                elevation = 12.dp,
-                                ambientColor = Color(0x59FFFFFF),
-                                spotColor = Color(0x59FFFFFF),
-                            )
-                        } else {
-                            Modifier
-                        },
-                    ),
+                modifier = Modifier.fillMaxWidth(),
             )
         }
 
@@ -444,6 +376,7 @@ fun AppleTimedLyricRow(
 fun AppleImmersiveLyricsView(
     lyricsState: PlayerLyricsLoadState,
     playbackPositionMs: Long,
+    playbackIsPlaying: Boolean,
     lyricTypography: PageLyricsTypographyPreference,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -457,6 +390,7 @@ fun AppleImmersiveLyricsView(
             AppleTimedLyricsViewport(
                 lyrics = lyricsContent,
                 playbackPositionMs = playbackPositionMs,
+                playbackIsPlaying = playbackIsPlaying,
                 lyricTypography = lyricTypography,
                 onSeek = onSeek,
                 modifier = modifier,
@@ -503,6 +437,7 @@ fun AppleImmersiveLyricsView(
 private fun AppleTimedLyricsViewport(
     lyrics: LyricsContent.Timed,
     playbackPositionMs: Long,
+    playbackIsPlaying: Boolean,
     lyricTypography: PageLyricsTypographyPreference,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -510,6 +445,7 @@ private fun AppleTimedLyricsViewport(
     isLandscape: Boolean = false,
 ) {
     val listState = rememberLazyListState()
+    val framePosition = rememberKaraokeFramePosition(playbackPositionMs, playbackIsPlaying, lyrics)
     var browseSession by remember(lyrics) { mutableStateOf(LyricsBrowseSession()) }
     var previousActiveIndex by remember(lyrics) { mutableIntStateOf(-1) }
     val currentLineIndex = lyrics.currentLineIndex(playbackPositionMs)
@@ -531,11 +467,17 @@ private fun AppleTimedLyricsViewport(
     // Following Mode: smooth scroll active line into focus
     LaunchedEffect(currentLineIndex, browseSession.isBrowsing) {
         if (!browseSession.isBrowsing) {
-            val targetOffset = (currentLineIndex - 2).coerceAtLeast(0)
+            // Measure the actual viewport/row, never assume the line is exactly
+            // two items below the first visible row (line heights vary).
+            val viewport = listState.layoutInfo
+            val viewportHeight = (viewport.viewportEndOffset - viewport.viewportStartOffset).coerceAtLeast(0)
+            val activeRowHeight = viewport.visibleItemsInfo.firstOrNull { it.index == currentLineIndex }?.size
+                ?: viewport.visibleItemsInfo.firstOrNull()?.size ?: 0
+            val targetOffset = -(viewportHeight / 2 - activeRowHeight / 2).coerceAtLeast(0)
             if (previousActiveIndex < 0 || abs(currentLineIndex - previousActiveIndex) > 4) {
-                listState.scrollToItem(targetOffset)
+                listState.scrollToItem(currentLineIndex, targetOffset)
             } else {
-                listState.animateScrollToItem(targetOffset)
+                listState.animateScrollToItem(currentLineIndex, targetOffset)
             }
             previousActiveIndex = currentLineIndex
         }
@@ -588,7 +530,7 @@ private fun AppleTimedLyricsViewport(
                     distanceFromActive = abs(index - currentLineIndex),
                     isActive = isActive,
                     isCandidate = isCandidate,
-                    playbackPositionMs = playbackPositionMs,
+                    framePosition = framePosition,
                     lyricTypography = lyricTypography,
                     textAlign = textAlign,
                     isLandscape = isLandscape,

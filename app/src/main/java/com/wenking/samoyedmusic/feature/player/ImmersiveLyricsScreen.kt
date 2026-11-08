@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -159,6 +160,7 @@ fun ImmersiveLyricsScreen(
                         PlayerLyricsBody(
                             state = lyricsState,
                             playbackPositionMs = playerState.currentPositionMs,
+                            playbackIsPlaying = playerState.isPlaying,
                             visibleLineCount = visibleLineCount,
                             isNarrow = isNarrow,
                             lyricTypography = lyricTypography,
@@ -199,6 +201,7 @@ internal fun immersiveLyricsPresentationMessage(state: PlayerLyricsLoadState): S
 internal fun PlayerLyricsBody(
     state: PlayerLyricsLoadState,
     playbackPositionMs: Long,
+    playbackIsPlaying: Boolean,
     visibleLineCount: Int,
     isNarrow: Boolean,
     lyricTypography: PageLyricsTypographyPreference,
@@ -216,6 +219,7 @@ internal fun PlayerLyricsBody(
             ImmersiveLyricBody(
                 content = content,
                 playbackPositionMs = playbackPositionMs,
+                playbackIsPlaying = playbackIsPlaying,
                 visibleLineCount = visibleLineCount,
                 isNarrow = isNarrow,
                 lyricTypography = lyricTypography,
@@ -362,6 +366,7 @@ private fun ImmersiveLyricsHeader(
 internal fun ImmersiveLyricBody(
     content: LyricsContent,
     playbackPositionMs: Long,
+    playbackIsPlaying: Boolean,
     visibleLineCount: Int,
     isNarrow: Boolean,
     lyricTypography: PageLyricsTypographyPreference,
@@ -379,6 +384,7 @@ internal fun ImmersiveLyricBody(
         is LyricsContent.Timed -> TimedImmersiveLyrics(
             content,
             playbackPositionMs,
+            playbackIsPlaying,
             visibleLineCount,
             isNarrow,
             lyricTypography,
@@ -419,6 +425,7 @@ private fun Modifier.standardLyricAreaTapGesture(onOrdinaryTap: () -> Unit): Mod
 private fun TimedImmersiveLyrics(
     lyrics: LyricsContent.Timed,
     playbackPositionMs: Long,
+    playbackIsPlaying: Boolean,
     visibleLineCount: Int,
     isNarrow: Boolean,
     lyricTypography: PageLyricsTypographyPreference,
@@ -427,6 +434,7 @@ private fun TimedImmersiveLyrics(
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
+    val framePosition = rememberKaraokeFramePosition(playbackPositionMs, playbackIsPlaying, lyrics)
     var browseSession by remember(lyrics) { mutableStateOf(LyricsBrowseSession()) }
     var previousFollowedIndex by remember(lyrics) { mutableIntStateOf(-1) }
     val currentLineIndex = lyrics.currentLineIndex(playbackPositionMs)
@@ -445,15 +453,19 @@ private fun TimedImmersiveLyrics(
 
     LaunchedEffect(currentLineIndex, browseSession.isBrowsing, visibleLineCount) {
         if (!browseSession.isBrowsing) {
-            val target = (currentLineIndex - visibleLineCount / 2).coerceAtLeast(0)
-            // Ordinary line changes glide. Long seeks and first attach must not
-            // animate through hundreds of stale lines before catching up.
+            val viewport = listState.layoutInfo
+            val viewportHeight = (viewport.viewportEndOffset - viewport.viewportStartOffset).coerceAtLeast(0)
+            val rowHeight = viewport.visibleItemsInfo.firstOrNull { it.index == currentLineIndex }?.size
+                ?: viewport.visibleItemsInfo.firstOrNull()?.size ?: 0
+            val targetOffset = -(viewportHeight / 2 - rowHeight / 2).coerceAtLeast(0)
+            // Center against actual rendered row height, not a fixed line count.
+            // Snap after large seeks; glide on normal adjacent line changes.
             if (previousFollowedIndex < 0 ||
                 abs(currentLineIndex - previousFollowedIndex) > visibleLineCount
             ) {
-                listState.scrollToItem(target)
+                listState.scrollToItem(currentLineIndex, targetOffset)
             } else {
-                listState.animateScrollToItem(target)
+                listState.animateScrollToItem(currentLineIndex, targetOffset)
             }
             previousFollowedIndex = currentLineIndex
         }
@@ -503,7 +515,7 @@ private fun TimedImmersiveLyrics(
                     lyricTypography = lyricTypography,
                     minimumHeight = lineSlotHeight,
                     isStandardPlayer = isStandardPlayer,
-                    playbackPositionMs = playbackPositionMs,
+                    framePosition = framePosition,
                     onCandidateActivated = {
                         val request = browseSession.activateCandidate(lyrics) ?: return@TimedLyricRow
                         onSeek(request.positionMs)
@@ -531,42 +543,6 @@ private fun TimedImmersiveLyrics(
 }
 
 @Composable
-private fun TimedLyricWordsText(
-    words: List<TimedLyricWord>,
-    lineStartMs: Long,
-    playbackPositionMs: Long,
-    activeColor: Color,
-    inactiveColor: Color,
-    textStyle: androidx.compose.ui.text.TextStyle,
-    textAlign: TextAlign,
-    modifier: Modifier = Modifier,
-) {
-    val annotated = remember(words, lineStartMs, playbackPositionMs, activeColor, inactiveColor) {
-        buildAnnotatedString {
-            for (word in words) {
-                val wordStart = lineStartMs + word.offsetMs
-                val wordEnd = wordStart + word.durationMs
-                val wordColor = when {
-                    playbackPositionMs >= wordEnd -> activeColor
-                    playbackPositionMs < wordStart -> inactiveColor
-                    else -> activeColor
-                }
-                val wordWeight = if (playbackPositionMs >= wordStart) FontWeight.Bold else FontWeight.Medium
-                withStyle(SpanStyle(color = wordColor, fontWeight = wordWeight)) {
-                    append(word.text)
-                }
-            }
-        }
-    }
-    Text(
-        text = annotated,
-        style = textStyle,
-        textAlign = textAlign,
-        modifier = modifier,
-    )
-}
-
-@Composable
 private fun TimedLyricRow(
     line: TimedLyricLine,
     distanceFromCurrent: Int,
@@ -576,7 +552,7 @@ private fun TimedLyricRow(
     lyricTypography: PageLyricsTypographyPreference,
     minimumHeight: Dp,
     isStandardPlayer: Boolean,
-    playbackPositionMs: Long = 0L,
+    framePosition: State<Long>,
     onCandidateActivated: () -> Unit,
 ) {
     val lineColor = when {
@@ -607,17 +583,6 @@ private fun TimedLyricRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
     ) {
-        val infiniteTransition = rememberInfiniteTransition(label = "waveform-pulse")
-        val pulseScale by infiniteTransition.animateFloat(
-            initialValue = 0.72f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(420, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "pulse",
-        )
-
         if (isCandidate) {
             Text(
                 text = formatPlayerTime(line.startPositionMs),
@@ -625,6 +590,17 @@ private fun TimedLyricRow(
                 color = Color(0xFF00A8FF),
             )
         } else if (isCurrent) {
+            // Only the currently visible playing line owns a running waveform.
+            val infiniteTransition = rememberInfiniteTransition(label = "waveform-pulse")
+            val pulseScale by infiniteTransition.animateFloat(
+                initialValue = 0.72f,
+                targetValue = 1.0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(420, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "pulse",
+            )
             // Waveform marks the active playing line
             Row(
                 modifier = Modifier.width(if (isStandardPlayer) 20.dp else 24.dp).height(28.dp),
@@ -650,23 +626,17 @@ private fun TimedLyricRow(
             Modifier.weight(1f).graphicsLayer { scaleX = lineScale; scaleY = lineScale },
             horizontalAlignment = if (isStandardPlayer) Alignment.Start else Alignment.CenterHorizontally,
         ) {
-            val lyricStyle = (if (isCurrent || isCandidate) {
-                KcpTheme.lyricTypography.currentLine.copy(
-                    fontSize = if (isStandardPlayer) 20.sp else if (isNarrow) 28.sp else 34.sp,
-                    lineHeight = if (isStandardPlayer) 27.sp else if (isNarrow) 36.sp else 44.sp,
-                )
-            } else {
-                KcpTheme.lyricTypography.surroundingLine.copy(
-                    fontSize = if (isStandardPlayer) 14.sp else if (isNarrow) 17.sp else 20.sp,
-                    lineHeight = if (isStandardPlayer) 22.sp else if (isNarrow) 23.sp else 28.sp,
-                )
-            }).withPageLyricsTypography(lyricTypography)
+            val lyricStyle = KcpTheme.lyricTypography.currentLine.copy(
+                fontSize = if (isStandardPlayer) 20.sp else if (isNarrow) 26.sp else 28.sp,
+                lineHeight = if (isStandardPlayer) 27.sp else if (isNarrow) 34.sp else 38.sp,
+                fontWeight = FontWeight.SemiBold,
+            ).withPageLyricsTypography(lyricTypography)
 
             if (isCurrent && line.words.isNotEmpty()) {
-                TimedLyricWordsText(
+                StableKaraokeText(
                     words = line.words,
                     lineStartMs = line.startPositionMs,
-                    playbackPositionMs = playbackPositionMs,
+                    framePosition = framePosition,
                     activeColor = if (isStandardPlayer) Color(0xFF111827) else Color(0xFF080F24),
                     inactiveColor = Color(0xFF8A9CAD),
                     textStyle = lyricStyle,
@@ -678,7 +648,7 @@ private fun TimedLyricRow(
                     text = line.text,
                     style = lyricStyle,
                     color = animatedLineColor,
-                    fontWeight = if (isCurrent || isCandidate) FontWeight.Bold else FontWeight.Normal,
+                    fontWeight = FontWeight.SemiBold,
                     textAlign = if (isStandardPlayer) TextAlign.Start else TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
