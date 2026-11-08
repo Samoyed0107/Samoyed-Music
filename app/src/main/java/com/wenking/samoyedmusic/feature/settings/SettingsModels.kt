@@ -100,6 +100,8 @@ data class SettingsUiState(
     val playbackQualityPreference: GlobalPlaybackQualityPreference = GlobalPlaybackQualityPreference.Default,
     val defaultMusicServiceBackend: KugouBackend = KugouBackend.STANDARD,
     val playerAppearance: PlayerAppearance = PlayerAppearance.Native,
+    // Compatibility field: appearance-renderer availability for the current
+    // device class, now including both Pad and Phone Apple implementations.
     val applePadRendererReady: Boolean = false,
 )
 
@@ -107,10 +109,10 @@ fun SettingsUiState.projectPlayerAppearance(
     appearance: PlayerAppearance,
     available: PlayerAppearanceAvailability = PlayerAppearanceAvailability(),
 ): SettingsUiState = if (
-    playerAppearance == appearance && applePadRendererReady == available.applePadRendererReady
+    playerAppearance == appearance && applePadRendererReady == available.appleRendererReady
 ) this else copy(
     playerAppearance = appearance,
-    applePadRendererReady = available.applePadRendererReady,
+    applePadRendererReady = available.appleRendererReady,
 )
 
 fun SettingsAction.playerAppearanceEditOrNull(
@@ -219,10 +221,10 @@ fun choiceOptionsFor(
         SettingsChoiceOption(
             id = appearance.name,
             label = appearance.label,
-            supportingText = if (appearance == PlayerAppearance.AppleMusic && !available.applePadRendererReady) {
-                "Pad Apple 视觉实现与工程验收完成后开放"
+            supportingText = if (appearance == PlayerAppearance.AppleMusic && !available.appleRendererReady) {
+                "Apple 风格播放器在当前设备上尚不可用"
             } else if (appearance == PlayerAppearance.AppleMusic) {
-                "使用 Pad Apple Music 播放器外观"
+                "使用 Apple Music 风格播放器外观"
             } else {
                 "当前可用的原生播放器视觉"
             },

@@ -79,6 +79,7 @@ import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
@@ -116,10 +117,44 @@ fun ImmersiveLyricsScreen(
     lyricsDisplayMode: LyricsDisplayMode = LyricsDisplayMode.ORIGINAL,
     onToggleLyricsDisplayMode: (LyricsDisplayMode) -> Unit = {},
     onLyricPlay: (Long) -> Unit = onSeek,
+    onArtistClick: (ArtistRef) -> Unit = {},
 ) {
     val canonicalSong = playerState.currentSong
     val song = playerState.currentPresentation
     val palette = song?.let(::playerPaletteFor)
+
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isPhone = configuration.smallestScreenWidthDp < 600
+    if (isPhone) {
+        com.wenking.samoyedmusic.feature.player.phone.nativeui.PhoneNativePlayerScreen(
+            surface = PlayerSurface.ImmersiveLyrics,
+            playerState = playerState,
+            lyricsState = lyricsState,
+            lyricsDisplayCapabilities = lyricsDisplayCapabilities,
+            lyricsDisplayMode = lyricsDisplayMode,
+            onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
+            favoriteMembership = favoriteMembership,
+            isFavoriteActionEnabled = isFavoriteActionEnabled,
+            onFavorite = onFavorite,
+            lyricTypography = lyricTypography,
+            onBack = onBack,
+            onDismissPlayer = onDismissPlayer,
+            onMore = onMore,
+            onArtistClick = onArtistClick,
+            commentsEnabled = commentsEnabled,
+            onComments = onComments,
+            onLyrics = onBack,
+            onPlayPause = onPlayPause,
+            onPrevious = onPrevious,
+            onNext = onNext,
+            onRepeat = onRepeat,
+            onSeek = onSeek,
+            onQueue = onQueue,
+            modifier = modifier,
+            onLyricPlay = onLyricPlay,
+        )
+        return
+    }
 
     Box(
         modifier = modifier

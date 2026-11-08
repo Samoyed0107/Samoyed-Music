@@ -20,7 +20,7 @@ class PlayerAppearancePreferenceContractTest {
     }
 
     @Test
-    fun rendererGateFailClosesUntilARealApplePadImplementationExists() {
+    fun rendererGateFailClosesUntilApplePresentationIsReadyForDeviceClass() {
         val before = PlayerAppearanceAvailability()
         assertTrue(before.permits(PlayerAppearance.Native))
         assertFalse(before.permits(PlayerAppearance.AppleMusic))
@@ -28,6 +28,9 @@ class PlayerAppearancePreferenceContractTest {
         val ready = PlayerAppearanceAvailability(applePadRendererReady = true)
         assertTrue(ready.permits(PlayerAppearance.AppleMusic))
         assertEquals(PlayerAppearance.AppleMusic, ready.effective(PlayerAppearance.AppleMusic))
+        val readyPhone = PlayerAppearanceAvailability(applePhoneRendererReady = true)
+        assertTrue(readyPhone.permits(PlayerAppearance.AppleMusic))
+        assertEquals(PlayerAppearance.AppleMusic, readyPhone.effective(PlayerAppearance.AppleMusic))
     }
 
     @Test
@@ -38,6 +41,7 @@ class PlayerAppearancePreferenceContractTest {
         assertTrue(nav.contains("playerAppearanceEditOrNull(playerAppearanceAvailability)"))
         assertTrue(nav.contains("playerAppearancePreferenceStore.set(playerAppearanceEdit)"))
         assertTrue(nav.contains("applePadRendererReady = playerConfiguration.smallestScreenWidthDp >= 600"))
+        assertTrue(nav.contains("applePhoneRendererReady = playerConfiguration.smallestScreenWidthDp < 600"))
         assertTrue(nav.contains("playerAppearanceForRenderer == PlayerAppearance.AppleMusic"))
         assertTrue(nav.contains("ApplePadPlayerScreen("))
     }

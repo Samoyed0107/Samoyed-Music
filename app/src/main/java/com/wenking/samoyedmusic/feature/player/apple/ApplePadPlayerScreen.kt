@@ -58,6 +58,38 @@ fun ApplePadPlayerScreen(
     onLyricPlay: (Long) -> Unit = onSeek,
 ) {
     val configuration = LocalConfiguration.current
+    val isPhone = configuration.smallestScreenWidthDp < 600
+    if (isPhone) {
+        com.wenking.samoyedmusic.feature.player.phone.apple.PhoneApplePlayerScreen(
+            surface = surface,
+            playerState = playerState,
+            lyricsState = lyricsState,
+            lyricsDisplayCapabilities = lyricsDisplayCapabilities,
+            lyricsDisplayMode = lyricsDisplayMode,
+            onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
+            favoriteMembership = favoriteMembership,
+            isFavoriteActionEnabled = isFavoriteActionEnabled,
+            onFavorite = onFavorite,
+            lyricTypography = lyricTypography,
+            onBack = onBack,
+            onDismissPlayer = onDismissPlayer,
+            onMore = onMore,
+            onArtistClick = onArtistClick,
+            commentsEnabled = commentsEnabled,
+            onComments = onComments,
+            onLyrics = onLyrics,
+            onPlayPause = onPlayPause,
+            onPrevious = onPrevious,
+            onNext = onNext,
+            onRepeat = onRepeat,
+            onSeek = onSeek,
+            onQueue = onQueue,
+            modifier = modifier,
+            onLyricPlay = onLyricPlay,
+        )
+        return
+    }
+
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val palette = rememberAppleArtworkPalette(playerState.currentPresentation)
 

@@ -12,14 +12,18 @@ enum class PlayerAppearance(val label: String) {
 }
 
 /**
- * Explicit rollout gate. Apple is selectable only after its Pad renderer is
- * integrated and verified; never silently acknowledge a non-existent UI.
+ * Explicit rollout gate per device class. Pad and Phone have separate
+ * presentations; availability must describe the current renderer and never
+ * mutate the playback, queue or persisted appearance selection itself.
  */
 data class PlayerAppearanceAvailability(
     val applePadRendererReady: Boolean = false,
+    val applePhoneRendererReady: Boolean = false,
 ) {
+    val appleRendererReady: Boolean get() = applePadRendererReady || applePhoneRendererReady
+
     fun permits(choice: PlayerAppearance): Boolean =
-        choice == PlayerAppearance.Native || applePadRendererReady
+        choice == PlayerAppearance.Native || appleRendererReady
 
     fun effective(preferred: PlayerAppearance): PlayerAppearance =
         preferred.takeIf(::permits) ?: PlayerAppearance.Native

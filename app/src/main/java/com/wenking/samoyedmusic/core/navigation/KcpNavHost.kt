@@ -525,11 +525,12 @@ fun KcpNavHost(
     var playerAppearancePreference by remember(playerAppearancePreferenceStore) {
         mutableStateOf(playerAppearancePreferenceStore.read())
     }
-    // The Apple renderer is implemented only for Pad windows in this release.
-    // Small windows fail closed to Native while preserving the user's durable preference.
+    // Phone and Pad renderers now have distinct availability signals.
+    // Preserve durable appearance preference across device rotations and app restarts.
     val playerConfiguration = LocalConfiguration.current
     val playerAppearanceAvailability = PlayerAppearanceAvailability(
         applePadRendererReady = playerConfiguration.smallestScreenWidthDp >= 600,
+        applePhoneRendererReady = playerConfiguration.smallestScreenWidthDp < 600,
     )
     val playerAppearanceForRenderer = playerAppearanceAvailability.effective(playerAppearancePreference)
     val authenticatedAccountIdentity = authState.authenticatedAccountIdentityOrNull()
@@ -1123,6 +1124,9 @@ fun KcpNavHost(
                     navController.popBackStack(AppDestination.FullPlayer.route, inclusive = true)
                 },
                 onMore = resolvedPlayerMore,
+                onArtistClick = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
+                },
                 commentsEnabled = playerCommentsEnabled,
                 onComments = onPlayerComments,
                 onPlayPause = onPlayerPlayPause,

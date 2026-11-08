@@ -906,11 +906,12 @@ fun SamoyedMusicApp(
     val applePlayerChrome = remember(currentRoute, context.applicationContext) {
         playerPageVisible && PlayerAppearancePreferenceStore(context.applicationContext).read() ==
             PlayerAppearance.AppleMusic
-    } && LocalConfiguration.current.smallestScreenWidthDp >= 600
+    }
     SideEffect {
         (context as? Activity)?.let { activity ->
-            WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-                .isAppearanceLightStatusBars = !applePlayerChrome
+            val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+            controller.isAppearanceLightStatusBars = !applePlayerChrome
+            controller.isAppearanceLightNavigationBars = !applePlayerChrome
         }
     }
     // Refresh after returning to My so playlists created on another device appear

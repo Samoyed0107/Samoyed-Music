@@ -98,6 +98,39 @@ fun StandardPlayerScreen(
     onToggleLyricsDisplayMode: (LyricsDisplayMode) -> Unit = {},
     onLyricPlay: (Long) -> Unit = onSeek,
 ) {
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isPhone = configuration.smallestScreenWidthDp < 600
+    if (isPhone) {
+        com.wenking.samoyedmusic.feature.player.phone.nativeui.PhoneNativePlayerScreen(
+            surface = PlayerSurface.Standard,
+            playerState = playerState,
+            lyricsState = lyricsState,
+            lyricsDisplayCapabilities = lyricsDisplayCapabilities,
+            lyricsDisplayMode = lyricsDisplayMode,
+            onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
+            favoriteMembership = favoriteMembership,
+            isFavoriteActionEnabled = isFavoriteActionEnabled,
+            onFavorite = onFavorite,
+            lyricTypography = lyricTypography,
+            onBack = onBack,
+            onDismissPlayer = onDismissPlayer,
+            onMore = onMore,
+            onArtistClick = onArtistClick,
+            commentsEnabled = commentsEnabled,
+            onComments = onComments,
+            onLyrics = onLyrics,
+            onPlayPause = onPlayPause,
+            onPrevious = onPrevious,
+            onNext = onNext,
+            onRepeat = onRepeat,
+            onSeek = onSeek,
+            onQueue = onQueue,
+            modifier = modifier,
+            onLyricPlay = onLyricPlay,
+        )
+        return
+    }
+
     val canonicalSong = playerState.currentSong
     val song = playerState.currentPresentation
     val metadata = playerMetadataPresentation(playerState)
