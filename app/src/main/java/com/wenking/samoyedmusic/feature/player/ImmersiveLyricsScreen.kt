@@ -1,5 +1,9 @@
 package com.wenking.samoyedmusic.feature.player
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -369,6 +376,7 @@ private fun TimedImmersiveLyrics(
 ) {
     val listState = rememberLazyListState()
     var browseSession by remember(lyrics) { mutableStateOf(LyricsBrowseSession()) }
+    var previousFollowedIndex by remember(lyrics) { mutableIntStateOf(-1) }
     val currentLineIndex = lyrics.currentLineIndex(playbackPositionMs)
     val browseConnection = remember(lyrics, listState) {
         object : NestedScrollConnection {
@@ -385,7 +393,17 @@ private fun TimedImmersiveLyrics(
 
     LaunchedEffect(currentLineIndex, browseSession.isBrowsing, visibleLineCount) {
         if (!browseSession.isBrowsing) {
-            listState.animateScrollToItem((currentLineIndex - visibleLineCount / 2).coerceAtLeast(0))
+            val target = (currentLineIndex - visibleLineCount / 2).coerceAtLeast(0)
+            // Ordinary line changes glide. Long seeks and first attach must not
+            // animate through hundreds of stale lines before catching up.
+            if (previousFollowedIndex < 0 ||
+                abs(currentLineIndex - previousFollowedIndex) > visibleLineCount
+            ) {
+                listState.scrollToItem(target)
+            } else {
+                listState.animateScrollToItem(target)
+            }
+            previousFollowedIndex = currentLineIndex
         }
     }
     LaunchedEffect(listState, browseSession.isBrowsing) {
@@ -484,6 +502,16 @@ private fun TimedLyricRow(
             },
         )
     }
+    val animatedLineColor by animateColorAsState(
+        targetValue = lineColor,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "lyric-line-focus-color",
+    )
+    val lineScale by animateFloatAsState(
+        targetValue = if (isCurrent || isCandidate) 1f else if (isStandardPlayer) 0.98f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
+        label = "lyric-line-focus-scale",
+    )
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = minimumHeight).padding(horizontal = KcpSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
@@ -491,24 +519,45 @@ private fun TimedLyricRow(
     ) {
         if (isCandidate) {
             Text(formatPlayerTime(line.startPositionMs), style = MaterialTheme.typography.labelLarge, color = KcpTheme.colors.accent)
+        } else if (isStandardPlayer) {
+            // G04's waveform marks the playing line, distinct from the
+            // transient time ruler shown only when the user browses lyrics.
+            Row(
+                modifier = Modifier.width(20.dp).height(25.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (height in listOf(10.dp, 17.dp, 13.dp)) {
+                    Box(
+                        Modifier.width(3.dp).height(height)
+                            .background(
+                                if (isCurrent) KcpTheme.colors.accent else Color.Transparent,
+                                RoundedCornerShape(2.dp),
+                            ),
+                    )
+                }
+            }
         }
-        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.weight(1f).graphicsLayer { scaleX = lineScale; scaleY = lineScale },
+            horizontalAlignment = if (isStandardPlayer) Alignment.Start else Alignment.CenterHorizontally,
+        ) {
             Text(
                 text = line.text,
                 style = (if (isCurrent || isCandidate) {
                     KcpTheme.lyricTypography.currentLine.copy(
-                        fontSize = if (isStandardPlayer) 26.sp else if (isNarrow) 30.sp else 40.sp,
-                        lineHeight = if (isStandardPlayer) 34.sp else if (isNarrow) 38.sp else 50.sp,
+                        fontSize = if (isStandardPlayer) 20.sp else if (isNarrow) 30.sp else 40.sp,
+                        lineHeight = if (isStandardPlayer) 27.sp else if (isNarrow) 38.sp else 50.sp,
                     )
                 } else {
                     KcpTheme.lyricTypography.surroundingLine.copy(
-                        fontSize = if (isStandardPlayer) 16.sp else if (isNarrow) 17.sp else 21.sp,
+                        fontSize = if (isStandardPlayer) 14.sp else if (isNarrow) 17.sp else 21.sp,
                         lineHeight = if (isStandardPlayer) 22.sp else if (isNarrow) 23.sp else 29.sp,
                     )
                 }).withPageLyricsTypography(lyricTypography),
-                color = lineColor,
+                color = animatedLineColor,
                 fontWeight = if (isCurrent || isCandidate) FontWeight.SemiBold else FontWeight.Normal,
-                textAlign = TextAlign.Center,
+                textAlign = if (isStandardPlayer) TextAlign.Start else TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth(),
@@ -519,8 +568,8 @@ private fun TimedLyricRow(
                     style = KcpTheme.lyricTypography.translation
                         .copy(fontSize = if (isNarrow) 13.sp else 15.sp)
                         .withPageLyricsTypography(lyricTypography),
-                    color = lineColor.copy(alpha = lineColor.alpha * 0.64f),
-                    textAlign = TextAlign.Center,
+                    color = animatedLineColor.copy(alpha = animatedLineColor.alpha * 0.64f),
+                    textAlign = if (isStandardPlayer) TextAlign.Start else TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth(),

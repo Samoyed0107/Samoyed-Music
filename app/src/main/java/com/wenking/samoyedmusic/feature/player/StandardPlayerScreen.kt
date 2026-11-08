@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +28,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -94,7 +101,7 @@ fun StandardPlayerScreen(
         modifier = modifier
             .fillMaxSize()
             .broadPlayerDismissGesture(onDismissPlayer)
-            .background(KcpTheme.colors.background),
+            .background(Color(0xFFEEF4FB)),
     ) {
         if (palette != null) {
             PlayerAmbientBackground(
@@ -121,6 +128,7 @@ fun StandardPlayerScreen(
                         onBack = onBack,
                         onDismissPlayer = onDismissPlayer,
                         onMore = onMore,
+                        wide = !isNarrow,
                     )
 
                     if (song == null) {
@@ -135,7 +143,7 @@ fun StandardPlayerScreen(
                             height = availableHeight,
                             isNarrow = isNarrow,
                         )
-                        val paneGap = if (isNarrow) KcpSpacing.md else KcpSpacing.giant
+                        val paneGap = if (isNarrow) KcpSpacing.md else KcpSpacing.xxl
 
                         PlayerMainContent(
                             song = song,
@@ -187,10 +195,11 @@ private fun PlayerHeader(
     onBack: () -> Unit,
     onDismissPlayer: () -> Unit,
     onMore: (SongOverflowAnchor) -> Unit,
+    wide: Boolean,
 ) {
     var moreAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(52.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -198,6 +207,8 @@ private fun PlayerHeader(
             graphic = KcpIconGraphic.Back,
             contentDescription = "返回",
             onClick = onBack,
+            buttonSize = if (wide) 40.dp else 52.dp,
+            modifier = if (wide) Modifier.offset(x = (-28).dp) else Modifier,
         )
         SafePlayerDismissHandle(
             onDismiss = onDismissPlayer,
@@ -209,7 +220,8 @@ private fun PlayerHeader(
             graphic = KcpIconGraphic.More,
             contentDescription = "更多",
             onClick = { moreAnchor?.let(onMore) },
-            modifier = Modifier.onGloballyPositioned { coordinates ->
+            buttonSize = if (wide) 40.dp else 52.dp,
+            modifier = Modifier.offset(x = if (wide) (-8).dp else 0.dp).onGloballyPositioned { coordinates ->
                 val bounds = coordinates.boundsInWindow()
                 moreAnchor = SongOverflowAnchor(
                     left = bounds.left.roundToInt(),
@@ -274,7 +286,7 @@ private fun PlayerMainContent(
     } else {
         Row(
             modifier = modifier,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(paneGap),
         ) {
             PlayerIdentity(
@@ -283,24 +295,19 @@ private fun PlayerMainContent(
                 artworkSize = artworkSize,
                 isNarrow = false,
                 onArtistClick = onArtistClick,
-                modifier = Modifier.weight(0.48f),
-            )
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .fillMaxHeight(0.72f)
-                    .background(KcpTheme.colors.divider),
+                modifier = Modifier.weight(0.50f).padding(start = 32.dp),
             )
             PlayerLyricsBody(
                 state = lyricsState,
                 playbackPositionMs = playbackPositionMs,
-                visibleLineCount = 5,
+                            visibleLineCount = 5,
                 isNarrow = false,
                 lyricTypography = lyricTypography,
                 onSeek = onSeek,
                 isStandardPlayer = true,
                 onOrdinaryTap = onLyrics,
-                modifier = Modifier.weight(0.52f),
+                // G04 Golden: a clean lyrics lane, no artificial vertical divider.
+                modifier = Modifier.weight(0.50f).padding(start = 38.dp, top = 28.dp),
             )
         }
     }
@@ -344,45 +351,94 @@ private fun PlayerIdentity(
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.Start,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = if (isNarrow) Arrangement.Center else Arrangement.Top,
     ) {
-        StandardPlayerArtwork(
-            song = song,
-            size = artworkSize,
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-        )
-        Spacer(modifier = Modifier.height(if (isNarrow) KcpSpacing.md else KcpSpacing.xl))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
-        ) {
-            Text(
-                text = metadata.title,
-                style = if (isNarrow) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
-                color = KcpTheme.colors.textPrimary,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
+        if (isNarrow) {
+            StandardPlayerArtwork(
+                song = song,
+                size = artworkSize,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
             )
-            HighestKnownQualityBadge(metadata.highestKnownQuality)
-            RuntimeResolvedQualityBadge(metadata.runtimeResolvedQuality)
-            metadata.vipLabel?.let { vipLabel ->
-                PlayerBadge(
-                    text = vipLabel,
-                    background = Color(0xFFFFE9C8),
-                    foreground = Color(0xFFB66E18),
+        } else {
+            // Figma G04: translucent vinyl peeks out from behind the actual cover.
+            // The disc is a visual layer only; it never replaces real artwork.
+            Box(modifier = Modifier.width(artworkSize * 1.25f).height(artworkSize)) {
+                Box(
+                    modifier = Modifier
+                        .offset(x = artworkSize * 0.26f, y = artworkSize * 0.035f)
+                        .size(artworkSize * 0.93f)
+                        .shadow(12.dp, CircleShape, ambientColor = Color(0x331AA6F2))
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0x5933BFF2), Color(0x1A1AA6F2), Color(0x47FFFFFF)),
+                            ),
+                        )
+                        .border(1.dp, Color(0x5933BFF2), CircleShape),
                 )
+                StandardPlayerArtwork(song = song, size = artworkSize, cornerRadius = 8.dp)
             }
         }
-        Spacer(modifier = Modifier.height(KcpSpacing.xs))
-        Text(
-            text = standardPlayerArtistAlbumText(song, artistTarget, onArtistClick),
-            style = MaterialTheme.typography.bodyLarge,
-            color = KcpTheme.colors.textSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Spacer(modifier = Modifier.height(if (isNarrow) KcpSpacing.md else KcpSpacing.lg))
+        if (!isNarrow) {
+            Text(
+                text = metadata.title,
+                style = MaterialTheme.typography.headlineMedium.copy(fontSize = 25.sp),
+                color = KcpTheme.colors.textPrimary,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = standardPlayerArtistAlbumText(song, artistTarget, onArtistClick),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = KcpTheme.colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                HighestKnownQualityBadge(metadata.highestKnownQuality)
+                RuntimeResolvedQualityBadge(metadata.runtimeResolvedQuality)
+                metadata.vipLabel?.let { vipLabel ->
+                    PlayerBadge(
+                        text = vipLabel,
+                        background = Color(0xFFFFE9C8),
+                        foreground = Color(0xFFB66E18),
+                    )
+                }
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
+                Text(
+                    text = metadata.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = KcpTheme.colors.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                HighestKnownQualityBadge(metadata.highestKnownQuality)
+                RuntimeResolvedQualityBadge(metadata.runtimeResolvedQuality)
+                metadata.vipLabel?.let { vipLabel ->
+                    PlayerBadge(
+                        text = vipLabel,
+                        background = Color(0xFFFFE9C8),
+                        foreground = Color(0xFFB66E18),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(KcpSpacing.xs))
+            Text(
+                text = standardPlayerArtistAlbumText(song, artistTarget, onArtistClick),
+                style = MaterialTheme.typography.bodyLarge,
+                color = KcpTheme.colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -572,12 +628,14 @@ private fun calculateArtworkSize(
     height: Dp,
     isNarrow: Boolean,
 ): Dp {
-    val widthFraction = if (isNarrow) 0.48f else 0.34f
+    // G04 Golden cover is ~816/2560 of the full window width; the player
+    // content lane removes page padding, so its ratio is slightly higher.
+    val widthFraction = if (isNarrow) 0.48f else 0.36f
     val heightFraction = when {
         isNarrow && height < 720.dp -> 0.27f
         isNarrow -> 0.38f
         height < 640.dp -> 0.44f
-        else -> 0.50f
+        else -> 0.54f
     }
     return minOf(
         width * widthFraction,

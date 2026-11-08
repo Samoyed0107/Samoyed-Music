@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -166,9 +167,10 @@ internal fun StandardPlayerArtwork(
     song: PlaybackPresentation,
     size: Dp,
     modifier: Modifier = Modifier,
+    cornerRadius: Dp = KcpRadii.xl,
 ) {
     val palette = playerPaletteFor(song)
-    val shape = RoundedCornerShape(KcpRadii.xl)
+    val shape = RoundedCornerShape(cornerRadius)
     val artworkModel = metadataArtworkModel(song.artworkUrl)
     val artworkIdentity = metadataArtworkIdentity(song.artworkSeed, song.artworkUrl)
     Box(
@@ -375,20 +377,28 @@ internal fun PlayerCommentsSecondaryAction(
     onComments: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    TextButton(
-        enabled = enabled,
-        onClick = onComments,
-        modifier = modifier.semantics { contentDescription = "评论" },
+    // G04 Golden: a low-profile pill below the central transport control.
+    Surface(
+        modifier = modifier.padding(top = 4.dp),
+        shape = RoundedCornerShape(KcpRadii.pill),
+        color = KcpTheme.colors.glassSubtle,
+        shadowElevation = 1.dp,
     ) {
-        Text(
-            text = "评论",
-            style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-            color = if (enabled) {
-                KcpTheme.colors.textSecondary
-            } else {
-                KcpTheme.colors.textSecondary.copy(alpha = 0.34f)
-            },
-        )
+        TextButton(
+            enabled = enabled,
+            onClick = onComments,
+            modifier = Modifier.height(32.dp).semantics { contentDescription = "评论" },
+        ) {
+            Text(
+                text = "⌃ 评论",
+                style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                color = if (enabled) {
+                    KcpTheme.colors.textSecondary
+                } else {
+                    KcpTheme.colors.textSecondary.copy(alpha = 0.34f)
+                },
+            )
+        }
     }
 }
 
@@ -487,9 +497,10 @@ internal fun PlayerTopAction(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    buttonSize: Dp = 52.dp,
 ) {
     Surface(
-        modifier = modifier.size(52.dp),
+        modifier = modifier.size(buttonSize),
         shape = CircleShape,
         color = KcpTheme.colors.glassSubtle,
         shadowElevation = 2.dp,
