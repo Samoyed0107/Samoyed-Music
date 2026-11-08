@@ -177,6 +177,8 @@ import com.wenking.samoyedmusic.feature.localmusic.withAuthoritativeLocalRemoval
 import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
 import com.wenking.samoyedmusic.feature.player.ImmersiveLyricsScreen
 import com.wenking.samoyedmusic.feature.player.PageLyricsPresentationPreferenceStore
+import com.wenking.samoyedmusic.feature.player.PlayerAppearanceAvailability
+import com.wenking.samoyedmusic.feature.player.PlayerAppearancePreferenceStore
 import com.wenking.samoyedmusic.feature.player.LyricsDisplayCapabilities
 import com.wenking.samoyedmusic.feature.player.LyricsDisplayMode
 import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
@@ -512,6 +514,16 @@ fun KcpNavHost(
     var pageLyricsTypography by remember(pageLyricsPresentationPreferenceStore) {
         mutableStateOf(pageLyricsPresentationPreferenceStore.read())
     }
+    val playerAppearancePreferenceStore = remember(context.applicationContext) {
+        PlayerAppearancePreferenceStore(context.applicationContext)
+    }
+    var playerAppearancePreference by remember(playerAppearancePreferenceStore) {
+        mutableStateOf(playerAppearancePreferenceStore.read())
+    }
+    // Renderer readiness stays FALSE until the Pad Apple UI is integrated.
+    // The preference remains independent from Media3, queue and playhead.
+    val playerAppearanceAvailability = PlayerAppearanceAvailability(applePadRendererReady = false)
+    val playerAppearanceForRenderer = playerAppearanceAvailability.effective(playerAppearancePreference)
     val authenticatedAccountIdentity = authState.authenticatedAccountIdentityOrNull()
     fun myCapabilityAccess(capability: MyCapability): MyCapabilityAccess =
         resolveMyCapability(selectedAccountBackend, authState, capability)
@@ -552,6 +564,7 @@ fun KcpNavHost(
     val projectedSettingsUiState = settingsUiState
         .projectPlaybackAudioPreference(playbackAudioPreference)
         .projectPageLyricsTypography(pageLyricsTypography)
+        .projectPlayerAppearance(playerAppearanceForRenderer)
         .projectPlaybackQualityPreference(globalPlaybackQualityPreference)
         .projectDefaultMusicService(kugouBackendPreference.backend)
     val messageCenterState = remember { Stage1MessageCenterState() }
@@ -1464,6 +1477,7 @@ fun KcpNavHost(
                     )
                     val pageLyricsFontEdit = action.pageLyricsFontEditOrNull()
                     val pageLyricsSizeEdit = action.pageLyricsSizeEditOrNull()
+                    val playerAppearanceEdit = action.playerAppearanceEditOrNull(playerAppearanceAvailability)
                     when {
                         backendPreferenceEdit != null -> kugouBackendPreferenceOwner.setBackend(backendPreferenceEdit)
                         playbackQualityEdit != null -> playbackQualityPreferenceOwner.setPreference(playbackQualityEdit)
@@ -1477,6 +1491,10 @@ fun KcpNavHost(
                         pageLyricsSizeEdit != null -> {
                             pageLyricsPresentationPreferenceStore.setSize(pageLyricsSizeEdit)
                             pageLyricsTypography = pageLyricsPresentationPreferenceStore.read()
+                        }
+                        playerAppearanceEdit != null -> {
+                            playerAppearancePreferenceStore.set(playerAppearanceEdit)
+                            playerAppearancePreference = playerAppearancePreferenceStore.read()
                         }
                         else -> settingsUiState = updateSettingsState(settingsUiState, action)
                     }

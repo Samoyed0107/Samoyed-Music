@@ -7,6 +7,8 @@ import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.download.data.mediastore.MANAGED_DOWNLOAD_RELATIVE_PATH
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
 import com.wenking.samoyedmusic.playback.PlaybackAudioPreference
+import com.wenking.samoyedmusic.feature.player.PlayerAppearance
+import com.wenking.samoyedmusic.feature.player.PlayerAppearanceAvailability
 
 enum class SettingsCategory(val label: String) {
     Playback("播放"), SoundEffects("音效"), DownloadsAndStorage("下载与存储"),
@@ -30,6 +32,7 @@ enum class SettingsControl(val title: String, val interaction: SettingsControlIn
     ClearCache("清除缓存", SettingsControlInteraction.Passive),
     DefaultMusicService("默认音乐服务", SettingsControlInteraction.Choice),
     ThemeStyle("主题风格", SettingsControlInteraction.Passive),
+    PlayerAppearance("播放器外观", SettingsControlInteraction.Choice),
     Language("语言", SettingsControlInteraction.Passive),
     AppNotificationStyle("使用 App 通知栏样式", SettingsControlInteraction.Passive),
     CarBluetoothLyrics("车载蓝牙歌词", SettingsControlInteraction.Passive),
@@ -96,7 +99,20 @@ data class SettingsUiState(
     val pageLyricsSize: LyricSizeLevel = LyricSizeLevel.Standard,
     val playbackQualityPreference: GlobalPlaybackQualityPreference = GlobalPlaybackQualityPreference.Default,
     val defaultMusicServiceBackend: KugouBackend = KugouBackend.STANDARD,
+    val playerAppearance: PlayerAppearance = PlayerAppearance.Native,
 )
+
+fun SettingsUiState.projectPlayerAppearance(
+    appearance: PlayerAppearance,
+): SettingsUiState = if (playerAppearance == appearance) this else copy(playerAppearance = appearance)
+
+fun SettingsAction.playerAppearanceEditOrNull(
+    available: PlayerAppearanceAvailability = PlayerAppearanceAvailability(),
+): PlayerAppearance? =
+    (this as? SettingsAction.SelectChoice)
+        ?.takeIf { it.control == SettingsControl.PlayerAppearance }
+        ?.let { action -> PlayerAppearance.entries.firstOrNull { it.name == action.optionId } }
+        ?.takeIf(available::permits)
 
 internal fun SettingsUiState.projectDefaultMusicService(
     backend: KugouBackend,
@@ -189,6 +205,18 @@ data class SettingsChoiceOption(
 )
 
 fun choiceOptionsFor(control: SettingsControl): List<SettingsChoiceOption> = when (control) {
+    SettingsControl.PlayerAppearance -> PlayerAppearance.entries.map { appearance ->
+        SettingsChoiceOption(
+            id = appearance.name,
+            label = appearance.label,
+            supportingText = if (appearance == PlayerAppearance.AppleMusic) {
+                "Pad Apple 视觉实现与工程验收完成后开放"
+            } else {
+                "当前可用的原生播放器视觉"
+            },
+            available = PlayerAppearanceAvailability().permits(appearance),
+        )
+    }
     SettingsControl.DefaultMusicService -> listOf(
         SettingsChoiceOption(KugouBackend.STANDARD.name, "酷狗音乐"),
         SettingsChoiceOption(KugouBackend.LITE.name, "酷狗概念版"),
@@ -210,6 +238,7 @@ fun choiceOptionsFor(control: SettingsControl): List<SettingsChoiceOption> = whe
 }
 
 fun selectedChoiceId(state: SettingsUiState, control: SettingsControl): String? = when (control) {
+    SettingsControl.PlayerAppearance -> state.playerAppearance.name
     SettingsControl.DefaultMusicService -> state.defaultMusicServiceBackend.name
     SettingsControl.OnlinePlaybackQuality -> state.playbackQualityPreference.name
     SettingsControl.PageLyricsFont -> state.pageLyricsFont.name
@@ -256,6 +285,11 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
         ))
         SettingsCategory.Personalization -> SettingsPanelContent.Rows(listOf(
             SettingsRowUiModel(SettingsControl.ThemeStyle, value = "浅色", supportingText = "当前运行时仅支持浅色主题"),
+            SettingsRowUiModel(
+                SettingsControl.PlayerAppearance,
+                value = state.playerAppearance.label,
+                supportingText = "切换播放器外观；不会改变正在播放的歌曲或队列",
+            ),
             SettingsRowUiModel(SettingsControl.Language, value = "简体中文", supportingText = "当前版本暂不支持切换"),
         ))
         SettingsCategory.LyricsAndSystem -> SettingsPanelContent.Rows(listOf(

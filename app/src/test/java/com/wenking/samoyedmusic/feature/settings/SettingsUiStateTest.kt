@@ -3,6 +3,8 @@ package com.wenking.samoyedmusic.feature.settings
 import androidx.compose.runtime.saveable.SaverScope
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.player.PageLyricsPresentationPreferenceStore
+import com.wenking.samoyedmusic.feature.player.PlayerAppearance
+import com.wenking.samoyedmusic.feature.player.PlayerAppearanceAvailability
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
 import com.wenking.samoyedmusic.playback.PlaybackAudioPreference
 import java.io.File
@@ -31,7 +33,7 @@ class SettingsUiStateTest {
         assertEquals(listOf("与其它应用同时播放", "在线播放音质", "定时关闭"), titles(state, SettingsCategory.Playback))
         assertEquals(listOf("下载音质", "下载位置", "清除缓存"), titles(state, SettingsCategory.DownloadsAndStorage))
         assertEquals(listOf("默认音乐服务"), titles(state, SettingsCategory.MusicService))
-        assertEquals(listOf("主题风格", "语言"), titles(state, SettingsCategory.Personalization))
+        assertEquals(listOf("主题风格", "播放器外观", "语言"), titles(state, SettingsCategory.Personalization))
         assertEquals(listOf("使用 App 通知栏样式", "车载蓝牙歌词", "桌面歌词", "锁屏歌词", "状态栏歌词",
             "页面歌词字体", "页面歌词字号", "桌面歌词字体", "桌面歌词字号"),
             titles(state, SettingsCategory.LyricsAndSystem))
@@ -159,6 +161,32 @@ class SettingsUiStateTest {
         val rows = rows(initial, SettingsCategory.Personalization)
         assertEquals("浅色", rows.single { it.control == SettingsControl.ThemeStyle }.value)
         assertEquals("简体中文", rows.single { it.control == SettingsControl.Language }.value)
+    }
+
+    @Test fun playerAppearanceIsOwnerProjectedAndAppleCannotBeChosenBeforeRendererIsReady() {
+        val state = SettingsUiState()
+        val row = rows(state, SettingsCategory.Personalization)
+            .single { it.control == SettingsControl.PlayerAppearance }
+        assertEquals(SettingsControlInteraction.Choice, row.interaction)
+        assertEquals("Samoyed Native", row.value)
+        val choices = choiceOptionsFor(SettingsControl.PlayerAppearance)
+        assertEquals(listOf(PlayerAppearance.Native.name, PlayerAppearance.AppleMusic.name), choices.map { it.id })
+        assertTrue(choices[0].available)
+        assertFalse(choices[1].available)
+        val appleAction = SettingsAction.SelectChoice(SettingsControl.PlayerAppearance, PlayerAppearance.AppleMusic.name)
+        assertEquals(null, appleAction.playerAppearanceEditOrNull())
+        assertEquals(
+            PlayerAppearance.AppleMusic,
+            appleAction.playerAppearanceEditOrNull(PlayerAppearanceAvailability(applePadRendererReady = true)),
+        )
+        assertEquals(state, updateSettingsState(state, appleAction))
+        val projected = state.projectPlayerAppearance(PlayerAppearance.AppleMusic)
+        assertEquals(PlayerAppearance.AppleMusic.name, selectedChoiceId(projected, SettingsControl.PlayerAppearance))
+        assertEquals(
+            PlayerAppearance.AppleMusic.label,
+            rows(projected, SettingsCategory.Personalization)
+                .single { it.control == SettingsControl.PlayerAppearance }.value,
+        )
     }
 
     @Test fun pageLyricsEditsAreDurableStoreEditsRatherThanDetachedLocalMutation() {
