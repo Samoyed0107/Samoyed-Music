@@ -156,6 +156,7 @@ import com.wenking.samoyedmusic.feature.library.LibraryScreen
 import com.wenking.samoyedmusic.feature.library.MyCapability
 import com.wenking.samoyedmusic.feature.library.MyCapabilityAccess
 import com.wenking.samoyedmusic.feature.library.MyMusicSummaryProjection
+import com.wenking.samoyedmusic.feature.library.MyMusicSource
 import com.wenking.samoyedmusic.feature.library.MySecondaryPlaceholderScreen
 import com.wenking.samoyedmusic.feature.library.accountProjectionStatusMessage
 import com.wenking.samoyedmusic.feature.library.loginRequestOrNull
@@ -603,6 +604,27 @@ fun KcpNavHost(
     val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
     val cloudUploadPickerAuthoritySlot = remember { CloudUploadPickerAuthoritySlot() }
     val cloudUploadPickerState = cloudUploadPickerAuthoritySlot.stateFor(cloudReadAuthorityBinding)
+    // Warm read-only favourites membership for My's real album-art projection.
+    val myFavorites = accountLibraryContent?.favorites
+    LaunchedEffect(accountLibraryContent?.sessionGeneration, myFavorites?.routeRef?.providerListId) {
+        val library = accountLibraryContent
+        val favorite = library?.favorites
+        if (favorite != null &&
+            library.membership(favorite.routeRef.providerListId) ==
+                AccountPlaylistMembershipPresentationState.NotLoaded
+        ) {
+            onAccountMembershipLoad(favorite.routeRef.providerListId)
+        }
+    }
+    val myFavoriteArtworks = accountLibraryContent?.let { library ->
+        library.favorites?.let { favorite ->
+            val membership = library.membership(favorite.routeRef.providerListId)
+            (membership as? AccountPlaylistMembershipPresentationState.Content)?.let { content ->
+                accountPlaylistDetailProjection(favorite, content.snapshot)
+                    .detail.tracks.take(3).map { it.artworkUrl }
+            }
+        }
+    }.orEmpty()
     val myMusicSummary = MyMusicSummaryProjection(
         favoriteSongCount = when (accountLibraryPresentation) {
             AccountLibraryPresentationState.Empty -> 0
@@ -612,6 +634,16 @@ fun KcpNavHost(
         recentSongCount = recentPlaybackStateOwner.recentSongCount,
         localTrackCount = localTracks.size,
         cloudUploadedCount = cloudMembershipCount(privateCloudReadState),
+        artworkUrlsBySource = mapOf(
+            MyMusicSource.AccountCollection to myFavoriteArtworks,
+            MyMusicSource.DevicePlaybackHistory to recentProjection.songs.take(3).map { it.song.artworkUrl },
+            MyMusicSource.DeviceLocalMedia to localTracks.take(3).map { it.asPlaybackSong().artworkUrl },
+            MyMusicSource.AccountPrivateCloud to
+                com.wenking.samoyedmusic.feature.cloud.cloudReadItems(privateCloudReadState)
+                    .take(3).map { item ->
+                        com.wenking.samoyedmusic.feature.metadata.cloudCanonicalSongOrNull(item)?.artworkUrl
+                    },
+        ),
     )
     val resolvedSongActionRequest: (SongActionRequest) -> Unit = { request ->
         onSongActionRequest(

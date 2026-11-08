@@ -85,6 +85,7 @@ import com.wenking.samoyedmusic.feature.library.components.collectionPickerPrese
 import com.wenking.samoyedmusic.feature.playlist.OwnedPlaylistSort
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileProviderSnapshot
 import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 
 // Frozen G02: 740dp content lane has four cards, with space for three gaps.
 private val FourColumnBreakpoint = 740.dp
@@ -234,6 +235,7 @@ fun LibraryScreen(
                     item(key = "my-music-entries") {
                         MyMusicEntries(
                             entries = musicSummary.entries,
+                            artworkUrlsBySource = musicSummary.artworkUrlsBySource,
                             onEntryClick = { entry ->
                                 val access = capabilityAccess(entry.capability())
                                 access.loginRequestOrNull()?.let(onLoginRequested)
@@ -628,6 +630,7 @@ internal fun MySectionHeading(
 internal fun MyMusicEntries(
     entries: List<MyMusicEntry>,
     onEntryClick: (MyMusicEntry) -> Unit,
+    artworkUrlsBySource: Map<MyMusicSource, List<String?>> = emptyMap(),
     loggedOut: Boolean = false,
     recovering: Boolean = false,
     isEntryEnabled: (MyMusicEntry) -> Boolean = { true },
@@ -654,6 +657,7 @@ internal fun MyMusicEntries(
                     rowEntries.forEach { entry ->
                         MyMusicCard(
                             entry = entry,
+                            artworkUrls = artworkUrlsBySource[entry.source].orEmpty(),
                             onClick = { onEntryClick(entry) },
                             loggedOut = loggedOut,
                             recovering = recovering,
@@ -676,6 +680,7 @@ internal fun MyMusicEntries(
 @Composable
 private fun MyMusicCard(
     entry: MyMusicEntry,
+    artworkUrls: List<String?>,
     onClick: () -> Unit,
     loggedOut: Boolean,
     recovering: Boolean,
@@ -697,38 +702,32 @@ private fun MyMusicCard(
         contentDescription = "${entry.title}，$detailLabel",
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Double Artwork Stack in upper-right corner matching Figma node 228:1283
-            val (frontRes, backRes) = when (entry.source) {
-                MyMusicSource.AccountCollection -> R.drawable.discover_card_folk to R.drawable.discover_card_romance
-                MyMusicSource.DevicePlaybackHistory -> R.drawable.discover_card_healing to R.drawable.discover_card_citypop
-                MyMusicSource.DeviceLocalMedia -> R.drawable.discover_card_night to R.drawable.discover_card_classical
-                MyMusicSource.AccountPrivateCloud -> R.drawable.discover_card_classical to R.drawable.discover_card_folk
+            // Three truthful top-of-list artworks. Missing evidence stays a neutral
+            // placeholder; fixed Discover assets must never masquerade as real songs.
+            for (index in 2 downTo 0) {
+                val artwork = metadataArtworkModel(artworkUrls.getOrNull(index))
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = (10 + index * 4).dp, end = (26 - index * 10).dp)
+                        .size(50.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(Color(0xFFE6F1FB))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(9.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (artwork != null) {
+                        AsyncImage(
+                            model = artwork,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    } else {
+                        Text("♪", color = Color(0xFFB2C8DD), fontSize = 18.sp)
+                    }
+                }
             }
-
-            // Back Artwork
-            Image(
-                painter = painterResource(backRes),
-                contentDescription = null,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 16.dp, end = 12.dp)
-                    .size(50.dp)
-                    .clip(RoundedCornerShape(9.dp)),
-                contentScale = ContentScale.Crop,
-            )
-
-            // Front Artwork (overlapping back artwork)
-            Image(
-                painter = painterResource(frontRes),
-                contentDescription = null,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 10.dp, end = 26.dp)
-                    .size(50.dp)
-                    .border(0.8.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(9.dp))
-                    .clip(RoundedCornerShape(9.dp)),
-                contentScale = ContentScale.Crop,
-            )
 
             // Top-Left Category Icon
             Row(

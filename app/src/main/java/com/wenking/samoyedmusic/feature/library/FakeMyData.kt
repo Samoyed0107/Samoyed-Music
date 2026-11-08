@@ -37,6 +37,8 @@ data class MyMusicSummaryProjection(
     val recentSongCount: Int,
     val localTrackCount: Int,
     val cloudUploadedCount: Int?,
+    /** Up to three top-of-list, authority-scoped real Song artwork models per category. */
+    val artworkUrlsBySource: Map<MyMusicSource, List<String?>> = emptyMap(),
 ) {
     init {
         require(favoriteSongCount == null || favoriteSongCount >= 0)
