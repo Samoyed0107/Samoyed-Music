@@ -330,8 +330,33 @@ class PlayerLyrics internal constructor(
     private var currentQualifiedLyricsIdentity: QualifiedLyricsNotificationIdentity? = null
     private var requestJob: Job? = null
 
-    var state: PlayerLyricsLoadState by mutableStateOf(PlayerLyricsLoadState.Idle)
+    // Raw provider layers never escape through the visible state until the
+    // user explicitly chooses a supported mode. This is shared by G04/G05.
+    private var sourceState: PlayerLyricsLoadState by mutableStateOf(PlayerLyricsLoadState.Idle)
         private set
+
+    var displaySelection: LyricsDisplaySelection by mutableStateOf(LyricsDisplaySelection())
+        private set
+
+    val displayCapabilities: LyricsDisplayCapabilities
+        get() = (sourceState as? PlayerLyricsLoadState.Content)
+            ?.lyrics?.displayCapabilities() ?: LyricsDisplayCapabilities()
+
+    val displayMode: LyricsDisplayMode
+        get() = displaySelection.resolved(displayCapabilities)
+
+    val state: PlayerLyricsLoadState
+        get() = when (val loaded = sourceState) {
+            is PlayerLyricsLoadState.Content -> loaded.copy(
+                lyrics = loaded.lyrics.forDisplayMode(displayMode),
+            )
+            else -> loaded
+        }
+
+    /** Called by player UI controls, never by the Provider or the audio engine. */
+    fun toggleDisplayMode(requested: LyricsDisplayMode) {
+        displaySelection = displaySelection.toggle(requested, displayCapabilities)
+    }
 
     val content: LyricsContent?
         get() = (state as? PlayerLyricsLoadState.Content)?.lyrics
@@ -377,23 +402,24 @@ class PlayerLyrics internal constructor(
         requestJob?.cancel()
         requestJob = null
         generation.incrementAndGet()
+        displaySelection = LyricsDisplaySelection()
         currentSong = song
         currentPlaybackKey = playbackKey
         currentLookupEvidence = lookupEvidence
         currentQualifiedLyricsIdentity = qualifiedIdentity
 
         if (playbackKey == null) {
-            state = PlayerLyricsLoadState.Idle
+            sourceState = PlayerLyricsLoadState.Idle
             return
         }
 
         if (unavailable) {
-            state = PlayerLyricsLoadState.Unavailable(playbackKey)
+            sourceState = PlayerLyricsLoadState.Unavailable(playbackKey)
             return
         }
 
         if (lookupEvidence == null) {
-            state = PlayerLyricsLoadState.Content(
+            sourceState = PlayerLyricsLoadState.Content(
                 playbackKey,
                 song?.let { PlayerLyricsCatalog.forSong(it.id) } ?: LyricsContent.None,
             )
@@ -406,7 +432,7 @@ class PlayerLyrics internal constructor(
     internal fun retryCurrentSong() {
         val playbackKey = currentPlaybackKey ?: return
         val lookupEvidence = currentLookupEvidence ?: return
-        val currentState = state
+        val currentState = sourceState
         if (currentState !is PlayerLyricsLoadState.Error || currentState.songId != playbackKey) return
         startRemoteRequest(playbackKey, lookupEvidence, currentQualifiedLyricsIdentity)
     }
@@ -418,7 +444,7 @@ class PlayerLyrics internal constructor(
     ) {
         requestJob?.cancel()
         val requestGeneration = generation.incrementAndGet()
-        state = PlayerLyricsLoadState.Loading(playbackKey)
+        sourceState = PlayerLyricsLoadState.Loading(playbackKey)
         requestJob = requestScope.launch {
             val result = repository.load(lookupEvidence)
             if (
@@ -428,7 +454,7 @@ class PlayerLyrics internal constructor(
                 currentQualifiedLyricsIdentity != qualifiedIdentity
             ) return@launch
 
-            state = when (result) {
+            sourceState = when (result) {
                 is RemoteDataResult.Success -> PlayerLyricsLoadState.Content(playbackKey, result.value)
                 is RemoteDataResult.Failure -> PlayerLyricsLoadState.Error(playbackKey, result.error)
             }
