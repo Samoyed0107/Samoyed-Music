@@ -163,18 +163,13 @@ class PlayerMoreContractTest {
 
         assertEquals(SongActionContext.CloudLibrary, request.context)
         assertEquals(
-            listOf(
-                SongActionId.DownloadToLocal,
-                SongActionId.AddToPlaylist,
-                SongActionId.Share,
-                SongActionId.SongInfo,
-                SongActionId.Quality,
-            ),
+            listOf(SongActionId.AddToPlaylist, SongActionId.Share, SongActionId.SongInfo, SongActionId.Quality),
             actions.map(SongAction::id),
         )
         assertFalse(actions.any { it.id == SongActionId.Download || it.id == SongActionId.DeleteDownload || it.id == SongActionId.Favorite })
-        assertFalse(actions.first().enabled)
-        assertEquals(cloudDownloadToLocalUnavailableReason, actions.first().supportingText)
+        // Cloud player-more has no original-file transfer action/authority.
+        // It must not expose a misleading disabled "download to local" row.
+        assertFalse(actions.any { it.id == SongActionId.DownloadToLocal })
     }
 
     @Test
@@ -243,7 +238,7 @@ class PlayerMoreContractTest {
         val actions = playerMoreActionsFor(moreRequest)
         assertEquals(SongActionContext.CloudLibrary, moreRequest.context)
         assertFalse(actions.any { it.id == SongActionId.Download })
-        assertTrue(actions.any { it.id == SongActionId.DownloadToLocal && !it.enabled })
+        assertFalse(actions.any { it.id == SongActionId.DownloadToLocal })
     }
 
     @Test
@@ -335,7 +330,10 @@ class PlayerMoreContractTest {
         val more = File("src/main/java/com/wenking/samoyedmusic/feature/player/PlayerMoreSurfaces.kt").readText()
         val unresolvedLine = more.lineSequence().single { "PlaybackAccess.Unresolved ->" in it }
 
-        assertTrue(standard.contains("metadataVipBadgeLabel(song.playbackAccess)"))
+        val presentation = File("src/main/java/com/wenking/samoyedmusic/feature/player/PlayerMetadataPresentation.kt").readText()
+        assertTrue(standard.contains("playerMetadataPresentation(playerState)"))
+        assertTrue(standard.contains("metadata.vipLabel?.let"))
+        assertTrue(presentation.contains("metadataVipBadgeLabel(playback.playbackAccess)"))
         assertFalse(standard.contains("song.playbackAccess is PlaybackAccess.Unresolved"))
         assertTrue(unresolvedLine.contains("可尝试播放"))
         assertFalse(unresolvedLine.contains("VIP"))
@@ -365,8 +363,11 @@ class PlayerMoreContractTest {
         val standard = File("src/main/java/com/wenking/samoyedmusic/feature/player/StandardPlayerScreen.kt").readText()
         val immersive = File("src/main/java/com/wenking/samoyedmusic/feature/player/ImmersiveLyricsScreen.kt").readText()
 
+        val presentation = File("src/main/java/com/wenking/samoyedmusic/feature/player/PlayerMetadataPresentation.kt").readText()
+        assertTrue(standard.contains("RuntimeResolvedQualityBadge(metadata.runtimeResolvedQuality)"))
+        assertTrue(immersive.contains("metadata?.runtimeResolvedQuality"))
+        assertTrue(presentation.contains("state.hasCurrentResolvedRemoteSourceAuthority"))
         listOf(standard, immersive).forEach { source ->
-            assertTrue(source.contains("playerState.currentPlaybackQuality ?: AudioQuality.Unknown"))
             assertFalse(source.contains("QualityBadge(song.quality)"))
         }
     }

@@ -156,7 +156,13 @@ class PlayerLyricsRemoteTest {
             ),
         )
 
-        assertEquals(PlayerLyricsCatalog.forSong("song-001"), owner.content)
+        // The shared owner retains provider/catalog layers internally, but its
+        // public UI projection defaults to ORIGINAL until the user opts in.
+        assertEquals(
+            PlayerLyricsCatalog.forSong("song-001").forDisplayMode(LyricsDisplayMode.ORIGINAL),
+            owner.content,
+        )
+        assertEquals(LyricsDisplayMode.ORIGINAL, owner.displayMode)
         assertEquals(0, calls)
     }
 
