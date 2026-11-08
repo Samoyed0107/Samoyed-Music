@@ -74,6 +74,7 @@ fun ApplePadLandscapePresentation(
     onSeek: (Long) -> Unit,
     onQueue: () -> Unit,
     modifier: Modifier = Modifier,
+    onLyricPlay: (Long) -> Unit = onSeek,
 ) {
     val song = playerState.currentPresentation
     val canonicalSong = playerState.currentSong
@@ -215,6 +216,7 @@ fun ApplePadLandscapePresentation(
                             playbackIsPlaying = playerState.isPlaying,
                             lyricTypography = lyricTypography,
                             onSeek = onSeek,
+                            onLyricPlay = onLyricPlay,
                             textAlign = TextAlign.Start,
                             isLandscape = true,
                             modifier = Modifier.fillMaxSize(),

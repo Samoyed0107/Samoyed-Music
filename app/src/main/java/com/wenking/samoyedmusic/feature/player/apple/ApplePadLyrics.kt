@@ -78,6 +78,9 @@ import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
 import com.wenking.samoyedmusic.feature.player.TimedLyricLine
 import com.wenking.samoyedmusic.feature.player.TimedLyricWord
 import com.wenking.samoyedmusic.feature.player.StableKaraokeText
+import com.wenking.samoyedmusic.feature.player.AnchoredLyricRow
+import com.wenking.samoyedmusic.feature.player.focusedLyricIndex
+import com.wenking.samoyedmusic.feature.player.followLyricLine
 import com.wenking.samoyedmusic.feature.player.rememberKaraokeFramePosition
 import com.wenking.samoyedmusic.feature.player.formatPlayerTime
 import com.wenking.samoyedmusic.feature.player.presentationMessage
@@ -217,20 +220,6 @@ fun AppleTimedLyricRow(
     textAlign: TextAlign = TextAlign.Start,
     isLandscape: Boolean = false,
 ) {
-    // Cascading scale: active is largest, decreasing with distance
-    val targetScale = when {
-        isActive -> 1.05f
-        isCandidate -> 1.02f
-        distanceFromActive == 1 -> 0.95f
-        distanceFromActive == 2 -> 0.88f
-        else -> 0.82f
-    }
-    val animatedScale by animateFloatAsState(
-        targetValue = targetScale,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
-        label = "lyricScale",
-    )
-
     // Cascading opacity & color
     val targetColor = when {
         isActive -> Color.White
@@ -257,73 +246,21 @@ fun AppleTimedLyricRow(
         fontWeight = FontWeight.SemiBold,
     ).withPageLyricsTypography(lyricTypography)
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = animatedScale
-                scaleY = animatedScale
-            }
-            .padding(vertical = 12.dp),
-        horizontalAlignment = if (textAlign == TextAlign.Center) Alignment.CenterHorizontally else Alignment.Start,
+    AnchoredLyricRow(
+        isCandidate = isCandidate,
+        lineStartMs = line.startPositionMs,
+        onCandidateActivated = onSeekCandidate,
+        accentColor = Color(0xFFFFD54F),
+        contentColor = Color.White,
+        compact = !isLandscape,
+        modifier = modifier.fillMaxWidth().padding(vertical = 12.dp),
     ) {
-        // Candidate Timeline Rule (Shown only when user is manually scrolling)
-        if (isCandidate) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                // Candidate Timestamp
-                Text(
-                    text = formatPlayerTime(line.startPositionMs),
-                    color = Color(0xFFFFD54F),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-
-                // Horizontal subtle timeline ruler
-                Canvas(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(2.dp),
-                ) {
-                    drawLine(
-                        color = Color(0x66FFD54F),
-                        start = Offset(0f, size.height / 2f),
-                        end = Offset(size.width, size.height / 2f),
-                        strokeWidth = 1.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                }
-
-                // Seek Play Button
-                Surface(
-                    onClick = onSeekCandidate,
-                    shape = CircleShape,
-                    color = Color(0x38FFFFFF),
-                    border = BorderStroke(1.dp, Color(0x4DFFFFFF)),
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Canvas(modifier = Modifier.size(10.dp, 12.dp)) {
-                            val path = Path().apply {
-                                moveTo(0f, 0f)
-                                lineTo(size.width, size.height / 2f)
-                                lineTo(0f, size.height)
-                                close()
-                            }
-                            drawPath(path = path, color = Color.White)
-                        }
-                    }
-                }
-            }
-        }
-
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = if (textAlign == TextAlign.Center) Alignment.CenterHorizontally else Alignment.Start,
+        ) {
         // Main Lyric Text (Word-by-word if available on active line, else line-level)
-        if (isActive && line.words.isNotEmpty()) {
+        if (isActive && !isCandidate && line.words.isNotEmpty()) {
             AppleWordByWordText(
                 words = line.words,
                 lineStartMs = line.startPositionMs,
@@ -366,6 +303,7 @@ fun AppleTimedLyricRow(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+        }
     }
 }
 
@@ -382,6 +320,7 @@ fun AppleImmersiveLyricsView(
     modifier: Modifier = Modifier,
     textAlign: TextAlign = TextAlign.Start,
     isLandscape: Boolean = false,
+    onLyricPlay: (Long) -> Unit = onSeek,
 ) {
     val lyricsContent = (lyricsState as? PlayerLyricsLoadState.Content)?.lyrics
 
@@ -392,7 +331,7 @@ fun AppleImmersiveLyricsView(
                 playbackPositionMs = playbackPositionMs,
                 playbackIsPlaying = playbackIsPlaying,
                 lyricTypography = lyricTypography,
-                onSeek = onSeek,
+                onSeek = onLyricPlay,
                 modifier = modifier,
                 textAlign = textAlign,
                 isLandscape = isLandscape,
@@ -455,9 +394,9 @@ private fun AppleTimedLyricsViewport(
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && abs(available.y) > 0.5f) {
-                    val candidate = focusedViewportLineIndex(listState.layoutInfo.visibleItemsInfo.map { it.index }, listState.layoutInfo.viewportEndOffset / 2)
-                        ?: currentLineIndex
-                    browseSession = browseSession.browse(candidate, lyrics.lines.size)
+                    focusedLyricIndex(listState.layoutInfo)?.let { candidate ->
+                        browseSession = browseSession.browse(candidate, lyrics.lines.size)
+                    }
                 }
                 return Offset.Zero
             }
@@ -467,18 +406,11 @@ private fun AppleTimedLyricsViewport(
     // Following Mode: smooth scroll active line into focus
     LaunchedEffect(currentLineIndex, browseSession.isBrowsing) {
         if (!browseSession.isBrowsing) {
-            // Measure the actual viewport/row, never assume the line is exactly
-            // two items below the first visible row (line heights vary).
-            val viewport = listState.layoutInfo
-            val viewportHeight = (viewport.viewportEndOffset - viewport.viewportStartOffset).coerceAtLeast(0)
-            val activeRowHeight = viewport.visibleItemsInfo.firstOrNull { it.index == currentLineIndex }?.size
-                ?: viewport.visibleItemsInfo.firstOrNull()?.size ?: 0
-            val targetOffset = -(viewportHeight / 2 - activeRowHeight / 2).coerceAtLeast(0)
-            if (previousActiveIndex < 0 || abs(currentLineIndex - previousActiveIndex) > 4) {
-                listState.scrollToItem(currentLineIndex, targetOffset)
-            } else {
-                listState.animateScrollToItem(currentLineIndex, targetOffset)
-            }
+            listState.followLyricLine(
+                index = currentLineIndex,
+                previousIndex = previousActiveIndex,
+                largeJumpDistance = 4,
+            )
             previousActiveIndex = currentLineIndex
         }
     }
@@ -486,8 +418,7 @@ private fun AppleTimedLyricsViewport(
     // Browsing candidate line tracking
     LaunchedEffect(listState, browseSession.isBrowsing) {
         snapshotFlow {
-            val items = listState.layoutInfo.visibleItemsInfo
-            if (items.isEmpty()) null else items[items.size / 2].index
+            focusedLyricIndex(listState.layoutInfo)
         }.distinctUntilChanged()
             .collect { candidate ->
                 if (browseSession.isBrowsing && candidate != null) {
@@ -565,9 +496,4 @@ private fun AppleTimedLyricsViewport(
             }
         }
     }
-}
-
-private fun focusedViewportLineIndex(visibleIndices: List<Int>, midpoint: Int): Int? {
-    if (visibleIndices.isEmpty()) return null
-    return visibleIndices[visibleIndices.size / 2]
 }

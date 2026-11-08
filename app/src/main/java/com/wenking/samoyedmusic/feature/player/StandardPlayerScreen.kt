@@ -95,6 +95,7 @@ fun StandardPlayerScreen(
     lyricsDisplayCapabilities: LyricsDisplayCapabilities = LyricsDisplayCapabilities(),
     lyricsDisplayMode: LyricsDisplayMode = LyricsDisplayMode.ORIGINAL,
     onToggleLyricsDisplayMode: (LyricsDisplayMode) -> Unit = {},
+    onLyricPlay: (Long) -> Unit = onSeek,
 ) {
     val canonicalSong = playerState.currentSong
     val song = playerState.currentPresentation
@@ -162,6 +163,7 @@ fun StandardPlayerScreen(
                             onArtistClick = onArtistClick,
                             onLyrics = onLyrics,
                             onSeek = onSeek,
+                            onLyricPlay = onLyricPlay,
                             paneGap = paneGap,
                             lyricsDisplayCapabilities = lyricsDisplayCapabilities,
                             lyricsDisplayMode = lyricsDisplayMode,
@@ -256,6 +258,7 @@ private fun PlayerMainContent(
     onArtistClick: (ArtistRef) -> Unit,
     onLyrics: () -> Unit,
     onSeek: (Long) -> Unit,
+    onLyricPlay: (Long) -> Unit,
     paneGap: Dp,
     modifier: Modifier = Modifier,
     lyricsDisplayCapabilities: LyricsDisplayCapabilities = LyricsDisplayCapabilities(),
@@ -317,6 +320,7 @@ private fun PlayerMainContent(
                 isNarrow = false,
                 lyricTypography = lyricTypography,
                 onSeek = onSeek,
+                onLyricPlay = onLyricPlay,
                 isStandardPlayer = true,
                 onOrdinaryTap = onLyrics,
                 lyricsDisplayCapabilities = lyricsDisplayCapabilities,

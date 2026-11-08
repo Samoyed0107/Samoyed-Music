@@ -55,6 +55,7 @@ fun ApplePadPlayerScreen(
     onSeek: (Long) -> Unit,
     onQueue: () -> Unit,
     modifier: Modifier = Modifier,
+    onLyricPlay: (Long) -> Unit = onSeek,
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -87,6 +88,7 @@ fun ApplePadPlayerScreen(
                 onNext = onNext,
                 onRepeat = onRepeat,
                 onSeek = onSeek,
+                onLyricPlay = onLyricPlay,
                 onQueue = onQueue,
             )
         } else {
@@ -131,6 +133,7 @@ fun ApplePadPlayerScreen(
                         onDismissPlayer = onDismissPlayer,
                         onMore = onMore,
                         onSeek = onSeek,
+                        onLyricPlay = onLyricPlay,
                     )
                 }
             }

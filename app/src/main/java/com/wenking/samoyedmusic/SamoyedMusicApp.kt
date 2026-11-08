@@ -188,6 +188,7 @@ import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueDiagnosticSource
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlayerController
+import com.wenking.samoyedmusic.playback.playFromLyric
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -1739,6 +1740,7 @@ fun SamoyedMusicApp(
                     },
                     onPlayerRepeat = playerController::cyclePlaybackMode,
                     onPlayerSeek = playerController::seekTo,
+                    onPlayerLyricPlay = playerController::playFromLyric,
                     onPlayerQueue = openQueue,
                     commentsOpen = playerSidePane == PlayerSidePane.Comments,
                     commentsBackToTopRequest = commentsBackToTopRequest,

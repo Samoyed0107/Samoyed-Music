@@ -114,6 +114,7 @@ fun ImmersiveLyricsScreen(
     lyricsDisplayCapabilities: LyricsDisplayCapabilities = LyricsDisplayCapabilities(),
     lyricsDisplayMode: LyricsDisplayMode = LyricsDisplayMode.ORIGINAL,
     onToggleLyricsDisplayMode: (LyricsDisplayMode) -> Unit = {},
+    onLyricPlay: (Long) -> Unit = onSeek,
 ) {
     val canonicalSong = playerState.currentSong
     val song = playerState.currentPresentation
@@ -165,6 +166,7 @@ fun ImmersiveLyricsScreen(
                             isNarrow = isNarrow,
                             lyricTypography = lyricTypography,
                             onSeek = onSeek,
+                            onLyricPlay = onLyricPlay,
                             lyricsDisplayCapabilities = lyricsDisplayCapabilities,
                             lyricsDisplayMode = lyricsDisplayMode,
                             onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
@@ -212,6 +214,7 @@ internal fun PlayerLyricsBody(
     lyricsDisplayMode: LyricsDisplayMode = LyricsDisplayMode.ORIGINAL,
     onToggleLyricsDisplayMode: (LyricsDisplayMode) -> Unit = {},
     modifier: Modifier = Modifier,
+    onLyricPlay: (Long) -> Unit = onSeek,
 ) {
     Box(modifier = modifier) {
         val content = (state as? PlayerLyricsLoadState.Content)?.lyrics
@@ -224,6 +227,7 @@ internal fun PlayerLyricsBody(
                 isNarrow = isNarrow,
                 lyricTypography = lyricTypography,
                 onSeek = onSeek,
+                onLyricPlay = onLyricPlay,
                 isStandardPlayer = isStandardPlayer,
                 onOrdinaryTap = onOrdinaryTap,
                 modifier = Modifier.fillMaxSize(),
@@ -374,6 +378,7 @@ internal fun ImmersiveLyricBody(
     isStandardPlayer: Boolean = false,
     onOrdinaryTap: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onLyricPlay: (Long) -> Unit = onSeek,
 ) {
     val interactiveModifier = if (onOrdinaryTap == null) {
         modifier
@@ -388,7 +393,7 @@ internal fun ImmersiveLyricBody(
             visibleLineCount,
             isNarrow,
             lyricTypography,
-            onSeek,
+            onLyricPlay,
             isStandardPlayer,
             interactiveModifier,
         )
@@ -453,20 +458,11 @@ private fun TimedImmersiveLyrics(
 
     LaunchedEffect(currentLineIndex, browseSession.isBrowsing, visibleLineCount) {
         if (!browseSession.isBrowsing) {
-            val viewport = listState.layoutInfo
-            val viewportHeight = (viewport.viewportEndOffset - viewport.viewportStartOffset).coerceAtLeast(0)
-            val rowHeight = viewport.visibleItemsInfo.firstOrNull { it.index == currentLineIndex }?.size
-                ?: viewport.visibleItemsInfo.firstOrNull()?.size ?: 0
-            val targetOffset = -(viewportHeight / 2 - rowHeight / 2).coerceAtLeast(0)
-            // Center against actual rendered row height, not a fixed line count.
-            // Snap after large seeks; glide on normal adjacent line changes.
-            if (previousFollowedIndex < 0 ||
-                abs(currentLineIndex - previousFollowedIndex) > visibleLineCount
-            ) {
-                listState.scrollToItem(currentLineIndex, targetOffset)
-            } else {
-                listState.animateScrollToItem(currentLineIndex, targetOffset)
-            }
+            listState.followLyricLine(
+                index = currentLineIndex,
+                previousIndex = previousFollowedIndex,
+                largeJumpDistance = visibleLineCount,
+            )
             previousFollowedIndex = currentLineIndex
         }
     }
@@ -573,58 +569,19 @@ private fun TimedLyricRow(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
         label = "lyric-line-focus-color",
     )
-    val lineScale by animateFloatAsState(
-        targetValue = if (isCurrent || isCandidate) 1f else if (isStandardPlayer) 0.98f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
-        label = "lyric-line-focus-scale",
-    )
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = minimumHeight).padding(horizontal = KcpSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+    AnchoredLyricRow(
+        isCandidate = isCandidate,
+        lineStartMs = line.startPositionMs,
+        onCandidateActivated = onCandidateActivated,
+        accentColor = KcpTheme.colors.accent,
+        contentColor = KcpTheme.colors.textPrimary,
+        minimumHeight = minimumHeight,
+        compact = isNarrow,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.xs),
     ) {
-        if (isCandidate) {
-            Text(
-                text = formatPlayerTime(line.startPositionMs),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                color = Color(0xFF00A8FF),
-            )
-        } else if (isCurrent) {
-            // Only the currently visible playing line owns a running waveform.
-            val infiniteTransition = rememberInfiniteTransition(label = "waveform-pulse")
-            val pulseScale by infiniteTransition.animateFloat(
-                initialValue = 0.72f,
-                targetValue = 1.0f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(420, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "pulse",
-            )
-            // Waveform marks the active playing line
-            Row(
-                modifier = Modifier.width(if (isStandardPlayer) 20.dp else 24.dp).height(28.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val heights = if (isStandardPlayer) listOf(8.dp, 16.dp, 11.dp) else listOf(12.dp, 20.dp, 12.dp)
-                val barColors = if (isStandardPlayer) {
-                    listOf(Color(0xFF0AA4EC), Color(0xFF00A8F5), Color(0xFF0AA4EC))
-                } else {
-                    listOf(Color(0xFF00D1FF), Color(0xFF00A3E0), Color(0xFF00D1FF))
-                }
-                for (i in heights.indices) {
-                    val animatedHeight = heights[i] * if (i == 1) pulseScale else (1.72f - pulseScale)
-                    Box(
-                        Modifier.width(3.dp).height(animatedHeight)
-                            .background(barColors[i], RoundedCornerShape(2.dp)),
-                    )
-                }
-            }
-        }
         Column(
-            Modifier.weight(1f).graphicsLayer { scaleX = lineScale; scaleY = lineScale },
-            horizontalAlignment = if (isStandardPlayer) Alignment.Start else Alignment.CenterHorizontally,
+            Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val lyricStyle = KcpTheme.lyricTypography.currentLine.copy(
                 fontSize = if (isStandardPlayer) 20.sp else if (isNarrow) 26.sp else 28.sp,
@@ -632,7 +589,7 @@ private fun TimedLyricRow(
                 fontWeight = FontWeight.SemiBold,
             ).withPageLyricsTypography(lyricTypography)
 
-            if (isCurrent && line.words.isNotEmpty()) {
+            if (isCurrent && !isCandidate && line.words.isNotEmpty()) {
                 StableKaraokeText(
                     words = line.words,
                     lineStartMs = line.startPositionMs,
@@ -640,7 +597,7 @@ private fun TimedLyricRow(
                     activeColor = if (isStandardPlayer) Color(0xFF111827) else Color(0xFF080F24),
                     inactiveColor = Color(0xFF8A9CAD),
                     textStyle = lyricStyle,
-                    textAlign = if (isStandardPlayer) TextAlign.Start else TextAlign.Center,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
@@ -649,9 +606,7 @@ private fun TimedLyricRow(
                     style = lyricStyle,
                     color = animatedLineColor,
                     fontWeight = FontWeight.SemiBold,
-                    textAlign = if (isStandardPlayer) TextAlign.Start else TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -660,16 +615,12 @@ private fun TimedLyricRow(
                 Text(
                     text = romanization,
                     style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = if (isStandardPlayer) {
-                            if (isCurrent || isCandidate) 11.sp else 9.sp
-                        } else {
-                            if (isCurrent || isCandidate) 13.sp else 10.sp
-                        },
-                        fontWeight = if (isCurrent || isCandidate) FontWeight.Medium else FontWeight.Normal,
+                        fontSize = if (isStandardPlayer) 11.sp else 13.sp,
+                        fontWeight = FontWeight.Medium,
                     ),
                     color = if (isCurrent || isCandidate) Color(0xFF00A8FF) else Color(0xFF94A3B8),
-                    textAlign = if (isStandardPlayer) TextAlign.Start else TextAlign.Center,
-                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -679,34 +630,15 @@ private fun TimedLyricRow(
                 Text(
                     text = translation,
                     style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = if (isStandardPlayer) {
-                            if (isCurrent || isCandidate) 11.sp else 9.sp
-                        } else {
-                            if (isCurrent || isCandidate) 13.sp else 10.sp
-                        },
-                        fontWeight = if (isCurrent || isCandidate) FontWeight.Medium else FontWeight.Normal,
+                        fontSize = if (isStandardPlayer) 11.sp else 13.sp,
+                        fontWeight = FontWeight.Medium,
                     ),
                     color = if (isCurrent || isCandidate) Color(0xFF334155) else Color(0xFF64748B),
-                    textAlign = if (isStandardPlayer) TextAlign.Start else TextAlign.Center,
-                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth(),
                 )
-            }
-        }
-        if (isCandidate) {
-            Surface(
-                onClick = onCandidateActivated,
-                shape = androidx.compose.foundation.shape.CircleShape,
-                color = KcpTheme.colors.glassStrong,
-                shadowElevation = 2.dp,
-                modifier = Modifier.size(48.dp).semantics {
-                    contentDescription = "从 ${formatPlayerTime(line.startPositionMs)} 播放"
-                },
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text("▶", color = KcpTheme.colors.accent, style = MaterialTheme.typography.titleMedium)
-                }
             }
         }
     }
@@ -751,13 +683,6 @@ private fun EmptyImmersiveLyrics(message: String, modifier: Modifier = Modifier)
     Box(modifier, contentAlignment = Alignment.Center) {
         Text(message, style = MaterialTheme.typography.titleLarge, color = KcpTheme.colors.textSecondary)
     }
-}
-
-private fun focusedLyricIndex(layoutInfo: androidx.compose.foundation.lazy.LazyListLayoutInfo): Int? {
-    val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
-    return layoutInfo.visibleItemsInfo.minByOrNull { item ->
-        abs((item.offset + item.size / 2) - viewportCenter)
-    }?.index
 }
 
 internal fun lyricWindowIndices(

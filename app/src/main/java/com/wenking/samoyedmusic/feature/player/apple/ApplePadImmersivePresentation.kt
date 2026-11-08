@@ -64,6 +64,7 @@ fun ApplePadImmersivePresentation(
     onMore: (SongOverflowAnchor) -> Unit,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    onLyricPlay: (Long) -> Unit = onSeek,
 ) {
     val song = playerState.currentPresentation
 
@@ -154,6 +155,7 @@ fun ApplePadImmersivePresentation(
                     playbackIsPlaying = playerState.isPlaying,
                     lyricTypography = lyricTypography,
                     onSeek = onSeek,
+                    onLyricPlay = onLyricPlay,
                     textAlign = TextAlign.Start,
                     isLandscape = false,
                     modifier = Modifier

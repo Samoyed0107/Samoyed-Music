@@ -377,6 +377,7 @@ fun KcpNavHost(
     onPlayerNext: () -> Unit,
     onPlayerRepeat: () -> Unit,
     onPlayerSeek: (Long) -> Unit,
+    onPlayerLyricPlay: (Long) -> Unit = onPlayerSeek,
     onPlayerQueue: () -> Unit,
     commentsOpen: Boolean = false,
     commentsBackToTopRequest: Long = 0L,
@@ -1035,6 +1036,7 @@ fun KcpNavHost(
                 onNext = onPlayerNext,
                 onRepeat = onPlayerRepeat,
                 onSeek = onPlayerSeek,
+                onLyricPlay = onPlayerLyricPlay,
                 onQueue = onPlayerQueue,
             )
             } else {
@@ -1062,6 +1064,7 @@ fun KcpNavHost(
                 onNext = onPlayerNext,
                 onRepeat = onPlayerRepeat,
                 onSeek = onPlayerSeek,
+                onLyricPlay = onPlayerLyricPlay,
                 onQueue = onPlayerQueue,
             )
             }
@@ -1101,6 +1104,7 @@ fun KcpNavHost(
                 onNext = onPlayerNext,
                 onRepeat = onPlayerRepeat,
                 onSeek = onPlayerSeek,
+                onLyricPlay = onPlayerLyricPlay,
                 onQueue = onPlayerQueue,
             )
             } else {
@@ -1126,6 +1130,7 @@ fun KcpNavHost(
                 onNext = onPlayerNext,
                 onRepeat = onPlayerRepeat,
                 onSeek = onPlayerSeek,
+                onLyricPlay = onPlayerLyricPlay,
                 onQueue = onPlayerQueue,
             )
             }
