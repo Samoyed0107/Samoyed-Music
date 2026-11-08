@@ -2,7 +2,10 @@ package com.wenking.samoyedmusic.feature.player
 
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -129,36 +133,49 @@ internal fun playerPaletteFor(song: PlaybackPresentation): PlayerPalette {
 
 @Composable
 internal fun PlayerAmbientBackground(
-    palette: PlayerPalette,
+    palette: PlayerPalette?,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier.fillMaxSize()) {
         drawRect(
             brush = Brush.linearGradient(
                 colors = listOf(
-                    Color(0xFFF8FBFF),
-                    palette.atmosphere.copy(alpha = 0.26f),
-                    Color(0xFFFFFAFC),
+                    Color(0x1400B2F5),
+                    Color(0x0A4DBFF2),
+                    Color(0x00FFFFFF),
                 ),
                 start = Offset.Zero,
-                end = Offset(size.width, size.height),
+                end = Offset(size.width, size.height * 0.85f),
             ),
         )
-        drawCircle(
-            color = palette.atmosphere.copy(alpha = 0.18f),
-            radius = size.minDimension * 0.56f,
-            center = Offset(size.width * 0.18f, size.height * 0.20f),
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color(0x0AFFBFA6),
+                    Color(0x04FFD9CC),
+                    Color(0x00FFFFFF),
+                ),
+                startY = 0f,
+                endY = size.height * 0.55f,
+            ),
         )
-        drawCircle(
-            color = palette.horizon.copy(alpha = 0.15f),
-            radius = size.minDimension * 0.48f,
-            center = Offset(size.width * 0.88f, size.height * 0.58f),
-        )
-        drawCircle(
-            color = palette.glow.copy(alpha = 0.12f),
-            radius = size.minDimension * 0.30f,
-            center = Offset(size.width * 0.68f, size.height * 0.22f),
-        )
+        if (palette != null) {
+            drawCircle(
+                color = palette.atmosphere.copy(alpha = 0.16f),
+                radius = size.minDimension * 0.54f,
+                center = Offset(size.width * 0.18f, size.height * 0.20f),
+            )
+            drawCircle(
+                color = palette.horizon.copy(alpha = 0.13f),
+                radius = size.minDimension * 0.46f,
+                center = Offset(size.width * 0.88f, size.height * 0.58f),
+            )
+            drawCircle(
+                color = palette.glow.copy(alpha = 0.10f),
+                radius = size.minDimension * 0.28f,
+                center = Offset(size.width * 0.68f, size.height * 0.22f),
+            )
+        }
     }
 }
 
@@ -276,6 +293,11 @@ internal fun StandardPlayerProgress(
                 onSeek((state.durationMs * progress.coerceIn(0f, 1f)).toLong())
             },
             enabled = state.durationMs > 0L,
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = Color(0xFF00B2FE),
+                inactiveTrackColor = Color(0x99D9E3ED),
+            ),
             modifier = Modifier
                 .weight(1f)
                 .height(32.dp),
@@ -377,26 +399,45 @@ internal fun PlayerCommentsSecondaryAction(
     onComments: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // G04 Golden: a low-profile pill below the central transport control.
     Surface(
-        modifier = modifier.padding(top = 4.dp),
+        modifier = modifier.padding(top = 8.dp),
         shape = RoundedCornerShape(KcpRadii.pill),
-        color = KcpTheme.colors.glassSubtle,
-        shadowElevation = 1.dp,
+        color = Color(0xB8FFFFFF),
+        border = BorderStroke(1.dp, Color(0xBFD9E8F2)),
+        shadowElevation = 2.dp,
     ) {
-        TextButton(
-            enabled = enabled,
-            onClick = onComments,
-            modifier = Modifier.height(32.dp).semantics { contentDescription = "评论" },
+        Row(
+            modifier = Modifier
+                .clickable(enabled = enabled, onClick = onComments)
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .semantics { contentDescription = "评论" },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            val chevronColor = if (enabled) Color(0xD964748B) else Color(0x5964748B)
+            Canvas(modifier = Modifier.size(width = 10.dp, height = 6.dp)) {
+                val path = Path().apply {
+                    moveTo(0f, size.height)
+                    lineTo(size.width / 2f, 0f)
+                    lineTo(size.width, size.height)
+                }
+                drawPath(
+                    path = path,
+                    color = chevronColor,
+                    style = Stroke(
+                        width = 1.6.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    ),
+                )
+            }
             Text(
-                text = "⌃ 评论",
-                style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
-                color = if (enabled) {
-                    KcpTheme.colors.textSecondary
-                } else {
-                    KcpTheme.colors.textSecondary.copy(alpha = 0.34f)
-                },
+                text = "评论",
+                style = androidx.compose.material3.MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = chevronColor,
             )
         }
     }
@@ -465,18 +506,18 @@ private fun StandardPlayerControlButton(
     ) {
         if (prominent) {
             Surface(
-                modifier = Modifier.size(68.dp),
+                modifier = Modifier.size(70.dp),
                 shape = CircleShape,
-                color = KcpTheme.colors.glassStrong,
-                shadowElevation = 4.dp,
-                tonalElevation = 1.dp,
+                color = Color(0xEBFFFFFF),
+                border = BorderStroke(1.5.dp, Color(0xCCFFFFFF)),
+                shadowElevation = 8.dp,
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     StandardPlayerIconGraphic(
                         icon = icon,
                         playbackMode = playbackMode,
                         selected = selectedState == true,
-                        modifier = Modifier.size(30.dp),
+                        modifier = Modifier.size(32.dp),
                     )
                 }
             }
@@ -497,13 +538,14 @@ internal fun PlayerTopAction(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    buttonSize: Dp = 52.dp,
+    buttonSize: Dp = 44.dp,
 ) {
     Surface(
         modifier = modifier.size(buttonSize),
         shape = CircleShape,
-        color = KcpTheme.colors.glassSubtle,
-        shadowElevation = 2.dp,
+        color = Color(0xD9FFFFFF),
+        border = BorderStroke(1.dp, Color(0xCCE0E8F0)),
+        shadowElevation = 3.dp,
     ) {
         IconButton(
             onClick = onClick,
@@ -513,8 +555,8 @@ internal fun PlayerTopAction(
         ) {
             KcpIcon(
                 graphic = graphic,
-                tint = KcpTheme.colors.textPrimary,
-                modifier = Modifier.size(23.dp),
+                tint = if (graphic == KcpIconGraphic.More) Color(0xFF64748B) else Color(0xFF111827),
+                modifier = Modifier.size(20.dp),
             )
         }
     }
@@ -637,8 +679,14 @@ private fun StandardPlayerIconGraphic(
     selected: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val iconColor = if (selected) KcpTheme.colors.accent else KcpTheme.colors.textPrimary
-    val accentColor = KcpTheme.colors.accent
+    val iconColor = when (icon) {
+        StandardPlayerIcon.Previous, StandardPlayerIcon.Next -> Color(0xFF111827)
+        StandardPlayerIcon.Repeat -> if (playbackMode != PlaybackMode.Sequential) Color(0xFF00B2FE) else Color(0xFF64748B)
+        StandardPlayerIcon.Queue -> Color(0xFF64748B)
+        StandardPlayerIcon.Favorite -> if (selected) Color(0xFF00B2FE) else Color(0xFF0F172A)
+        StandardPlayerIcon.Play, StandardPlayerIcon.Pause -> Color(0xFF00A8F5)
+    }
+    val accentColor = Color(0xFF00A8F5)
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
@@ -761,3 +809,94 @@ internal fun formatPlayerTime(milliseconds: Long): String {
 
 internal fun formatPlayerDurationTime(milliseconds: Long): String =
     if (milliseconds <= 0L) "--:--" else formatPlayerTime(milliseconds)
+
+@Composable
+fun LyricsDisplayControl(
+    capabilities: LyricsDisplayCapabilities,
+    currentMode: LyricsDisplayMode,
+    onToggle: (LyricsDisplayMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val showTranslation = capabilities.translation
+    val showRomanization = capabilities.romanization
+    if (!showTranslation && !showRomanization) return
+
+    Surface(
+        modifier = modifier
+            .shadow(
+                elevation = 6.dp,
+                shape = RoundedCornerShape(20.dp),
+                ambientColor = Color(0x140F2440),
+                spotColor = Color(0x0F00A8FF),
+            ),
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xE0FFFFFF),
+        border = BorderStroke(1.dp, Color(0xF2FFFFFF)),
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.width(42.dp),
+        ) {
+            if (showRomanization) {
+                val isRomActive = currentMode == LyricsDisplayMode.ROMANIZATION
+                Box(
+                    modifier = Modifier
+                        .size(width = 42.dp, height = 38.dp)
+                        .clip(
+                            if (showTranslation) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                            else RoundedCornerShape(20.dp)
+                        )
+                        .background(if (isRomActive) Color(0x2600A8FF) else Color.Transparent)
+                        .clickable { onToggle(LyricsDisplayMode.ROMANIZATION) }
+                        .semantics {
+                            contentDescription = if (isRomActive) "取消音译歌词" else "显示音译歌词"
+                            selected = isRomActive
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "音",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = if (isRomActive) Color(0xFF00A8FF) else Color(0xFF64748B),
+                    )
+                }
+            }
+
+            if (showRomanization && showTranslation) {
+                Box(
+                    modifier = Modifier
+                        .width(24.dp)
+                        .height(1.dp)
+                        .background(Color(0x99BFD1E5)),
+                )
+            }
+
+            if (showTranslation) {
+                val isTransActive = currentMode == LyricsDisplayMode.TRANSLATION
+                Box(
+                    modifier = Modifier
+                        .size(width = 42.dp, height = 38.dp)
+                        .clip(
+                            if (showRomanization) RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
+                            else RoundedCornerShape(20.dp)
+                        )
+                        .background(if (isTransActive) Color(0x2600A8FF) else Color.Transparent)
+                        .clickable { onToggle(LyricsDisplayMode.TRANSLATION) }
+                        .semantics {
+                            contentDescription = if (isTransActive) "取消翻译歌词" else "显示翻译歌词"
+                            selected = isTransActive
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "译",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = if (isTransActive) Color(0xFF00A8FF) else Color(0xFF64748B),
+                    )
+                }
+            }
+        }
+    }
+}

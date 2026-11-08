@@ -59,7 +59,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.tween
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -100,6 +110,9 @@ fun ImmersiveLyricsScreen(
     onSeek: (Long) -> Unit,
     onQueue: () -> Unit,
     modifier: Modifier = Modifier,
+    lyricsDisplayCapabilities: LyricsDisplayCapabilities = LyricsDisplayCapabilities(),
+    lyricsDisplayMode: LyricsDisplayMode = LyricsDisplayMode.ORIGINAL,
+    onToggleLyricsDisplayMode: (LyricsDisplayMode) -> Unit = {},
 ) {
     val canonicalSong = playerState.currentSong
     val song = playerState.currentPresentation
@@ -150,6 +163,9 @@ fun ImmersiveLyricsScreen(
                             isNarrow = isNarrow,
                             lyricTypography = lyricTypography,
                             onSeek = onSeek,
+                            lyricsDisplayCapabilities = lyricsDisplayCapabilities,
+                            lyricsDisplayMode = lyricsDisplayMode,
+                            onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
                         StandardPlayerProgress(state = playerState, onSeek = onSeek)
@@ -189,23 +205,38 @@ internal fun PlayerLyricsBody(
     onSeek: (Long) -> Unit,
     isStandardPlayer: Boolean = false,
     onOrdinaryTap: (() -> Unit)? = null,
+    lyricsDisplayCapabilities: LyricsDisplayCapabilities = LyricsDisplayCapabilities(),
+    lyricsDisplayMode: LyricsDisplayMode = LyricsDisplayMode.ORIGINAL,
+    onToggleLyricsDisplayMode: (LyricsDisplayMode) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val content = (state as? PlayerLyricsLoadState.Content)?.lyrics
-    if (content != null) {
-        ImmersiveLyricBody(
-            content = content,
-            playbackPositionMs = playbackPositionMs,
-            visibleLineCount = visibleLineCount,
-            isNarrow = isNarrow,
-            lyricTypography = lyricTypography,
-            onSeek = onSeek,
-            isStandardPlayer = isStandardPlayer,
-            onOrdinaryTap = onOrdinaryTap,
-            modifier = modifier,
-        )
-    } else {
-        EmptyImmersiveLyrics(checkNotNull(immersiveLyricsPresentationMessage(state)), modifier)
+    Box(modifier = modifier) {
+        val content = (state as? PlayerLyricsLoadState.Content)?.lyrics
+        if (content != null) {
+            ImmersiveLyricBody(
+                content = content,
+                playbackPositionMs = playbackPositionMs,
+                visibleLineCount = visibleLineCount,
+                isNarrow = isNarrow,
+                lyricTypography = lyricTypography,
+                onSeek = onSeek,
+                isStandardPlayer = isStandardPlayer,
+                onOrdinaryTap = onOrdinaryTap,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            EmptyImmersiveLyrics(checkNotNull(immersiveLyricsPresentationMessage(state)), Modifier.fillMaxSize())
+        }
+        if (!isNarrow && (lyricsDisplayCapabilities.translation || lyricsDisplayCapabilities.romanization)) {
+            LyricsDisplayControl(
+                capabilities = lyricsDisplayCapabilities,
+                currentMode = lyricsDisplayMode,
+                onToggle = onToggleLyricsDisplayMode,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = if (isStandardPlayer) 16.dp else 24.dp, bottom = 16.dp),
+            )
+        }
     }
 }
 
@@ -219,40 +250,65 @@ private fun ImmersiveLyricsHeader(
     onMore: (SongOverflowAnchor) -> Unit,
 ) {
     var moreAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        PlayerTopAction(KcpIconGraphic.Back, "返回标准播放器", onBack)
+    Row(
+        modifier = Modifier.fillMaxWidth().height(52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PlayerTopAction(
+            graphic = KcpIconGraphic.Back,
+            contentDescription = "返回标准播放器",
+            onClick = onBack,
+            buttonSize = 44.dp,
+        )
 
         if (song != null) {
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .clickable(role = Role.Button, onClickLabel = "返回标准播放器", onClick = onBack)
-                    .padding(horizontal = if (isCompact) KcpSpacing.sm else KcpSpacing.xl),
+                    .padding(horizontal = if (isCompact) 12.dp else 24.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                StandardPlayerArtwork(song, if (isCompact) 48.dp else 64.dp)
-                Spacer(Modifier.size(if (isCompact) KcpSpacing.sm else KcpSpacing.md))
+                StandardPlayerArtwork(
+                    song = song,
+                    size = if (isCompact) 44.dp else 56.dp,
+                    cornerRadius = 12.dp,
+                )
+                Spacer(Modifier.size(12.dp))
                 Column(Modifier.weight(1f)) {
+                    Text(
+                        text = metadataTitleLabel(song.title),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = if (isCompact) 15.sp else 17.sp,
+                        ),
+                        color = Color(0xFF0F1729),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            text = metadataTitleLabel(song.title),
-                            style = if (isCompact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
-                            color = KcpTheme.colors.textPrimary,
-                            fontWeight = FontWeight.SemiBold,
+                            text = metadataArtistLabel(song.artist),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 12.sp,
+                            ),
+                            color = Color(0xFF64748B),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
                         )
                         metadata?.highestKnownQuality
                             ?.let(::playerHighestKnownQualityBadgeLabel)
                             ?.let { label ->
                                 PlayerBadge(
                                     text = label,
-                                    background = KcpTheme.colors.accentSoft,
-                                    foreground = KcpTheme.colors.accent,
+                                    background = Color(0xCCF0F9FF),
+                                    foreground = Color(0xFF0284C7),
+                                    border = BorderStroke(1.dp, Color(0xFF37B8EC)),
                                 )
                             }
                         metadata?.runtimeResolvedQuality
@@ -260,25 +316,20 @@ private fun ImmersiveLyricsHeader(
                             ?.let { label ->
                                 PlayerBadge(
                                     text = label,
-                                    background = KcpTheme.colors.glassStrong,
-                                    foreground = KcpTheme.colors.textPrimary,
+                                    background = Color(0xCCF0F9FF),
+                                    foreground = Color(0xFF0284C7),
+                                    border = BorderStroke(1.dp, Color(0xFF37B8EC)),
                                 )
                             }
                         metadata?.vipLabel?.let { vipLabel ->
                             PlayerBadge(
                                 text = vipLabel,
-                                background = Color(0xFFFFE9C8),
-                                foreground = Color(0xFFB66E18),
+                                background = Color(0xE5FEF08A),
+                                foreground = Color(0xFF713F12),
+                                border = BorderStroke(1.dp, Color(0xFFEAB308)),
                             )
                         }
                     }
-                    Text(
-                        metadataArtistLabel(song.artist),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = KcpTheme.colors.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
         } else {
@@ -293,6 +344,7 @@ private fun ImmersiveLyricsHeader(
             graphic = KcpIconGraphic.More,
             contentDescription = "更多",
             onClick = { moreAnchor?.let(onMore) },
+            buttonSize = 44.dp,
             modifier = Modifier.onGloballyPositioned { coordinates ->
                 val bounds = coordinates.boundsInWindow()
                 moreAnchor = SongOverflowAnchor(
@@ -451,6 +503,7 @@ private fun TimedImmersiveLyrics(
                     lyricTypography = lyricTypography,
                     minimumHeight = lineSlotHeight,
                     isStandardPlayer = isStandardPlayer,
+                    playbackPositionMs = playbackPositionMs,
                     onCandidateActivated = {
                         val request = browseSession.activateCandidate(lyrics) ?: return@TimedLyricRow
                         onSeek(request.positionMs)
@@ -478,6 +531,42 @@ private fun TimedImmersiveLyrics(
 }
 
 @Composable
+private fun TimedLyricWordsText(
+    words: List<TimedLyricWord>,
+    lineStartMs: Long,
+    playbackPositionMs: Long,
+    activeColor: Color,
+    inactiveColor: Color,
+    textStyle: androidx.compose.ui.text.TextStyle,
+    textAlign: TextAlign,
+    modifier: Modifier = Modifier,
+) {
+    val annotated = remember(words, lineStartMs, playbackPositionMs, activeColor, inactiveColor) {
+        buildAnnotatedString {
+            for (word in words) {
+                val wordStart = lineStartMs + word.offsetMs
+                val wordEnd = wordStart + word.durationMs
+                val wordColor = when {
+                    playbackPositionMs >= wordEnd -> activeColor
+                    playbackPositionMs < wordStart -> inactiveColor
+                    else -> activeColor
+                }
+                val wordWeight = if (playbackPositionMs >= wordStart) FontWeight.Bold else FontWeight.Medium
+                withStyle(SpanStyle(color = wordColor, fontWeight = wordWeight)) {
+                    append(word.text)
+                }
+            }
+        }
+    }
+    Text(
+        text = annotated,
+        style = textStyle,
+        textAlign = textAlign,
+        modifier = modifier,
+    )
+}
+
+@Composable
 private fun TimedLyricRow(
     line: TimedLyricLine,
     distanceFromCurrent: Int,
@@ -487,6 +576,7 @@ private fun TimedLyricRow(
     lyricTypography: PageLyricsTypographyPreference,
     minimumHeight: Dp,
     isStandardPlayer: Boolean,
+    playbackPositionMs: Long = 0L,
     onCandidateActivated: () -> Unit,
 ) {
     val lineColor = when {
@@ -517,23 +607,41 @@ private fun TimedLyricRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
     ) {
+        val infiniteTransition = rememberInfiniteTransition(label = "waveform-pulse")
+        val pulseScale by infiniteTransition.animateFloat(
+            initialValue = 0.72f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(420, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "pulse",
+        )
+
         if (isCandidate) {
-            Text(formatPlayerTime(line.startPositionMs), style = MaterialTheme.typography.labelLarge, color = KcpTheme.colors.accent)
-        } else if (isStandardPlayer) {
-            // G04's waveform marks the playing line, distinct from the
-            // transient time ruler shown only when the user browses lyrics.
+            Text(
+                text = formatPlayerTime(line.startPositionMs),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = Color(0xFF00A8FF),
+            )
+        } else if (isCurrent) {
+            // Waveform marks the active playing line
             Row(
-                modifier = Modifier.width(20.dp).height(25.dp),
+                modifier = Modifier.width(if (isStandardPlayer) 20.dp else 24.dp).height(28.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                for (height in listOf(10.dp, 17.dp, 13.dp)) {
+                val heights = if (isStandardPlayer) listOf(8.dp, 16.dp, 11.dp) else listOf(12.dp, 20.dp, 12.dp)
+                val barColors = if (isStandardPlayer) {
+                    listOf(Color(0xFF0AA4EC), Color(0xFF00A8F5), Color(0xFF0AA4EC))
+                } else {
+                    listOf(Color(0xFF00D1FF), Color(0xFF00A3E0), Color(0xFF00D1FF))
+                }
+                for (i in heights.indices) {
+                    val animatedHeight = heights[i] * if (i == 1) pulseScale else (1.72f - pulseScale)
                     Box(
-                        Modifier.width(3.dp).height(height)
-                            .background(
-                                if (isCurrent) KcpTheme.colors.accent else Color.Transparent,
-                                RoundedCornerShape(2.dp),
-                            ),
+                        Modifier.width(3.dp).height(animatedHeight)
+                            .background(barColors[i], RoundedCornerShape(2.dp)),
                     )
                 }
             }
@@ -542,33 +650,73 @@ private fun TimedLyricRow(
             Modifier.weight(1f).graphicsLayer { scaleX = lineScale; scaleY = lineScale },
             horizontalAlignment = if (isStandardPlayer) Alignment.Start else Alignment.CenterHorizontally,
         ) {
-            Text(
-                text = line.text,
-                style = (if (isCurrent || isCandidate) {
-                    KcpTheme.lyricTypography.currentLine.copy(
-                        fontSize = if (isStandardPlayer) 20.sp else if (isNarrow) 30.sp else 40.sp,
-                        lineHeight = if (isStandardPlayer) 27.sp else if (isNarrow) 38.sp else 50.sp,
-                    )
-                } else {
-                    KcpTheme.lyricTypography.surroundingLine.copy(
-                        fontSize = if (isStandardPlayer) 14.sp else if (isNarrow) 17.sp else 21.sp,
-                        lineHeight = if (isStandardPlayer) 22.sp else if (isNarrow) 23.sp else 29.sp,
-                    )
-                }).withPageLyricsTypography(lyricTypography),
-                color = animatedLineColor,
-                fontWeight = if (isCurrent || isCandidate) FontWeight.SemiBold else FontWeight.Normal,
-                textAlign = if (isStandardPlayer) TextAlign.Start else TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            val lyricStyle = (if (isCurrent || isCandidate) {
+                KcpTheme.lyricTypography.currentLine.copy(
+                    fontSize = if (isStandardPlayer) 20.sp else if (isNarrow) 28.sp else 34.sp,
+                    lineHeight = if (isStandardPlayer) 27.sp else if (isNarrow) 36.sp else 44.sp,
+                )
+            } else {
+                KcpTheme.lyricTypography.surroundingLine.copy(
+                    fontSize = if (isStandardPlayer) 14.sp else if (isNarrow) 17.sp else 20.sp,
+                    lineHeight = if (isStandardPlayer) 22.sp else if (isNarrow) 23.sp else 28.sp,
+                )
+            }).withPageLyricsTypography(lyricTypography)
+
+            if (isCurrent && line.words.isNotEmpty()) {
+                TimedLyricWordsText(
+                    words = line.words,
+                    lineStartMs = line.startPositionMs,
+                    playbackPositionMs = playbackPositionMs,
+                    activeColor = if (isStandardPlayer) Color(0xFF111827) else Color(0xFF080F24),
+                    inactiveColor = Color(0xFF8A9CAD),
+                    textStyle = lyricStyle,
+                    textAlign = if (isStandardPlayer) TextAlign.Start else TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                Text(
+                    text = line.text,
+                    style = lyricStyle,
+                    color = animatedLineColor,
+                    fontWeight = if (isCurrent || isCandidate) FontWeight.Bold else FontWeight.Normal,
+                    textAlign = if (isStandardPlayer) TextAlign.Start else TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            line.romanization?.let { romanization ->
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = romanization,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = if (isStandardPlayer) {
+                            if (isCurrent || isCandidate) 11.sp else 9.sp
+                        } else {
+                            if (isCurrent || isCandidate) 13.sp else 10.sp
+                        },
+                        fontWeight = if (isCurrent || isCandidate) FontWeight.Medium else FontWeight.Normal,
+                    ),
+                    color = if (isCurrent || isCandidate) Color(0xFF00A8FF) else Color(0xFF94A3B8),
+                    textAlign = if (isStandardPlayer) TextAlign.Start else TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             line.translation?.let { translation ->
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = translation,
-                    style = KcpTheme.lyricTypography.translation
-                        .copy(fontSize = if (isNarrow) 13.sp else 15.sp)
-                        .withPageLyricsTypography(lyricTypography),
-                    color = animatedLineColor.copy(alpha = animatedLineColor.alpha * 0.64f),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = if (isStandardPlayer) {
+                            if (isCurrent || isCandidate) 11.sp else 9.sp
+                        } else {
+                            if (isCurrent || isCandidate) 13.sp else 10.sp
+                        },
+                        fontWeight = if (isCurrent || isCandidate) FontWeight.Medium else FontWeight.Normal,
+                    ),
+                    color = if (isCurrent || isCandidate) Color(0xFF334155) else Color(0xFF64748B),
                     textAlign = if (isStandardPlayer) TextAlign.Start else TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

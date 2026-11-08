@@ -19,6 +19,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -109,22 +117,28 @@ fun SongOverflowSurface(
     val compact = with(LocalDensity.current) { windowWidthPx.toDp() < 600.dp }
     val content: @Composable () -> Unit = {
         Column(
-            Modifier.widthIn(min = 300.dp, max = 360.dp).padding(vertical = KcpSpacing.xs),
+            Modifier.widthIn(min = 280.dp, max = 340.dp).padding(vertical = 10.dp, horizontal = 10.dp),
         ) {
             Text(
                 text = title,
-                modifier = Modifier.padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.sm),
-                style = MaterialTheme.typography.titleMedium,
-                color = KcpTheme.colors.textPrimary,
-                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                ),
+                color = Color(0xFF141F33),
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            HorizontalDivider(color = KcpTheme.colors.divider.copy(alpha = 0.55f))
+            Spacer(modifier = Modifier.height(4.dp))
+            HorizontalDivider(color = Color(0xD9DBEBF5), thickness = 1.dp)
+            Spacer(modifier = Modifier.height(6.dp))
             actions.forEachIndexed { index, action ->
                 if (index > 0 && actions[index - 1].group != action.group) {
                     HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = KcpSpacing.md),
-                        color = KcpTheme.colors.divider.copy(alpha = 0.45f),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        color = Color(0xD9DBEBF5),
+                        thickness = 1.dp,
                     )
                 }
                 SongActionRow(action = action, onClick = { onAction(action) })
@@ -148,7 +162,15 @@ fun SongOverflowSurface(
         ) {
             KcpGlassSurface(
                 level = GlassLevel.Level2,
-                shape = RoundedCornerShape(KcpRadii.lg),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .shadow(
+                        elevation = 16.dp,
+                        shape = RoundedCornerShape(20.dp),
+                        ambientColor = Color(0x1A142E52),
+                        spotColor = Color(0x1400A8FF),
+                    )
+                    .border(1.dp, Color(0xD9D1E5F7), RoundedCornerShape(20.dp)),
                 content = content,
             )
         }
@@ -182,34 +204,64 @@ private fun SongActionRow(
     onClick: () -> Unit,
 ) {
     val interactionModifier = if (action.enabled) {
-        Modifier.clickable(role = Role.Button, onClick = onClick)
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0x59F0F9FF))
+            .clickable(role = Role.Button, onClick = onClick)
     } else {
         Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0x2EF0F9FF))
     }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (action.supportingText == null) 48.dp else 60.dp)
+            .padding(vertical = 3.dp)
             .then(interactionModifier)
             .semantics { if (!action.enabled) disabled() }
-            .padding(horizontal = KcpSpacing.lg),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        Box(
+            modifier = Modifier.size(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val iconTint = if (action.enabled) Color(0xD91F2E47) else Color(0x591F2E47)
+            Text(
+                text = when (action.id) {
+                    SongActionId.PlayNext -> "♪"
+                    SongActionId.Favorite -> if (action.label.contains("取消")) "♥" else "♡"
+                    SongActionId.AddToPlaylist -> "✣"
+                    SongActionId.Download, SongActionId.DownloadToLocal, SongActionId.CloudDownloadOriginal -> "⇩"
+                    SongActionId.Share -> "↗"
+                    SongActionId.SongInfo -> "ⓘ"
+                    SongActionId.Quality -> "♫"
+                    else -> "•"
+                },
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = iconTint,
+            )
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = action.label,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
                 color = when {
-                    !action.enabled -> KcpTheme.colors.textSecondary
+                    !action.enabled -> Color(0xFF64748B)
                     action.destructive -> Color(0xFFD94B55)
-                    else -> KcpTheme.colors.textPrimary
+                    else -> Color(0xFF141F33)
                 },
             )
             action.supportingText?.let { supportingText ->
                 Text(
                     text = supportingText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = KcpTheme.colors.textSecondary,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = Color(0xFF64748B),
                 )
             }
         }

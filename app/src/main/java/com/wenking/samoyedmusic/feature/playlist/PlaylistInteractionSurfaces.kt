@@ -1,5 +1,8 @@
 package com.wenking.samoyedmusic.feature.playlist
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,27 +11,35 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -38,6 +49,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -69,84 +81,170 @@ internal fun PlaylistDownloadQualitySurface(
                 PlaylistDownloadScope.WholePlaylist -> "为当前歌单的 ${request.trackIds.size} 首歌曲选择统一音质"
                 PlaylistDownloadScope.Selection -> "为已选 ${request.trackIds.size} 首歌曲选择统一音质"
             },
-            modifier = Modifier.padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.xs),
-            style = MaterialTheme.typography.bodyMedium,
-            color = KcpTheme.colors.textSecondary,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+            color = Color(0xFF64748B),
         )
+        Spacer(Modifier.height(12.dp))
         if (state !is PlaylistDownloadQualityState.Content) {
-            Text(
-                text = when (state) {
-                    PlaylistDownloadQualityState.Idle,
-                    PlaylistDownloadQualityState.Loading -> "正在查询可下载音质…"
-                    PlaylistDownloadQualityState.Empty -> "当前歌曲没有共同可用的下载音质"
-                    PlaylistDownloadQualityState.Error -> "下载音质查询失败，请重试"
-                    is PlaylistDownloadQualityState.Content -> error("Handled above")
-                },
-                modifier = Modifier.padding(KcpSpacing.lg),
-                style = MaterialTheme.typography.bodyLarge,
-                color = KcpTheme.colors.textSecondary,
-            )
-            if (state == PlaylistDownloadQualityState.Error) {
-                TextButton(onClick = onRetry) { Text("重试") }
-            }
-        } else {
-            options.forEach { option ->
-                val selectable = option.enabled || allowPendingSelection
-                val selected = selectable && option.quality == selectedQuality
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = selectable, role = Role.RadioButton) {
-                            onQualitySelected(option.quality)
-                        }
-                        .semantics { this.selected = selected }
-                        .padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
-                ) {
-                    RadioButton(selected = selected, enabled = selectable, onClick = null)
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            option.label,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (option.enabled) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        )
-                        if (option.requiresPrivilege) {
-                            Text(
-                                "包含需会员权限的歌曲",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = KcpTheme.colors.textSecondary,
-                            )
-                        }
-                        option.unavailableReason?.let { reason ->
-                            Text(
-                                reason,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = KcpTheme.colors.textSecondary,
-                            )
-                        }
-                    }
-                    option.estimatedBytes?.let { bytes ->
-                        Text(
-                            formatEstimatedDownloadSize(bytes),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = KcpTheme.colors.textSecondary,
-                        )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = when (state) {
+                            PlaylistDownloadQualityState.Idle,
+                            PlaylistDownloadQualityState.Loading -> "正在查询可下载音质…"
+                            PlaylistDownloadQualityState.Empty -> "当前歌曲没有共同可用的下载音质"
+                            PlaylistDownloadQualityState.Error -> "下载音质查询失败，请重试"
+                            is PlaylistDownloadQualityState.Content -> error("Handled above")
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color(0xFF64748B),
+                    )
+                    if (state == PlaylistDownloadQualityState.Error) {
+                        Spacer(Modifier.height(12.dp))
+                        TextButton(onClick = onRetry) { Text("重试") }
                     }
                 }
-                HorizontalDivider(color = KcpTheme.colors.divider.copy(alpha = .55f))
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                options.forEach { option ->
+                    val selectable = option.enabled || allowPendingSelection
+                    val selected = selectable && option.quality == selectedQuality
+                    val cardBg = if (selected) Color(0xF2F0F9FF) else if (selectable) Color(0xE5F7FBFF) else Color(0x66F1F5F9)
+                    val cardBorder = if (selected) {
+                        BorderStroke(1.5.dp, Color(0x8000A8FF))
+                    } else if (selectable) {
+                        BorderStroke(1.dp, Color(0xE5E0EBF5))
+                    } else {
+                        BorderStroke(1.dp, Color(0x40CBD5E1))
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(cardBg)
+                            .border(cardBorder, RoundedCornerShape(18.dp))
+                            .clickable(enabled = selectable, role = Role.RadioButton) {
+                                onQualitySelected(option.quality)
+                            }
+                            .semantics { this.selected = selected }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontSize = 16.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                    ),
+                                    color = if (selected) Color(0xFF0F1729) else if (selectable) Color(0xFF1E283B) else Color(0xFF94A3B8),
+                                )
+                                if (option.requiresPrivilege) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xFFFEF08A))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    ) {
+                                        Text(
+                                            text = "VIP",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF713F12),
+                                        )
+                                    }
+                                }
+                            }
+                            if (option.requiresPrivilege) {
+                                Text(
+                                    "需会员权限的音质",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                                    color = if (selected) Color(0xFF0284C7) else Color(0xFF64748B),
+                                )
+                            }
+                            option.unavailableReason?.let { reason ->
+                                Text(
+                                    reason,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                                    color = if (selected) Color(0xFF0284C7) else Color(0xFF64748B),
+                                )
+                            }
+                            option.estimatedBytes?.let { bytes ->
+                                Text(
+                                    formatEstimatedDownloadSize(bytes),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                                    color = if (selected) Color(0xFF0284C7) else Color(0xFF64748B),
+                                )
+                            }
+                        }
+
+                        // Right Radio Control (Figma 1049:5683 / 1049:5684)
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (selected) Color(0xFF00A8FF)
+                                    else if (selectable) Color(0xE5FFFFFF)
+                                    else Color(0x66E2E8F0),
+                                )
+                                .then(
+                                    if (!selected) {
+                                        Modifier.border(
+                                            BorderStroke(1.5.dp, if (selectable) Color(0xFFB8CCE5) else Color(0xFFCBD5E1)),
+                                            CircleShape,
+                                        )
+                                    } else Modifier
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) {
+                                Text(
+                                    text = "✓",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
         if (showContentRetry) {
+            Spacer(Modifier.height(8.dp))
             TextButton(
                 onClick = onRetry,
                 enabled = state != PlaylistDownloadQualityState.Loading,
-                modifier = Modifier.align(Alignment.End).padding(horizontal = KcpSpacing.lg),
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .padding(horizontal = 24.dp),
             ) { Text("重新验证") }
         }
+        Spacer(Modifier.height(16.dp))
         PanelActions(
-            confirmLabel = if (request.scope == PlaylistDownloadScope.WholePlaylist) "下载整个歌单" else "下载已选歌曲",
+            confirmLabel = if (request.scope == PlaylistDownloadScope.WholePlaylist) "下载歌单" else "下载已选歌曲",
             confirmEnabled = selectedQuality != null && options.any {
                 it.quality == selectedQuality && it.enabled
             },
@@ -392,30 +490,45 @@ private fun PanelHeader(
     trailingAction: (@Composable () -> Unit)? = null,
 ) {
     Row(
-        Modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.md),
+            .padding(horizontal = 24.dp, vertical = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
-            title,
-            style = MaterialTheme.typography.titleLarge,
-            color = KcpTheme.colors.textPrimary,
-            fontWeight = FontWeight.SemiBold,
+            text = title,
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+            ),
+            color = Color(0xFF0F1729),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             trailingAction?.invoke()
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.semantics {
-                    role = Role.Button
-                    contentDescription = "关闭$title"
-                },
-            ) { Text("关闭") }
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFF1F5F9))
+                    .clickable(
+                        role = Role.Button,
+                        onClick = onDismiss,
+                    )
+                    .semantics {
+                        contentDescription = "关闭$title"
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "✕",
+                    fontSize = 13.sp,
+                    color = Color(0xFF64748B),
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
     }
-    HorizontalDivider(color = KcpTheme.colors.divider)
 }
 
 @Composable
@@ -456,12 +569,39 @@ private fun PanelActions(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(KcpSpacing.lg),
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm, Alignment.End),
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        OutlinedButton(onClick = onDismiss) { Text("取消") }
-        Button(enabled = confirmEnabled, onClick = onConfirm) {
-            Text(confirmLabel, color = if (destructive) Color.White else Color.Unspecified)
+        OutlinedButton(
+            onClick = onDismiss,
+            shape = RoundedCornerShape(percent = 50),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = Color(0xFF64748B),
+            ),
+            border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+        ) {
+            Text("取消", style = MaterialTheme.typography.labelLarge)
+        }
+        Button(
+            enabled = confirmEnabled,
+            onClick = onConfirm,
+            shape = RoundedCornerShape(percent = 50),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = if (destructive) Color(0xFFEF4444) else Color(0xFF00A8FF),
+                disabledContainerColor = Color(0xFFE2E8F0),
+                contentColor = Color.White,
+                disabledContentColor = Color(0xFF94A3B8),
+            ),
+            elevation = ButtonDefaults.buttonElevation(
+                defaultElevation = if (confirmEnabled) 4.dp else 0.dp,
+            ),
+        ) {
+            Text(
+                confirmLabel,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelLarge,
+            )
         }
     }
 }
@@ -474,20 +614,38 @@ private fun PlaylistAdaptivePanel(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val panelContent: @Composable () -> Unit = {
-        KcpGlassSurface(
-            level = GlassLevel.Level2,
-            shape = RoundedCornerShape(KcpRadii.xl),
-            modifier = Modifier.width(500.dp),
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = Color(0xF5FFFFFF),
+            border = BorderStroke(1.dp, Color(0xE5D1E5F7)),
+            shadowElevation = 24.dp,
+            modifier = Modifier
+                .widthIn(min = 480.dp, max = 560.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 20.dp),
         ) {
-            Column(content = content)
+            Column(
+                modifier = Modifier
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFFFFFFFF),
+                                Color(0xF8F9FDFF),
+                            )
+                        )
+                    )
+                    .padding(bottom = 12.dp),
+                content = content,
+            )
         }
     }
     if (windowWidthDp < 600) {
         ModalBottomSheet(
             onDismissRequest = onDismiss,
-            containerColor = KcpTheme.colors.glassStrong,
+            containerColor = Color(0xF5FFFFFF),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         ) {
-            Column(Modifier.fillMaxWidth(), content = content)
+            Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), content = content)
         }
     } else {
         Dialog(onDismissRequest = onDismiss) { panelContent() }

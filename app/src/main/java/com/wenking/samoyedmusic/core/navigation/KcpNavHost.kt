@@ -177,6 +177,8 @@ import com.wenking.samoyedmusic.feature.localmusic.withAuthoritativeLocalRemoval
 import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
 import com.wenking.samoyedmusic.feature.player.ImmersiveLyricsScreen
 import com.wenking.samoyedmusic.feature.player.PageLyricsPresentationPreferenceStore
+import com.wenking.samoyedmusic.feature.player.LyricsDisplayCapabilities
+import com.wenking.samoyedmusic.feature.player.LyricsDisplayMode
 import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
 import com.wenking.samoyedmusic.feature.player.StandardPlayerScreen
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetail
@@ -342,6 +344,9 @@ fun KcpNavHost(
     productionLoginStateOwner: ProductionLoginStateOwner,
     playerState: PlayerUiState,
     lyricsState: PlayerLyricsLoadState,
+    lyricsDisplayCapabilities: LyricsDisplayCapabilities = LyricsDisplayCapabilities(),
+    lyricsDisplayMode: LyricsDisplayMode = LyricsDisplayMode.ORIGINAL,
+    onToggleLyricsDisplayMode: (LyricsDisplayMode) -> Unit = {},
     favoriteState: FakeFavoriteUiState,
     playlistLibrary: Stage1PlaylistLibraryState,
     localLibraryProjectionOwner: LocalLibraryProjectionOwner,
@@ -987,6 +992,9 @@ fun KcpNavHost(
             StandardPlayerScreen(
                 playerState = playerState,
                 lyricsState = lyricsState,
+                lyricsDisplayCapabilities = lyricsDisplayCapabilities,
+                lyricsDisplayMode = lyricsDisplayMode,
+                onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
                 favoriteMembership = favoriteMembershipForSong,
                 isFavoriteActionEnabled = favoriteActionEnabledForSong,
                 onFavorite = onAccountFavorite,
@@ -1018,6 +1026,9 @@ fun KcpNavHost(
             ImmersiveLyricsScreen(
                 playerState = playerState,
                 lyricsState = lyricsState,
+                lyricsDisplayCapabilities = lyricsDisplayCapabilities,
+                lyricsDisplayMode = lyricsDisplayMode,
+                onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
                 favoriteMembership = favoriteMembershipForSong,
                 isFavoriteActionEnabled = favoriteActionEnabledForSong,
                 onFavorite = onAccountFavorite,

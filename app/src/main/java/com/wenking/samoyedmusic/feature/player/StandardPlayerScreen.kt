@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
@@ -91,6 +92,9 @@ fun StandardPlayerScreen(
     onSeek: (Long) -> Unit,
     onQueue: () -> Unit,
     modifier: Modifier = Modifier,
+    lyricsDisplayCapabilities: LyricsDisplayCapabilities = LyricsDisplayCapabilities(),
+    lyricsDisplayMode: LyricsDisplayMode = LyricsDisplayMode.ORIGINAL,
+    onToggleLyricsDisplayMode: (LyricsDisplayMode) -> Unit = {},
 ) {
     val canonicalSong = playerState.currentSong
     val song = playerState.currentPresentation
@@ -158,6 +162,9 @@ fun StandardPlayerScreen(
                             onLyrics = onLyrics,
                             onSeek = onSeek,
                             paneGap = paneGap,
+                            lyricsDisplayCapabilities = lyricsDisplayCapabilities,
+                            lyricsDisplayMode = lyricsDisplayMode,
+                            onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth(),
@@ -249,6 +256,9 @@ private fun PlayerMainContent(
     onSeek: (Long) -> Unit,
     paneGap: Dp,
     modifier: Modifier = Modifier,
+    lyricsDisplayCapabilities: LyricsDisplayCapabilities = LyricsDisplayCapabilities(),
+    lyricsDisplayMode: LyricsDisplayMode = LyricsDisplayMode.ORIGINAL,
+    onToggleLyricsDisplayMode: (LyricsDisplayMode) -> Unit = {},
 ) {
     if (isNarrow) {
         Column(
@@ -306,6 +316,9 @@ private fun PlayerMainContent(
                 onSeek = onSeek,
                 isStandardPlayer = true,
                 onOrdinaryTap = onLyrics,
+                lyricsDisplayCapabilities = lyricsDisplayCapabilities,
+                lyricsDisplayMode = lyricsDisplayMode,
+                onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
                 // G04 Golden: a clean lyrics lane, no artificial vertical divider.
                 modifier = Modifier.weight(0.50f).padding(start = 38.dp, top = 28.dp),
             )
@@ -404,8 +417,9 @@ private fun PlayerIdentity(
                 metadata.vipLabel?.let { vipLabel ->
                     PlayerBadge(
                         text = vipLabel,
-                        background = Color(0xFFFFE9C8),
-                        foreground = Color(0xFFB66E18),
+                        background = Color(0xE5FEF08A),
+                        foreground = Color(0xFF713F12),
+                        border = BorderStroke(1.dp, Color(0xFFEAB308)),
                     )
                 }
             }
@@ -480,8 +494,9 @@ private fun HighestKnownQualityBadge(quality: AudioQuality) {
     playerHighestKnownQualityBadgeLabel(quality)?.let { label ->
         PlayerBadge(
             text = label,
-            background = KcpTheme.colors.accentSoft,
-            foreground = KcpTheme.colors.accent,
+            background = Color(0xCCF0F9FF),
+            foreground = Color(0xFF0284C7),
+            border = BorderStroke(1.dp, Color(0xFF37B8EC)),
         )
     }
 }
@@ -491,8 +506,9 @@ private fun RuntimeResolvedQualityBadge(quality: AudioQuality?) {
     playerRuntimeResolvedQualityBadgeLabel(quality)?.let { label ->
         PlayerBadge(
             text = label,
-            background = KcpTheme.colors.glassStrong,
-            foreground = KcpTheme.colors.textPrimary,
+            background = Color(0xCCF0F9FF),
+            foreground = Color(0xFF0284C7),
+            border = BorderStroke(1.dp, Color(0xFF37B8EC)),
         )
     }
 }
@@ -503,8 +519,9 @@ internal fun QualityBadge(quality: AudioQuality) {
     if (label != null) {
         PlayerBadge(
             text = label,
-            background = KcpTheme.colors.accentSoft,
-            foreground = KcpTheme.colors.accent,
+            background = Color(0xCCF0F9FF),
+            foreground = Color(0xFF0284C7),
+            border = BorderStroke(1.dp, Color(0xFF37B8EC)),
         )
     }
 }
@@ -522,16 +539,21 @@ internal fun PlayerBadge(
     text: String,
     background: Color,
     foreground: Color,
+    border: BorderStroke? = null,
 ) {
     Surface(
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(KcpRadii.sm),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp),
         color = background,
+        border = border,
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+            ),
             color = foreground,
-            modifier = Modifier.padding(horizontal = KcpSpacing.xs, vertical = KcpSpacing.xxs),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
         )
     }
 }
@@ -607,6 +629,24 @@ private fun LyricPreviewPane(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(vertical = if (isNarrow) KcpSpacing.xxs else KcpSpacing.xs),
                 )
+                line.romanization?.let { romanization ->
+                    Text(
+                        text = romanization,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = if (isCurrent) 12.sp else 10.sp),
+                        color = if (isCurrent) Color(0xFF00A8FF) else Color(0xFF94A3B8),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                line.translation?.let { translation ->
+                    Text(
+                        text = translation,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = if (isCurrent) 12.sp else 10.sp),
+                        color = if (isCurrent) Color(0xFF334155) else Color(0xFF64748B),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
