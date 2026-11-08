@@ -1388,7 +1388,12 @@ fun SamoyedMusicApp(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Scaffold(
-                modifier = Modifier.safeDrawingPadding(),
+                // Player artwork/ambient background must draw behind the transparent
+                // system status bar. Each player presentation protects its own
+                // interactive controls with safeDrawingPadding instead; all other
+                // destinations retain the existing conservative root insets.
+                modifier = if (playerPageVisible) Modifier.fillMaxSize()
+                    else Modifier.safeDrawingPadding(),
                 containerColor = if (applePlayerChrome) Color.Transparent else KcpTheme.colors.background,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),

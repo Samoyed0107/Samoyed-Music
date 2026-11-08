@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -130,7 +131,7 @@ fun ImmersiveLyricsScreen(
             PlayerAmbientBackground(palette, Modifier.fillMaxSize())
         }
 
-        KcpPage {
+        KcpPage(modifier = Modifier.safeDrawingPadding()) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val layoutMode = playerLayoutMode(maxWidth.value)
                 val isNarrow = layoutMode == PlayerLayoutMode.Stacked
