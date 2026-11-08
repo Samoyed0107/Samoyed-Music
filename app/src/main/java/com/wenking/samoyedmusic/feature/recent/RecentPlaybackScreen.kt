@@ -39,6 +39,9 @@ import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionPo
 import com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics
 import com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnPolicy
 import com.wenking.samoyedmusic.feature.library.components.LibraryCategoryTabs
+import com.wenking.samoyedmusic.feature.library.components.PadLibraryCategoryTabs
+import com.wenking.samoyedmusic.feature.favorite.PadSongListToolbar
+import com.wenking.samoyedmusic.feature.favorite.PadSongTableHeader
 import com.wenking.samoyedmusic.feature.library.components.LibraryCollectionBackHandler
 import com.wenking.samoyedmusic.feature.library.components.LibraryCollectionSearchActivity
 import com.wenking.samoyedmusic.feature.library.components.LibraryCollectionRemovalConfirmation
@@ -153,11 +156,11 @@ fun RecentPlaybackScreen(
         KcpPage(contentLane = KcpContentLane.Library) {
             val header: @Composable () -> Unit = { RecentHeader(onBack) }
             val categoryTabs: @Composable () -> Unit = {
-                LibraryCategoryTabs(
+                PadLibraryCategoryTabs(
                     items = RecentPlaybackCategory.entries,
-                    selectedItem = selectedCategory,
+                    selected = selectedCategory,
                     label = RecentPlaybackCategory::label,
-                    onItemSelected = {
+                    onSelected = {
                         sortExpanded = false
                         songsState = songsState.cancelSearch().exitSelection()
                         selectedCategory = it
@@ -280,40 +283,37 @@ private fun RecentSongsContent(
                     onDone = { onStateChange(state.exitSelection()) },
                 )
 
-                            else -> LibraryListToolbar(
+                            else -> PadSongListToolbar(
                     songCount = entries.size,
                     onPlayAll = {
                         displayedQueue.takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
                     },
-                    actions = listOf(
-                        LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = {
-                            onSortExpandedChange(false)
-                            onStateChange(state.activateSearch())
-                        }),
-                        LibraryToolbarAction("排序", LibraryIconGraphic.Sort, onClick = {
-                            onSortExpandedChange(!sortExpanded)
-                        }, triggerAnchoredContent = {
-                            LibrarySortPicker(
-                                expanded = sortExpanded && !state.search.isActive && !state.selection.isActive,
-                                presentation = presentation,
-                                state = state.sortState,
-                                options = recentSongSortOptions,
-                                onOptionSelected = { option ->
-                                    onStateChange(state.selectSort(option.id))
-                                    onSortExpandedChange(false)
-                                },
-                                onDismissRequest = { onSortExpandedChange(false) },
-                            )
-                        }),
-                        LibraryToolbarAction("管理", LibraryIconGraphic.Manage, onClick = {
-                            onSortExpandedChange(false)
-                            onStateChange(state.enterSelection())
-                        }),
-                    ),
-                    playAllContentDescription = "播放全部最近播放歌曲",
+                    onSearchClick = {
+                        onSortExpandedChange(false)
+                        onStateChange(state.activateSearch())
+                    },
+                    onSortClick = { onSortExpandedChange(!sortExpanded) },
+                    onManageClick = {
+                        onSortExpandedChange(false)
+                        onStateChange(state.enterSelection())
+                    },
+                    sortExpanded = sortExpanded,
+                    sortPickerContent = {
+                        LibrarySortPicker(
+                            expanded = sortExpanded && !state.search.isActive && !state.selection.isActive,
+                            presentation = presentation,
+                            state = state.sortState,
+                            options = recentSongSortOptions,
+                            onOptionSelected = { option ->
+                                onStateChange(state.selectSort(option.id))
+                                onSortExpandedChange(false)
+                            },
+                            onDismissRequest = { onSortExpandedChange(false) },
+                        )
+                    },
                             )
                         }
-                        com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
+                        PadSongTableHeader()
                     }
                 }
                 when {

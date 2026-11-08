@@ -69,6 +69,8 @@ import com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectSnapshotResul
 import com.wenking.samoyedmusic.feature.entitydetail.remote.KugouArtistDetailEvidence
 import com.wenking.samoyedmusic.feature.entitydetail.remote.KugouArtistDetailRemoteDataSource
 import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
+import com.wenking.samoyedmusic.feature.library.components.PadLibraryCategoryTabs
+import com.wenking.samoyedmusic.feature.library.components.PadLibrarySegmentedControl
 import com.wenking.samoyedmusic.feature.library.components.LibraryEmptyState
 import com.wenking.samoyedmusic.feature.library.components.LibraryIcon
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
@@ -128,47 +130,13 @@ internal fun PadFavoritesHeader(
             )
         }
 
-        // Center: Segmented Control (Figma Segmented_Control_Instance)
-        Row(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .height(44.dp)
-                .clip(RoundedCornerShape(100.dp))
-                .background(Color(0xFFF8FCFF).copy(alpha = 0.85f))
-                .border(1.dp, Color(0xFFEAF8FF), RoundedCornerShape(100.dp))
-                .padding(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FavoriteCollectionSegment.entries.forEach { segment ->
-                val active = segment == selectedCollection
-                Box(
-                    modifier = Modifier
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(100.dp))
-                        .background(
-                            if (active) Color.White.copy(alpha = 0.96f)
-                            else Color.Transparent,
-                        )
-                        .then(
-                            if (active) Modifier.border(
-                                1.dp,
-                                Color(0xFF00A8FF).copy(alpha = 0.26f),
-                                RoundedCornerShape(100.dp),
-                            ) else Modifier,
-                        )
-                        .clickable { onCollectionSelected(segment) }
-                        .padding(horizontal = 24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = segment.label,
-                        fontSize = 15.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) Color(0xFF00A8FF) else Color(0xFF64748B),
-                    )
-                }
-            }
-        }
+        PadLibrarySegmentedControl(
+            items = FavoriteCollectionSegment.entries,
+            selected = selectedCollection,
+            label = FavoriteCollectionSegment::label,
+            onSelected = onCollectionSelected,
+            modifier = Modifier.align(Alignment.Center),
+        )
 
         // Right: Right_Spacer
         Spacer(
@@ -187,45 +155,13 @@ internal fun AccountFavoriteCategoryTabs(
     selected: AccountFavoriteCategory,
     onSelected: (AccountFavoriteCategory) -> Unit,
     modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(LibraryDensity.categoryTabsHeight)
-            .padding(horizontal = 48.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AccountFavoriteCategory.entries.forEach { category ->
-            val active = category == selected
-            Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onSelected(category) }
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = category.title,
-                    fontSize = 15.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    color = if (active) Color(0xFF00A8FF) else Color(0xFF64748B),
-                )
-                Box(
-                    modifier = Modifier
-                        .width(28.dp)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(
-                            if (active) Color(0xFF00A8FF)
-                            else Color.Transparent,
-                        ),
-                )
-            }
-        }
-    }
-}
+) = PadLibraryCategoryTabs(
+    items = AccountFavoriteCategory.entries,
+    selected = selected,
+    label = AccountFavoriteCategory::title,
+    onSelected = onSelected,
+    modifier = modifier,
+)
 
 /**
  * Secondary Tabs for Purchased: [数字专辑, 付费单曲] (Figma 1354:8819)

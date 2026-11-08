@@ -260,6 +260,7 @@ data class LocalArtistCollection(
     val artist: String,
     val songCount: Int,
     val artworkStyle: LocalArtworkStyle,
+    val artworkUrl: String? = null,
     val section: LocalDownloadSection = LocalDownloadSection.Local,
 )
 
@@ -269,6 +270,7 @@ data class LocalAlbumCollection(
     val artist: String,
     val songCount: Int,
     val artworkStyle: LocalArtworkStyle,
+    val artworkUrl: String? = null,
     val section: LocalDownloadSection = LocalDownloadSection.Local,
 )
 
@@ -303,6 +305,7 @@ private fun groupArtists(
                 artist = artist,
                 songCount = groupedTracks.size,
                 artworkStyle = groupedTracks.first().artworkStyle,
+                artworkUrl = groupedTracks.firstNotNullOfOrNull { it.asPlaybackSong().artworkUrl },
                 section = section,
             )
         }
@@ -329,6 +332,7 @@ private fun groupAlbums(
             artist = identity.second,
             songCount = groupedTracks.size,
             artworkStyle = groupedTracks.first().artworkStyle,
+            artworkUrl = groupedTracks.firstNotNullOfOrNull { it.asPlaybackSong().artworkUrl },
             section = section,
         )
     }.sortedWith(

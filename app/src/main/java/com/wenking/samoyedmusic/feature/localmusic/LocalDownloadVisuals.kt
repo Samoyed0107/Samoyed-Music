@@ -32,12 +32,12 @@ internal fun LocalHeader(
 ) {
     Box(Modifier.fillMaxWidth().height(LibraryDensity.topUtilityHeight)) {
         LibraryCircleAction(LibraryIconGraphic.Back, "返回我的", onBack, Modifier.align(Alignment.CenterStart))
-        LibrarySegmentedControl(
+        PadLibrarySegmentedControl(
             LocalDownloadSection.entries,
             selectedSection,
             LocalDownloadSection::label,
             onSectionSelected,
-            Modifier.align(Alignment.Center).width(320.dp),
+            Modifier.align(Alignment.Center),
         )
         if (onMore != null) {
             LibraryCircleAction(LibraryIconGraphic.More, "本地音乐更多操作", onMore, Modifier.align(Alignment.CenterEnd))

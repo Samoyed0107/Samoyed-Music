@@ -151,7 +151,7 @@ class LibrarySongRowGrammarTest {
     fun localAndDownloadCategoriesEachHaveOnePrimaryVerticalScrollOwner() {
         val screen = source("localmusic/LocalDownloadScreen.kt")
         val songs = section(screen, "private fun LocalSongsContent(", "private fun LazyListScope.localTrackRows(")
-        val browse = section(screen, "private fun LocalBrowseList(", "private fun LocalBrowseRow(")
+        val browse = section(screen, "private fun LocalBrowseGrid(", "private fun LocalBrowseRow(")
 
         assertSingleLazyOwner(songs)
         assertSingleLazyOwner(browse)

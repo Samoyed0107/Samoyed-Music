@@ -29,6 +29,11 @@ import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.library.components.*
+import com.wenking.samoyedmusic.feature.favorite.PadSongListToolbar
+import com.wenking.samoyedmusic.feature.favorite.PadSongTableHeader
+import com.wenking.samoyedmusic.feature.favorite.ArtistGridCard
+import com.wenking.samoyedmusic.feature.favorite.AlbumGridCard
+import com.wenking.samoyedmusic.feature.favorite.MvGridCard
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
@@ -355,15 +360,16 @@ fun LocalDownloadScreen(
                 }
             }
             val categoryTabs: @Composable () -> Unit = {
-                LibraryCategoryTabs(
+                PadLibraryCategoryTabs(
                     items = availableCategories,
-                    selectedItem = activeCategory,
+                    selected = activeCategory,
                     label = LocalMediaCategory::label,
-                    onItemSelected = { category ->
+                    onSelected = { category ->
                         selectedCategory = category
                         resetSongModes()
                     },
-                    modifier = Modifier.width(320.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    centered = true,
                 )
                 Spacer(Modifier.height(KcpSpacing.xs))
             }
@@ -576,32 +582,26 @@ private fun LocalSongsContent(
                 onDone = { onSelectionStateChange(selectionState.exit()) },
             )
 
-                        else -> LibraryListToolbar(
+                        else -> PadSongListToolbar(
                 songCount = tracks.size,
                 onPlayAll = { if (playbackEntries.isNotEmpty()) onPlayQueueEntries(playbackEntries, 0) },
-                actions = listOf(
-                    LibraryToolbarAction("搜索", LibraryIconGraphic.Search, { onSearchStateChange(searchState.activate()) }),
-                    LibraryToolbarAction(
-                        "排序",
-                        LibraryIconGraphic.Sort,
-                        { onSortExpandedChange(!sortExpanded) },
-                        triggerAnchoredContent = {
-                            LibrarySortPicker(
-                                expanded = sortExpanded,
-                                presentation = sortPresentation,
-                                state = sortState,
-                                options = sortOptions,
-                                onOptionSelected = onSortOptionSelected,
-                                onDismissRequest = { onSortExpandedChange(false) },
-                            )
-                        },
-                    ),
-                    LibraryToolbarAction("管理", LibraryIconGraphic.Manage, { onSelectionStateChange(selectionState.enter()) }),
-                ),
-                playAllContentDescription = "播放当前本地或下载歌曲",
+                onSearchClick = { onSearchStateChange(searchState.activate()) },
+                onSortClick = { onSortExpandedChange(!sortExpanded) },
+                onManageClick = { onSelectionStateChange(selectionState.enter()) },
+                sortExpanded = sortExpanded,
+                sortPickerContent = {
+                    LibrarySortPicker(
+                        expanded = sortExpanded,
+                        presentation = sortPresentation,
+                        state = sortState,
+                        options = sortOptions,
+                        onOptionSelected = onSortOptionSelected,
+                        onDismissRequest = { onSortExpandedChange(false) },
+                    )
+                },
                         )
                     }
-                    com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
+                    PadSongTableHeader()
                 }
             }
             if (activeDownloads.isNotEmpty()) {
@@ -865,8 +865,24 @@ private fun DownloadedVideosContent(
                     item("download-video-completed-heading") { DownloadedVideoLibraryMessage("已下载") }
                     item("download-video-count") { LibraryBrowseCount("${state.rows.size}个视频") }
                 }
-                items(state.rows, key = { it.operationId.value }) { item ->
-                    DownloadedVideoRow(item = item, onVideoClick = onVideoClick)
+                items(state.rows.chunked(4), key = { "videos:${it.first().operationId.value}" }) { row ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        row.forEach { video ->
+                            val presentation = remember(video) { downloadedVideoRowPresentation(video) }
+                            MvGridCard(
+                                title = presentation.title,
+                                subtitle = presentation.metadataLabel,
+                                durationText = null,
+                                artworkUrl = null,
+                                onClick = if (presentation.isPlayable) { { onVideoClick(video.operationId) } } else null,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
             }
         }
@@ -1041,13 +1057,14 @@ private fun LocalArtistsBrowse(
     categoryTabs: @Composable () -> Unit,
     footer: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
-) = LocalBrowseList(artists.size, header, categoryTabs, footer, modifier) { index ->
+) = LocalBrowseGrid(artists.size, header, categoryTabs, footer, modifier) { index, cardModifier ->
     val artist = artists[index]
-    LocalBrowseRow(
-        title = artist.artist,
+    ArtistGridCard(
+        name = artist.artist,
         subtitle = "${artist.songCount} 首歌曲",
-        artworkStyle = artist.artworkStyle,
-        onClick = onArtistSelected?.let { callback -> { callback(artist) } },
+        artworkUrl = artist.artworkUrl,
+        onClick = { onArtistSelected?.invoke(artist) },
+        modifier = cardModifier,
     )
 }
 
@@ -1059,31 +1076,40 @@ private fun LocalAlbumsBrowse(
     categoryTabs: @Composable () -> Unit,
     footer: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
-) = LocalBrowseList(albums.size, header, categoryTabs, footer, modifier) { index ->
+) = LocalBrowseGrid(albums.size, header, categoryTabs, footer, modifier) { index, cardModifier ->
     val album = albums[index]
-    LocalBrowseRow(
+    AlbumGridCard(
         title = album.album,
         subtitle = "${album.artist} · ${album.songCount} 首歌曲",
-        artworkStyle = album.artworkStyle,
+        artworkUrl = album.artworkUrl,
         onClick = onAlbumSelected?.let { callback -> { callback(album) } },
+        modifier = cardModifier,
     )
 }
 
 @Composable
-private fun LocalBrowseList(
+private fun LocalBrowseGrid(
     itemCount: Int,
     header: @Composable () -> Unit,
     categoryTabs: @Composable () -> Unit,
     footer: (@Composable () -> Unit)?,
     modifier: Modifier,
-    item: @Composable (Int) -> Unit,
+    item: @Composable (Int, Modifier) -> Unit,
 ) {
-    LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item("local-header") { header() }
         stickyHeader("local-categories") {
             Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) { categoryTabs() }
         }
-        items(itemCount) { index -> item(index) }
+        items((0 until itemCount).chunked(5)) { indices ->
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                indices.forEach { index -> item(index, Modifier.weight(1f)) }
+                repeat(5 - indices.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
         footer?.let { footerContent -> item("local-footer") { footerContent() } }
     }
 }
