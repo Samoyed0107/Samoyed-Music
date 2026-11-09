@@ -60,6 +60,8 @@ class KugouProfileRepositoryTest {
         assertNull(snapshot.providerReturnedUserId)
         assertNull(snapshot.nickname)
         assertNull(snapshot.avatarUrl)
+        assertNull(snapshot.backgroundUrl)
+        assertNull(snapshot.staticBackgroundUrl)
         assertNull(snapshot.signature)
         assertNull(snapshot.birthday)
         assertNull(snapshot.province)
@@ -69,6 +71,21 @@ class KugouProfileRepositoryTest {
         assertNull(snapshot.followerCount)
         assertNull(snapshot.visitorCount)
         assertEquals("N", snapshot.username)
+    }
+
+    @Test fun providerBackgroundFieldsAreOptionalAndDoNotInvalidateOtherProfileFields() = runBlocking {
+        val images = success("""{"status":1,"data":{"userid":"10042","nickname":"Current","bg_pic":" https://img.example/background.jpg ","static_pic":"https://img.example/still.png"}}""")
+        assertEquals("https://img.example/background.jpg", images.backgroundUrl)
+        assertEquals("https://img.example/still.png", images.staticBackgroundUrl)
+
+        val relative = success("""{"status":1,"data":{"nickname":"Relative","bg_pic":"bg/path.webp","static_pic":""}}""")
+        assertEquals("bg/path.webp", relative.backgroundUrl)
+        assertNull(relative.staticBackgroundUrl)
+
+        val malformed = success("""{"status":1,"data":{"nickname":"Keeps Profile","bg_pic":{"unexpected":"shape"},"static_pic":123}}""")
+        assertEquals("Keeps Profile", malformed.nickname)
+        assertNull(malformed.backgroundUrl)
+        assertNull(malformed.staticBackgroundUrl)
     }
 
     @Test fun acceptedAliasesAndGenderSemantics() = runBlocking {

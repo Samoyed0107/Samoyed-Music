@@ -224,6 +224,13 @@ private fun ProfileIdentityHeader(projection: ProfileIdentityProjection) {
         shape = RoundedCornerShape(KcpRadii.xl),
         modifier = Modifier.fillMaxWidth(),
     ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            ProfileBackgroundLayer(
+                backgroundUrl = projection.backgroundUrl,
+                staticBackgroundUrl = projection.staticBackgroundUrl,
+                scrimColor = Color.White.copy(alpha = 0.80f),
+                modifier = Modifier.matchParentSize(),
+            )
         Row(
             modifier = Modifier.padding(horizontal = KcpSpacing.xl, vertical = KcpSpacing.lg),
             verticalAlignment = Alignment.CenterVertically,
@@ -257,6 +264,7 @@ private fun ProfileIdentityHeader(projection: ProfileIdentityProjection) {
                 )
             }
             ProfileBadge("账号 ID 已验证")
+        }
         }
     }
 }

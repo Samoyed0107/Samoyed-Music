@@ -84,6 +84,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySortPicker
 import com.wenking.samoyedmusic.feature.library.components.collectionPickerPresentation
 import com.wenking.samoyedmusic.feature.playlist.OwnedPlaylistSort
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileProviderSnapshot
+import com.wenking.samoyedmusic.feature.profile.ProfileBackgroundLayer
 import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 
@@ -224,6 +225,12 @@ fun LibraryScreen(
                             avatarUrl = profileSnapshot
                                 ?.takeIf { it.accountIdentity == verifiedAccountIdentity }
                                 ?.avatarUrl,
+                            backgroundUrl = profileSnapshot
+                                ?.takeIf { it.accountIdentity == verifiedAccountIdentity }
+                                ?.backgroundUrl,
+                            staticBackgroundUrl = profileSnapshot
+                                ?.takeIf { it.accountIdentity == verifiedAccountIdentity }
+                                ?.staticBackgroundUrl,
                             onClick = onProfileClick,
                         )
                     }
@@ -475,6 +482,8 @@ internal fun MyMilkyGlassCard(
 private fun MyIdentityHeader(
     identity: MyIdentity,
     avatarUrl: String?,
+    backgroundUrl: String?,
+    staticBackgroundUrl: String?,
     onClick: () -> Unit,
     enabled: Boolean = true,
 ) {
@@ -487,6 +496,12 @@ private fun MyIdentityHeader(
         enabled = enabled,
         contentDescription = "打开个人主页",
     ) {
+        ProfileBackgroundLayer(
+            backgroundUrl = backgroundUrl,
+            staticBackgroundUrl = staticBackgroundUrl,
+            scrimColor = Color.White.copy(alpha = 0.78f),
+            modifier = Modifier.matchParentSize(),
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()

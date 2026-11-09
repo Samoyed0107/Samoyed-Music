@@ -55,6 +55,8 @@ object Stage1ProfileData {
 data class ProfileIdentityProjection(
     val identity: MyIdentity,
     val avatarUrl: String?,
+    val backgroundUrl: String?,
+    val staticBackgroundUrl: String?,
     val statusMessage: String,
 )
 
@@ -81,6 +83,8 @@ fun profileIdentityProjection(
             vipLabel = "会员状态未接入",
         ),
         avatarUrl = snapshot?.avatarUrl?.takeIf(String::isNotBlank),
+        backgroundUrl = snapshot?.backgroundUrl?.takeIf(String::isNotBlank),
+        staticBackgroundUrl = snapshot?.staticBackgroundUrl?.takeIf(String::isNotBlank),
         statusMessage = status,
     )
 }
