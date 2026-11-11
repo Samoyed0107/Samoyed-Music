@@ -61,7 +61,7 @@ class LitePlaylistOwnedRuntimeVerticalTest {
         }
     }
 
-    @Test fun absentOrUnqualifiedCurrentOwnedIdentityCannotDispatch() = runBlocking {
+    @Test fun publicMetadataUsesSourceDerivedAnonymousContextWithoutRegisteredIdentity() = runBlocking {
         prefs.edit().clear().commit()
         KugouLitePlaylistDetailVerticalTest.Loopback(body).use { server ->
             val client = com.wenking.samoyedmusic.data.remote.kugou.newKugouLitePlaylistDetailHttpClient()
@@ -70,14 +70,17 @@ class LitePlaylistOwnedRuntimeVerticalTest {
                     context, KugouHttpClient(client),
                     KugouLitePlaylistDetailRequestFactory(server.endpoint.toHttpUrl()) { 1700000000 },
                 )
-                assertTrue(repo.loadMetadata(target) is RemoteDataResult.Failure)
-                assertTrue(server.requests.isEmpty())
+                assertTrue(repo.loadMetadata(target) is RemoteDataResult.Success)
+                assertEquals(1, server.requests.size)
+                val anonymous = requireNotNull(LitePlaylistOwnedRuntime(context).currentDetailContext())
+                assertEquals(com.wenking.samoyedmusic.core.lite.Lite529MidDeriver.privacyDenied(), anonymous.mid)
+                assertEquals("-", anonymous.dfid)
                 prefs.edit().putString("mid", "12345")
                     .putString("install_uuid", "01234567-89ab-4cde-8123-456789abcdef")
                     .putString("mid_provenance", "UNKNOWN").commit()
-                assertNull(LitePlaylistOwnedRuntime(context).currentDetailContext())
-                assertTrue(repo.loadMetadata(target) is RemoteDataResult.Failure)
-                assertTrue(server.requests.isEmpty())
+                assertEquals(anonymous.mid, LitePlaylistOwnedRuntime(context).currentDetailContext()?.mid)
+                assertTrue(repo.loadMetadata(target) is RemoteDataResult.Success)
+                assertEquals(2, server.requests.size)
             } finally {
                 client.connectionPool.evictAll()
                 client.dispatcher.executorService.shutdown()

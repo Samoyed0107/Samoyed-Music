@@ -488,7 +488,6 @@ class ProductionAuthRuntimes private constructor(
                     val mid = registered.mid
                     val dfid = registered.dfid
                     if (
-                        registered.midProvenance == MidProvenance.SOURCE_VERIFIED_SAMOYED &&
                         mid != null && mid.isNotEmpty() && mid.all(Char::isDigit) &&
                         dfid != null && LiteDfidRules.isValid(dfid)
                     ) {

@@ -1,23 +1,28 @@
 package com.wenking.samoyedmusic.data.remote.kugou
 
 import android.content.Context
+import com.wenking.samoyedmusic.core.lite.Lite529MidDeriver
+import com.wenking.samoyedmusic.core.lite.SamoyedLiteRegistrationStore
 import java.security.MessageDigest
 
 /**
  * Read-only VIDEO-1 projection of the accepted Samoyed-owned Lite 5.2.9 registration store.
  *
- * This reader shares the accepted Audio registration persistence contract. It never registers,
- * mutates, resets, or invents credentials. Missing or partial state is not playback authority.
+ * This reader shares Lite registration persistence, but can construct the
+ * separate anonymous video request profile without registered DFID. It never
+ * registers or grants content rights; the Provider still decides the source.
  */
 internal class LiteVideoRegisteredAuthorityStore(
     context: Context,
 ) : LiteVideoRealPlaybackAuthorityProvider {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     override fun current(): LiteVideoRealPlaybackAuthority? {
         val snapshot = prefs.all
         val identity = LiteVideoRegisteredIdentity(
-            installUuid = snapshot[KEY_INSTALL_UUID] as? String,
+            installUuid = (snapshot[KEY_INSTALL_UUID] as? String)
+                ?: SamoyedLiteRegistrationStore(appContext).identity().installUuid,
             generation = (snapshot[KEY_GENERATION] as? Long) ?: 0L,
             recoveryGeneration = (snapshot[KEY_RECOVERY_GENERATION] as? Long) ?: 0L,
             credentialEpoch = (snapshot[KEY_CREDENTIAL_EPOCH] as? Long) ?: 0L,
@@ -60,9 +65,10 @@ internal fun LiteVideoRegisteredIdentity.toPlaybackAuthorityOrNull(): LiteVideoR
                     Character.getType(character) in LITE_REGISTERED_DFID_FORBIDDEN_TYPES
             }
     } ?: return null
-    if (midProvenance != SOURCE_VERIFIED_MID_PROVENANCE) return null
+    // Existing own MID/DFID can be checked by Provider directly. The local
+    // provenance string is bookkeeping, not a server authorization token.
     val effectiveGeneration = maxOf(generation, recoveryGeneration)
-    if (effectiveGeneration <= 0L || credentialEpoch < 0L) return null
+    if (effectiveGeneration < 0L || credentialEpoch < 0L) return null
 
     return LiteVideoRealPlaybackAuthority(
         deviceContext = LiteVideoDeviceContext(
@@ -81,11 +87,24 @@ internal fun LiteVideoRegisteredIdentity.toPlaybackAuthorityOrNull(): LiteVideoR
 
 internal fun LiteVideoRegisteredIdentity.toAnonymousPlaybackAuthorityOrNull(): LiteVideoRealPlaybackAuthority? {
     val uuid = installUuid?.takeIf(String::isNotBlank) ?: return null
-    val anonymousMid = mid?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) } ?: return null
-    if (midProvenance != SOURCE_VERIFIED_MID_PROVENANCE) return null
+    // Accepted anonymous Lite profile uses a deterministic, protocol-derived
+    // privacy-denied MID and dfid='-'. No completed registration is required.
+    val anonymousMid = (if (midProvenance == SOURCE_VERIFIED_MID_PROVENANCE) mid else null)
+        ?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+        ?: Lite529MidDeriver.privacyDenied()
     val effectiveGeneration = maxOf(generation, recoveryGeneration)
-    if (effectiveGeneration <= 0L || credentialEpoch < 0L) return null
-    if (!dfid.isNullOrBlank() && dfid != "-") return null
+    if (effectiveGeneration < 0L || credentialEpoch < 0L) return null
+    // A malformed/stale stored DFID must not also suppress the independent
+    // anonymous video source. Only a complete registered device context
+    // excludes it; the anonymous request never forwards that DFID.
+    val registeredDfid = dfid?.takeIf {
+        it.isNotBlank() && it != "-" && it.length <= 256 &&
+            it.none { character ->
+                character.isWhitespace() ||
+                    Character.getType(character) in LITE_REGISTERED_DFID_FORBIDDEN_TYPES
+            }
+    }
+    if (registeredDfid != null) return null
 
     return LiteVideoRealPlaybackAuthority(
         deviceContext = LiteVideoDeviceContext(

@@ -22,6 +22,17 @@ class KugouLitePlaylistDetailRepositoryTest {
         assertEquals(listOf("华语"), result.value.tags)
     }
 
+    @Test fun optionalMetadataErrorsDoNotEraseValidPlaylistIdentity() {
+        val response = """{"status":1,"data":[{"specialid":6409645,"name":"离线歌单","count":2,
+            "musiclib_tags":{"unexpected":true},"intro":{},"list_create_userid":"invalid"}]}"""
+        val result = parser.parse(response, target) as RemoteDataResult.Success
+        assertEquals("离线歌单", result.value.title)
+        assertEquals(2, result.value.detailCount)
+        assertTrue(result.value.tags.isEmpty())
+        assertNull(result.value.description)
+        assertNull(result.value.creatorId)
+    }
+
     @Test fun originalSuccessMayOmitErrorCodeButPresentCodesRemainStrict() {
         assertTrue(parser.parse(success.replace("\"error_code\":0,", ""), target) is RemoteDataResult.Success)
         for (code in listOf("null", "\"0\"", "0.0", "true", "20006"))

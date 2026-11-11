@@ -10,7 +10,7 @@ class KugouLiteSearchSuggestionV3ResponseParserTest {
     private val parser = KugouLiteSearchSuggestionV3ResponseParser()
 
     @Test
-    fun iconsZeroAndThreeProduceOrderedTextDeduplicatedSuggestions() {
+    fun unknownIconStillProducesValidHintTextInOriginalOrder() {
         val result = parser.parse(
             """
             {
@@ -32,7 +32,7 @@ class KugouLiteSearchSuggestionV3ResponseParserTest {
         ) as RemoteDataResult.Success<List<SearchSuggestion>>
 
         assertEquals(
-            listOf("Secret Base", "Secret", "Secret Base ～君がくれたもの～"),
+            listOf("Secret Base", "Secret", "ignored", "Secret Base ～君がくれたもの～"),
             result.value.map(SearchSuggestion::text),
         )
         assertEquals(result.value.size, result.value.map(SearchSuggestion::id).distinct().size)

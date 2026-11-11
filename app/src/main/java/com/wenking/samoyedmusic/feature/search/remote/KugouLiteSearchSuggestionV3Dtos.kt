@@ -43,7 +43,8 @@ internal class KugouLiteSearchSuggestionV3ResponseParser(
         val suggestions = ArrayList<SearchSuggestion>()
         envelope.data.orEmpty().forEach { group ->
             group.recordDatas.orEmpty().forEach { record ->
-                if (record.icon != 0 && record.icon != 3) return@forEach
+                // Icon is presentation metadata, not a provider capability gate.
+                // Unknown future icon types still carry valid HintInfo text.
                 val text = record.hintInfo?.takeIf(String::isNotBlank) ?: return@forEach
                 if (!seenText.add(text)) return@forEach
                 suggestions += SearchSuggestion(

@@ -185,10 +185,12 @@ class MvCollectOwner(
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 require(modelClass.isAssignableFrom(MvCollectOwner::class.java))
-                // A scoped backend profile; release candidate writes stay disabled.
+                // Reading a real account collection is not a mutation and must
+                // not be globally disabled merely because this is a Release APK.
+                // Write operations retain independent, evidence-bound admission.
                 val allowed = if (com.wenking.samoyedmusic.BuildConfig.DEBUG) setOf(profile) else emptySet()
                 val gate = MvCollectProviderGate(
-                    readAccepted = allowed,
+                    readAccepted = setOf(profile),
                     collectAccepted = allowed,
                     cancelAccepted = allowed,
                 )

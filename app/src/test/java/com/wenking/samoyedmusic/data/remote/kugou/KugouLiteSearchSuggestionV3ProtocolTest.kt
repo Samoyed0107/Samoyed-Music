@@ -58,36 +58,33 @@ class KugouLiteSearchSuggestionV3ProtocolTest {
     }
 
     @Test
-    fun ownedIdentity_requiresSamoyedVerifiedMidAndFallsBackOnlyDfidToDash() {
-        val fallback = ownedLiteSearchSuggestionIdentity(
-            mid = "1234567890",
-            midProvenance = "SOURCE_VERIFIED_SAMOYED",
-            dfid = null,
-        )
-        val explicit = ownedLiteSearchSuggestionIdentity(
+    fun unregisteredPhoneUsesSourceDerivedAnonymousMidWithoutRegistrationGate() {
+        val registered = ownedLiteSearchSuggestionIdentity(
             mid = "1234567890",
             midProvenance = "SOURCE_VERIFIED_SAMOYED",
             dfid = "samoyed-owned-dfid",
         )
-
-        assertEquals("1234567890", fallback?.mid)
-        assertEquals("-", fallback?.dfid)
-        assertEquals("-", fallback?.uuid)
-        assertEquals("samoyed-owned-dfid", explicit?.dfid)
-        assertNull(
-            ownedLiteSearchSuggestionIdentity(
-                mid = "1234567890",
-                midProvenance = "UNKNOWN",
-                dfid = "borrowed",
-            ),
+        val unregistered = ownedLiteSearchSuggestionIdentity(
+            mid = "9999999999",
+            midProvenance = "UNKNOWN",
+            dfid = "unverified-device",
         )
-        assertNull(
-            ownedLiteSearchSuggestionIdentity(
-                mid = null,
-                midProvenance = "SOURCE_VERIFIED_SAMOYED",
-                dfid = null,
-            ),
+        val fresh = ownedLiteSearchSuggestionIdentity(
+            mid = null,
+            midProvenance = null,
+            dfid = null,
         )
+        assertEquals("1234567890", registered?.mid)
+        assertEquals("samoyed-owned-dfid", registered?.dfid)
+        val expectedAnonymousMid = com.wenking.samoyedmusic.core.lite.Lite529MidDeriver.privacyDenied()
+        assertEquals(expectedAnonymousMid, unregistered?.mid)
+        assertEquals("-", unregistered?.dfid)
+        assertEquals(expectedAnonymousMid, fresh?.mid)
+        assertEquals("-", fresh?.dfid)
+        assertEquals("-", fresh?.uuid)
+        val dispatched = fixtureFactory().create("晴天", requireNotNull(fresh))
+        assertEquals(expectedAnonymousMid, dispatched.url.queryParameter("mid"))
+        assertEquals("-", dispatched.url.queryParameter("dfid"))
     }
 
     private fun fixtureFactory() = KugouLiteSearchSuggestionV3RequestFactory(

@@ -53,26 +53,28 @@ internal class KugouLitePlaylistDetailResponseParser {
             diagnostic("fields=row:object,specialid:${row.kind("specialid")},name:${row.kind("name")},count:${row.kind("count")},global_collection_id:${row.kind("global_collection_id")},musiclib_tags:${row.kind("musiclib_tags")}")
             stage = "METADATA_FIELDS"
             require(row.integer("specialid", true) == target.specialId)
-            val gid = row.text("global_collection_id")
-            require(target.globalCollectionId == null || gid == target.globalCollectionId)
+            val gid = row.optionalText("global_collection_id")
+            require(target.globalCollectionId == null || gid == null || gid == target.globalCollectionId)
             val title = row.text("name")?.takeIf { it.isNotBlank() } ?: error("name")
             val count = row.integer("count", true)!!.also { require(it >= 0) }
             val tags = mutableListOf<String>()
-            row.text("tags")?.takeIf(String::isNotBlank)?.let(tags::add)
-            row.get("musiclib_tags")?.takeUnless { it.isJsonNull }?.let { value ->
-                require(value.isJsonArray)
-                value.asJsonArray.forEach { tag ->
-                    require(tag.isJsonObject)
-                    tag.asJsonObject.text("tag_name")?.takeIf(String::isNotBlank)?.let(tags::add)
+            // Optional presentation metadata must never invalidate otherwise
+            // well-formed playlist identity/title/count returned by Provider.
+            row.optionalText("tags")?.takeIf(String::isNotBlank)?.let(tags::add)
+            row.get("musiclib_tags")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?.forEach { tag ->
+                    if (tag.isJsonObject) {
+                        tag.asJsonObject.optionalText("tag_name")
+                            ?.takeIf(String::isNotBlank)?.let(tags::add)
+                    }
                 }
-            }
             RemoteDataResult.Success(
                 KugouPlaylistDetailEvidence(
                     nativeId = target.specialId.toString(), title = title,
-                    description = row.text("intro"), artworkUrl = safeLitePlaylistArtwork(row.text("pic")),
-                    detailCount = count, creatorName = row.text("list_create_username"),
-                    creatorId = row.scalarId("list_create_userid"),
-                    creatorArtworkUrl = safeLitePlaylistArtwork(row.text("create_user_pic")), tags = tags.distinct(),
+                    description = row.optionalText("intro"), artworkUrl = safeLitePlaylistArtwork(row.optionalText("pic")),
+                    detailCount = count, creatorName = row.optionalText("list_create_username"),
+                    creatorId = runCatching { row.scalarId("list_create_userid") }.getOrNull(),
+                    creatorArtworkUrl = safeLitePlaylistArtwork(row.optionalText("create_user_pic")), tags = tags.distinct(),
                 ),
             )
         }
@@ -146,6 +148,9 @@ private fun JsonObject.text(key: String): String? = get(key)?.takeUnless { it.is
     require(it.isJsonPrimitive && it.asJsonPrimitive.isString)
     it.asString
 }
+/** Badly typed optional presentation fields are absent, not fatal to a valid playlist. */
+private fun JsonObject.optionalText(key: String): String? =
+    get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 private fun JsonObject.scalarId(key: String): String? = get(key)?.takeUnless { it.isJsonNull }?.let {
     require(it.isJsonPrimitive && (it.asJsonPrimitive.isNumber || it.asJsonPrimitive.isString))
     it.asString.also { id -> require(id.matches(Regex("0|[1-9][0-9]*")) && id.toLongOrNull() != null) }

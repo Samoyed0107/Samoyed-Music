@@ -15,6 +15,7 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
 import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
 import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
 
@@ -31,12 +32,23 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
     private val shortVip: (suspend (LiteVipSourceRequest) -> LiteVipSourceResult)? = null,
     private val sessionGeneration: (() -> Any?)? = null,
     private val authenticatedAttempt: () -> Boolean = { true },
+    private val prepareLiteDevice: (suspend () -> Unit)? = null,
 ) : RemotePlaybackSourceRepository {
     override suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult {
         if (request.remoteBinding?.provenance != KugouBackendProvenance.Known(KugouBackend.LITE)) {
             return RemotePlaybackSourceResult.Failure(
                 RemotePlaybackSourceFailure.InvalidSource("Lite playback backend is unqualified."),
             )
+        }
+        // Acquire a source-backed device registration on first actual Lite
+        // playback use, not at Application startup and not behind a manual UI.
+        // Failure does NOT block other independent authenticated source routes.
+        try {
+            prepareLiteDevice?.invoke()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Provider paths report their own failures; never fabricate a DFID.
         }
         // Bind the whole high -> free -> short attempt to its initial Lite authority.
         // In particular, an A->B switch must not silently authorize B for A's queue attempt.
@@ -86,6 +98,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                     RemotePlaybackSourceFailure.VipRequired,
                     RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
                     RemotePlaybackSourceFailure.ResourceRedirect,
+                    RemotePlaybackSourceFailure.DeviceValidationRequired,
                 ) || knownVipFreeRejection
             LiteCdCampaignDiagnostics.freePathDecision(
                 freeFailure,
@@ -115,7 +128,14 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             val vipResult = if (shortResolver != null) shortResolver(sourceRequest) else vip(sourceRequest)
             if (!attemptCurrent()) return stale()
             return when (vipResult) {
-                is LiteVipSourceResult.Success -> RemotePlaybackSourceResult.Success(vipResult.source.playable)
+                is LiteVipSourceResult.Success -> {
+                    val source = vipResult.source
+                    if (source.effectiveQuality == AudioQuality.Standard &&
+                        source.resolvedQuality == AudioQuality.Standard &&
+                        source.playable.resolvedQuality == AudioQuality.Standard
+                    ) RemotePlaybackSourceResult.Success(source.playable)
+                    else RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.InvalidResponse)
+                }
                 is LiteVipSourceResult.Failure -> {
                     if (shortResolver != null) {
                         RemotePlaybackSourceResult.Failure(vipResult.failure.toRemoteFailure())
@@ -145,18 +165,15 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             return RemotePlaybackSourceResult.Success(vipResult.source.playable)
         }
         val failure = (vipResult as LiteVipSourceResult.Failure).failure
-        // An HTTP 400 never grants a VIP rendition. A separately authenticated/free
-        // Standard source may still be legitimately available on this device. Check it
-        // only in preference mode, under the same session-generation fence.
-        val rejectedPrivilege400 = failure is LiteVipSourceFailure.ProviderFailure &&
-            failure.statusCode == 400
+        // High-quality denial (including HTTP 400) never grants VIP audio.
+        // It also cannot deny an independently authorized Standard source:
+        // resolve each source on its own backend/session/provider merits.
         if (request.qualityIntent == RemotePlaybackQualityIntent.EXACT_MANUAL ||
-            (!rejectedPrivilege400 && failure !in setOf(
-                LiteVipSourceFailure.LoggedOut,
-                LiteVipSourceFailure.Restoring,
-                LiteVipSourceFailure.InsufficientEntitlement,
-                LiteVipSourceFailure.SourceUnavailable,
-            ))
+            failure in setOf(
+                LiteVipSourceFailure.WrongBackend,
+                LiteVipSourceFailure.InvalidIdentity,
+                LiteVipSourceFailure.StaleSession,
+            )
         ) {
             return RemotePlaybackSourceResult.Failure(failure.toRemoteFailure())
         }
@@ -177,14 +194,12 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
         if (freeResult is RemotePlaybackSourceResult.Success) {
             return RemotePlaybackSourceResult.Success(bindAuthenticatedFallback(freeResult.source))
         }
-        if (failure in setOf(
-                LiteVipSourceFailure.InsufficientEntitlement,
-                LiteVipSourceFailure.SourceUnavailable,
-            ) && (freeResult as? RemotePlaybackSourceResult.Failure)?.failure in setOf(
+        if ((freeResult as? RemotePlaybackSourceResult.Failure)?.failure in setOf(
                 RemotePlaybackSourceFailure.SourceMissing,
                 RemotePlaybackSourceFailure.VipRequired,
                 RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
                 RemotePlaybackSourceFailure.ResourceRedirect,
+                RemotePlaybackSourceFailure.DeviceValidationRequired,
             )
         ) {
             val freeFailure = (freeResult as RemotePlaybackSourceResult.Failure).failure

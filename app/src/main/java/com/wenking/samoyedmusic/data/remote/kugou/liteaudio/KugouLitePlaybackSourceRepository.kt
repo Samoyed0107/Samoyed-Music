@@ -34,7 +34,8 @@ internal fun readExistingLiteAudioRegistrationCredentials(context: Context): Lit
     val mid = prefs.getString("mid", null)
         ?.takeIf { it.matches(Regex("[0-9]{15,42}")) }
         ?: return null
-    if (prefs.getString("mid_provenance", null) != "SOURCE_VERIFIED_SAMOYED") return null
+    // A real DFID is required by this URL endpoint; a separate local provenance
+    // label is not a provider credential for an existing own MID/DFID pair.
     val epoch = prefs.getLong("credential_epoch", 0)
     val generation = maxOf(prefs.getLong("generation", 0), prefs.getLong("recovery_generation", 0))
     val credentialBinding = sha256("$install\u0000$epoch\u0000$generation\u0000$mid\u0000$dfid")
@@ -43,7 +44,7 @@ internal fun readExistingLiteAudioRegistrationCredentials(context: Context): Lit
         credentialEpoch = epoch,
         generation = generation,
         dfidPresent = true,
-        sourceVerifiedMid = true,
+        sourceVerifiedMid = prefs.getString("mid_provenance", null) == "SOURCE_VERIFIED_SAMOYED",
         credentialBindingSha256 = credentialBinding,
     )
     return runCatching {

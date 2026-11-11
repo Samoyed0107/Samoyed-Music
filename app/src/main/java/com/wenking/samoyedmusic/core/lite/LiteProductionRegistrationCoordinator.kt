@@ -6,7 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 
 /**
- * Explicit opt-in entry for normal Lite installs. Preflight is local-only.
+ * First legitimate Lite source use may acquire a device identity transparently.
  * No registration is triggered by app startup, login restore or installation.
  */
 class LiteProductionRegistrationCoordinator(
@@ -19,9 +19,22 @@ class LiteProductionRegistrationCoordinator(
 ) {
     fun preflight(): LiteRegistrationState = store.productionRegistrationState()
 
-    suspend fun registerWithConsent(confirmedByHuman: Boolean): LiteProductionRegistrationResult =
+    /**
+     * Called from a foreground-initiated Lite audio source resolution. Ordinary
+     * listeners do not need to find a developer-only initialization button.
+     * The durable one-shot and unknown-outcome defenses remain in force.
+     */
+    suspend fun ensureInitializedForLiteUse(): LiteProductionRegistrationResult =
+        performRegistration()
+
+    /** Legacy explicit dev/test entry is not used by the production UI. */
+    suspend fun registerWithConsent(confirmedByHuman: Boolean): LiteProductionRegistrationResult {
+        if (!confirmedByHuman) return LiteProductionRegistrationResult.CONSENT_REQUIRED
+        return performRegistration()
+    }
+
+    private suspend fun performRegistration(): LiteProductionRegistrationResult =
         withContext(Dispatchers.IO) {
-            if (!confirmedByHuman) return@withContext LiteProductionRegistrationResult.CONSENT_REQUIRED
             val registrationResult = synchronized(PRODUCTION_LOCK) {
                 when (preflight()) {
                     LiteRegistrationState.REGISTERED ->

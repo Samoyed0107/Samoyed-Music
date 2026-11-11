@@ -328,6 +328,11 @@ class PlaybackService : MediaSessionService() {
                             requireNotNull(playbackAuthRuntimes).lite.mediaAuthAvailability() is
                                 com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability.Available
                         },
+                        prepareLiteDevice = {
+                            (application as? com.wenking.samoyedmusic.SamoyedApplication)
+                                ?.liteProductionRegistration?.ensureInitializedForLiteUse()
+                            Unit
+                        },
                     )
                 } else {
                     KugouLitePlaybackSourceRepository.offline(this)

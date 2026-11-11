@@ -42,14 +42,17 @@ internal fun rememberRealMvCollectUi(
         KugouBackend.LITE -> KugouSessionNamespace.LITE
         null -> null
     }
-    val authorizedDebug = com.wenking.samoyedmusic.BuildConfig.DEBUG &&
+    val readAuthorized =
         selectedNamespace != null && context != null &&
         context.sessionNamespace == selectedNamespace &&
         context.sessionGeneration.namespace == selectedNamespace
+    // Reads are normal account functionality. Only independently unpromoted
+    // Provider mutations remain under the existing Debug acceptance gate.
+    val writesEnabled = com.wenking.samoyedmusic.BuildConfig.DEBUG && readAuthorized
     val target by produceState<MvCollectIdentity?>(
-        null, ref, relationSongRef, video?.title, authorizedDebug,
+        null, ref, relationSongRef, video?.title, readAuthorized,
     ) {
-        value = if (!authorizedDebug || ref == null) null else {
+        value = if (!readAuthorized || ref == null) null else {
             // A real provider song-to-MV relation is stronger than a catalog
             // title search. Search is a bounded fallback and requires exact ID equality.
             if (relationSongRef != null) {
@@ -68,7 +71,7 @@ internal fun rememberRealMvCollectUi(
         context?.sessionNamespace,
     ) {
         owner.refreshAuthBinding()
-        if (authorizedDebug && target != null) owner.refresh(requireNotNull(target))
+        if (readAuthorized && target != null) owner.refresh(requireNotNull(target))
     }
     val current = owner.state
     val matching = when (current) {
@@ -82,7 +85,7 @@ internal fun rememberRealMvCollectUi(
     var confirm by remember(ref, context?.accountIdentity, context?.sessionGeneration) {
         mutableStateOf<MvCollectState?>(null)
     }
-    if (confirm != null && authorizedDebug && target != null) {
+    if (confirm != null && writesEnabled && target != null) {
         val previous = confirm
         AlertDialog(
             onDismissRequest = { confirm = null },
@@ -105,25 +108,27 @@ internal fun rememberRealMvCollectUi(
     val displayedCollected = if (pendingDesired != null) pendingDesired == MvCollectState.Collected
         else known == MvCollectState.Collected
     val label = when {
-        !authorizedDebug -> "收藏状态未开放"
+        !readAuthorized -> "收藏状态不可读取"
         target == null -> "MV 关系待验证"
         pending -> if (pendingDesired == MvCollectState.Collected) "收藏中 · 待确认"
             else if (pendingDesired == MvCollectState.NotCollected) "取消中 · 待确认"
             else "读取中"
         known == MvCollectState.Collected -> "已收藏"
-        known == MvCollectState.NotCollected -> "收藏"
+        known == MvCollectState.NotCollected -> if (writesEnabled) "收藏" else "未收藏"
         current is MvCollectOwnerState.Ambiguous && matching -> "结果待核对"
         else -> "状态未知·重试"
     }
     return RealMvCollectUi(
         label = label,
         collected = displayedCollected,
-        enabled = authorizedDebug && target != null && !pending,
+        enabled = readAuthorized && target != null && !pending &&
+            (writesEnabled || known == null),
         onToggle = {
             val exact = target
-            if (authorizedDebug && exact != null && !pending) {
+            if (readAuthorized && exact != null && !pending) {
                 when (known) {
-                    MvCollectState.Collected, MvCollectState.NotCollected -> confirm = known
+                    MvCollectState.Collected, MvCollectState.NotCollected ->
+                        if (writesEnabled) confirm = known
                     else -> owner.refresh(exact)
                 }
             }

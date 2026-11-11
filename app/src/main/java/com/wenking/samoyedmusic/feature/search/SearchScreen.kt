@@ -24,10 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,8 +57,6 @@ import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
-import com.wenking.samoyedmusic.SamoyedApplication
-import com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult
 import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceState
 import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
@@ -97,12 +91,6 @@ internal fun SearchScreen(
     val suggestionStateOwner: SearchSuggestionStateOwner = viewModel(
         factory = SearchSuggestionStateOwner.factory(LocalContext.current.applicationContext),
     )
-    val appContext = LocalContext.current.applicationContext
-    val liteRegistration = remember(appContext) {
-        (appContext as? SamoyedApplication)?.liteProductionRegistration
-    }
-    var registrationDialogVisible by remember { mutableStateOf(false) }
-    var registrationMessage by remember { mutableStateOf<String?>(null) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val isShowingResults = state.contentState == SearchContentState.Results
@@ -252,46 +240,11 @@ internal fun SearchScreen(
                     showEmptyState = remoteState is SearchSuggestionRemoteState.Empty,
                     failure = (remoteState as? SearchSuggestionRemoteState.Failure)?.error,
                     identityNotReady = remoteState is SearchSuggestionRemoteState.IdentityNotReady,
-                    registrationMessage = registrationMessage.takeUnless {
-                        remoteState is SearchSuggestionRemoteState.Content ||
-                            remoteState is SearchSuggestionRemoteState.Empty
-                    },
                     onRetry = suggestionStateOwner::retryCurrentQuery,
-                    onRegistrationRequested = if (liteRegistration != null) {
-                        { registrationDialogVisible = true }
-                    } else null,
                     onSuggestionClick = { suggestion -> submitSelectedText(suggestion.text) },
                     modifier = Modifier.weight(1f),
                 )
-                if (registrationDialogVisible && liteRegistration != null) {
-                    LiteRegistrationConsentDialog(
-                        coordinator = liteRegistration,
-                        onDismiss = { registrationDialogVisible = false },
-                        onComplete = { result ->
-                            registrationDialogVisible = false
-                            registrationMessage = when (result) {
-                                LiteProductionRegistrationResult.PROVIDER_ACCEPTED ->
-                                    "Lite 设备身份注册成功，正在重新搜索"
-                                LiteProductionRegistrationResult.ALREADY_REGISTERED ->
-                                    "Lite 设备已注册"
-                                LiteProductionRegistrationResult.LOCAL_PREPARATION_FAILED ->
-                                    "本地设备信息准备失败，未发送注册请求"
-                                LiteProductionRegistrationResult.PROVIDER_REJECTED ->
-                                    "Lite 服务拒绝注册；不会自动重试"
-                                LiteProductionRegistrationResult.RECOVERY_NOT_SAFE ->
-                                    "注册结果未知；已停止重复发送"
-                                LiteProductionRegistrationResult.CONSENT_REQUIRED ->
-                                    "需要确认后才能注册"
-                                LiteProductionRegistrationResult.PROVIDER_ACCEPTED_AUTH_REFRESH_PENDING ->
-                                    "设备已注册，但 Lite 登录身份仍需重新验证"
-                            }
-                            if (result == LiteProductionRegistrationResult.PROVIDER_ACCEPTED ||
-                                result == LiteProductionRegistrationResult.PROVIDER_ACCEPTED_AUTH_REFRESH_PENDING ||
-                                result == LiteProductionRegistrationResult.ALREADY_REGISTERED
-                            ) suggestionStateOwner.retryCurrentQuery()
-                        },
-                    )
-                }
+
             }
 
             SearchContentState.Results -> when (effectiveResultCategory) {
@@ -908,16 +861,14 @@ private fun SearchSuggestionsContent(
     showEmptyState: Boolean,
     failure: RemoteDataError? = null,
     identityNotReady: Boolean = false,
-    registrationMessage: String? = null,
     onRetry: (() -> Unit)? = null,
-    onRegistrationRequested: (() -> Unit)? = null,
     onSuggestionClick: (SearchSuggestion) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val cardShape = RoundedCornerShape(20.dp)
 
     if (suggestions.isEmpty()) {
-        if (showEmptyState || failure != null || identityNotReady || registrationMessage != null) {
+        if (showEmptyState || failure != null || identityNotReady) {
             Box(
                 modifier = modifier
                     .fillMaxWidth()
@@ -936,8 +887,8 @@ private fun SearchSuggestionsContent(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = registrationMessage ?: if (identityNotReady) {
-                            "Lite 设备身份尚未初始化"
+                        text = if (identityNotReady) {
+                            "搜索建议暂不可用，请重试"
                         } else when (failure) {
                             RemoteDataError.Network, RemoteDataError.Timeout -> "网络连接失败，请重试"
                             RemoteDataError.AuthRequired -> "登录状态需要重新验证"
@@ -955,11 +906,6 @@ private fun SearchSuggestionsContent(
                     )
                     if (failure != null || identityNotReady) {
                         onRetry?.let { retry -> TextButton(onClick = retry) { Text("重试") } }
-                        if (identityNotReady) {
-                            onRegistrationRequested?.let { start ->
-                                TextButton(onClick = start) { Text("初始化 Lite 设备身份") }
-                            }
-                        }
                     }
                 }
             }
