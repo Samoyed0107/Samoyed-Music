@@ -52,102 +52,79 @@ class BackendPrivateAuthorityTest {
     }
 
     @Test
-    fun liteCollectionWriteAuthority_isPurposeEndpointIdentityAndGenerationBound_andProductionGated() {
+    fun liteCollectionWriteAuthority_isPurposeEndpointIdentityAndGenerationBound_withoutBuildTypeGate() {
         val lite = context(KugouSessionNamespace.LITE, "user-a")
         val admission = LiteAccountCollectionWriteAdmission(
             accountIdentity = lite.accountIdentity,
             sessionGeneration = lite.sessionGeneration,
             contract = LITE_V4_CREATE_OWNED_CONTRACT,
         )
-        val releaseGate = LiteAccountCollectionWriteProviderGate(
+        val createOnlyGate = LiteAccountCollectionWriteProviderGate(
             releaseAcceptedContracts = setOf(LITE_V4_CREATE_OWNED_CONTRACT),
-            debugTestableContracts = setOf(
-                LITE_V4_CREATE_OWNED_CONTRACT,
-                LITE_V4_SAVE_PLAYLIST_CONTRACT,
-                LITE_V3_DELETE_OWNED_CONTRACT,
-            ),
-            debugBuild = false,
         )
-        assertTrue(
-            accountLiteCollectionWriteAuthorityOrNull(KugouBackend.LITE, lite, admission, releaseGate) === lite,
-        )
+        assertTrue(accountLiteCollectionWriteAuthorityOrNull(KugouBackend.LITE, lite, admission, createOnlyGate) === lite)
         assertEquals(
             null,
             accountLiteCollectionWriteAuthorityOrNull(
-                KugouBackend.LITE,
-                lite,
+                KugouBackend.LITE, lite,
                 admission.copy(contract = LITE_V4_SAVE_PLAYLIST_CONTRACT),
-                releaseGate,
+                createOnlyGate,
             ),
         )
-        val testGate = releaseGate.copy(debugBuild = true)
-        assertTrue(
-            accountLiteCollectionWriteAuthorityOrNull(KugouBackend.LITE, lite, admission, testGate) === lite,
-        )
+
+        val productionGate = LiteAccountCollectionWriteProviderGate.PRODUCTION
         assertTrue(
             accountLiteCollectionWriteAuthorityOrNull(
-                KugouBackend.LITE,
-                lite,
+                KugouBackend.LITE, lite,
                 admission.copy(contract = LITE_V4_SAVE_PLAYLIST_CONTRACT),
-                testGate,
+                productionGate,
             ) === lite,
         )
-        assertEquals(
-            null,
-            accountLiteCollectionWriteAuthorityOrNull(KugouBackend.LITE, null, admission, testGate),
-        )
-        assertEquals(
-            null,
-            accountLiteCollectionWriteAuthorityOrNull(KugouBackend.STANDARD, lite, admission, testGate),
-        )
+        assertEquals(null, accountLiteCollectionWriteAuthorityOrNull(KugouBackend.LITE, null, admission, productionGate))
+        assertEquals(null, accountLiteCollectionWriteAuthorityOrNull(KugouBackend.STANDARD, lite, admission, productionGate))
         assertEquals(
             null,
             accountLiteCollectionWriteAuthorityOrNull(
                 KugouBackend.LITE,
                 lite.copy(sessionNamespace = KugouSessionNamespace.STANDARD),
-                admission,
-                testGate,
+                admission, productionGate,
             ),
         )
         assertEquals(
             null,
             accountLiteCollectionWriteAuthorityOrNull(
-                KugouBackend.LITE,
-                lite,
+                KugouBackend.LITE, lite,
                 admission.copy(accountIdentity = AccountIdentity(AccountProvider.KUGOU, "user-b")),
-                testGate,
+                productionGate,
             ),
         )
         assertEquals(
             null,
             accountLiteCollectionWriteAuthorityOrNull(
-                KugouBackend.LITE,
-                lite,
+                KugouBackend.LITE, lite,
                 admission.copy(sessionGeneration = SessionGeneration(2, KugouSessionNamespace.LITE)),
-                testGate,
+                productionGate,
             ),
         )
         assertEquals(
             null,
             accountLiteCollectionWriteAuthorityOrNull(
-                KugouBackend.LITE,
-                lite,
+                KugouBackend.LITE, lite,
                 admission.copy(contract = LITE_V5_SAVE_PLAYLIST_CANDIDATE_CONTRACT),
-                testGate,
+                productionGate,
             ),
         )
         assertEquals(
             null,
             accountLiteCollectionWriteAuthorityOrNull(
-                KugouBackend.LITE,
-                lite,
+                KugouBackend.LITE, lite,
                 admission.copy(
                     contract = LiteAccountCollectionWriteContract(
                         LiteAccountCollectionWriteOperation.CreateOwned,
                         "/unsupported",
                     ),
                 ),
-                testGate,
+                productionGate,
             ),
         )
         assertFalse(accountPrivateAuthorityAvailable(KugouBackend.LITE))

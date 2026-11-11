@@ -16,7 +16,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
@@ -148,7 +147,7 @@ internal fun LiteAlbumDetailDestination(
             optimisticDesired = null
         }
     }
-    val permitted = BuildConfig.DEBUG && !accountWritePending &&
+    val permitted = !accountWritePending &&
         accountContext?.sessionNamespace == KugouSessionNamespace.LITE &&
         accountContext.sessionGeneration.namespace == KugouSessionNamespace.LITE
     val collectionLabel = when (optimisticDesired) {

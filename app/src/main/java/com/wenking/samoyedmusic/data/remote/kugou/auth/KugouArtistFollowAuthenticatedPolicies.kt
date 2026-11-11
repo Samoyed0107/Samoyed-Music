@@ -95,17 +95,17 @@ internal class KugouArtistUnfollowSingerAuthenticatedPolicy(
 }
 
 /**
- * Lite Artist follow-service candidate: uses the independent Lite app signing profile
- * and Lite credential namespace. Debug-only pending real Provider read/write proof.
- * This must never be interpreted as Standard fallback or Release acceptance.
+ * Lite Artist follow-service policies use the independent Lite app signing
+ * profile and Lite credential/session namespace. They do not fall back to
+ * Standard authority.
  */
-internal fun productionLiteArtistFollowDebugPolicies(): Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
-    if (com.wenking.samoyedmusic.BuildConfig.DEBUG) mapOf(
+internal fun productionLiteArtistFollowPolicies(): Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
+    mapOf(
         ARTIST_FOLLOW_EXACT_READ_PURPOSE to KugouArtistLiteExactPolicy(),
         ARTIST_FOLLOW_LIST_READ_PURPOSE to KugouArtistLiteListPolicy(),
         ARTIST_FOLLOW_SINGER_PURPOSE to KugouArtistLiteMutationPolicy(follow = true),
         ARTIST_UNFOLLOW_SINGER_PURPOSE to KugouArtistLiteMutationPolicy(follow = false),
-    ) else emptyMap()
+    )
 
 internal class KugouArtistLiteExactPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },

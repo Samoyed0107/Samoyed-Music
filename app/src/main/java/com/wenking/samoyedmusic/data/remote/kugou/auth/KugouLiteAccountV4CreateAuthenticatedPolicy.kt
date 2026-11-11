@@ -26,14 +26,14 @@ import okio.BufferedSink
 internal fun productionLiteAccountCollectionWriteAuthenticatedPolicies(
     providerGate: LiteAccountCollectionWriteProviderGate = LiteAccountCollectionWriteProviderGate.PRODUCTION,
 ): Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
-    mapOf(
-        LITE_V4_CREATE_OWNED_CONTRACT.purpose to
-            KugouLiteAccountV4CreateAuthenticatedPolicy(providerGate = providerGate),
-    ) + if (providerGate.debugBuild) {
-        productionLiteAccountCollectionDebugWriteAuthenticatedPolicies(providerGate)
+    (if (providerGate.accepts(LITE_V4_CREATE_OWNED_CONTRACT)) {
+        mapOf(
+            LITE_V4_CREATE_OWNED_CONTRACT.purpose to
+                KugouLiteAccountV4CreateAuthenticatedPolicy(providerGate = providerGate),
+        )
     } else {
         emptyMap()
-    }
+    }) + productionLiteAccountCollectionMutationAuthenticatedPolicies(providerGate)
 
 internal class KugouLiteAccountV4CreateAuthenticatedPolicy(
     private val providerGate: LiteAccountCollectionWriteProviderGate =

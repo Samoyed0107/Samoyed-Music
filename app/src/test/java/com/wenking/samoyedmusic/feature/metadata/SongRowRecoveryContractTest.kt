@@ -65,9 +65,16 @@ class SongRowRecoveryContractTest {
             assertFalse(path, source(path).contains("FakeEntityDetailCatalog.videoForSong"))
         }
         assertTrue(source("feature/recent/RecentPlaybackScreen.kt").contains("rememberProviderSongTruthForSongs("))
-        assertTrue(source("feature/video/SongRowMvPresentation.kt").contains("ids.chunked(batchSize)"))
-        assertTrue(source("feature/metadata/ProviderSongRowTruth.kt").contains("val privilegeDeferred = async"))
-        assertTrue(source("feature/metadata/ProviderSongRowTruth.kt").contains("val mvDeferred = async"))
+        val mv = source("feature/video/SongRowMvPresentation.kt")
+        val truth = source("feature/metadata/ProviderSongRowTruth.kt")
+        assertTrue(mv.contains("ids.chunked(batchSize)"))
+        assertTrue(mv.contains("onBatchResolved?.invoke(resolved.toMap())"))
+        assertTrue(truth.contains("onRowsUpdated(rows.toMap())"))
+        assertTrue(truth.contains("val privilegeJob = launch"))
+        assertTrue(truth.contains("val mvJob = launch"))
+        assertTrue(truth.contains("val durationJob = launch"))
+        assertFalse(truth.contains("val privilegeDeferred = async"))
+        assertFalse(truth.contains("val mvDeferred = async"))
     }
 
     @Test

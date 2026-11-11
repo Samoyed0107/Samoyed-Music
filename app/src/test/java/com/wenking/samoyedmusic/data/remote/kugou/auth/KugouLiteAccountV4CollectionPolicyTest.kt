@@ -50,32 +50,24 @@ class KugouLiteAccountV4CollectionPolicyTest {
         dfid = "dfid",
         deviceCode = "android",
     )
-    private val debugGate = LiteAccountCollectionWriteProviderGate(
+    private val productionGate = LiteAccountCollectionWriteProviderGate.PRODUCTION
+    private val createOnlyGate = LiteAccountCollectionWriteProviderGate(
         releaseAcceptedContracts = setOf(LITE_V4_CREATE_OWNED_CONTRACT),
-        debugTestableContracts = setOf(
-            LITE_V4_CREATE_OWNED_CONTRACT,
-            LITE_V4_SAVE_PLAYLIST_CONTRACT,
-            LITE_V4_COLLECT_ALBUM_CONTRACT,
-            LITE_V3_UNCOLLECT_ALBUM_CONTRACT,
-            LITE_V3_DELETE_OWNED_CONTRACT,
-            LITE_V4_ADD_SONGS_CONTRACT,
-            LITE_V4_DELETE_SONGS_CONTRACT,
-        ),
-        debugBuild = true,
     )
-    private val releaseGate = debugGate.copy(debugBuild = false)
 
     @Test
-    fun releaseRegistry_containsOnlyLiveAcceptedCreatePolicy() {
-        val releasePolicies = productionLiteAccountCollectionWriteAuthenticatedPolicies(releaseGate)
-        assertEquals(setOf(LITE_V4_CREATE_OWNED_CONTRACT.purpose), releasePolicies.keys)
+    fun productionRegistryContainsImplementedContracts_andCustomGateNarrowsByContract() {
+        val createOnlyPolicies = productionLiteAccountCollectionWriteAuthenticatedPolicies(createOnlyGate)
+        assertEquals(setOf(LITE_V4_CREATE_OWNED_CONTRACT.purpose), createOnlyPolicies.keys)
 
-        val debugPolicies = productionLiteAccountCollectionWriteAuthenticatedPolicies(debugGate)
-        assertTrue(debugPolicies.keys.contains(LITE_V4_CREATE_OWNED_CONTRACT.purpose))
-        assertTrue(debugPolicies.keys.contains(LITE_V4_SAVE_PLAYLIST_CONTRACT.purpose))
-        assertTrue(debugPolicies.keys.contains(LITE_V3_DELETE_OWNED_CONTRACT.purpose))
-        assertTrue(debugPolicies.keys.contains(LITE_V4_ADD_SONGS_CONTRACT.purpose))
-        assertTrue(debugPolicies.keys.contains(LITE_V4_DELETE_SONGS_CONTRACT.purpose))
+        val productionPolicies = productionLiteAccountCollectionWriteAuthenticatedPolicies(productionGate)
+        assertTrue(productionPolicies.keys.contains(LITE_V4_CREATE_OWNED_CONTRACT.purpose))
+        assertTrue(productionPolicies.keys.contains(LITE_V4_SAVE_PLAYLIST_CONTRACT.purpose))
+        assertTrue(productionPolicies.keys.contains(LITE_V4_COLLECT_ALBUM_CONTRACT.purpose))
+        assertTrue(productionPolicies.keys.contains(LITE_V3_UNCOLLECT_ALBUM_CONTRACT.purpose))
+        assertTrue(productionPolicies.keys.contains(LITE_V3_DELETE_OWNED_CONTRACT.purpose))
+        assertTrue(productionPolicies.keys.contains(LITE_V4_ADD_SONGS_CONTRACT.purpose))
+        assertTrue(productionPolicies.keys.contains(LITE_V4_DELETE_SONGS_CONTRACT.purpose))
     }
 
     @Test
@@ -85,11 +77,11 @@ class KugouLiteAccountV4CollectionPolicyTest {
         assertEquals(LITE_V4_COLLECT_ALBUM_CONTRACT.purpose, logical.purpose)
         expectRejected {
             KugouLiteAccountCollectionMutationAuthenticatedPolicy(
-                LITE_V4_COLLECT_ALBUM_CONTRACT, releaseGate,
+                LITE_V4_COLLECT_ALBUM_CONTRACT, createOnlyGate,
             ).prepare(logical, credential, device)
         }
         val sent = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
-            LITE_V4_COLLECT_ALBUM_CONTRACT, debugGate,
+            LITE_V4_COLLECT_ALBUM_CONTRACT, productionGate,
             clockSeconds = { 1_700_000_000L },
         ).prepare(logical, credential, device).request
         assertEquals("/cloudlist.service/v4/add_list", sent.url.encodedPath)
@@ -113,7 +105,7 @@ class KugouLiteAccountV4CollectionPolicyTest {
             "9001", 9, 1, LITE_V3_UNCOLLECT_ALBUM_CONTRACT,
         ))
         val sentDelete = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
-            LITE_V3_UNCOLLECT_ALBUM_CONTRACT, debugGate,
+            LITE_V3_UNCOLLECT_ALBUM_CONTRACT, productionGate,
             clockSeconds = { 1_700_000_000L },
         ).prepare(delete, credential, device).request
         val deleteBody = JsonParser.parseString(sentDelete.bodyText()).asJsonObject
@@ -128,7 +120,7 @@ class KugouLiteAccountV4CollectionPolicyTest {
         val wrong = logical.copy(body = logical.body!!.replace("\"source\":2", "\"source\":1"))
         expectRejected {
             KugouLiteAccountCollectionMutationAuthenticatedPolicy(
-                LITE_V4_COLLECT_ALBUM_CONTRACT, debugGate,
+                LITE_V4_COLLECT_ALBUM_CONTRACT, productionGate,
             ).prepare(wrong, credential, device)
         }
     }
@@ -139,7 +131,7 @@ class KugouLiteAccountV4CollectionPolicyTest {
             LiteV4CreateOwnedCommand(name = "Owned", totalVersion = 3154),
         )
         val prepared = KugouLiteAccountV4CreateAuthenticatedPolicy(
-            providerGate = releaseGate,
+            providerGate = createOnlyGate,
             clockSeconds = { 1_700_000_000L },
         ).prepare(logical, credential, device).request
 
@@ -172,14 +164,14 @@ class KugouLiteAccountV4CollectionPolicyTest {
         expectRejected {
             KugouLiteAccountCollectionMutationAuthenticatedPolicy(
                 LITE_V4_SAVE_PLAYLIST_CONTRACT,
-                releaseGate,
+                createOnlyGate,
                 clockSeconds = { 1_700_000_000L },
             ).prepare(logical, credential, device)
         }
 
         val provider = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
             LITE_V4_SAVE_PLAYLIST_CONTRACT,
-            debugGate,
+            productionGate,
             clockSeconds = { 1_700_000_000L },
         ).prepare(logical, credential, device).request
         val body = JsonParser.parseString(provider.bodyText()).asJsonObject
@@ -199,7 +191,7 @@ class KugouLiteAccountV4CollectionPolicyTest {
         )
         val provider = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
             LITE_V4_SAVE_PLAYLIST_CONTRACT,
-            debugGate,
+            productionGate,
             clockSeconds = { 1_700_000_000L },
         ).prepare(logical, credential, device).request
         val body = JsonParser.parseString(provider.bodyText()).asJsonObject
@@ -219,7 +211,7 @@ class KugouLiteAccountV4CollectionPolicyTest {
         )
         val provider = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
             LITE_V3_DELETE_OWNED_CONTRACT,
-            debugGate,
+            productionGate,
             clockSeconds = { 1_700_000_000L },
         ).prepare(logical, credential, device).request
         val body = JsonParser.parseString(provider.bodyText()).asJsonObject
@@ -245,7 +237,7 @@ class KugouLiteAccountV4CollectionPolicyTest {
         val addLogical = factory.addSongs(destination, listOf(LiteV4AddSongOccurrence(song, sort = 4)))
         val add = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
             LITE_V4_ADD_SONGS_CONTRACT,
-            debugGate,
+            productionGate,
             clockSeconds = { 1_700_000_000L },
         ).prepare(addLogical, credential, device).request
         val addBody = JsonParser.parseString(add.bodyText()).asJsonObject
@@ -267,7 +259,7 @@ class KugouLiteAccountV4CollectionPolicyTest {
         )
         val delete = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
             LITE_V4_DELETE_SONGS_CONTRACT,
-            debugGate,
+            productionGate,
             clockSeconds = { 1_700_000_000L },
         ).prepare(deleteLogical, credential, device).request
         val deleteBody = JsonParser.parseString(delete.bodyText()).asJsonObject

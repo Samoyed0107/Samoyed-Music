@@ -24,7 +24,7 @@ import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteO
 import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteProviderGate
 import java.io.StringReader
 
-internal fun productionLiteAccountCollectionDebugWriteAuthenticatedPolicies(
+internal fun productionLiteAccountCollectionMutationAuthenticatedPolicies(
     providerGate: LiteAccountCollectionWriteProviderGate,
 ): Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
     listOf(
@@ -35,7 +35,7 @@ internal fun productionLiteAccountCollectionDebugWriteAuthenticatedPolicies(
         LITE_V3_UNSAVE_PLAYLIST_CONTRACT,
         LITE_V4_ADD_SONGS_CONTRACT,
         LITE_V4_DELETE_SONGS_CONTRACT,
-    ).associate { contract ->
+    ).filter(providerGate::accepts).associate { contract ->
         contract.purpose to KugouLiteAccountCollectionMutationAuthenticatedPolicy(
             contract = contract,
             providerGate = providerGate,

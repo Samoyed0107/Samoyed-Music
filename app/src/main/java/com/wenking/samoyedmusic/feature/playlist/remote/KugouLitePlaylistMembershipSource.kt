@@ -20,7 +20,13 @@ internal class KugouLitePlaylistMembershipSource(
     private val anonymousPublic: Boolean = false,
     private val diagnosticSink: LiteMembershipDiagnosticSink = LiteMembershipAttempt.productionSink,
 ) : LitePlaylistMembershipSource {
-    override suspend fun load(target: LitePlaylistDetailTarget): RemoteDataResult<LitePlaylistMembership> {
+    override suspend fun load(target: LitePlaylistDetailTarget): RemoteDataResult<LitePlaylistMembership> =
+        loadIncrementally(target, onPartial = {})
+
+    override suspend fun loadIncrementally(
+        target: LitePlaylistDetailTarget,
+        onPartial: (LitePlaylistMembership) -> Unit,
+    ): RemoteDataResult<LitePlaylistMembership> {
         val trace = coroutineContext[LiteMembershipAttempt] ?: LiteMembershipAttempt(sink = diagnosticSink)
         var pageNumber = 0
         fun emit(reason: LiteMembershipDiagnosticSink.Stage, begin: Int? = null,
@@ -101,6 +107,16 @@ internal class KugouLitePlaylistMembershipSource(
                 songs.add(song)
             }
             beginIndex += page.rawRowCount
+            if (songs.isNotEmpty() || count == 0) {
+                onPartial(
+                    LitePlaylistMembership(
+                        specialId = target.specialId,
+                        total = count,
+                        songs = songs.toList(),
+                        pagesComplete = beginIndex == count,
+                    ),
+                )
+            }
             if (beginIndex == count) break
             if (page.rawRowCount != LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE) return rejected(stage.INCOMPLETE_PAGE)
             pageNumber++
@@ -109,7 +125,7 @@ internal class KugouLitePlaylistMembershipSource(
         emit(if (songs.isEmpty()) stage.VERIFIED_EMPTY else if (songs.size < (total ?: 0))
             stage.PARTIAL_ROWS_ACCEPTED else stage.SOURCE_ACCEPTED,
             total = total, raw = total, mapped = songs.size)
-        return RemoteDataResult.Success(LitePlaylistMembership(target.specialId, total ?: 0, songs))
+        return RemoteDataResult.Success(LitePlaylistMembership(target.specialId, total ?: 0, songs, pagesComplete = true))
     }
 }
 

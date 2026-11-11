@@ -57,7 +57,6 @@ class AccountWriteRepositoryTest {
             readRepository = acceptedReads,
             liteProviderGate = LiteAccountCollectionWriteProviderGate(
                 releaseAcceptedContracts = setOf(LITE_V4_CREATE_OWNED_CONTRACT),
-                debugBuild = false,
             ),
         ).createPlaylist(
             liteContext(
@@ -86,7 +85,6 @@ class AccountWriteRepositoryTest {
             readRepository = changedDespiteUnknownAck,
             liteProviderGate = LiteAccountCollectionWriteProviderGate(
                 releaseAcceptedContracts = setOf(LITE_V4_CREATE_OWNED_CONTRACT),
-                debugBuild = false,
             ),
         ).createPlaylist(
             liteContext(
@@ -108,11 +106,10 @@ class AccountWriteRepositoryTest {
             creator = AccountPlaylistCreatorIdentity("3520", "Singer", "789", null),
         )
         val gate = LiteAccountCollectionWriteProviderGate(
-            releaseAcceptedContracts = emptySet(),
-            debugTestableContracts = setOf(
+            releaseAcceptedContracts = setOf(
                 com.wenking.samoyedmusic.feature.account.auth.LITE_V4_COLLECT_ALBUM_CONTRACT,
                 com.wenking.samoyedmusic.feature.account.auth.LITE_V3_UNCOLLECT_ALBUM_CONTRACT,
-            ), debugBuild = true,
+            ),
         )
         val read = FakeReadRepository(playlistReads = ArrayDeque(listOf(
             liteSuccessLibrary(emptyList(), null, totalVersion = 8),
@@ -155,10 +152,9 @@ class AccountWriteRepositoryTest {
             creator = AccountPlaylistCreatorIdentity("3520", "Singer", "789", null),
         )
         val gate = LiteAccountCollectionWriteProviderGate(
-            releaseAcceptedContracts = emptySet(),
-            debugTestableContracts = setOf(
+            releaseAcceptedContracts = setOf(
                 com.wenking.samoyedmusic.feature.account.auth.LITE_V3_UNCOLLECT_ALBUM_CONTRACT,
-            ), debugBuild = true,
+            ),
         )
         val requests = mutableListOf<AuthenticatedRequest>()
         val result = KugouAccountWriteRepository(
@@ -192,9 +188,7 @@ class AccountWriteRepositoryTest {
     fun liteAlbumRevokedAdmissionNeverDispatchesProviderMutation() = runBlocking {
         val source = com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate(789, 3520, "Album")
         val gate = LiteAccountCollectionWriteProviderGate(
-            releaseAcceptedContracts = emptySet(),
-            debugTestableContracts = setOf(com.wenking.samoyedmusic.feature.account.auth.LITE_V4_COLLECT_ALBUM_CONTRACT),
-            debugBuild = true,
+            releaseAcceptedContracts = setOf(com.wenking.samoyedmusic.feature.account.auth.LITE_V4_COLLECT_ALBUM_CONTRACT),
         )
         val requests = mutableListOf<AuthenticatedRequest>()
         val outcome = KugouAccountWriteRepository(
@@ -236,9 +230,7 @@ class AccountWriteRepositoryTest {
         val source = (uiAction as AccountRoutePlaylistWriteAction.UnsaveSaved).liteSourceIdentity!!
         assertEquals(LitePlaylistSourceIdentity("99", "1234", "collection_0_99_1234_0"), source)
         val gate = LiteAccountCollectionWriteProviderGate(
-            releaseAcceptedContracts = emptySet(),
-            debugTestableContracts = setOf(LITE_V3_UNSAVE_PLAYLIST_CONTRACT),
-            debugBuild = true,
+            releaseAcceptedContracts = setOf(LITE_V3_UNSAVE_PLAYLIST_CONTRACT),
         )
         val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
             liteSuccessLibrary(listOf(saved), null, totalVersion = 31L),
@@ -333,9 +325,7 @@ class AccountWriteRepositoryTest {
             )
             val contract = if (remove) LITE_V4_DELETE_SONGS_CONTRACT else LITE_V4_ADD_SONGS_CONTRACT
             val gate = LiteAccountCollectionWriteProviderGate(
-                releaseAcceptedContracts = emptySet(),
-                debugTestableContracts = setOf(contract),
-                debugBuild = true,
+                releaseAcceptedContracts = setOf(contract),
             )
             val requests = mutableListOf<AuthenticatedRequest>()
             val response = if (remove)
@@ -375,9 +365,7 @@ class AccountWriteRepositoryTest {
         )
         val requests = mutableListOf<AuthenticatedRequest>()
         val gate = LiteAccountCollectionWriteProviderGate(
-            releaseAcceptedContracts = setOf(LITE_V4_CREATE_OWNED_CONTRACT),
-            debugTestableContracts = setOf(LITE_V4_DELETE_SONGS_CONTRACT),
-            debugBuild = true,
+            releaseAcceptedContracts = setOf(LITE_V4_CREATE_OWNED_CONTRACT, LITE_V4_DELETE_SONGS_CONTRACT),
         )
         val result = KugouAccountWriteRepository(
             readRepository = reads,

@@ -152,9 +152,9 @@ internal class KugouAccountWriteRepository(
         command: CollectAlbumCommand,
         mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
-        // Album V5 source=2 is a controlled Debug candidate until live acceptance.
-        if (!com.wenking.samoyedmusic.BuildConfig.DEBUG ||
-            context.sessionNamespace != KugouSessionNamespace.STANDARD ||
+        // The repository itself enforces Standard authority plus pre/post relationship
+        // truth. Build type is not a Provider admission requirement.
+        if (context.sessionNamespace != KugouSessionNamespace.STANDARD ||
             context.sessionGeneration.namespace != context.sessionNamespace
         ) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
 
@@ -203,7 +203,7 @@ internal class KugouAccountWriteRepository(
     /**
      * Standard Album uncollect candidate: remove only a uniquely verified
      * source=2 saved membership. NEVER pass the catalog album id as listid.
-     * Debug-only until a real operation-specific ACK and Root acceptance.
+     * The operation remains bound to exact membership identity, Provider ACK and Root read-back.
      */
     override suspend fun uncollectAlbum(
         context: AuthenticatedRequestContext,
@@ -221,8 +221,7 @@ internal class KugouAccountWriteRepository(
         if (context.isLiteSession()) {
             return uncollectLiteAlbum(context, canonicalAlbum, membershipListId, mutationAdmission)
         }
-        if (!com.wenking.samoyedmusic.BuildConfig.DEBUG ||
-            context.sessionNamespace != KugouSessionNamespace.STANDARD ||
+        if (context.sessionNamespace != KugouSessionNamespace.STANDARD ||
             context.sessionGeneration.namespace != context.sessionNamespace ||
             canonicalAlbum.provider != RemoteCatalogProvider.Kugou ||
             canonicalAlbum.entityKind != RemoteCatalogEntityKind.Album ||

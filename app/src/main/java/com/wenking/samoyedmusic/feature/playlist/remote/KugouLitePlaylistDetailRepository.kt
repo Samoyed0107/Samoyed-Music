@@ -159,12 +159,18 @@ private fun JsonObject.scalarId(key: String): String? = get(key)?.takeUnless { i
 /** Separate external endpoint authority. No Standard list data or invented Detail.songs fallback. */
 internal fun interface LitePlaylistMembershipSource {
     suspend fun load(target: LitePlaylistDetailTarget): RemoteDataResult<LitePlaylistMembership>
+
+    suspend fun loadIncrementally(
+        target: LitePlaylistDetailTarget,
+        onPartial: (LitePlaylistMembership) -> Unit,
+    ): RemoteDataResult<LitePlaylistMembership> = load(target)
 }
 
 internal data class LitePlaylistMembership(
     val specialId: Int,
     val total: Int,
     val songs: List<Song>,
+    val pagesComplete: Boolean = true,
 )
 
 internal class KugouLitePlaylistDetailRepository(
@@ -179,6 +185,13 @@ internal class KugouLitePlaylistDetailRepository(
     override suspend fun loadSelectedPlaylist(
         canonicalPlaylistId: String,
         snapshot: LitePlaylistSearchSnapshot?,
+    ): RemoteDataResult<PlaylistDetail> =
+        loadSelectedPlaylistIncrementally(canonicalPlaylistId, snapshot, onPartial = {})
+
+    override suspend fun loadSelectedPlaylistIncrementally(
+        canonicalPlaylistId: String,
+        snapshot: LitePlaylistSearchSnapshot?,
+        onPartial: (PlaylistDetail) -> Unit,
     ): RemoteDataResult<PlaylistDetail> {
         val trace = LiteMembershipAttempt(sink = membershipDiagnostics)
         trace.emit(0, stage.SELECTED_START)
@@ -190,10 +203,18 @@ internal class KugouLitePlaylistDetailRepository(
             trace.emit(0, stage.SELECTED_UNAVAILABLE)
             return invalidDetail()
         }
-        // Qualified Search4 evidence supplies the summary. Rejected metadata never gates Membership.
         val summary = snapshot.summary()
+        var latestPartial: PlaylistDetail? = null
         val result = try {
-            withContext(coroutineContext + trace) { membershipSource?.load(target) }
+            withContext(coroutineContext + trace) {
+                membershipSource?.loadIncrementally(target) { membership ->
+                    if (validMembership(target, membership)) {
+                        val partial = summary.withMembership(membership)
+                        latestPartial = partial
+                        onPartial(partial)
+                    }
+                }
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: RuntimeException) {
@@ -201,61 +222,82 @@ internal class KugouLitePlaylistDetailRepository(
             throw error
         }
         val membership = (result as? RemoteDataResult.Success)?.value
-            ?: return RemoteDataResult.Success(summary.copy(songListUnavailable = true)).also {
-                trace.emit(0, stage.SELECTED_UNAVAILABLE)
-            }
-        if (membership.specialId != target.specialId || membership.total < 0 ||
-            membership.songs.size > membership.total ||
-            membership.songs.distinctBy(Song::id).size != membership.songs.size ||
-            membership.songs.any { song ->
-                val ref = RemoteCatalogRef.parseCanonicalId(song.id)
-                ref?.provider != RemoteCatalogProvider.Kugou ||
-                    ref.entityKind != RemoteCatalogEntityKind.Song
-            }
-        ) {
+            ?: return RemoteDataResult.Success(
+                latestPartial ?: summary.copy(songListUnavailable = true, tracksComplete = false),
+            ).also { trace.emit(0, stage.SELECTED_UNAVAILABLE) }
+        if (!validMembership(target, membership)) {
             trace.emit(0, stage.REPOSITORY_VALIDATION)
             trace.emit(0, stage.SELECTED_UNAVAILABLE)
-            return RemoteDataResult.Success(summary.copy(songListUnavailable = true))
+            return RemoteDataResult.Success(
+                latestPartial ?: summary.copy(songListUnavailable = true, tracksComplete = false),
+            )
         }
-        trace.emit(0, if (membership.total == 0) stage.VERIFIED_EMPTY else stage.SELECTED_ACCEPTED,
-            total = membership.total, raw = membership.songs.size, mapped = membership.songs.size)
-        return RemoteDataResult.Success(
-            summary.copy(
-                tracks = membership.songs,
-                sourceTrackCount = membership.songs.size,
-                downloadCapabilities = emptyList(),
-            ),
+        trace.emit(
+            0,
+            if (membership.total == 0) stage.VERIFIED_EMPTY else stage.SELECTED_ACCEPTED,
+            total = membership.total,
+            raw = membership.songs.size,
+            mapped = membership.songs.size,
         )
+        return RemoteDataResult.Success(summary.withMembership(membership))
     }
 
-    override suspend fun loadPlaylist(canonicalPlaylistId: String): RemoteDataResult<PlaylistDetail> {
+    override suspend fun loadPlaylist(canonicalPlaylistId: String): RemoteDataResult<PlaylistDetail> =
+        loadPlaylistIncrementally(canonicalPlaylistId, onPartial = {})
+
+    override suspend fun loadPlaylistIncrementally(
+        canonicalPlaylistId: String,
+        onPartial: (PlaylistDetail) -> Unit,
+    ): RemoteDataResult<PlaylistDetail> {
         val target = LitePlaylistDetailTarget.fromSearchId(canonicalPlaylistId) ?: return invalidDetail()
-        // Always establish the accepted metadata route first; Membership is a separate
-        // capability and must never make an otherwise valid Detail page disappear.
         val metadata = when (val result = loadMetadataPlaylist(canonicalPlaylistId)) {
             is RemoteDataResult.Failure -> return result
             is RemoteDataResult.Success -> result.value
         }
-        val rows = when (val result = membershipSource?.load(target)) {
-            is RemoteDataResult.Success -> result.value
-            else -> return RemoteDataResult.Success(metadata)
-        }
-        if (rows.specialId != target.specialId || rows.total < 0 ||
-            rows.songs.size > rows.total || rows.songs.distinctBy(Song::id).size != rows.songs.size ||
-            rows.songs.any { song ->
-                val ref = RemoteCatalogRef.parseCanonicalId(song.id)
-                ref?.provider != RemoteCatalogProvider.Kugou || ref.entityKind != RemoteCatalogEntityKind.Song
+        onPartial(metadata)
+        var latestPartial: PlaylistDetail? = null
+        val result = membershipSource?.loadIncrementally(target) { membership ->
+            if (validMembership(target, membership)) {
+                val partial = metadata.withMembership(membership)
+                latestPartial = partial
+                onPartial(partial)
             }
-        ) return RemoteDataResult.Success(metadata)
-        return RemoteDataResult.Success(
-            metadata.copy(
-                tracks = rows.songs,
-                sourceTrackCount = rows.songs.size,
-                // Playback sources are resolved lazily by the existing shared Audio resolver.
-                downloadCapabilities = emptyList(),
-            ),
-        )
+        }
+        val rows = (result as? RemoteDataResult.Success)?.value
+            ?: return RemoteDataResult.Success(
+                latestPartial ?: metadata.copy(songListUnavailable = true, tracksComplete = false),
+            )
+        if (!validMembership(target, rows)) {
+            return RemoteDataResult.Success(
+                latestPartial ?: metadata.copy(songListUnavailable = true, tracksComplete = false),
+            )
+        }
+        return RemoteDataResult.Success(metadata.withMembership(rows))
     }
+
+    private fun validMembership(
+        target: LitePlaylistDetailTarget,
+        membership: LitePlaylistMembership,
+    ): Boolean =
+        membership.specialId == target.specialId &&
+            membership.total >= 0 &&
+            membership.songs.size <= membership.total &&
+            membership.songs.distinctBy(Song::id).size == membership.songs.size &&
+            membership.songs.none { song ->
+                val ref = RemoteCatalogRef.parseCanonicalId(song.id)
+                ref?.provider != RemoteCatalogProvider.Kugou ||
+                    ref.entityKind != RemoteCatalogEntityKind.Song
+            }
+
+    private fun PlaylistDetail.withMembership(membership: LitePlaylistMembership): PlaylistDetail =
+        copy(
+            tracks = membership.songs,
+            sourceTrackCount = membership.songs.size,
+            downloadCapabilities = emptyList(),
+            songListUnavailable = false,
+            tracksComplete = membership.pagesComplete,
+            providerReportedSongCount = membership.total,
+        )
 
     /**
      * Production metadata-only route for Lite public playlists. Membership remains
@@ -288,6 +330,7 @@ internal class KugouLitePlaylistDetailRepository(
                 creatorId = detail.creatorId,
                 sourceTrackCount = detail.detailCount,
                 creatorVerified = false,
+                tracksComplete = detail.detailCount == 0,
             ),
         )
     }

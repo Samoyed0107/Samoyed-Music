@@ -42,15 +42,11 @@ class KugouMvCollectAuthenticatedPoliciesTest {
     private val device = InstallDeviceIdentity("i", "s", "12345", "uuid", "android", "dfid")
 
     @Test
-    fun liteMvRegistry_isStrictlyBuildGatedAndContainsAllThreeScopedPurposes() {
-        val policies = productionLiteMvCollectDebugPolicies()
+    fun liteMvRegistryIsProductionRoutedAndContainsAllThreeScopedPurposes() {
+        val policies = productionLiteMvCollectPolicies()
         val expected = setOf(MV_COLLECT_READ_PURPOSE, MV_COLLECT_MUTATE_PURPOSE, MV_CANCEL_MUTATE_PURPOSE)
-        if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
-            assertEquals(expected, policies.keys)
-            assertTrue(policies.values.all { it.backend == KugouBackend.LITE })
-        } else {
-            assertTrue(policies.isEmpty())
-        }
+        assertEquals(expected, policies.keys)
+        assertTrue(policies.values.all { it.backend == KugouBackend.LITE })
     }
 
     @Test
@@ -112,11 +108,11 @@ class KugouMvCollectAuthenticatedPoliciesTest {
     }
 
     @Test
-    fun mvReadPolicyRegistered_WritePoliciesAreDebugOnly() {
+    fun mvReadAndWritePoliciesAreRegisteredWithoutBuildTypeGate() {
         val production = productionAuthenticatedRequestPolicies()
         assertTrue(production.containsKey(MV_COLLECT_READ_PURPOSE))
         listOf(MV_COLLECT_MUTATE_PURPOSE, MV_CANCEL_MUTATE_PURPOSE).forEach {
-            assertEquals(com.wenking.samoyedmusic.BuildConfig.DEBUG, production.containsKey(it))
+            assertTrue(production.containsKey(it))
         }
     }
 

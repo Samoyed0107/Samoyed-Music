@@ -67,16 +67,11 @@ class KugouCloudWriteAuthenticatedPolicyTest {
                 "standard-download-privilege",
                 "standard-mv-privilege-play",
                 "standard-mv-privilege-download",
-            ) + if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
-                setOf(
-                    "artist-follow-singer",
-                    "artist-unfollow-singer",
-                    "mv-collect",
-                    "mv-cancel-collect",
-                )
-            } else {
-                emptySet()
-            }
+                "artist-follow-singer",
+                "artist-unfollow-singer",
+                "mv-collect",
+                "mv-cancel-collect",
+            )
         assertEquals(
             expected,
             keys,

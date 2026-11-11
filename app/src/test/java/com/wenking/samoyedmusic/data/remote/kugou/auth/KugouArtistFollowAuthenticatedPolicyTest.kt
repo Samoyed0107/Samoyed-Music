@@ -59,18 +59,14 @@ class KugouArtistFollowAuthenticatedPolicyTest {
     )
 
     @Test
-    fun liteArtistPolicies_areDebugOnlyUseLiteSignerAndRejectStandardCredential() {
-        val policies = productionLiteArtistFollowDebugPolicies()
+    fun liteArtistPoliciesAreProductionRoutedUseLiteSignerAndRejectStandardCredential() {
+        val policies = productionLiteArtistFollowPolicies()
         val expected = setOf(
             ARTIST_FOLLOW_EXACT_READ_PURPOSE, ARTIST_FOLLOW_LIST_READ_PURPOSE,
             ARTIST_FOLLOW_SINGER_PURPOSE, ARTIST_UNFOLLOW_SINGER_PURPOSE,
         )
-        if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
-            assertEquals(expected, policies.keys)
-            assertTrue(policies.values.all { it.backend == KugouBackend.LITE })
-        } else {
-            assertTrue(policies.isEmpty())
-        }
+        assertEquals(expected, policies.keys)
+        assertTrue(policies.values.all { it.backend == KugouBackend.LITE })
         val liteCredential = credential.copy(protocolProfile = LITE_CREDENTIAL_PROFILE)
         val exact = KugouArtistLiteExactPolicy(
             clockSeconds = { 1_700_000_000L }, tempKeyProvider = { "abcdefghijklmnop" },
@@ -212,15 +208,16 @@ class KugouArtistFollowAuthenticatedPolicyTest {
     }
 
     @Test
-    fun artistReadPoliciesAreRegisteredAndWritesAreDebugOnly_RejectWrongAuthorityOrInjectedFields() {
+    fun artistReadAndWritePoliciesAreRegistered_RejectWrongAuthorityOrInjectedFields() {
         val production = productionAuthenticatedRequestPolicies()
-        listOf(ARTIST_FOLLOW_EXACT_READ_PURPOSE, ARTIST_FOLLOW_LIST_READ_PURPOSE).forEach {
+        listOf(
+            ARTIST_FOLLOW_EXACT_READ_PURPOSE,
+            ARTIST_FOLLOW_LIST_READ_PURPOSE,
+            ARTIST_FOLLOW_SINGER_PURPOSE,
+            ARTIST_UNFOLLOW_SINGER_PURPOSE,
+        ).forEach {
             assertTrue(production.containsKey(it))
         }
-        listOf(ARTIST_FOLLOW_SINGER_PURPOSE, ARTIST_UNFOLLOW_SINGER_PURPOSE).forEach {
-            assertEquals(com.wenking.samoyedmusic.BuildConfig.DEBUG, production.containsKey(it))
-        }
-
         val follow = KugouArtistFollowSingerAuthenticatedPolicy(
             clockSeconds = { 1_700_000_000L },
             tempKeyProvider = { "abcdefghijklmnop" },

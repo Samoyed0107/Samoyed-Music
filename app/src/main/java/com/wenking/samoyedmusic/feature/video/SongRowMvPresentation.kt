@@ -20,6 +20,7 @@ internal suspend fun loadSongRowMvTargets(
     providerAlbumAudioIds: List<String?>,
     repository: VideoRelationRepository,
     batchSize: Int = SONG_ROW_MV_BATCH_SIZE,
+    onBatchResolved: (suspend (Map<String, SongRowMvTarget>) -> Unit)? = null,
 ): Map<String, SongRowMvTarget> {
     require(batchSize in 1..100)
     val ids = providerAlbumAudioIds
@@ -37,15 +38,18 @@ internal suspend fun loadSongRowMvTargets(
             )
         }
         when (val result = repository.loadRelations(songRefs)) {
-            is RemoteDataResult.Failure -> return emptyMap()
-            is RemoteDataResult.Success -> songRefs.forEach { songRef ->
-                selectPrimaryVideoRef(result.value.relationsFor(songRef))?.let { videoRef ->
-                    resolved[songRef.nativeId] = SongRowMvTarget(
-                        songRef = songRef,
-                        videoRef = videoRef,
-                        video = result.value.videoFor(videoRef),
-                    )
+            is RemoteDataResult.Failure -> Unit
+            is RemoteDataResult.Success -> {
+                songRefs.forEach { songRef ->
+                    selectPrimaryVideoRef(result.value.relationsFor(songRef))?.let { videoRef ->
+                        resolved[songRef.nativeId] = SongRowMvTarget(
+                            songRef = songRef,
+                            videoRef = videoRef,
+                            video = result.value.videoFor(videoRef),
+                        )
+                    }
                 }
+                onBatchResolved?.invoke(resolved.toMap())
             }
         }
     }

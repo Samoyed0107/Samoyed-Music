@@ -63,7 +63,13 @@ internal class KugouRemotePlaylistRepository(
     private val detailDataSource: KugouPlaylistDetailDataSource,
     private val tracksDataSource: KugouPlaylistTracksDataSource,
 ) : RemotePlaylistRepository {
-    override suspend fun loadPlaylist(canonicalPlaylistId: String): RemoteDataResult<PlaylistDetail> {
+    override suspend fun loadPlaylist(canonicalPlaylistId: String): RemoteDataResult<PlaylistDetail> =
+        loadPlaylistIncrementally(canonicalPlaylistId, onPartial = {})
+
+    override suspend fun loadPlaylistIncrementally(
+        canonicalPlaylistId: String,
+        onPartial: (PlaylistDetail) -> Unit,
+    ): RemoteDataResult<PlaylistDetail> {
         val catalogRef = RemoteCatalogRef.parseCanonicalId(canonicalPlaylistId)
             ?.takeIf { ref ->
                 ref.provider == RemoteCatalogProvider.Kugou &&
@@ -77,12 +83,35 @@ internal class KugouRemotePlaylistRepository(
         }
         if (detail.nativeId != nativePlaylistId) return invalid()
 
+        val playlist = PlaylistSummary(
+            id = canonicalPlaylistId,
+            title = detail.title,
+            songCount = detail.detailCount,
+            description = detail.description,
+            origin = PlaylistOrigin.RemoteCatalog,
+            writeOwnership = PlaylistWriteOwnership.ReadOnly,
+        )
         val tracks = mutableListOf<com.wenking.samoyedmusic.core.model.Song>()
         val seenBeginIndexes = hashSetOf<Int>()
         val seenPageFingerprints = hashSetOf<String>()
         var beginIndex = 0
         var expectedTotal: Int? = null
         var rawAccounted = 0
+
+        fun snapshot(sourceTrackCount: Int, complete: Boolean): PlaylistDetail = PlaylistDetail(
+            playlist = playlist,
+            creator = detail.creatorName,
+            description = detail.description,
+            tags = detail.tags,
+            tracks = tracks.toList(),
+            downloadCapabilities = tracks.map(::playlistTrackDownloadCapabilityFor),
+            artworkUrl = detail.artworkUrl,
+            creatorArtworkUrl = detail.creatorArtworkUrl,
+            creatorId = detail.creatorId,
+            sourceTrackCount = sourceTrackCount,
+            creatorVerified = false,
+            tracksComplete = complete,
+        )
 
         while (true) {
             if (!seenBeginIndexes.add(beginIndex)) return invalid()
@@ -96,10 +125,8 @@ internal class KugouRemotePlaylistRepository(
             val total = expectedTotal ?: page.totalCount.also { expectedTotal = it }
             if (page.totalCount != total) return invalid()
             if (total == 0) {
-                // A positive detail count with a zero-row source response is not
-                // trustworthy evidence that the published playlist is empty.
                 if (detail.detailCount > 0 || page.rawRowCount != 0 || beginIndex != 0) return invalid()
-                break
+                return RemoteDataResult.Success(snapshot(sourceTrackCount = 0, complete = true))
             }
             if (page.rawRowCount <= 0) return invalid()
             if (!seenPageFingerprints.add(page.rawPageFingerprint)) return invalid()
@@ -107,37 +134,17 @@ internal class KugouRemotePlaylistRepository(
             if (nextAccounted <= rawAccounted || nextAccounted > total) return invalid()
             tracks += page.songs
             rawAccounted = nextAccounted
-            if (rawAccounted == total) break
+
+            val complete = rawAccounted == total
+            val partial = snapshot(sourceTrackCount = total, complete = complete)
+            onPartial(partial)
+            if (complete) return RemoteDataResult.Success(partial)
+
             if (page.rawRowCount < page.pageSize) return invalid()
             val nextBeginIndex = page.beginIndex + page.rawRowCount
             if (nextBeginIndex <= beginIndex) return invalid()
             beginIndex = nextBeginIndex
         }
-
-        val sourceTrackCount = expectedTotal ?: return invalid()
-        val playlist = PlaylistSummary(
-            id = canonicalPlaylistId,
-            title = detail.title,
-            songCount = detail.detailCount,
-            description = detail.description,
-            origin = PlaylistOrigin.RemoteCatalog,
-            writeOwnership = PlaylistWriteOwnership.ReadOnly,
-        )
-        return RemoteDataResult.Success(
-            PlaylistDetail(
-                playlist = playlist,
-                creator = detail.creatorName,
-                description = detail.description,
-                tags = detail.tags,
-                tracks = tracks,
-                downloadCapabilities = tracks.map(::playlistTrackDownloadCapabilityFor),
-                artworkUrl = detail.artworkUrl,
-                creatorArtworkUrl = detail.creatorArtworkUrl,
-                creatorId = detail.creatorId,
-                sourceTrackCount = sourceTrackCount,
-                creatorVerified = false,
-            ),
-        )
     }
 }
 

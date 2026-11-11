@@ -66,6 +66,38 @@ class KugouRemotePlaylistRepositoryTest {
     }
 
     @Test
+    fun seventyFiveOneFiftyAndThreeHundred_publishEachCompletedProviderPageBeforeFinal() = runBlocking {
+        listOf(75, 150, 300).forEach { total ->
+            val pages = (0 until total step KUGOU_PLAYLIST_PAGE_SIZE).associateWith { begin ->
+                val raw = minOf(KUGOU_PLAYLIST_PAGE_SIZE, total - begin)
+                page(
+                    begin = begin,
+                    total = total,
+                    raw = raw,
+                    songs = (begin until begin + raw).map { song("S$it") },
+                    fingerprint = "page-$begin",
+                )
+            }
+            val publishedSizes = mutableListOf<Int>()
+            val completionFlags = mutableListOf<Boolean>()
+            val result = repository(detailCount = total, pages = pages).loadPlaylistIncrementally(
+                canonicalPlaylistId(),
+            ) { partial ->
+                publishedSizes += partial.tracks.size
+                completionFlags += partial.tracksComplete
+                assertEquals(total, partial.sourceTrackCount)
+            } as RemoteDataResult.Success
+
+            val expectedSizes = (KUGOU_PLAYLIST_PAGE_SIZE until total step KUGOU_PLAYLIST_PAGE_SIZE)
+                .toList() + total
+            assertEquals("total=$total", expectedSizes, publishedSizes)
+            assertTrue(completionFlags.dropLast(1).none { it })
+            assertTrue(completionFlags.last())
+            assertEquals(total, result.value.tracks.size)
+        }
+    }
+
+    @Test
     fun shieldPlaceholder_advancesByRawRowsRatherThanMappedSongCount() = runBlocking {
         val begins = mutableListOf<Int>()
         val firstCanonical = (0 until 29).map { song("S$it") }

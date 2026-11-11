@@ -78,7 +78,7 @@ class RemotePlaylistStateOwner(
     fun retry(canonicalPlaylistId: String) {
         val current = state
         if (current !is RemotePlaylistState.Error && (current !is RemotePlaylistState.Content ||
-                !current.detail.songListUnavailable)) return
+                (!current.detail.songListUnavailable && current.detail.tracksComplete))) return
         if (current.canonicalPlaylistId != canonicalPlaylistId) return
         if (canonicalPlaylistId.startsWith("lite-public-search-specialid:") &&
             selectedLiteSnapshot?.matches(canonicalPlaylistId) != true) return
@@ -89,11 +89,25 @@ class RemotePlaylistStateOwner(
         val requestGeneration = generation.incrementAndGet()
         state = RemotePlaylistState.Loading(canonicalPlaylistId)
         (requestScope ?: viewModelScope).launch {
-            val result = if (snapshot == null) repository.loadPlaylist(canonicalPlaylistId)
-                else repository.loadSelectedPlaylist(canonicalPlaylistId, snapshot)
+            val onPartial: (PlaylistDetail) -> Unit = { detail ->
+                if (generation.get() == requestGeneration) {
+                    state = RemotePlaylistState.Content(canonicalPlaylistId, detail)
+                }
+            }
+            val result = if (snapshot == null) {
+                repository.loadPlaylistIncrementally(canonicalPlaylistId, onPartial)
+            } else {
+                repository.loadSelectedPlaylistIncrementally(canonicalPlaylistId, snapshot, onPartial)
+            }
             if (generation.get() != requestGeneration) return@launch
             state = when (result) {
-                is RemoteDataResult.Failure -> RemotePlaylistState.Error(canonicalPlaylistId, result.error)
+                is RemoteDataResult.Failure -> {
+                    val current = state
+                    if (current is RemotePlaylistState.Content &&
+                        current.canonicalPlaylistId == canonicalPlaylistId &&
+                        !current.detail.tracksComplete
+                    ) current else RemotePlaylistState.Error(canonicalPlaylistId, result.error)
+                }
                 is RemoteDataResult.Success -> {
                     val detail = result.value
                     if (detail.sourceTrackCount == 0 && !detail.songListUnavailable &&

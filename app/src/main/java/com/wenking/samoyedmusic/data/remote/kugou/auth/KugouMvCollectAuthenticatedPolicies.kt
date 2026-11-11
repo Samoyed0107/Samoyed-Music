@@ -26,17 +26,16 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okio.BufferedSink
 
 /**
- * Candidate Lite MV relation policies, scoped to the Lite authenticated gateway.
- * Read & mutation are intentionally Debug-only pending per-operation live acceptance.
- * The exact operation-purpose keys are shared with Standard but never share the
- * profile/signature registry or session namespace.
+ * Lite MV relation policies are scoped to the Lite authenticated gateway.
+ * They share operation-purpose keys with Standard, but never its profile,
+ * signer, credential namespace, or session authority.
  */
-internal fun productionLiteMvCollectDebugPolicies(): Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
-    if (com.wenking.samoyedmusic.BuildConfig.DEBUG) mapOf(
+internal fun productionLiteMvCollectPolicies(): Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
+    mapOf(
         MV_COLLECT_READ_PURPOSE to KugouMvCollectLiteReadPolicy(),
         MV_COLLECT_MUTATE_PURPOSE to KugouMvCollectLiteCollectPolicy(),
         MV_CANCEL_MUTATE_PURPOSE to KugouMvCollectLiteCancelPolicy(),
-    ) else emptyMap()
+    )
 
 internal class KugouMvCollectStandardReadPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },

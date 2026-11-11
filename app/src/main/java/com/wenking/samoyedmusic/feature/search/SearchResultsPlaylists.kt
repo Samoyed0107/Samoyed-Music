@@ -21,10 +21,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -148,21 +146,6 @@ private fun SearchPlaylistCard(
     onGidOnlySave: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    var confirmGidOnlySave by remember(result.playlist.id) { mutableStateOf(false) }
-    if (confirmGidOnlySave && onGidOnlySave != null) {
-        AlertDialog(
-            onDismissRequest = { confirmGidOnlySave = false },
-            title = { Text("确认收藏公开歌单") },
-            text = { Text("此歌单只有酷狗 GID，无法打开详情。Debug 受控操作将尝试真实收藏，并根据账号 Root 回读核对结果；结果不明确时不要重复提交。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmGidOnlySave = false
-                    onGidOnlySave()
-                }) { Text("执行真实收藏") }
-            },
-            dismissButton = { TextButton(onClick = { confirmGidOnlySave = false }) { Text("取消") } },
-        )
-    }
 
     val creatorLabel = result.creator?.takeIf(String::isNotBlank)?.let { "来自 $it" }
     val playCountLabel = result.playCount?.let { "播放 ${formatPlaylistPlayCount(it)}" }
@@ -256,7 +239,7 @@ private fun SearchPlaylistCard(
                 if (onGidOnlySave != null) {
                     Text(
                         text = "收藏到账号",
-                        modifier = Modifier.clickable(role = Role.Button) { confirmGidOnlySave = true },
+                        modifier = Modifier.clickable(role = Role.Button) { onGidOnlySave() },
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
                         color = KcpTheme.colors.accent,

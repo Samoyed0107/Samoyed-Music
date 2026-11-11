@@ -1,15 +1,9 @@
 package com.wenking.samoyedmusic.feature.video
 
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.remote.KugouBackend
@@ -46,9 +40,9 @@ internal fun rememberRealMvCollectUi(
         selectedNamespace != null && context != null &&
         context.sessionNamespace == selectedNamespace &&
         context.sessionGeneration.namespace == selectedNamespace
-    // Reads are normal account functionality. Only independently unpromoted
-    // Provider mutations remain under the existing Debug acceptance gate.
-    val writesEnabled = com.wenking.samoyedmusic.BuildConfig.DEBUG && readAuthorized
+    // The Provider relation contract already owns auth, identity, admission, ACK and
+    // read-back correctness. Build type is not a Provider permission.
+    val writesEnabled = readAuthorized
     val target by produceState<MvCollectIdentity?>(
         null, ref, relationSongRef, video?.title, readAuthorized,
     ) {
@@ -82,26 +76,6 @@ internal fun rememberRealMvCollectUi(
         MvCollectOwnerState.Idle -> false
     }
     val known = if (matching && current is MvCollectOwnerState.Relation) current.state else null
-    var confirm by remember(ref, context?.accountIdentity, context?.sessionGeneration) {
-        mutableStateOf<MvCollectState?>(null)
-    }
-    if (confirm != null && writesEnabled && target != null) {
-        val previous = confirm
-        AlertDialog(
-            onDismissRequest = { confirm = null },
-            title = { Text(if (previous == MvCollectState.Collected) "确认取消 MV 收藏" else "确认收藏 MV") },
-            text = { Text("Debug 受控实测：这将真实修改当前 ${selectedBackend?.name} 账号的 MV 收藏关系。仅针对已授权的测试 MV 继续。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirm = null
-                    val exact = target ?: return@TextButton
-                    if (previous == MvCollectState.Collected) owner.cancel(exact)
-                    else if (previous == MvCollectState.NotCollected) owner.collect(exact)
-                }) { Text("执行真实操作") }
-            },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } },
-        )
-    }
     val pending = matching && current is MvCollectOwnerState.Pending
     val pendingDesired = if (pending) (current as MvCollectOwnerState.Pending).desired else null
     // Visual intent only; the authoritative relation remains in Owner.Relation.
@@ -114,22 +88,23 @@ internal fun rememberRealMvCollectUi(
             else if (pendingDesired == MvCollectState.NotCollected) "取消中 · 待确认"
             else "读取中"
         known == MvCollectState.Collected -> "已收藏"
-        known == MvCollectState.NotCollected -> if (writesEnabled) "收藏" else "未收藏"
-        current is MvCollectOwnerState.Ambiguous && matching -> "结果待核对"
-        else -> "状态未知·重试"
+        known == MvCollectState.NotCollected -> "收藏"
+        current is MvCollectOwnerState.Ambiguous && matching -> "结果待核对 · 点此收藏"
+        else -> "状态未知 · 点此收藏"
     }
     return RealMvCollectUi(
         label = label,
         collected = displayedCollected,
-        enabled = readAuthorized && target != null && !pending &&
-            (writesEnabled || known == null),
+        enabled = writesEnabled && target != null && !pending,
         onToggle = {
             val exact = target
-            if (readAuthorized && exact != null && !pending) {
+            if (writesEnabled && exact != null && !pending) {
                 when (known) {
-                    MvCollectState.Collected, MvCollectState.NotCollected ->
-                        if (writesEnabled) confirm = known
-                    else -> owner.refresh(exact)
+                    MvCollectState.Collected -> owner.cancel(exact)
+                    MvCollectState.NotCollected,
+                    MvCollectState.Unknown,
+                    null,
+                    -> owner.collect(exact)
                 }
             }
         },

@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -49,7 +48,7 @@ internal fun RemoteAlbumDetailDestination(
     onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
     isFavorite: Boolean,
     onFavoriteToggle: ((AlbumDetail) -> Unit)?,
-    onCollectAlbum: ((AlbumDetail, AlbumCollectionRelation.NotCollected) -> Unit)? = null,
+    onCollectAlbum: ((AlbumDetail) -> Unit)? = null,
     onUncollectAlbum: ((AlbumDetail, AlbumCollectionRelation.Collected) -> Unit)? = null,
     accountWritePending: Boolean = false,
     accountWriteState: AccountWriteState = AccountWriteState.Idle,
@@ -66,12 +65,6 @@ internal fun RemoteAlbumDetailDestination(
     val albumAuthorityKey = "${accountBackend.name}:" + (accountContext?.let {
         "${it.accountIdentity}:${it.sessionGeneration}:${it.sessionNamespace}"
     } ?: "NO_AUTHORITY")
-    var pendingCollectConfirm by remember(canonicalAlbumId, albumAuthorityKey) {
-        mutableStateOf<AlbumCollectionRelation.NotCollected?>(null)
-    }
-    var pendingUncollectConfirm by remember(canonicalAlbumId, albumAuthorityKey) {
-        mutableStateOf<AlbumCollectionRelation.Collected?>(null)
-    }
     val catalogAlbum = androidx.compose.runtime.remember(canonicalAlbumId) {
         com.wenking.samoyedmusic.core.model.RemoteCatalogRef.parseCanonicalId(canonicalAlbumId)
     }
@@ -175,12 +168,19 @@ internal fun RemoteAlbumDetailDestination(
             onRemoteVideoClick = onRemoteVideoClick,
             isFavorite = optimisticAlbumDesired ?: (relation is AlbumCollectionRelation.Collected),
             onFavoriteToggle = when {
-                BuildConfig.DEBUG && relation is AlbumCollectionRelation.Collected &&
-                    onUncollectAlbum != null && !accountWritePending ->
-                    ({ pendingUncollectConfirm = relation as AlbumCollectionRelation.Collected })
-                BuildConfig.DEBUG && relation is AlbumCollectionRelation.NotCollected &&
-                    onCollectAlbum != null && !accountWritePending && isSingleVerifiedAlbumArtist ->
-                    ({ pendingCollectConfirm = relation as AlbumCollectionRelation.NotCollected })
+                accountBackend != KugouBackend.STANDARD || accountContext == null ||
+                    accountWritePending || loadedAlbum?.id != canonicalAlbumId -> null
+                relation is AlbumCollectionRelation.Collected && onUncollectAlbum != null -> ({
+                    optimisticAlbumDesired = false
+                    onUncollectAlbum.invoke(state.album, relation as AlbumCollectionRelation.Collected)
+                })
+                (relation is AlbumCollectionRelation.NotCollected || relation is AlbumCollectionRelation.Unknown) &&
+                    onCollectAlbum != null && isSingleVerifiedAlbumArtist -> ({
+                    // Unknown is not a two-click refresh gate. The write repository pre-reads
+                    // the relationship and becomes a no-op when it is already satisfied.
+                    optimisticAlbumDesired = true
+                    onCollectAlbum.invoke(state.album)
+                })
                 else -> null
             },
             favoriteStatusLabel = if (optimisticAlbumDesired != null) {
@@ -189,58 +189,15 @@ internal fun RemoteAlbumDetailDestination(
             } else when (relation) {
                 is AlbumCollectionRelation.Collected -> "已收藏"
                 is AlbumCollectionRelation.NotCollected ->
-                    if (BuildConfig.DEBUG && onCollectAlbum != null && !accountWritePending && isSingleVerifiedAlbumArtist) "收藏"
-                    else "尚未收藏 · 写入待验收"
-                is AlbumCollectionRelation.Unknown -> "收藏状态待验证"
+                    if (onCollectAlbum != null && !accountWritePending && isSingleVerifiedAlbumArtist) "收藏"
+                    else "尚未收藏"
+                is AlbumCollectionRelation.Unknown ->
+                    if (onCollectAlbum != null && !accountWritePending && isSingleVerifiedAlbumArtist) "状态未知 · 点此收藏"
+                    else "收藏状态待验证"
             },
             onArtistClick = onArtistClick,
             onAddToPlaylist = onAddToPlaylist,
             modifier = modifier,
-        )
-    }
-    val pending = pendingCollectConfirm
-    if (pending != null) {
-        AlertDialog(
-            onDismissRequest = { pendingCollectConfirm = null },
-            title = { Text("确认收藏专辑") },
-            text = { Text("即将向 Standard 账号收藏此专辑。只会提交一次；若结果未核对，请刷新账号收藏，不要重复操作。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (pending == relation && accountBackend == KugouBackend.STANDARD &&
-                        accountContext != null && !accountWritePending &&
-                        loadedAlbum?.id == canonicalAlbumId
-                    ) {
-                        optimisticAlbumDesired = true
-                        onCollectAlbum?.invoke(loadedAlbum, pending)
-                    }
-                    pendingCollectConfirm = null
-                }) { Text("执行真实收藏") }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingCollectConfirm = null }) { Text("取消") }
-            },
-        )
-    }
-    val pendingRemove = pendingUncollectConfirm
-    if (pendingRemove != null) {
-        AlertDialog(
-            onDismissRequest = { pendingUncollectConfirm = null },
-            title = { Text("确认取消专辑收藏") },
-            text = { Text("Debug 受控操作：将删除 Standard 账号中已核对的专辑收藏关系。只执行一次，结果不明确时不要重复。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val album = loadedAlbum
-                    if (pendingRemove == relation && accountBackend == KugouBackend.STANDARD &&
-                        accountContext != null && !accountWritePending &&
-                        album != null && album.id == canonicalAlbumId
-                    ) {
-                        optimisticAlbumDesired = false
-                        onUncollectAlbum?.invoke(album, pendingRemove)
-                    }
-                    pendingUncollectConfirm = null
-                }) { Text("执行真实取消收藏") }
-            },
-            dismissButton = { TextButton(onClick = { pendingUncollectConfirm = null }) { Text("取消") } },
         )
     }
 }

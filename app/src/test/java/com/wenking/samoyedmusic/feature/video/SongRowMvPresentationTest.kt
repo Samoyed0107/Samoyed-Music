@@ -45,7 +45,7 @@ class SongRowMvPresentationTest {
     }
 
     @Test
-    fun anyBatchFailureFailsClosedAndExposesNoMvTargets() = runBlocking {
+    fun laterBatchFailurePreservesEarlierVerifiedMvTargets() = runBlocking {
         var calls = 0
         val repository = VideoRelationRepository { refs ->
             calls += 1
@@ -59,7 +59,9 @@ class SongRowMvPresentationTest {
         val result = loadSongRowMvTargets((1..51).map(Int::toString), repository)
 
         assertEquals(2, calls)
-        assertTrue(result.isEmpty())
+        assertEquals(50, result.size)
+        assertEquals("mv-1", result.getValue("1").videoRef.nativeId)
+        assertTrue("failed second batch must stay unknown rather than clearing first batch", "51" !in result)
     }
 
     private fun batch(refs: List<RemoteCatalogRef>): VideoRelationBatch {

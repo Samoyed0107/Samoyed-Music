@@ -173,6 +173,36 @@ class KugouLitePlaylistMembershipSourceTest {
         }
     }
 
+    @Test fun twoPageMembershipPublishesFirstHundredBeforeSecondPageCompletes() = runBlocking {
+        LocalMembership(
+            listOf(
+                200 to rows(0, 101, (1..100).toList()),
+                200 to rows(100, 101, listOf(101)),
+            ),
+        ).use { server ->
+            val client = newKugouLitePlaylistDetailHttpClient()
+            try {
+                val source = KugouLitePlaylistMembershipSource(
+                    currentContext = { null },
+                    factory = KugouLitePlaylistMembershipRequestFactory(server.endpoint.toHttpUrl()) { 1700000000123L },
+                    http = KugouHttpClient(client),
+                    anonymousPublic = true,
+                )
+                val published = mutableListOf<Pair<Int, Boolean>>()
+                val result = source.loadIncrementally(LitePlaylistDetailTarget(6409645)) { partial ->
+                    published += partial.songs.size to partial.pagesComplete
+                } as RemoteDataResult.Success
+
+                assertEquals(listOf(100 to false, 101 to true), published)
+                assertEquals(101, result.value.songs.size)
+                assertTrue(result.value.pagesComplete)
+            } finally {
+                client.dispatcher.executorService.shutdown()
+                client.connectionPool.evictAll()
+            }
+        }
+    }
+
     @Test fun fourHundredNineteenMembersRequireFiveCompletePagesBeforeQueueSnapshot() = runBlocking {
         val pages = listOf(0, 100, 200, 300, 400).map { start ->
             200 to rows(start, 419, ((start + 1)..minOf(start + 100, 419)).toList())

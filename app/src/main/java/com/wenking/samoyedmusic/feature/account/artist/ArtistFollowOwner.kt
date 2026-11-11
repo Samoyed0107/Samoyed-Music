@@ -178,9 +178,7 @@ class ArtistFollowOwner(
                 val readRepository = KugouArtistFollowReadRepository(isContextCurrent, backend)
                 return ArtistFollowOwner(
                     readRepository = readRepository,
-                    writeRepository = if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
-                        KugouArtistFollowRepository(readRepository, isContextCurrent, backend)
-                    } else null,
+                    writeRepository = KugouArtistFollowRepository(readRepository, isContextCurrent, backend),
                     currentContext = currentContext,
                     currentBackendAuthorityRevision = currentBackendAuthorityRevision,
                 ) as T

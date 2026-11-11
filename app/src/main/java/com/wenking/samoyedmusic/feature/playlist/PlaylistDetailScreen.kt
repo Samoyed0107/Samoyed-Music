@@ -248,9 +248,15 @@ fun PlaylistDetailScreen(
                     detail = detail,
                     onBack = onBack,
                     onPlayAll = {
-                        if (displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
+                        if (detail.tracksComplete && displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
                     },
-                    onDownload = { openDownload(PlaylistDownloadScope.WholePlaylist, displayedTracks) },
+                    onDownload = {
+                        if (detail.tracksComplete) {
+                            openDownload(PlaylistDownloadScope.WholePlaylist, displayedTracks)
+                        } else {
+                            interactionState = interactionState.complete("歌曲仍在加载，完整后可下载全部")
+                        }
+                    },
                     onShare = { interactionState = interactionState.openShare() },
                     showSaveAction = showSaveAction ?: (capabilities.access == CollectionAccess.READ_ONLY),
                     isSaved = isSaved,
@@ -269,7 +275,7 @@ fun PlaylistDetailScreen(
                         Text("查看原始公开歌单歌曲（当前收藏副本仍为 0 首）")
                     }
                 }
-                if (detail.searchReportedSongCount != null) {
+                if (!detail.tracksComplete || detail.searchReportedSongCount != null) {
                     Text(
                         text = detail.songCountLabel,
                         style = MaterialTheme.typography.bodySmall,
@@ -311,9 +317,9 @@ fun PlaylistDetailScreen(
 
                         else -> LibraryListToolbar(
                             songCount = displayedTracks.size,
-                            playAllEnabled = catalogActionsEnabled && displayedTracks.isNotEmpty(),
+                            playAllEnabled = catalogActionsEnabled && detail.tracksComplete && displayedTracks.isNotEmpty(),
                             onPlayAll = {
-                                if (displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
+                                if (detail.tracksComplete && displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
                             },
                             actions = buildList {
                                 if (canBrowseSearch) {
