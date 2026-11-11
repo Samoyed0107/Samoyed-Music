@@ -84,6 +84,65 @@ class ProviderSongRowProgressivePublishingTest {
     }
 
     @Test
+    fun overlappingIncrementalBatchesCoalesceSharedPrivilegeHashAndLateAOnlyMerges() = runBlocking {
+        val coordinator = ProviderPrivilegeLoadCoordinator()
+        val sharedHash = hash(92)
+        val releaseA = CompletableDeferred<Unit>()
+        var loaderCalls = 0
+        val loader: suspend (List<String>) -> RemoteDataResult<Map<String, KugouPrivilegeEvidence>> = { hashes ->
+            loaderCalls++
+            RemoteDataResult.Success(
+                hashes.associateWith { KugouPrivilegeEvidence(PlaybackAccess.Free, emptyMap()) },
+            )
+        }
+        var state = emptyMap<String, ProviderSongRowTruth>()
+        val stateLock = Any()
+        fun publish(rows: Map<String, ProviderSongRowTruth>) = synchronized(stateLock) {
+            state = mergeProviderSongRowTruth(state, rows)
+        }
+
+        val a = async {
+            val loaded = loadProviderSongRowTruthProgressively(
+                lookups = listOf(ProviderSongRowLookup("A", sharedHash, "100")),
+                loadPrivileges = { coordinator.load(it, loader) },
+                videoRepository = VideoRelationRepository { refs ->
+                    releaseA.await()
+                    RemoteDataResult.Success(
+                        VideoRelationBatch(
+                            relationsBySong = refs.associateWith { emptyList() },
+                            renditionsByVideo = emptyMap(),
+                        ),
+                    )
+                },
+                onRowsUpdated = ::publish,
+            )
+            publish(loaded)
+        }
+        yield()
+        val b = async {
+            val loaded = loadProviderSongRowTruthProgressively(
+                lookups = listOf(ProviderSongRowLookup("B", sharedHash, null)),
+                loadPrivileges = { coordinator.load(it, loader) },
+                videoRepository = VideoRelationRepository {
+                    error("B has no relation ID and must not dispatch MV lookup")
+                },
+                onRowsUpdated = ::publish,
+            )
+            publish(loaded)
+        }
+        b.await()
+        assertTrue(state.containsKey("B"))
+        assertFalse(a.isCompleted)
+        assertEquals(1, loaderCalls)
+
+        releaseA.complete(Unit)
+        a.await()
+        assertEquals(setOf("A", "B"), state.keys)
+        assertEquals(PlaybackAccess.Free, state.getValue("B").playbackAccess)
+        assertEquals(1, loaderCalls)
+    }
+
+    @Test
     fun privilegePublishesBeforeSlowMvAndDuration() = runBlocking {
         val releaseMv = CompletableDeferred<Unit>()
         val releaseDuration = CompletableDeferred<Unit>()

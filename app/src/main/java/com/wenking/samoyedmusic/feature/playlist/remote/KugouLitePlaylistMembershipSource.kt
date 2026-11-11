@@ -50,7 +50,11 @@ internal class KugouLitePlaylistMembershipSource(
         fun rejected(reason: LiteMembershipDiagnosticSink.Stage): RemoteDataResult<LitePlaylistMembership> {
             emit(reason)
             emit(stage.SOURCE_UNAVAILABLE)
-            return invalid()
+            return if (reason == stage.TOTAL_DRIFT) {
+                failure("LITE_PLAYLIST_TOTAL_DRIFT")
+            } else {
+                invalid()
+            }
         }
         val context = if (anonymousPublic) null
             else currentContext() ?: run {
@@ -125,9 +129,6 @@ internal class KugouLitePlaylistMembershipSource(
                 }
                 is RemoteDataResult.Success -> result.value
             }
-            if (!pageFingerprints.add(page.rawPageFingerprint)) {
-                return rejected(stage.INCOMPLETE_PAGE)
-            }
             emit(
                 stage.PAGE_PARSED,
                 page.beginIndex,
@@ -139,12 +140,32 @@ internal class KugouLitePlaylistMembershipSource(
             if (page.beginIndex != beginIndex || page.pageSize != LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE) {
                 return rejected(stage.BEGIN_SIZE_MISMATCH)
             }
-            val count = total ?: page.totalCount.also { total = it }
-            if (count > 10_100 || count != page.totalCount) return rejected(stage.TOTAL_DRIFT)
+            if (page.totalCount > 10_100) return rejected(stage.TOTAL_DRIFT)
+            val count = when (val previous = total) {
+                null -> page.totalCount.also { total = it }
+                page.totalCount -> previous
+                else -> {
+                    val safeGrowth =
+                        page.totalCount > previous &&
+                            page.totalCount >= beginIndex + page.rawRowCount
+                    if (!safeGrowth) return rejected(stage.TOTAL_DRIFT)
+                    page.totalCount.also { total = it }
+                }
+            }
             if (page.songs.size > page.rawRowCount) return rejected(stage.RAW_MAPPED_MISMATCH)
             if (page.rawRowCount > count - beginIndex ||
                 (count > beginIndex && page.rawRowCount == 0)
             ) return rejected(stage.INCOMPLETE_PAGE)
+            val nextBeginIndex = beginIndex + page.rawRowCount
+            if (
+                nextBeginIndex < count &&
+                page.rawRowCount != LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE
+            ) {
+                return rejected(stage.INCOMPLETE_PAGE)
+            }
+            if (!pageFingerprints.add(page.rawPageFingerprint)) {
+                return rejected(stage.INCOMPLETE_PAGE)
+            }
             for (song in page.songs) {
                 val id = RemoteCatalogRef.parseCanonicalId(song.id)
                 if (id?.provider != RemoteCatalogProvider.Kugou ||
@@ -153,7 +174,7 @@ internal class KugouLitePlaylistMembershipSource(
                 if (!seen.add(song.id)) return rejected(stage.DUPLICATE_SONG_ID)
                 songs.add(song)
             }
-            beginIndex += page.rawRowCount
+            beginIndex = nextBeginIndex
             onPartial(
                 LitePlaylistMembership(
                     specialId = target.specialId,
@@ -165,14 +186,11 @@ internal class KugouLitePlaylistMembershipSource(
                 ),
             )
             if (beginIndex == count) break
-            if (page.rawRowCount != LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE) {
-                return rejected(stage.INCOMPLETE_PAGE)
-            }
             pageNumber++
         }
-        if (songs.isEmpty() && total != 0) return rejected(stage.NO_USABLE_IDENTITIES)
         emit(
-            if (songs.isEmpty()) stage.VERIFIED_EMPTY
+            if (songs.isEmpty() && total != 0) stage.NO_USABLE_IDENTITIES
+            else if (songs.isEmpty()) stage.VERIFIED_EMPTY
             else if (songs.size < (total ?: 0)) stage.PARTIAL_ROWS_ACCEPTED
             else stage.SOURCE_ACCEPTED,
             total = total,

@@ -44,5 +44,8 @@ class SearchVideoClosureTest {
         assertTrue(navHostSource.contains("FakeEntityDetailCatalog.video"))
         assertTrue(navHostSource.contains("AppDestination.RemoteVideoGraph.routeFor"))
         assertTrue(navHostSource.contains("AppDestination.RemoteVideoGraph.liteRouteFor"))
+        assertTrue(navHostSource.contains("prepareLiteVideo1ForegroundNavigationFromCanonicalRelation"))
+        assertTrue(navHostSource.contains("navigateLiteCanonicalMv(verified)"))
+        assertTrue(navHostSource.contains("navigateLiteSongRowMv(target)"))
     }
 }

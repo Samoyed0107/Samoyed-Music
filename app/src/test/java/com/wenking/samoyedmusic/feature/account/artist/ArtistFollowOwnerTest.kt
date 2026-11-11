@@ -118,11 +118,47 @@ class ArtistFollowOwnerTest {
         assertEquals(ArtistFollowRelationState.Followed, owner.lastConfirmedState(target()))
 
         current = accountB
+        assertEquals(ArtistFollowOwnerState.Idle, owner.projectedState(target()))
         owner.refreshAuthBinding()
         assertEquals(null, owner.lastConfirmedState(target()))
         owner.refresh(target())
         scope.advanceUntilIdle()
         assertTrue(owner.state is ArtistFollowOwnerState.Failed)
+        assertEquals(null, owner.lastConfirmedState(target()))
+    }
+
+    @Test
+    fun backendAuthorityRevisionChangeProjectsIdleBeforeRefreshEffectRuns() {
+        val scope = TestScope(StandardTestDispatcher())
+        val current = context("user-a", 9, KugouSessionNamespace.STANDARD)
+        var revision = 11L
+        val read = object : ArtistFollowReadRepository {
+            override suspend fun readExact(
+                context: AuthenticatedRequestContext,
+                target: ArtistFollowTarget,
+            ) = ArtistFollowRelationState.Followed
+
+            override suspend fun readAll(
+                context: AuthenticatedRequestContext,
+                pageSize: Int,
+            ) = ArtistFollowSnapshotResult.Incomplete
+        }
+        val owner = ArtistFollowOwner(
+            readRepository = read,
+            writeRepository = KugouArtistFollowRepository(read) { it === current },
+            currentContext = { current },
+            requestScope = scope,
+            currentBackendAuthorityRevision = { revision },
+        )
+        owner.refreshAuthBinding()
+        owner.refresh(target())
+        scope.advanceUntilIdle()
+        assertTrue(owner.projectedState(target()) is ArtistFollowOwnerState.Relation)
+        assertEquals(ArtistFollowRelationState.Followed, owner.lastConfirmedState(target()))
+
+        revision++
+
+        assertEquals(ArtistFollowOwnerState.Idle, owner.projectedState(target()))
         assertEquals(null, owner.lastConfirmedState(target()))
     }
 

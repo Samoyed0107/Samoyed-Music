@@ -4,6 +4,8 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.lite.LiteDeviceRegistrationReceipt
+import com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult
 import com.wenking.samoyedmusic.feature.account.auth.accountCollectionMutationUiContextOrNull
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
@@ -12,17 +14,42 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.KugouRuntimeSessionRegistry
+import com.wenking.samoyedmusic.feature.account.auth.KugouRuntimeSessionScope
 import com.wenking.samoyedmusic.feature.account.auth.MutationAdmission
 import com.wenking.samoyedmusic.feature.account.auth.MutationAuthorityEpoch
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
+import com.wenking.samoyedmusic.feature.account.auth.AuthDeviceRegistrationPolicy
+import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
+import com.wenking.samoyedmusic.feature.account.auth.AuthGatewayResult
+import com.wenking.samoyedmusic.feature.account.auth.AuthProviderGateway
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
+import com.wenking.samoyedmusic.feature.account.auth.DeviceRegistrationResult
+import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
+import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentityFactory
+import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentityOwner
+import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentityStore
+import com.wenking.samoyedmusic.feature.account.auth.MainlandChinaPhone
+import com.wenking.samoyedmusic.feature.account.auth.NamespacedAccountCredentialStore
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthController
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
+import com.wenking.samoyedmusic.feature.account.auth.QrLoginChallenge
+import com.wenking.samoyedmusic.feature.account.auth.QrPollResult
+import com.wenking.samoyedmusic.feature.account.auth.SecureSessionValidator
+import com.wenking.samoyedmusic.feature.account.auth.SessionGenerationAuthority
+import com.wenking.samoyedmusic.feature.account.auth.SmsSendReceipt
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -597,6 +624,11 @@ class AccountWriteStateOwnerTest {
             ),
             currentContext = { current },
             requestScope = scope,
+            preserveLitePreparationAuthority = { identity, sourceGeneration, candidate ->
+                identity == before.accountIdentity &&
+                    sourceGeneration == before.sessionGeneration &&
+                    candidate == after
+            },
             prepareLiteCollectionContext = { captured ->
                 assertEquals(before, captured)
                 preparations++
@@ -617,7 +649,7 @@ class AccountWriteStateOwnerTest {
     fun liteFirstCollectionSurvivesSameCauseRestoringNullAndWritesExactlyOnce() {
         val scope = TestScope(StandardTestDispatcher())
         val before = context("lite-user", 45, KugouSessionNamespace.LITE, dfid = null)
-        val after = context("lite-user", 46, KugouSessionNamespace.LITE, dfid = "registered-dfid")
+        val after = context("lite-user", 47, KugouSessionNamespace.LITE, dfid = "registered-dfid")
         var current: AuthenticatedRequestContext? = before
         var restoringSameAccount = false
         var writes = 0
@@ -634,7 +666,10 @@ class AccountWriteStateOwnerTest {
             ),
             currentContext = { current },
             requestScope = scope,
-            preserveLitePreparationWithoutContext = { restoringSameAccount },
+            preserveLitePreparationAuthority = { _, sourceGeneration, candidate ->
+                assertEquals(before.sessionGeneration, sourceGeneration)
+                restoringSameAccount || candidate == after
+            },
             prepareLiteCollectionContext = { prepared.await() },
         )
 
@@ -670,7 +705,7 @@ class AccountWriteStateOwnerTest {
             ),
             currentContext = { current },
             requestScope = scope,
-            preserveLitePreparationWithoutContext = { false },
+            preserveLitePreparationAuthority = { _, _, _ -> false },
             prepareLiteCollectionContext = { prepared.await() },
         )
 
@@ -728,6 +763,276 @@ class AccountWriteStateOwnerTest {
         scope.advanceUntilIdle()
         val succeeded = owner.state as AccountWriteState.Succeeded
         assertEquals(pending.operationScope, succeeded.operationScope)
+    }
+
+    @Test
+    fun liteGidAmbiguousStateSurvivesOtherWriteAndBlocksDuplicateSave() {
+        val scope = TestScope(StandardTestDispatcher())
+        val auth = context("lite-user", 53, KugouSessionNamespace.LITE, dfid = "registered-dfid")
+        val source = LitePlaylistSourceIdentity(
+            creatorUserId = "99",
+            sourceListId = "1234",
+            sourceGlobalId = "collection_3_99_1234_0",
+        )
+        val command = SavePlaylistCommand(
+            canonicalPlaylist = RemoteCatalogRef(
+                RemoteCatalogProvider.Kugou,
+                RemoteCatalogEntityKind.Playlist,
+                "remote-playlist",
+            ),
+            name = "Remote",
+            providerPrivateFlag = 0,
+            liteSourceIdentity = source,
+        )
+        var saves = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> AccountWriteOutcome.Succeeded() },
+                save = { _, _ ->
+                    saves++
+                    AccountWriteOutcome.Ambiguous
+                },
+            ),
+            currentContext = { auth },
+            requestScope = scope,
+        )
+
+        owner.savePlaylist(auth, command)
+        scope.advanceUntilIdle()
+        assertEquals(1, saves)
+        assertTrue(owner.litePlaylistWriteState(auth, source) is AccountWriteState.Ambiguous)
+
+        owner.favoriteSong(auth, song())
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountWriteState.Succeeded)
+        assertTrue(owner.litePlaylistWriteState(auth, source) is AccountWriteState.Ambiguous)
+
+        owner.savePlaylist(auth, command)
+        scope.advanceUntilIdle()
+        assertEquals(1, saves)
+        assertTrue(owner.litePlaylistWriteState(auth, source) is AccountWriteState.Ambiguous)
+    }
+
+    @Test
+    fun liteGidOperationTokenRebindsAcrossCausalDoubleGenerationRecovery() {
+        val scope = TestScope(StandardTestDispatcher())
+        val before = context("lite-user", 70, KugouSessionNamespace.LITE, dfid = null)
+        val after = context("lite-user", 72, KugouSessionNamespace.LITE, dfid = "registered-dfid")
+        var current: AuthenticatedRequestContext? = before
+        val source = LitePlaylistSourceIdentity(
+            creatorUserId = "99",
+            sourceListId = "1234",
+            sourceGlobalId = "collection_3_99_1234_0",
+        )
+        val command = SavePlaylistCommand(
+            canonicalPlaylist = RemoteCatalogRef(
+                RemoteCatalogProvider.Kugou,
+                RemoteCatalogEntityKind.Playlist,
+                "remote-playlist",
+            ),
+            name = "Remote",
+            providerPrivateFlag = 0,
+            liteSourceIdentity = source,
+        )
+        var writes = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> error("unexpected") },
+                save = { context, _ ->
+                    assertEquals(after, context)
+                    writes++
+                    AccountWriteOutcome.Succeeded(providerListId = "9001")
+                },
+            ),
+            currentContext = { current },
+            requestScope = scope,
+            preserveLitePreparationAuthority = { identity, sourceGeneration, candidate ->
+                identity == before.accountIdentity &&
+                    sourceGeneration == before.sessionGeneration &&
+                    candidate == after
+            },
+            prepareLiteCollectionContext = {
+                current = after
+                after
+            },
+        )
+
+        owner.savePlaylist(before, command)
+        val original = owner.state as AccountWriteState.Pending
+        scope.advanceUntilIdle()
+
+        assertEquals(1, writes)
+        assertNull(owner.litePlaylistWriteState(before, source))
+        val rebound = owner.litePlaylistWriteState(after, source) as AccountWriteState.Succeeded
+        assertEquals(original.operationGeneration, rebound.operationScope?.operationGeneration)
+        assertEquals(after.sessionGeneration, rebound.operationScope?.sessionGeneration)
+    }
+
+    @Test
+    fun liteFirstFavoriteKeepsPendingAcrossRealGToGPlus2RecoveryAndDispatchesMutationOnce() = runTest {
+        val registeredDfid = "R3_REGISTERED_DFID_000000000001"
+        var installed = InstallDeviceIdentity(
+            installationId = "install-r3",
+            providerSeed = "seed-r3",
+            mid = "123456789012345",
+            uuid = "uuid-r3",
+            deviceCode = "android-r3",
+            dfid = null,
+        )
+        val installStore = object : InstallDeviceIdentityStore {
+            override fun load(): InstallDeviceIdentity = installed
+            override fun replace(identity: InstallDeviceIdentity) { installed = identity }
+        }
+        val installOwner = InstallDeviceIdentityOwner(installStore, InstallDeviceIdentityFactory())
+        val credentialValues = linkedMapOf<KugouSessionNamespace, AccountCredentialEnvelope>()
+        val credentialStore = object : NamespacedAccountCredentialStore {
+            override fun load(namespace: KugouSessionNamespace) = credentialValues[namespace]
+            override fun replace(namespace: KugouSessionNamespace, envelope: AccountCredentialEnvelope) {
+                credentialValues[namespace] = envelope
+            }
+            override fun clear(namespace: KugouSessionNamespace) { credentialValues.remove(namespace) }
+            override fun snapshot() = credentialValues.toMap()
+        }
+        val credential = AccountCredentialEnvelope(
+            accountIdentity = AccountIdentity(AccountProvider.KUGOU, "lite-user"),
+            token = "lite-token",
+            credentialVersion = 1,
+        )
+        val validationRelease = CompletableDeferred<Unit>()
+        var mutationWireCalls = 0
+        var readBackWireCalls = 0
+        var executorDfid: String? = null
+        val gateway = object : AuthProviderGateway, SecureSessionValidator {
+            override val isConfiguredByEvidence: Boolean = true
+            override suspend fun registerDevice(
+                device: InstallDeviceIdentity,
+                credential: AccountCredentialEnvelope?,
+            ) = AuthGatewayResult.Failure(AuthFailure.ProviderFailure(null, "unused"))
+            override suspend fun createQrChallenge(device: InstallDeviceIdentity) =
+                AuthGatewayResult.Failure(AuthFailure.ProviderFailure(null, "unused"))
+            override suspend fun pollQrChallenge(challenge: QrLoginChallenge, device: InstallDeviceIdentity) =
+                AuthGatewayResult.Failure(AuthFailure.ProviderFailure(null, "unused"))
+            override suspend fun sendSmsCode(phone: MainlandChinaPhone, device: InstallDeviceIdentity) =
+                AuthGatewayResult.Failure(AuthFailure.ProviderFailure(null, "unused"))
+            override suspend fun loginBySms(
+                phone: MainlandChinaPhone,
+                verificationCode: String,
+                device: InstallDeviceIdentity,
+            ) = AuthGatewayResult.Success(credential)
+            override suspend fun validate(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<AccountCredentialEnvelope> {
+                validationRelease.await()
+                return AuthGatewayResult.Success(credential)
+            }
+            override fun authenticatedExecutor(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ) = AuthenticatedRequestExecutor { request ->
+                executorDfid = device.dfid
+                when (request.purpose.value) {
+                    "favorite-mutation" -> mutationWireCalls++
+                    "favorite-readback" -> readBackWireCalls++
+                }
+                AuthenticatedResponse(200, """{"status":1}""")
+            }
+        }
+        val controller = ProductionAuthController(
+            installIdentityOwner = installOwner,
+            credentialStore = credentialStore,
+            gateway = gateway,
+            secureSessionValidator = gateway,
+            generationAuthority = SessionGenerationAuthority(namespace = KugouSessionNamespace.LITE),
+            deviceRegistrationPolicy = AuthDeviceRegistrationPolicy { _, _ -> true },
+        )
+        val runtime = ProductionAuthRuntime(
+            controller = controller,
+            scope = this,
+            dispatchRegistryFactory = { liteRuntime ->
+                KugouRuntimeSessionRegistry(
+                    standardScope = KugouRuntimeSessionScope.loggedOut(KugouSessionNamespace.STANDARD),
+                    liteScope = KugouRuntimeSessionScope.fromRuntime(liteRuntime),
+                )
+            },
+            restoreOnConstruction = false,
+        )
+        val phone = requireNotNull(MainlandChinaPhone.parse("13800138000"))
+        assertTrue(runtime.loginOperations.loginBySms(phone, "123456") is AuthGatewayResult.Success)
+        val before = requireNotNull(runtime.authenticatedRequestContext)
+        assertNull(before.deviceContext.dfid)
+        val beforeRevision = runtime.currentAuthTransitionRevision()
+        val beforeGeneration = before.sessionGeneration
+
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> error("admission-aware path required") },
+                favoriteWithAdmission = { recovered, _, admission ->
+                    if (!admission.tryClaim { true }) {
+                        AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession)
+                    } else {
+                        val mutation = recovered.executor.execute(
+                            AuthenticatedRequest(
+                                backend = KugouBackend.LITE,
+                                purpose = AuthenticatedRequestPurpose("favorite-mutation"),
+                                endpoint = "https://example.invalid/favorite",
+                            ),
+                        )
+                        val readBack = recovered.executor.execute(
+                            AuthenticatedRequest(
+                                backend = KugouBackend.LITE,
+                                purpose = AuthenticatedRequestPurpose("favorite-readback"),
+                                endpoint = "https://example.invalid/favorite-readback",
+                            ),
+                        )
+                        if (mutation.statusCode == 200 && readBack.statusCode == 200) {
+                            AccountWriteOutcome.Succeeded()
+                        } else {
+                            AccountWriteOutcome.Ambiguous
+                        }
+                    }
+                },
+            ),
+            currentContext = { runtime.authenticatedRequestContext },
+            requestScope = this,
+            currentBackendAuthorityRevision = runtime::currentAuthTransitionRevision,
+            preserveLitePreparationAuthority = { identity, sourceGeneration, current ->
+                runtime.isLiteRegistrationRecoveryContinuation(identity, sourceGeneration, current)
+            },
+            prepareLiteCollectionContext = { captured ->
+                installOwner.updateDfid(registeredDfid)
+                runtime.recoverAfterLiteDeviceRegistration(
+                    expected = captured,
+                    expectedRevision = beforeRevision,
+                    registration = LiteDeviceRegistrationReceipt(
+                        result = LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
+                        registrationAttemptId = 529L,
+                        registeredDfid = registeredDfid,
+                    ),
+                )?.recoveredContext
+            },
+        )
+
+        owner.favoriteSong(before, song())
+        assertTrue(owner.state is AccountWriteState.Pending)
+        runCurrent()
+        assertNull(runtime.authenticatedRequestContext)
+        assertTrue(runtime.state.value is com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState.Restoring)
+        assertEquals(beforeGeneration.value + 1L, controller.sessionGeneration.value)
+        owner.refreshAuthBinding()
+        assertTrue(owner.state is AccountWriteState.Pending)
+        assertEquals(0, mutationWireCalls)
+
+        validationRelease.complete(Unit)
+        advanceUntilIdle()
+
+        val recovered = requireNotNull(runtime.authenticatedRequestContext)
+        assertEquals(beforeGeneration.value + 2L, recovered.sessionGeneration.value)
+        assertEquals(registeredDfid, recovered.deviceContext.dfid)
+        assertEquals(registeredDfid, executorDfid)
+        assertEquals(1, mutationWireCalls)
+        assertEquals(1, readBackWireCalls)
+        assertTrue(owner.state is AccountWriteState.Succeeded)
     }
 
     @Test

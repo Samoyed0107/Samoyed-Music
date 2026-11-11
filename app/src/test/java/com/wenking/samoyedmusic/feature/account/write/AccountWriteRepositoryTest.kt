@@ -166,7 +166,7 @@ class AccountWriteRepositoryTest {
             playlistReads = ArrayDeque(
                 listOf(
                     liteSuccessLibrary(emptyList(), null, totalVersion = 8),
-                    liteSuccessLibrary(emptyList(), null, totalVersion = 8),
+                    AccountReadResult.Failure(AccountReadFailure.Transport),
                     liteSuccessLibrary(listOf(saved), null, totalVersion = 9),
                 ),
             ),

@@ -212,6 +212,8 @@ import com.wenking.samoyedmusic.feature.recent.RecentPlaybackScreen
 import com.wenking.samoyedmusic.feature.recent.toPlaybackQueueEntryOrNull
 import com.wenking.samoyedmusic.feature.search.SearchHistoryStateOwner
 import com.wenking.samoyedmusic.feature.search.SearchScreen
+import com.wenking.samoyedmusic.feature.search.SearchVideoResult
+import com.wenking.samoyedmusic.feature.search.SearchVideoStateOwner
 import com.wenking.samoyedmusic.feature.settings.*
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
@@ -224,6 +226,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior
 import com.wenking.samoyedmusic.feature.video.DownloadedFullscreenVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.DownloadedSingleVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.LiteVideoForegroundNavigationHandoffRegistry
+import com.wenking.samoyedmusic.feature.video.SongRowMvTarget
 import com.wenking.samoyedmusic.feature.video.RemoteFullscreenVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.RemoteVideoEntryResolution
 import com.wenking.samoyedmusic.feature.video.RemoteSingleVideoPlaybackScreen
@@ -316,6 +319,7 @@ fun KcpNavHost(
     accountLibraryState: AccountLibraryState = AccountLibraryState.Idle,
     accountWritePending: Boolean = false,
     accountWriteState: AccountWriteState = AccountWriteState.Idle,
+    liteGidPlaylistWriteState: (LitePlaylistSourceIdentity) -> AccountWriteState? = { null },
     // The App Owner projects authority-scoped pending intent for Player and Lyrics.
     favoriteMembershipForSong: (Song) -> AccountFavoriteMembership = { AccountFavoriteMembership.Unknown },
     favoriteActionEnabledForSong: (Song) -> Boolean = { false },
@@ -446,6 +450,38 @@ fun KcpNavHost(
         KugouBackendPreferenceOwner.production(context.applicationContext)
     }
     val kugouBackendPreference by kugouBackendPreferenceOwner.state.collectAsState()
+    val liteMvHandoffOwner: SearchVideoStateOwner = viewModel()
+    LaunchedEffect(
+        kugouBackendPreference.backend,
+        kugouBackendPreference.preferenceRevision,
+    ) {
+        liteMvHandoffOwner.updateLiteVideo1Authority(kugouBackendPreference)
+    }
+    val navigateLiteCanonicalMv: (SearchVideoResult) -> Unit = { result ->
+        liteMvHandoffOwner.prepareLiteVideo1ForegroundNavigationFromCanonicalRelation(
+            result = result,
+            onPrepared = { prepared ->
+                navController.navigate(
+                    AppDestination.RemoteVideoGraph.liteRouteFor(
+                        videoRef = prepared.video.remoteRef.canonicalId(),
+                        relationSongRef = prepared.relatedSongRef?.canonicalId(),
+                    ),
+                )
+            },
+        )
+        Unit
+    }
+    val navigateLiteSongRowMv: (SongRowMvTarget) -> Unit = { target ->
+        target.video?.let { video ->
+            navigateLiteCanonicalMv(
+                SearchVideoResult(
+                    video = video,
+                    relatedSongRef = target.songRef,
+                ),
+            )
+        }
+        Unit
+    }
     val standardPrivateAuthoritySelected = accountPrivateAuthorityAvailable(selectedAccountBackend)
     val selectedAccountSessionState = accountSessionState
     val privateAccountSessionState =
@@ -836,12 +872,7 @@ fun KcpNavHost(
                 },
                 onShowInformation = onProviderNativeSongInformation,
                 onRemoteVideoClick = { target ->
-                    navController.navigate(
-                        AppDestination.RemoteVideoGraph.liteRouteFor(
-                            videoRef = target.videoRef.canonicalId(),
-                            relationSongRef = target.songRef.canonicalId(),
-                        ),
-                    )
+                    navigateLiteSongRowMv(target)
                 },
             )
         }
@@ -930,44 +961,6 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.Search.route) {
-            val liteGidSaveStates = remember(
-                selectedAuthContext?.accountIdentity,
-                selectedAuthContext?.sessionGeneration,
-            ) {
-                mutableStateMapOf<String, com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState>()
-            }
-            val liteGidWriteScope = accountWriteState.operationScopeOrNull
-            LaunchedEffect(
-                accountWriteState,
-                selectedAuthContext?.accountIdentity,
-                selectedAuthContext?.sessionGeneration,
-            ) {
-                val scope = liteGidWriteScope
-                val targetKey = scope?.targetKey
-                if (
-                    scope != null &&
-                    targetKey != null &&
-                    targetKey.startsWith("lite-gid:") &&
-                    scope.namespace == KugouSessionNamespace.LITE &&
-                    scope.operationKind == "playlist_save" &&
-                    scope.accountIdentity == selectedAuthContext?.accountIdentity &&
-                    scope.sessionGeneration == selectedAuthContext?.sessionGeneration
-                ) {
-                    liteGidSaveStates[targetKey] = when (accountWriteState) {
-                        is AccountWriteState.Pending ->
-                            com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.PendingSave
-                        is AccountWriteState.Succeeded ->
-                            com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.ConfirmedSaved
-                        is AccountWriteState.Failed ->
-                            com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Failed
-                        is AccountWriteState.Ambiguous,
-                        is AccountWriteState.Partial,
-                        -> com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Ambiguous
-                        AccountWriteState.Idle ->
-                            com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Unavailable
-                    }
-                }
-            }
             SearchScreen(
                 onBack = navController::navigateUp,
                 onCancel = navController::navigateUp,
@@ -1001,8 +994,14 @@ fun KcpNavHost(
                     navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
                 },
                 canSaveLiteGidOnlyPlaylist = { candidate ->
+                    val persisted = liteGidPlaylistWriteState(candidate.source)
+                    val unresolved = persisted is AccountWriteState.Pending ||
+                        persisted is AccountWriteState.Ambiguous ||
+                        persisted is AccountWriteState.Partial ||
+                        persisted is AccountWriteState.Succeeded
                     selectedAccountBackend == KugouBackend.LITE &&
                         litePlaylistWritesSelected && authenticatedAccountIdentity != null &&
+                        !unresolved &&
                         accountLiteRemotePlaylistWriteAction(
                             presentation = accountLibraryPresentation,
                             canonicalPlaylist = candidate.canonicalPlaylist,
@@ -1026,8 +1025,20 @@ fun KcpNavHost(
                             authenticated = true,
                             writePending = false,
                         )
-                        val scopedState =
-                            liteGidSaveStates[litePlaylistWriteScopeTargetKey(candidate.source)]
+                        val scopedState = when (liteGidPlaylistWriteState(candidate.source)) {
+                            is AccountWriteState.Pending ->
+                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.PendingSave
+                            is AccountWriteState.Succeeded ->
+                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.ConfirmedSaved
+                            is AccountWriteState.Failed ->
+                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Failed
+                            is AccountWriteState.Ambiguous,
+                            is AccountWriteState.Partial,
+                            -> com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Ambiguous
+                            AccountWriteState.Idle,
+                            null,
+                            -> null
+                        }
                         when {
                             relationshipAction is AccountLiteRemotePlaylistWriteAction.Unsave ->
                                 com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.ConfirmedSaved
@@ -1355,17 +1366,16 @@ fun KcpNavHost(
                                     )
                                 },
                                 onMvClick = { verified ->
-                                    navController.navigate(
-                                        if (selectedAccountBackend == KugouBackend.LITE)
-                                            AppDestination.RemoteVideoGraph.liteRouteFor(
-                                                verified.video.remoteRef.canonicalId(),
-                                                verified.relatedSongRef?.canonicalId(),
-                                            )
-                                        else AppDestination.RemoteVideoGraph.routeFor(
+                                    if (selectedAccountBackend == KugouBackend.LITE) {
+                                        navigateLiteCanonicalMv(verified)
+                                    } else {
+                                        navController.navigate(
+                                            AppDestination.RemoteVideoGraph.routeFor(
                                             verified.video.remoteRef.canonicalId(),
                                             verified.relatedSongRef?.canonicalId(),
+                                            ),
                                         )
-                                    )
+                                    }
                                 },
                                 onPlaylistClick = { playlistId ->
                                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlistId))
@@ -1758,19 +1768,16 @@ fun KcpNavHost(
                     onProviderNativeSongInformation = onProviderNativeSongInformation,
                     onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                     onRemoteVideoClick = { target ->
-                        navController.navigate(
-                            if (selectedAccountBackend == KugouBackend.LITE) {
-                                AppDestination.RemoteVideoGraph.liteRouteFor(
-                                    videoRef = target.videoRef.canonicalId(),
-                                    relationSongRef = target.songRef.canonicalId(),
-                                )
-                            } else {
+                        if (selectedAccountBackend == KugouBackend.LITE) {
+                            navigateLiteSongRowMv(target)
+                        } else {
+                            navController.navigate(
                                 AppDestination.RemoteVideoGraph.routeFor(
                                     videoRef = target.videoRef.canonicalId(),
                                     relationSongRef = target.songRef.canonicalId(),
-                                )
-                            },
-                        )
+                                ),
+                            )
+                        }
                     },
                 )
             }
@@ -2054,19 +2061,16 @@ fun KcpNavHost(
                             },
                             onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                             onRemoteVideoClick = { target ->
-                                navController.navigate(
-                                    if (selectedAccountBackend == KugouBackend.LITE) {
-                                        AppDestination.RemoteVideoGraph.liteRouteFor(
-                                            videoRef = target.videoRef.canonicalId(),
-                                            relationSongRef = target.songRef.canonicalId(),
-                                        )
-                                    } else {
+                                if (selectedAccountBackend == KugouBackend.LITE) {
+                                    navigateLiteSongRowMv(target)
+                                } else {
+                                    navController.navigate(
                                         AppDestination.RemoteVideoGraph.routeFor(
                                             videoRef = target.videoRef.canonicalId(),
                                             relationSongRef = target.songRef.canonicalId(),
-                                        )
-                                    },
-                                )
+                                        ),
+                                    )
+                                }
                             },
                             onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                             onAddToPlaylist = onAddToPlaylist,

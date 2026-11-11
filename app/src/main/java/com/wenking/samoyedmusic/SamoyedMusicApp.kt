@@ -666,14 +666,12 @@ fun SamoyedMusicApp(
                 currentBackendAuthorityRevision = {
                     backendPreferenceOwner.state.value.preferenceRevision
                 },
-                preserveLitePreparationWithoutContext = { expectedIdentity ->
-                    when (val authState = authRootViewModel.authState(KugouBackend.LITE)) {
-                        is com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState.Restoring ->
-                            authState.accountIdentity == expectedIdentity
-                        is com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState.Validating ->
-                            authState.accountIdentity == expectedIdentity
-                        else -> false
-                    }
+                preserveLitePreparationAuthority = { expectedIdentity, sourceGeneration, current ->
+                    authRootViewModel.isLiteRegistrationRecoveryContinuation(
+                        accountIdentity = expectedIdentity,
+                        sourceGeneration = sourceGeneration,
+                        current = current,
+                    )
                 },
                 prepareLiteCollectionContext = { captured ->
                     if (captured.sessionNamespace !=
@@ -715,33 +713,40 @@ fun SamoyedMusicApp(
                             if (before == null || !sameAuthority(before, captured)) {
                                 null
                             } else {
-                            val beforeRevision = authRootViewModel.authTransitionRevision(KugouBackend.LITE)
-                            val application = context.applicationContext as? SamoyedApplication
-                            if (application == null) {
-                                null
-                            } else {
-                                val preparationResult =
-                                    application.liteProductionRegistration.ensureInitializedForLiteUse()
-                                val after = currentSameAccountWithDfid()
-                                val afterRevision =
+                                val beforeRevision =
                                     authRootViewModel.authTransitionRevision(KugouBackend.LITE)
-                                when (preparationResult) {
-                                    com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED ->
-                                        after?.takeIf { sameAuthority(it, captured) }
-                                    com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
-                                    com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED_AUTH_REFRESHED,
-                                    -> after?.takeIf {
-                                        it.accountIdentity == captured.accountIdentity &&
-                                            it.sessionNamespace == captured.sessionNamespace &&
-                                            it.sessionGeneration.namespace == captured.sessionGeneration.namespace &&
-                                            it.sessionGeneration.runtimeIncarnation ==
-                                                captured.sessionGeneration.runtimeIncarnation &&
-                                            it.sessionGeneration.value == captured.sessionGeneration.value + 1L &&
-                                            afterRevision > beforeRevision
+                                val application = context.applicationContext as? SamoyedApplication
+                                if (application == null) {
+                                    null
+                                } else {
+                                    val registration =
+                                        application.liteProductionRegistration
+                                            .ensureDeviceInitializedForLiteUseDetailed()
+                                    val afterDevice = currentSameAccountWithDfid()
+                                    if (afterDevice != null && sameAuthority(afterDevice, captured)) {
+                                        afterDevice
+                                    } else {
+                                        when (registration.result) {
+                                            com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED,
+                                            com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
+                                            -> {
+                                                val recovery =
+                                                    authRootViewModel.recoverLiteAfterDeviceRegistration(
+                                                        expected = captured,
+                                                        expectedRevision = beforeRevision,
+                                                        registration = registration,
+                                                    )
+                                                recovery?.recoveredContext?.takeIf { recovered ->
+                                                    recovery.cause.accountIdentity == captured.accountIdentity &&
+                                                        recovery.cause.sourceGeneration == captured.sessionGeneration &&
+                                                        recovery.cause.sourceRevision.value == beforeRevision &&
+                                                        currentSameAccountWithDfid() == recovered
+                                                }
+                                            }
+                                            else -> null
+                                        }
                                     }
-                                    else -> null
                                 }
-                            }
                             }
                         }
                     }
@@ -1521,6 +1526,12 @@ fun SamoyedMusicApp(
                     accountLibraryState = presentedAccountLibraryState,
                     accountWritePending = accountWritePending,
                     accountWriteState = accountWriteStateOwner.state,
+                    liteGidPlaylistWriteState = { source ->
+                        accountWriteStateOwner.litePlaylistWriteState(
+                            authenticatedRequestContext,
+                            source,
+                        )
+                    },
                     favoriteMembershipForSong = ::accountFavoriteMembershipForSong,
                     favoriteActionEnabledForSong = ::isAccountFavoriteActionEnabled,
                     accountMembershipInvalidationRevision = accountLibraryStateOwner::membershipInvalidationRevision,
@@ -1568,18 +1579,26 @@ fun SamoyedMusicApp(
                     },
                     onAccountSaveLitePlaylist = { canonicalPlaylist, name, source ->
                         val current = authenticatedRequestContext
+                        val persisted = accountWriteStateOwner.litePlaylistWriteState(current, source)
+                        val unresolved = persisted is AccountWriteState.Pending ||
+                            persisted is AccountWriteState.Ambiguous ||
+                            persisted is AccountWriteState.Partial ||
+                            persisted is AccountWriteState.Succeeded
                         val action = if (current != null && selectedBackend == KugouBackend.LITE) {
                             accountLiteRemotePlaylistWriteAction(
                                 presentation = currentAccountLibraryPresentation(),
                                 canonicalPlaylist = canonicalPlaylist,
                                 source = source,
                                 authenticated = true,
-                                writePending = accountWriteStateOwner.state is AccountWriteState.Pending,
+                                writePending =
+                                    accountWriteStateOwner.state is AccountWriteState.Pending || unresolved,
                             )
                         } else {
                             AccountLiteRemotePlaylistWriteAction.Unavailable
                         }
-                        if (current != null && action is AccountLiteRemotePlaylistWriteAction.Save) {
+                        if (current != null && !unresolved &&
+                            action is AccountLiteRemotePlaylistWriteAction.Save
+                        ) {
                             accountWriteStateOwner.savePlaylist(
                                 current,
                                 SavePlaylistCommand(

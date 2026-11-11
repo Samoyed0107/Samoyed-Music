@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.account.write
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
@@ -78,7 +79,9 @@ class AccountWriteStateOwner(
     private val currentBackendAuthorityRevision: () -> Long = { 0L },
     private val prepareLiteCollectionContext:
         suspend (AuthenticatedRequestContext) -> AuthenticatedRequestContext? = { it },
-    private val preserveLitePreparationWithoutContext: (AccountIdentity) -> Boolean = { false },
+    private val preserveLitePreparationAuthority:
+        (AccountIdentity, SessionGeneration, AuthenticatedRequestContext?) -> Boolean =
+            { _, _, _ -> false },
 ) : ViewModel() {
     private val operationGeneration = AtomicLong(0L)
     private val mutationAuthority = MutationAuthorityEpoch(currentBackendAuthorityRevision)
@@ -87,9 +90,29 @@ class AccountWriteStateOwner(
     private var boundNamespace: KugouSessionNamespace? = null
     private var boundBackendAuthorityRevision: Long? = null
     private var activeLitePreparation: ActiveLitePreparation? = null
+    private val litePlaylistWriteStates =
+        mutableStateMapOf<LitePlaylistWriteOperationKey, AccountWriteState>()
 
     var state: AccountWriteState by mutableStateOf(AccountWriteState.Idle)
         private set
+
+    internal fun litePlaylistWriteState(
+        context: AuthenticatedRequestContext?,
+        source: LitePlaylistSourceIdentity,
+    ): AccountWriteState? {
+        context ?: return null
+        val target = litePlaylistWriteScopeTargetKey(source)
+        return litePlaylistWriteStates.entries
+            .asSequence()
+            .filter { (key, _) ->
+                key.accountIdentity == context.accountIdentity &&
+                    key.sessionGeneration == context.sessionGeneration &&
+                    key.namespace == context.sessionNamespace &&
+                    key.targetKey == target
+            }
+            .maxByOrNull { (key, _) -> key.operationGeneration }
+            ?.value
+    }
 
     fun refreshAuthBinding() {
         val context = currentContext()
@@ -106,16 +129,34 @@ class AccountWriteStateOwner(
         val pendingGeneration = (state as? AccountWriteState.Pending)?.operationGeneration
         if (
             preparation != null &&
-            pendingGeneration == preparation.operationGeneration &&
-            backendAuthorityRevision == boundBackendAuthorityRevision
+            pendingGeneration == preparation.operationGeneration
         ) {
-            if (context != null && preparation.matches(context)) {
+            if (
+                context != null &&
+                (
+                    preparation.matchesSource(context) ||
+                        preserveLitePreparationAuthority(
+                            preparation.accountIdentity,
+                            preparation.sourceGeneration,
+                            context,
+                        )
+                    )
+            ) {
                 boundIdentity = context.accountIdentity
                 boundSession = context.sessionGeneration
                 boundNamespace = context.sessionNamespace
+                boundBackendAuthorityRevision = backendAuthorityRevision
                 return
             }
-            if (context == null && preserveLitePreparationWithoutContext(preparation.accountIdentity)) {
+            if (
+                context == null &&
+                preserveLitePreparationAuthority(
+                    preparation.accountIdentity,
+                    preparation.sourceGeneration,
+                    null,
+                )
+            ) {
+                boundBackendAuthorityRevision = backendAuthorityRevision
                 return
             }
         }
@@ -195,7 +236,21 @@ class AccountWriteStateOwner(
             AccountWriteMultiTargetResult(results)
         }
 
-    fun savePlaylist(context: AuthenticatedRequestContext, command: SavePlaylistCommand) =
+    fun savePlaylist(context: AuthenticatedRequestContext, command: SavePlaylistCommand) {
+        val liteSource = command.liteSourceIdentity
+        if (liteSource != null) {
+            when (litePlaylistWriteState(context, liteSource)) {
+                is AccountWriteState.Pending,
+                is AccountWriteState.Ambiguous,
+                is AccountWriteState.Partial,
+                is AccountWriteState.Succeeded,
+                -> return
+                AccountWriteState.Idle,
+                is AccountWriteState.Failed,
+                null,
+                -> Unit
+            }
+        }
         launchSingle(
             context,
             metricOperation = "playlist_save",
@@ -204,6 +259,7 @@ class AccountWriteStateOwner(
         ) { operationContext, admission ->
             repository.savePlaylist(operationContext, command, admission)
         }
+    }
 
     fun unsavePlaylist(context: AuthenticatedRequestContext, canonicalPlaylist: RemoteCatalogRef) =
         launchSingle(context, metricOperation = "playlist_unsave") { operationContext, admission ->
@@ -360,17 +416,32 @@ class AccountWriteStateOwner(
         activeLitePreparation = ActiveLitePreparation(
             captured.accountIdentity,
             captured.sessionNamespace,
+            captured.sessionGeneration,
             authority.generation,
         )
         val prepared = prepareLiteCollectionContext(captured) ?: return null
         if (operationGeneration.get() != authority.generation) return null
-        if (currentBackendAuthorityRevision() != authority.backendRevision) return null
         val current = currentContext() ?: return null
         if (!sameAccountNamespace(captured, prepared) || !sameAccountNamespace(captured, current)) return null
         if (!sameAuthority(prepared, current)) return null
+        val causalContinuation = preserveLitePreparationAuthority(
+            captured.accountIdentity,
+            captured.sessionGeneration,
+            current,
+        )
+        val currentRevision = currentBackendAuthorityRevision()
+        if (currentRevision != authority.backendRevision) {
+            if (!causalContinuation) return null
+            authority.backendRevision = currentRevision
+            boundBackendAuthorityRevision = currentRevision
+        }
         boundIdentity = current.accountIdentity
         boundSession = current.sessionGeneration
         boundNamespace = current.sessionNamespace
+        if (authority.scope.sessionGeneration != current.sessionGeneration) {
+            if (!causalContinuation) return null
+            rebindLitePlaylistOperationScope(authority, current)
+        }
         return current
     }
 
@@ -396,6 +467,7 @@ class AccountWriteStateOwner(
         boundNamespace = current.sessionNamespace
         boundBackendAuthorityRevision = backendRevision
         state = AccountWriteState.Pending(generation, scope)
+        recordLitePlaylistState(state)
         return OperationAuthority(generation, backendRevision, scope)
     }
 
@@ -433,6 +505,7 @@ class AccountWriteStateOwner(
             ResultClassification.Failed -> AccountWriteState.Failed(result, operationScope)
             ResultClassification.Ambiguous -> AccountWriteState.Ambiguous(result, operationScope)
         }
+        recordLitePlaylistState(state)
         if (result.hasConfirmedReconciliationEvidence()) {
             onReconciledSuccess(result)
         }
@@ -440,19 +513,66 @@ class AccountWriteStateOwner(
 
     private data class OperationAuthority(
         val generation: Long,
-        val backendRevision: Long,
-        val scope: AccountWriteOperationScope,
+        var backendRevision: Long,
+        var scope: AccountWriteOperationScope,
     )
+
+    private data class LitePlaylistWriteOperationKey(
+        val accountIdentity: AccountIdentity,
+        val sessionGeneration: SessionGeneration,
+        val namespace: KugouSessionNamespace,
+        val targetKey: String,
+        val operationGeneration: Long,
+    )
+
+    private fun AccountWriteOperationScope.litePlaylistKeyOrNull(): LitePlaylistWriteOperationKey? {
+        val target = targetKey?.takeIf { it.startsWith("lite-gid:") } ?: return null
+        if (operationKind != "playlist_save" || namespace != KugouSessionNamespace.LITE) return null
+        return LitePlaylistWriteOperationKey(
+            accountIdentity = accountIdentity,
+            sessionGeneration = sessionGeneration,
+            namespace = namespace,
+            targetKey = target,
+            operationGeneration = operationGeneration,
+        )
+    }
+
+    private fun recordLitePlaylistState(value: AccountWriteState) {
+        val scope = value.operationScopeOrNull ?: return
+        val key = scope.litePlaylistKeyOrNull() ?: return
+        litePlaylistWriteStates[key] = value
+    }
+
+    private fun rebindLitePlaylistOperationScope(
+        authority: OperationAuthority,
+        current: AuthenticatedRequestContext,
+    ) {
+        val previous = authority.scope
+        val previousKey = previous.litePlaylistKeyOrNull()
+        authority.scope = previous.copy(
+            accountIdentity = current.accountIdentity,
+            sessionGeneration = current.sessionGeneration,
+            namespace = current.sessionNamespace,
+        )
+        previousKey?.let(litePlaylistWriteStates::remove)
+        if (state is AccountWriteState.Pending &&
+            (state as AccountWriteState.Pending).operationGeneration == authority.generation
+        ) {
+            state = AccountWriteState.Pending(authority.generation, authority.scope)
+            recordLitePlaylistState(state)
+        }
+    }
 
     private data class ActiveLitePreparation(
         val accountIdentity: AccountIdentity,
         val namespace: KugouSessionNamespace,
+        val sourceGeneration: SessionGeneration,
         val operationGeneration: Long,
     ) {
-        fun matches(context: AuthenticatedRequestContext): Boolean =
+        fun matchesSource(context: AuthenticatedRequestContext): Boolean =
             context.accountIdentity == accountIdentity &&
                 context.sessionNamespace == namespace &&
-                context.sessionGeneration.namespace == namespace
+                context.sessionGeneration == sourceGeneration
     }
 
     private fun sameAccountNamespace(
@@ -471,7 +591,9 @@ class AccountWriteStateOwner(
             currentBackendAuthorityRevision: () -> Long = { 0L },
             prepareLiteCollectionContext:
                 suspend (AuthenticatedRequestContext) -> AuthenticatedRequestContext? = { it },
-            preserveLitePreparationWithoutContext: (AccountIdentity) -> Boolean = { false },
+            preserveLitePreparationAuthority:
+                (AccountIdentity, SessionGeneration, AuthenticatedRequestContext?) -> Boolean =
+                    { _, _, _ -> false },
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -482,7 +604,7 @@ class AccountWriteStateOwner(
                     onUnverifiedCreate = onUnverifiedCreate,
                     currentBackendAuthorityRevision = currentBackendAuthorityRevision,
                     prepareLiteCollectionContext = prepareLiteCollectionContext,
-                    preserveLitePreparationWithoutContext = preserveLitePreparationWithoutContext,
+                    preserveLitePreparationAuthority = preserveLitePreparationAuthority,
                 ) as T
             }
         }

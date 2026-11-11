@@ -4,7 +4,6 @@ import android.app.Application
 import com.wenking.samoyedmusic.core.lite.Lite529RegistrationOwner
 import com.wenking.samoyedmusic.core.lite.SamoyedLiteRegistrationStore
 import com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationCoordinator
-import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
 
 /** Process-owned dependencies. Never send registration traffic at application startup. */
 class SamoyedApplication : Application() {
@@ -16,10 +15,9 @@ class SamoyedApplication : Application() {
     }
     val liteProductionRegistration: LiteProductionRegistrationCoordinator by lazy {
         LiteProductionRegistrationCoordinator(
-            this, liteRegistrationStore, liteRegistrationOwner,
-            afterRegistration = {
-                ProductionAuthRuntimes.production(this).lite.refreshAfterLiteDeviceRegistration()
-            },
+            this,
+            liteRegistrationStore,
+            liteRegistrationOwner,
         )
     }
 

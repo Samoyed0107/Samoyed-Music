@@ -86,6 +86,17 @@ class ArtistFollowOwner(
         }?.relation
     }
 
+    internal fun projectedState(target: ArtistFollowTarget): ArtistFollowOwnerState {
+        if (!boundAuthorityIsCurrent()) return ArtistFollowOwnerState.Idle
+        return when (val current = state) {
+            is ArtistFollowOwnerState.Pending -> current.takeIf { it.target == target }
+            is ArtistFollowOwnerState.Relation -> current.takeIf { it.target == target }
+            is ArtistFollowOwnerState.Failed -> current.takeIf { it.target == target }
+            is ArtistFollowOwnerState.Ambiguous -> current.takeIf { it.target == target }
+            ArtistFollowOwnerState.Idle -> current
+        } ?: ArtistFollowOwnerState.Idle
+    }
+
     fun follow(target: ArtistFollowTarget) {
         val writer = writeRepository ?: return
         val captured = currentContext() ?: return
@@ -230,6 +241,14 @@ class ArtistFollowOwner(
         boundSession = context?.sessionGeneration
         boundNamespace = context?.sessionNamespace
         boundBackendAuthorityRevision = backendAuthorityRevision
+    }
+
+    private fun boundAuthorityIsCurrent(): Boolean {
+        val current = currentContext() ?: return false
+        return current.accountIdentity == boundIdentity &&
+            current.sessionGeneration == boundSession &&
+            current.sessionNamespace == boundNamespace &&
+            currentBackendAuthorityRevision() == boundBackendAuthorityRevision
     }
 
     private fun mayPublish(generation: Long, captured: AuthenticatedRequestContext): Boolean =

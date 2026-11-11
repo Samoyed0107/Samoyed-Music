@@ -61,7 +61,13 @@ class KugouLitePlaylistMembershipSourceTest {
 
     @Test fun allIdentitylessNonemptyPageCannotMasqueradeAsEmpty() = runBlocking {
         exercise(listOf(200 to """{"status":1,"error_code":0,"data":{"begin_idx":0,"pagesize":100,"count":1,"songs":[{"name":"Offline"}]}}"""),
-            LiteMembershipDiagnosticSink.Stage.NO_USABLE_IDENTITIES)
+            LiteMembershipDiagnosticSink.Stage.NO_USABLE_IDENTITIES, true) { membership, _, paths ->
+            assertEquals(1, membership.total)
+            assertEquals(1, membership.rawRowsLoaded)
+            assertTrue(membership.songs.isEmpty())
+            assertTrue(membership.pagesComplete)
+            assertEquals(listOf("0"), requestOffsets(paths))
+        }
     }
 
     private fun partialRows(begin: Int, total: Int, raw: Int, skipped: Int): String {
@@ -154,9 +160,43 @@ class KugouLitePlaylistMembershipSourceTest {
         exercise(listOf(200 to rows(0, 3, listOf(21))), LiteMembershipDiagnosticSink.Stage.INCOMPLETE_PAGE)
     }
 
-    @Test fun sourceRejectsTotalDriftAcrossPages() = runBlocking {
+    @Test fun sourceAcceptsSafeTotalGrowthAcrossPages() = runBlocking {
         exercise(listOf(200 to rows(0, 102, (1..100).toList()),
-            200 to rows(100, 103, listOf(101, 102))), LiteMembershipDiagnosticSink.Stage.TOTAL_DRIFT)
+            200 to rows(100, 103, listOf(101, 102, 103))), LiteMembershipDiagnosticSink.Stage.SOURCE_ACCEPTED, true) {
+                membership, _, paths ->
+            assertEquals(103, membership.total)
+            assertEquals(103, membership.rawRowsLoaded)
+            assertEquals(listOf("0", "100"), requestOffsets(paths))
+        }
+    }
+
+    @Test fun shortNonTailPageNeverPublishesPoisonedCursor() = runBlocking {
+        LocalMembership(
+            listOf(
+                200 to rows(0, 250, (1..100).toList()),
+                200 to rows(100, 250, (101..150).toList()),
+            ),
+        ).use { server ->
+            val client = newKugouLitePlaylistDetailHttpClient()
+            try {
+                val source = KugouLitePlaylistMembershipSource(
+                    currentContext = { null },
+                    factory = KugouLitePlaylistMembershipRequestFactory(server.endpoint.toHttpUrl()) { 1700000000123L },
+                    http = KugouHttpClient(client),
+                    anonymousPublic = true,
+                )
+                val published = mutableListOf<Int>()
+                val result = source.loadIncrementally(LitePlaylistDetailTarget(6409645)) { partial ->
+                    published += partial.rawRowsLoaded
+                }
+                assertTrue(result is RemoteDataResult.Failure)
+                assertEquals(listOf(100), published)
+                assertEquals(listOf("0", "100"), requestOffsets(server.paths.toList()))
+            } finally {
+                client.dispatcher.executorService.shutdown()
+                client.connectionPool.evictAll()
+            }
+        }
     }
 
     @Test fun sourceRejectsDuplicateCanonicalSongAcrossPages() = runBlocking {

@@ -109,11 +109,42 @@ class MvCollectOwnerTest {
         assertEquals(MvCollectState.Collected, owner.lastConfirmedState(target()))
 
         current = accountB
+        assertEquals(MvCollectOwnerState.Idle, owner.projectedState(target()))
         owner.refreshAuthBinding()
         assertEquals(null, owner.lastConfirmedState(target()))
         owner.refresh(target())
         scope.advanceUntilIdle()
         assertTrue(owner.state is MvCollectOwnerState.Failed)
+        assertEquals(null, owner.lastConfirmedState(target()))
+    }
+
+    @Test
+    fun backendAuthorityRevisionChangeProjectsIdleBeforeRefreshEffectRuns() {
+        val scope = TestScope(StandardTestDispatcher())
+        val current = context("user-a", 9, KugouSessionNamespace.STANDARD)
+        var revision = 11L
+        val reader = object : MvCollectReadStateRepository {
+            override suspend fun readState(
+                context: AuthenticatedRequestContext,
+                target: MvCollectIdentity,
+            ) = MvCollectState.Collected
+        }
+        val owner = MvCollectOwner(
+            reader = reader,
+            writer = writer(reader) { it === current },
+            currentContext = { current },
+            requestScope = scope,
+            currentBackendAuthorityRevision = { revision },
+        )
+        owner.refreshAuthBinding()
+        owner.refresh(target())
+        scope.advanceUntilIdle()
+        assertTrue(owner.projectedState(target()) is MvCollectOwnerState.Relation)
+        assertEquals(MvCollectState.Collected, owner.lastConfirmedState(target()))
+
+        revision++
+
+        assertEquals(MvCollectOwnerState.Idle, owner.projectedState(target()))
         assertEquals(null, owner.lastConfirmedState(target()))
     }
 

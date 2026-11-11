@@ -301,7 +301,6 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             failure in setOf(
                 LiteVipSourceFailure.WrongBackend,
                 LiteVipSourceFailure.InvalidIdentity,
-                LiteVipSourceFailure.StaleSession,
             )
         ) {
             return RemotePlaybackSourceResult.Failure(failure.toRemoteFailure())
@@ -324,7 +323,10 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
 
         if (shortEligible(freeFailure)) {
             val short = resolveShort(standardRequest, freeFailure)
-            if (short != null) return short
+            if (short != null && (short is RemotePlaybackSourceResult.Success ||
+                    !shortFailureAllowsIndependentFree(short) ||
+                    freeFailure != RemotePlaybackSourceFailure.DeviceValidationRequired)
+            ) return short
         }
 
         val devicePrepared = prepareDeviceIfRequired(freeFailure)

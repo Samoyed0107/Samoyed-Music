@@ -92,6 +92,28 @@ internal fun mergeProviderSongRowTruth(
     return merged
 }
 
+internal class ProviderPrivilegeLoadCoordinator {
+    private val mutex = Mutex()
+    private val cache = linkedMapOf<String, KugouPrivilegeEvidence>()
+
+    suspend fun load(
+        hashes: List<String>,
+        loader: suspend (List<String>) -> RemoteDataResult<Map<String, KugouPrivilegeEvidence>>,
+    ): RemoteDataResult<Map<String, KugouPrivilegeEvidence>> = mutex.withLock {
+        val normalized = hashes.distinct()
+        val missing = normalized.filterNot(cache::containsKey)
+        if (missing.isNotEmpty()) {
+            when (val loaded = loader(missing)) {
+                is RemoteDataResult.Failure -> return@withLock loaded
+                is RemoteDataResult.Success -> cache.putAll(loaded.value)
+            }
+        }
+        RemoteDataResult.Success(
+            normalized.mapNotNull { hash -> cache[hash]?.let { hash to it } }.toMap(),
+        )
+    }
+}
+
 
 internal data class ProviderSongRowLoadPlan(
     val preserveExisting: Boolean,
@@ -403,6 +425,7 @@ internal fun rememberProviderSongRowTruth(
         if (enrichMissingDuration) defaultKugouAudioMetadataDataSource() else null
     }
     val stateKey: Any = if (incrementalAppendOnly) Unit else fingerprint
+    val privilegeCoordinator = remember(stateKey) { ProviderPrivilegeLoadCoordinator() }
     var state by remember(stateKey) {
         mutableStateOf(
             ProviderSongRowTruthState(
@@ -472,7 +495,9 @@ internal fun rememberProviderSongRowTruth(
         loadScope.launch {
             val loadedRows = loadProviderSongRowTruthProgressively(
                 lookups = pending,
-                loadPrivileges = privilegeSource::fetchBatch,
+                loadPrivileges = { hashes ->
+                    privilegeCoordinator.load(hashes, privilegeSource::fetchBatch)
+                },
                 videoRepository = videoRepository,
                 loadDurations = audioMetadataSource?.let { source -> source::fetchBatch },
                 resolveRelationSongIds = resolveRelationSongIds,
@@ -481,11 +506,7 @@ internal fun rememberProviderSongRowTruth(
                     state = ProviderSongRowTruthState(
                         loading = false,
                         appending = true,
-                        rows = if (appendOnly) {
-                            mergeProviderSongRowTruth(state.rows, partialRows)
-                        } else {
-                            partialRows
-                        },
+                        rows = mergeProviderSongRowTruth(state.rows, partialRows),
                     )
                 },
             )
@@ -493,11 +514,7 @@ internal fun rememberProviderSongRowTruth(
             state = ProviderSongRowTruthState(
                 loading = false,
                 appending = false,
-                rows = if (appendOnly) {
-                    mergeProviderSongRowTruth(state.rows, loadedRows)
-                } else {
-                    loadedRows
-                },
+                rows = mergeProviderSongRowTruth(state.rows, loadedRows),
             )
         }
     }

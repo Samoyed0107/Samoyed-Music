@@ -67,7 +67,7 @@ internal fun rememberRealMvCollectUi(
         owner.refreshAuthBinding()
         if (readAuthorized && target != null) owner.refresh(requireNotNull(target))
     }
-    val current = owner.state
+    val current = target?.let(owner::projectedState) ?: MvCollectOwnerState.Idle
     val matching = when (current) {
         is MvCollectOwnerState.Relation -> current.target == target
         is MvCollectOwnerState.Pending -> current.target == target

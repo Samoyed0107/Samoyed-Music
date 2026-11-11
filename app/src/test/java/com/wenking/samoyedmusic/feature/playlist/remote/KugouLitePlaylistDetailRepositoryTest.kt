@@ -1,7 +1,9 @@
 package com.wenking.samoyedmusic.feature.playlist.remote
 
+import com.wenking.samoyedmusic.core.model.*
 import com.wenking.samoyedmusic.core.remote.*
 import com.wenking.samoyedmusic.data.remote.kugou.*
+import com.wenking.samoyedmusic.feature.playlist.LitePlaylistSearchSnapshot
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -167,5 +169,105 @@ class KugouLitePlaylistDetailRepositoryTest {
         assertEquals(emptyList<com.wenking.samoyedmusic.core.model.Song>(),
             (result as RemoteDataResult.Success).value.tracks)
         assertTrue(records.any { it.contains("final_error=NONE") })
+    }
+
+    @Test fun resumeTotalShrinkPerformsOneBoundedAuthoritativeRestart() = runBlocking {
+        val canonicalId = "lite-public-search-specialid:6409645"
+        val snapshot = LitePlaylistSearchSnapshot(
+            canonicalId = canonicalId,
+            nativeSpecialId = 6409645,
+            qualifiedRowKey = "qualified-row",
+            operationQuery = "query",
+            title = "Drift fixture",
+            description = null,
+            creator = null,
+            creatorId = null,
+            artworkUrl = null,
+            reportedSongCount = 250,
+            reportedPlayCount = null,
+        )
+        fun song(id: Int) = Song(
+            id = RemoteCatalogRef(
+                RemoteCatalogProvider.Kugou,
+                RemoteCatalogEntityKind.Song,
+                id.toString(),
+            ).canonicalId(),
+            hash = null,
+            title = "Song $id",
+            artist = "Artist",
+            album = null,
+            artworkUrl = null,
+            durationMs = null,
+            quality = AudioQuality.Unknown,
+            playbackAccess = PlaybackAccess.Unresolved,
+        )
+        val firstHundred = (1..100).map(::song)
+        val partial = snapshot.summary().copy(
+            tracks = firstHundred,
+            sourceTrackCount = 100,
+            tracksComplete = false,
+            providerReportedSongCount = 250,
+            providerRawRowsLoaded = 100,
+            providerPagesComplete = false,
+            providerResumeCursor = 100,
+            providerPageFingerprints = setOf("page-0"),
+        )
+        val restarted = LitePlaylistMembership(
+            specialId = 6409645,
+            total = 240,
+            songs = (1..240).map(::song),
+            pagesComplete = true,
+            rawRowsLoaded = 240,
+            pageFingerprints = setOf("restart-0", "restart-100", "restart-200"),
+        )
+        var resumeCalls = 0
+        var restartCalls = 0
+        val source = object : LitePlaylistMembershipSource {
+            override suspend fun load(target: LitePlaylistDetailTarget) =
+                RemoteDataResult.Success(restarted)
+
+            override suspend fun resumeIncrementally(
+                target: LitePlaylistDetailTarget,
+                partial: LitePlaylistMembership,
+                onPartial: (LitePlaylistMembership) -> Unit,
+            ): RemoteDataResult<LitePlaylistMembership> {
+                resumeCalls++
+                assertEquals(250, partial.total)
+                assertEquals(100, partial.rawRowsLoaded)
+                return RemoteDataResult.Failure(
+                    RemoteDataError.Unknown("LITE_PLAYLIST_TOTAL_DRIFT"),
+                )
+            }
+
+            override suspend fun loadIncrementally(
+                target: LitePlaylistDetailTarget,
+                onPartial: (LitePlaylistMembership) -> Unit,
+            ): RemoteDataResult<LitePlaylistMembership> {
+                restartCalls++
+                onPartial(restarted)
+                return RemoteDataResult.Success(restarted)
+            }
+        }
+        val repository = KugouLitePlaylistDetailRepository(
+            currentContext = { null },
+            membershipSource = source,
+        )
+        val published = mutableListOf<com.wenking.samoyedmusic.feature.playlist.PlaylistDetail>()
+        val result = repository.resumePlaylistIncrementally(
+            canonicalPlaylistId = canonicalId,
+            partial = partial,
+            snapshot = snapshot,
+            onPartial = published::add,
+        )
+
+        assertTrue(result is RemoteDataResult.Success)
+        val detail = (result as RemoteDataResult.Success).value
+        assertEquals(1, resumeCalls)
+        assertEquals(1, restartCalls)
+        assertEquals(240, detail.providerReportedSongCount)
+        assertEquals(240, detail.providerRawRowsLoaded)
+        assertTrue(detail.providerPagesComplete)
+        assertEquals(240, detail.tracks.size)
+        assertTrue(published.any { it.providerReportedSongCount == 240 })
     }
 }

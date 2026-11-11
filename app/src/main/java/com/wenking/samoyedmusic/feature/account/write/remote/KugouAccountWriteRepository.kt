@@ -1009,30 +1009,30 @@ internal class KugouAccountWriteRepository(
         val postRead = readLibrary(context)
         val post = postRead.value
         if (post == null) {
-            traceLiteSave("post_root", "unavailable")
-            return AccountWriteOutcome.Ambiguous
-        }
-        val after = post.savedRows(source)
-        traceLiteSave("post_relation", when {
-            after.size > 1 -> "duplicate_conflict"
-            after.size == 1 && post.totalVersion > pre.totalVersion -> "present_version_increased"
-            after.size == 1 -> "present_version_unchanged"
-            post.totalVersion > pre.totalVersion -> "absent_version_increased"
-            else -> "absent_version_unchanged"
-        })
-        if (
-            write is WriteAttempt.Accepted &&
-            post.totalVersion > pre.totalVersion &&
-            after.size == 1 &&
-            write.providerListId != null &&
-            after.single().providerListId == write.providerListId
-        ) {
-            traceLiteSave("final", "verified_success")
-            return AccountWriteOutcome.Succeeded(providerListId = write.providerListId)
-        }
-        if (write is WriteAttempt.Rejected && after.isEmpty()) {
-            traceLiteSave("final", "rejected_absent")
-            return AccountWriteOutcome.Failed(write.failure)
+            traceLiteSave("post_root", "unavailable_reconcile_bounded")
+        } else {
+            val after = post.savedRows(source)
+            traceLiteSave("post_relation", when {
+                after.size > 1 -> "duplicate_conflict"
+                after.size == 1 && post.totalVersion > pre.totalVersion -> "present_version_increased"
+                after.size == 1 -> "present_version_unchanged"
+                post.totalVersion > pre.totalVersion -> "absent_version_increased"
+                else -> "absent_version_unchanged"
+            })
+            if (
+                write is WriteAttempt.Accepted &&
+                post.totalVersion > pre.totalVersion &&
+                after.size == 1 &&
+                write.providerListId != null &&
+                after.single().providerListId == write.providerListId
+            ) {
+                traceLiteSave("final", "verified_success")
+                return AccountWriteOutcome.Succeeded(providerListId = write.providerListId)
+            }
+            if (write is WriteAttempt.Rejected && after.isEmpty()) {
+                traceLiteSave("final", "rejected_absent")
+                return AccountWriteOutcome.Failed(write.failure)
+            }
         }
 
         // The Save mutation is non-idempotent. Never replay it to resolve an uncertain response.

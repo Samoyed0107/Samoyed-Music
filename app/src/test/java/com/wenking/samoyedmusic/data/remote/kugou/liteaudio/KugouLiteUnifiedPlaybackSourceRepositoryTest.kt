@@ -840,16 +840,54 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         )
     }
 
-    @Test fun malformedHighProviderResponseDoesNotBlockIndependentFreeButStaleSessionDoes() = runBlocking {
+    @Test fun malformedOrStaleHighProviderResponseDoesNotBlockIndependentFree() = runBlocking {
         for (failure in listOf(LiteVipSourceFailure.InvalidProviderResponse, LiteVipSourceFailure.StaleSession)) {
             var freeCalls = 0
             val repository = KugouLiteUnifiedPlaybackSourceRepository(
-                freeStandard = RemotePlaybackSourceRepository { freeCalls++; RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing) },
+                freeStandard = RemotePlaybackSourceRepository {
+                    freeCalls++
+                    RemotePlaybackSourceResult.Success(
+                        RemotePlayableSource("https://fsandroid.kugou.com/free.mp3", AudioQuality.Standard),
+                    )
+                },
                 vip = { LiteVipSourceResult.Failure(failure) },
             )
-            assertTrue(repository.resolve(request(AudioQuality.HiRes)) is RemotePlaybackSourceResult.Failure)
-            assertEquals(if (failure == LiteVipSourceFailure.StaleSession) 0 else 1, freeCalls)
+            val result = repository.resolve(request(AudioQuality.HiRes))
+            assertTrue(result is RemotePlaybackSourceResult.Success)
+            assertEquals(AudioQuality.Standard, (result as RemotePlaybackSourceResult.Success).source.resolvedQuality)
+            assertEquals(1, freeCalls)
         }
+    }
+
+    @Test fun highPreferenceShortTimeoutCannotBlockDevicePreparationAndIndependentFreeRetry() = runBlocking {
+        var freeCalls = 0
+        var prepareCalls = 0
+        var shortCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                freeCalls++
+                if (freeCalls == 1) {
+                    RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.DeviceValidationRequired)
+                } else {
+                    RemotePlaybackSourceResult.Success(
+                        RemotePlayableSource("https://fsandroid.kugou.com/free-after-529.mp3", AudioQuality.Standard),
+                    )
+                }
+            },
+            vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.StaleSession) },
+            shortVip = {
+                shortCalls++
+                LiteVipSourceResult.Failure(LiteVipSourceFailure.Timeout)
+            },
+            prepareLiteDevice = { prepareCalls++ },
+        )
+
+        val result = repository.resolve(request(AudioQuality.HiRes))
+        assertTrue(result is RemotePlaybackSourceResult.Success)
+        assertEquals(AudioQuality.Standard, (result as RemotePlaybackSourceResult.Success).source.resolvedQuality)
+        assertEquals(2, freeCalls)
+        assertEquals(1, shortCalls)
+        assertEquals(1, prepareCalls)
     }
 
     @Test fun freeFallbackFailureDoesNotFabricateSuccessAndWrongBackendCannotDispatch() = runBlocking {

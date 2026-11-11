@@ -340,22 +340,26 @@ class PlaybackService : MediaSessionService() {
                             if (registration == null) {
                                 LitePlaybackDevicePreparation(false)
                             } else {
-                                val result = if (awaitAuthRefresh) {
-                                    registration.ensureInitializedForLiteUse()
-                                } else {
-                                    registration.ensureDeviceInitializedForLiteUse()
-                                }
-                                val deviceReady = result in setOf(
+                                val receipt = registration.ensureDeviceInitializedForLiteUseDetailed()
+                                val deviceReady = receipt.result in setOf(
                                     com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED,
                                     com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
-                                    com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED_AUTH_REFRESHED,
                                 )
                                 val migratedAuthority =
-                                    if (awaitAuthRefresh && deviceReady && expectedAuthority != null) {
-                                        requireNotNull(liteProductionAuthRuntime).authenticatedRequestContext?.let {
+                                    if (
+                                        awaitAuthRefresh &&
+                                        deviceReady &&
+                                        expectedAuthority != null &&
+                                        expectedAuthority.revision != null
+                                    ) {
+                                        liteProductionAuthRuntime.recoverAfterLiteDeviceRegistration(
+                                            expected = expectedAuthority.context,
+                                            expectedRevision = expectedAuthority.revision,
+                                            registration = receipt,
+                                        )?.let { recovery ->
                                             LitePlaybackAuthAuthority(
-                                                it,
-                                                liteProductionAuthRuntime.currentAuthTransitionRevision(),
+                                                recovery.recoveredContext,
+                                                recovery.finalRevision.value,
                                             )
                                         }
                                     } else {
@@ -365,7 +369,9 @@ class PlaybackService : MediaSessionService() {
                                     deviceReady = deviceReady,
                                     authenticatedAuthority = migratedAuthority,
                                     causedRegistration =
-                                        result == com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
+                                        !awaitAuthRefresh &&
+                                            receipt.result ==
+                                                com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
                                 )
                             }
                         },

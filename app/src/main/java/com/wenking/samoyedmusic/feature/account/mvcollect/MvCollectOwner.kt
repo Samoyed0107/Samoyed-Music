@@ -85,6 +85,17 @@ class MvCollectOwner(
         }?.relation
     }
 
+    internal fun projectedState(target: MvCollectIdentity): MvCollectOwnerState {
+        if (!boundAuthorityIsCurrent()) return MvCollectOwnerState.Idle
+        return when (val current = state) {
+            is MvCollectOwnerState.Pending -> current.takeIf { it.target == target }
+            is MvCollectOwnerState.Relation -> current.takeIf { it.target == target }
+            is MvCollectOwnerState.Failed -> current.takeIf { it.target == target }
+            is MvCollectOwnerState.Ambiguous -> current.takeIf { it.target == target }
+            MvCollectOwnerState.Idle -> current
+        } ?: MvCollectOwnerState.Idle
+    }
+
     fun collect(target: MvCollectIdentity) {
         val captured = currentContext() ?: return
         if (!sameAuthority(captured, currentContext())) return
@@ -281,6 +292,14 @@ class MvCollectOwner(
         boundGeneration = context?.sessionGeneration
         boundNamespace = context?.sessionNamespace
         boundBackendAuthorityRevision = backendAuthorityRevision
+    }
+
+    private fun boundAuthorityIsCurrent(): Boolean {
+        val current = currentContext() ?: return false
+        return current.accountIdentity == boundIdentity &&
+            current.sessionGeneration == boundGeneration &&
+            current.sessionNamespace == boundNamespace &&
+            currentBackendAuthorityRevision() == boundBackendAuthorityRevision
     }
 
     private fun mayPublish(generation: Long, captured: AuthenticatedRequestContext): Boolean =

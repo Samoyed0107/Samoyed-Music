@@ -59,10 +59,15 @@ internal fun RemoteArtistDetailDestination(
             favoriteOwner.refresh(favoriteTarget)
         }
     }
+    val projectedFavoriteState = if (favoriteOwner != null && favoriteTarget != null) {
+        favoriteOwner.projectedState(favoriteTarget)
+    } else {
+        ArtistFollowOwnerState.Idle
+    }
     val favoritePresentation = artistFavoriteReadPresentation(
         hasReadAuthority = favoriteContext != null && favoriteOwner != null,
         target = favoriteTarget,
-        ownerState = favoriteOwner?.state ?: ArtistFollowOwnerState.Idle,
+        ownerState = projectedFavoriteState,
         lastConfirmed = favoriteTarget?.let { favoriteOwner?.lastConfirmedState(it) },
     )
     // Normal follow/unfollow is a one-tap account action. The Owner performs the
@@ -108,7 +113,7 @@ internal fun RemoteArtistDetailDestination(
             isFavorite = favoritePresentation == ArtistFavoriteReadPresentation.Followed ||
                 favoritePresentation == ArtistFavoriteReadPresentation.PendingFollow,
             onFavoriteToggle = if (!canInteract ||
-                favoriteOwner?.state is ArtistFollowOwnerState.Pending ||
+                projectedFavoriteState is ArtistFollowOwnerState.Pending ||
                 favoritePresentation == ArtistFavoriteReadPresentation.Loading
             ) null else {
                 {

@@ -242,7 +242,7 @@ private fun emitFreeHashIdentityRelations(
     }
 }
 
-private class OkHttpLiteAudioSourceExchange(
+internal class OkHttpLiteAudioSourceExchange(
     private val client: OkHttpClient = newKugouLiteAudioSourceHttpClient(),
 ) : LiteAudioSourceExchange {
     override suspend fun execute(request: Request): LiteAudioSourceExchangeResult =
@@ -263,6 +263,15 @@ private class OkHttpLiteAudioSourceExchange(
                 override fun onResponse(call: Call, response: Response) {
                     response.use { reply ->
                         if (!continuation.isActive) return
+                        // Non-success HTTP status is authoritative protocol evidence. Do not let
+                        // an oversized, truncated, or unreadable error body rewrite 401/403/429/400
+                        // into InvalidResponse/Network and accidentally change fallback policy.
+                        if (reply.code !in 200..299) {
+                            continuation.resume(
+                                LiteAudioSourceExchangeResult.Response(reply.code, ByteArray(0)),
+                            )
+                            return
+                        }
                         val body = reply.body
                         if (body.contentLength() > KugouLiteAudioSourceAdmission.RESPONSE_CAP_BYTES) {
                             continuation.resume(LiteAudioSourceExchangeResult.InvalidResponse)

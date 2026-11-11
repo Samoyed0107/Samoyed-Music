@@ -96,6 +96,7 @@ class RemotePlaylistStateOwner(
         snapshot: LitePlaylistSearchSnapshot?,
         resume: PlaylistDetail? = null,
     ) {
+        if (activeRequestIntent?.canonicalPlaylistId == canonicalPlaylistId) return
         val requestIntent = RequestIntent(
             canonicalPlaylistId = canonicalPlaylistId,
             snapshot = snapshot,

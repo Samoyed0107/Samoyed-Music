@@ -326,7 +326,29 @@ internal class KugouLitePlaylistDetailRepository(
             }
         }
         return when (result) {
-            is RemoteDataResult.Failure -> result
+            is RemoteDataResult.Failure -> {
+                val drift = (result.error as? RemoteDataError.Unknown)?.detail ==
+                    "LITE_PLAYLIST_TOTAL_DRIFT"
+                if (!drift) {
+                    result
+                } else {
+                    // One bounded authoritative restart is allowed for Provider total shrink/drift.
+                    // The prior Content remains visible until a newly validated page is emitted.
+                    when (
+                        val revalidated = source.loadIncrementally(target) { membership ->
+                            if (validMembership(target, membership)) {
+                                onPartial(base.withMembership(membership))
+                            }
+                        }
+                    ) {
+                        is RemoteDataResult.Failure -> revalidated
+                        is RemoteDataResult.Success -> {
+                            if (!validMembership(target, revalidated.value)) invalidDetail()
+                            else RemoteDataResult.Success(base.withMembership(revalidated.value))
+                        }
+                    }
+                }
+            }
             is RemoteDataResult.Success -> {
                 if (!validMembership(target, result.value)) invalidDetail()
                 else RemoteDataResult.Success(base.withMembership(result.value))
