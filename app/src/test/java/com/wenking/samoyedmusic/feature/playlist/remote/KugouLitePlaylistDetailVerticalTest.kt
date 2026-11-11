@@ -171,9 +171,11 @@ class KugouLitePlaylistDetailVerticalTest {
                     },
                 ).loadPlaylist(id) as RemoteDataResult.Success
                 assertFalse(result.value.songListUnavailable)
-                assertTrue(result.value.tracksComplete)
+                assertFalse(result.value.tracksComplete)
+                assertTrue(result.value.providerPagesComplete)
                 assertEquals(0, result.value.sourceTrackCount)
                 assertEquals(1, result.value.providerReportedSongCount)
+                assertEquals(1, result.value.providerRawRowsLoaded)
             } finally { closeClient(client) }
         }
     }

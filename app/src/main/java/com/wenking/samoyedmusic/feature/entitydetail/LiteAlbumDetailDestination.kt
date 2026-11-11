@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,6 +116,14 @@ internal fun LiteAlbumDetailDestination(
         activeDetail?.let { LiteAlbumSource2Candidate.fromQualifiedDetail(albumId, it) }
     }
     val resolver = remember { LiteAlbumCollectionReadResolver() }
+    val collectionScope = rememberCoroutineScope()
+    val latestAccountContext by rememberUpdatedState(accountContext)
+    val latestSource by rememberUpdatedState(source)
+    var relationRefreshPending by remember(
+        albumId,
+        accountContext?.accountIdentity,
+        accountContext?.sessionGeneration,
+    ) { mutableStateOf(false) }
     var collection by remember(albumId, accountContext?.accountIdentity, accountContext?.sessionGeneration) {
         mutableStateOf<LiteAlbumCollectionRelation>(LiteAlbumCollectionRelation.Unknown)
     }
@@ -150,30 +159,62 @@ internal fun LiteAlbumDetailDestination(
     val permitted = !accountWritePending &&
         accountContext?.sessionNamespace == KugouSessionNamespace.LITE &&
         accountContext.sessionGeneration.namespace == KugouSessionNamespace.LITE
-    val collectionLabel = when (optimisticDesired) {
-        true -> "收藏中 · 待确认"
-        false -> "取消收藏中 · 待确认"
-        null -> when (collection) {
-            LiteAlbumCollectionRelation.Unknown -> "收藏状态待核对"
+    val collectionLabel = when {
+        relationRefreshPending -> "正在核对收藏状态…"
+        optimisticDesired == true -> "收藏中 · 待确认"
+        optimisticDesired == false -> "取消收藏中 · 待确认"
+        else -> when (collection) {
+            LiteAlbumCollectionRelation.Unknown -> "收藏状态待核对 · 点此收藏"
             LiteAlbumCollectionRelation.NotCollected -> "收藏"
             is LiteAlbumCollectionRelation.Collected -> "取消收藏"
         }
     }
     val collectionAction: (() -> Unit)? = if (
-        permitted && source != null && optimisticDesired == null
-    ) when (val truth = collection) {
-        LiteAlbumCollectionRelation.NotCollected -> { {
-            optimisticDesired = true
-            onCollectAlbum(source)
-        } }
-        is LiteAlbumCollectionRelation.Collected -> { {
-            optimisticDesired = false
-            onUncollectAlbum(
-                RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, source.nativeAlbumId.toString()),
-                truth.membershipListId,
-            )
-        } }
-        LiteAlbumCollectionRelation.Unknown -> null
+        permitted && source != null && optimisticDesired == null && !relationRefreshPending
+    ) {
+        when (val truth = collection) {
+            LiteAlbumCollectionRelation.NotCollected -> ({
+                optimisticDesired = true
+                onCollectAlbum(source)
+            })
+            is LiteAlbumCollectionRelation.Collected -> ({
+                optimisticDesired = false
+                onUncollectAlbum(
+                    RemoteCatalogRef(
+                        RemoteCatalogProvider.Kugou,
+                        RemoteCatalogEntityKind.Album,
+                        source.nativeAlbumId.toString(),
+                    ),
+                    truth.membershipListId,
+                )
+            })
+            LiteAlbumCollectionRelation.Unknown -> ({
+                // Unknown is recoverable within this one user intent. Only a read is
+                // performed first; a mutation is issued once, and only if the same
+                // account/session/source still owns this click.
+                val capturedContext = accountContext
+                val capturedSource = source
+                relationRefreshPending = true
+                collectionScope.launch {
+                    val resolved = resolver.resolve(capturedContext, capturedSource)
+                    val currentContext = latestAccountContext
+                    val currentSource = latestSource
+                    val stillCurrent =
+                        currentContext?.accountIdentity == capturedContext.accountIdentity &&
+                            currentContext?.sessionGeneration == capturedContext.sessionGeneration &&
+                            currentContext?.sessionNamespace == capturedContext.sessionNamespace &&
+                            currentSource == capturedSource
+                    if (stillCurrent) {
+                        collection = resolved
+                        if (resolved == LiteAlbumCollectionRelation.NotCollected) {
+                            optimisticDesired = true
+                            onCollectAlbum(capturedSource)
+                        }
+                    }
+                    relationRefreshPending = false
+                }
+            })
+        }
     } else null
 
     when (val state = stateOwner.state) {

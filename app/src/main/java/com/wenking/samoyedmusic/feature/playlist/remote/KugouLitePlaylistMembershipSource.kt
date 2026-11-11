@@ -26,9 +26,23 @@ internal class KugouLitePlaylistMembershipSource(
     override suspend fun loadIncrementally(
         target: LitePlaylistDetailTarget,
         onPartial: (LitePlaylistMembership) -> Unit,
+    ): RemoteDataResult<LitePlaylistMembership> =
+        loadFrom(target, initial = null, onPartial = onPartial)
+
+    override suspend fun resumeIncrementally(
+        target: LitePlaylistDetailTarget,
+        partial: LitePlaylistMembership,
+        onPartial: (LitePlaylistMembership) -> Unit,
+    ): RemoteDataResult<LitePlaylistMembership> =
+        loadFrom(target, initial = partial, onPartial = onPartial)
+
+    private suspend fun loadFrom(
+        target: LitePlaylistDetailTarget,
+        initial: LitePlaylistMembership?,
+        onPartial: (LitePlaylistMembership) -> Unit,
     ): RemoteDataResult<LitePlaylistMembership> {
         val trace = coroutineContext[LiteMembershipAttempt] ?: LiteMembershipAttempt(sink = diagnosticSink)
-        var pageNumber = 0
+        var pageNumber = initial?.rawRowsLoaded?.div(LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE) ?: 0
         fun emit(reason: LiteMembershipDiagnosticSink.Stage, begin: Int? = null,
                  size: Int? = null, total: Int? = null, raw: Int? = null, mapped: Int? = null,
                  code: Int? = null, httpStatus: Int? = null, providerStatus: Int? = null) =
@@ -44,17 +58,29 @@ internal class KugouLitePlaylistMembershipSource(
                 emit(stage.SOURCE_UNAVAILABLE)
                 return failure("LITE_PLAYLIST_MEMBERSHIP_IDENTITY_UNAVAILABLE")
             }
-        var beginIndex = 0
-        var total: Int? = null
-        val songs = ArrayList<Song>()
-        val seen = HashSet<String>()
+
+        if (initial != null && (
+                initial.specialId != target.specialId ||
+                    initial.pagesComplete ||
+                    initial.rawRowsLoaded <= 0 ||
+                    initial.rawRowsLoaded % LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE != 0 ||
+                    initial.rawRowsLoaded >= initial.total ||
+                    initial.songs.size > initial.rawRowsLoaded
+                )
+        ) return rejected(stage.INCOMPLETE_PAGE)
+
+        var beginIndex = initial?.rawRowsLoaded ?: 0
+        var total: Int? = initial?.total
+        val songs = ArrayList(initial?.songs.orEmpty())
+        val seen = initial?.songs.orEmpty().mapTo(HashSet(), Song::id)
         while (true) {
             if (beginIndex > 10_000) return rejected(stage.INCOMPLETE_PAGE)
             val request = try {
                 if (anonymousPublic) factory.createAnonymous(target, beginIndex)
                 else factory.create(target, beginIndex, context!!)
+            } catch (_: IllegalArgumentException) {
+                return rejected(stage.REQUEST_CONSTRUCTION)
             }
-                catch (_: IllegalArgumentException) { return rejected(stage.REQUEST_CONSTRUCTION) }
             val response = when (val result = http.execute(request)) {
                 is RemoteDataResult.Failure -> {
                     emit(stage.TRANSPORT_FAILURE)
@@ -69,14 +95,21 @@ internal class KugouLitePlaylistMembershipSource(
                 is RemoteDataResult.Success -> result.value
             }
             emit(stage.HTTP_STATUS, begin = beginIndex, httpStatus = response.statusCode)
-            if (response.statusCode !in 200..299)
-                return RemoteDataResult.Failure(RemoteDataError.ProviderFailure(response.statusCode, null)).also {
-                    emit(stage.SOURCE_UNAVAILABLE)
-                }
+            if (response.statusCode !in 200..299) {
+                return RemoteDataResult.Failure(
+                    RemoteDataError.ProviderFailure(response.statusCode, null),
+                ).also { emit(stage.SOURCE_UNAVAILABLE) }
+            }
             val parsed = try {
                 parser.parse(response.body) { reason, code, raw, mapped, status ->
-                    emit(reason, begin = beginIndex, raw = raw, mapped = mapped,
-                        code = code, providerStatus = status)
+                    emit(
+                        reason,
+                        begin = beginIndex,
+                        raw = raw,
+                        mapped = mapped,
+                        code = code,
+                        providerStatus = status,
+                    )
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -91,41 +124,65 @@ internal class KugouLitePlaylistMembershipSource(
                 }
                 is RemoteDataResult.Success -> result.value
             }
-            emit(stage.PAGE_PARSED, page.beginIndex, page.pageSize, page.totalCount, page.rawRowCount, page.songs.size)
-            if (page.beginIndex != beginIndex || page.pageSize != LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE)
+            emit(
+                stage.PAGE_PARSED,
+                page.beginIndex,
+                page.pageSize,
+                page.totalCount,
+                page.rawRowCount,
+                page.songs.size,
+            )
+            if (page.beginIndex != beginIndex || page.pageSize != LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE) {
                 return rejected(stage.BEGIN_SIZE_MISMATCH)
+            }
             val count = total ?: page.totalCount.also { total = it }
             if (count > 10_100 || count != page.totalCount) return rejected(stage.TOTAL_DRIFT)
             if (page.songs.size > page.rawRowCount) return rejected(stage.RAW_MAPPED_MISMATCH)
             if (page.rawRowCount > count - beginIndex ||
-                (count > beginIndex && page.rawRowCount == 0)) return rejected(stage.INCOMPLETE_PAGE)
+                (count > beginIndex && page.rawRowCount == 0)
+            ) return rejected(stage.INCOMPLETE_PAGE)
             for (song in page.songs) {
                 val id = RemoteCatalogRef.parseCanonicalId(song.id)
                 if (id?.provider != RemoteCatalogProvider.Kugou ||
-                    id.entityKind != RemoteCatalogEntityKind.Song) return rejected(stage.INVALID_SONG_ID)
+                    id.entityKind != RemoteCatalogEntityKind.Song
+                ) return rejected(stage.INVALID_SONG_ID)
                 if (!seen.add(song.id)) return rejected(stage.DUPLICATE_SONG_ID)
                 songs.add(song)
             }
             beginIndex += page.rawRowCount
-            if (songs.isNotEmpty() || count == 0) {
-                onPartial(
-                    LitePlaylistMembership(
-                        specialId = target.specialId,
-                        total = count,
-                        songs = songs.toList(),
-                        pagesComplete = beginIndex == count,
-                    ),
-                )
-            }
+            onPartial(
+                LitePlaylistMembership(
+                    specialId = target.specialId,
+                    total = count,
+                    songs = songs.toList(),
+                    pagesComplete = beginIndex == count,
+                    rawRowsLoaded = beginIndex,
+                ),
+            )
             if (beginIndex == count) break
-            if (page.rawRowCount != LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE) return rejected(stage.INCOMPLETE_PAGE)
+            if (page.rawRowCount != LITE_PLAYLIST_MEMBERSHIP_PAGE_SIZE) {
+                return rejected(stage.INCOMPLETE_PAGE)
+            }
             pageNumber++
         }
         if (songs.isEmpty() && total != 0) return rejected(stage.NO_USABLE_IDENTITIES)
-        emit(if (songs.isEmpty()) stage.VERIFIED_EMPTY else if (songs.size < (total ?: 0))
-            stage.PARTIAL_ROWS_ACCEPTED else stage.SOURCE_ACCEPTED,
-            total = total, raw = total, mapped = songs.size)
-        return RemoteDataResult.Success(LitePlaylistMembership(target.specialId, total ?: 0, songs, pagesComplete = true))
+        emit(
+            if (songs.isEmpty()) stage.VERIFIED_EMPTY
+            else if (songs.size < (total ?: 0)) stage.PARTIAL_ROWS_ACCEPTED
+            else stage.SOURCE_ACCEPTED,
+            total = total,
+            raw = beginIndex,
+            mapped = songs.size,
+        )
+        return RemoteDataResult.Success(
+            LitePlaylistMembership(
+                target.specialId,
+                total ?: 0,
+                songs,
+                pagesComplete = true,
+                rawRowsLoaded = beginIndex,
+            ),
+        )
     }
 }
 

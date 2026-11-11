@@ -55,10 +55,22 @@ internal fun RemotePlaylistDetailDestination(
             modifier = modifier,
         )
         is RemotePlaylistState.Content -> {
-            if (state.detail.songListUnavailable) {
+            if (state.detail.songListUnavailable || state.appendError != null) {
                 Column(modifier = modifier.fillMaxSize()) {
-                    Text("歌曲列表暂时不可用；歌单简介来自搜索结果。", color = KcpTheme.colors.textSecondary)
-                    TextButton(onClick = { stateOwner.retry(canonicalPlaylistId) }) { Text("重试歌曲列表") }
+                    if (state.detail.songListUnavailable) {
+                        Text(
+                            "歌曲列表暂时不可用；歌单简介来自搜索结果。",
+                            color = KcpTheme.colors.textSecondary,
+                        )
+                    } else {
+                        Text(
+                            "后续歌曲加载失败；已加载歌曲仍可使用。",
+                            color = KcpTheme.colors.textSecondary,
+                        )
+                    }
+                    TextButton(onClick = { stateOwner.retry(canonicalPlaylistId) }) {
+                        Text(if (state.detail.songListUnavailable) "重试歌曲列表" else "继续加载")
+                    }
                     androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
                         content(state.detail.withTrustedArtworkHint(artworkUrlHint))
                     }

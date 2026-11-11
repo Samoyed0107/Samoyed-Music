@@ -28,9 +28,9 @@ internal fun searchPaginationMetadataPending(
 
 internal fun searchPaginationFooterMode(
     pagination: SearchPaginationState,
-    metadataAppending: Boolean,
+    @Suppress("UNUSED_PARAMETER") metadataAppending: Boolean,
 ): SearchPaginationFooterMode = when {
-    pagination.loadingMore || metadataAppending -> SearchPaginationFooterMode.Loading
+    pagination.loadingMore -> SearchPaginationFooterMode.Loading
     pagination.appendError != null -> SearchPaginationFooterMode.Retry
     pagination.hasMore -> SearchPaginationFooterMode.LoadMore
     else -> SearchPaginationFooterMode.End

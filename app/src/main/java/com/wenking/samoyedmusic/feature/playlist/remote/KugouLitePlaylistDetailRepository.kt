@@ -164,6 +164,12 @@ internal fun interface LitePlaylistMembershipSource {
         target: LitePlaylistDetailTarget,
         onPartial: (LitePlaylistMembership) -> Unit,
     ): RemoteDataResult<LitePlaylistMembership> = load(target)
+
+    suspend fun resumeIncrementally(
+        target: LitePlaylistDetailTarget,
+        partial: LitePlaylistMembership,
+        onPartial: (LitePlaylistMembership) -> Unit,
+    ): RemoteDataResult<LitePlaylistMembership> = loadIncrementally(target, onPartial)
 }
 
 internal data class LitePlaylistMembership(
@@ -171,6 +177,7 @@ internal data class LitePlaylistMembership(
     val total: Int,
     val songs: List<Song>,
     val pagesComplete: Boolean = true,
+    val rawRowsLoaded: Int = if (pagesComplete) total else songs.size,
 )
 
 internal class KugouLitePlaylistDetailRepository(
@@ -221,6 +228,10 @@ internal class KugouLitePlaylistDetailRepository(
             trace.emit(0, stage.SELECTED_EXCEPTION)
             throw error
         }
+        if (result is RemoteDataResult.Failure && latestPartial != null) {
+            trace.emit(0, stage.SELECTED_UNAVAILABLE)
+            return result
+        }
         val membership = (result as? RemoteDataResult.Success)?.value
             ?: return RemoteDataResult.Success(
                 latestPartial ?: summary.copy(songListUnavailable = true, tracksComplete = false),
@@ -263,6 +274,7 @@ internal class KugouLitePlaylistDetailRepository(
                 onPartial(partial)
             }
         }
+        if (result is RemoteDataResult.Failure && latestPartial != null) return result
         val rows = (result as? RemoteDataResult.Success)?.value
             ?: return RemoteDataResult.Success(
                 latestPartial ?: metadata.copy(songListUnavailable = true, tracksComplete = false),
@@ -273,6 +285,51 @@ internal class KugouLitePlaylistDetailRepository(
             )
         }
         return RemoteDataResult.Success(metadata.withMembership(rows))
+    }
+
+    override suspend fun resumePlaylistIncrementally(
+        canonicalPlaylistId: String,
+        partial: PlaylistDetail,
+        snapshot: LitePlaylistSearchSnapshot?,
+        onPartial: (PlaylistDetail) -> Unit,
+    ): RemoteDataResult<PlaylistDetail> {
+        val target = LitePlaylistDetailTarget.fromSearchId(canonicalPlaylistId) ?: return invalidDetail()
+        if (partial.id != canonicalPlaylistId || partial.providerPagesComplete ||
+            partial.providerRawRowsLoaded <= 0
+        ) return invalidDetail()
+        val total = partial.providerReportedSongCount ?: return invalidDetail()
+        if (partial.providerRawRowsLoaded >= total || partial.tracks.size > partial.providerRawRowsLoaded) {
+            return invalidDetail()
+        }
+        val base = if (snapshot != null) {
+            if (!snapshot.matches(canonicalPlaylistId)) return invalidDetail()
+            snapshot.summary()
+        } else {
+            when (val metadata = loadMetadataPlaylist(canonicalPlaylistId)) {
+                is RemoteDataResult.Failure -> return metadata
+                is RemoteDataResult.Success -> metadata.value
+            }
+        }
+        val seed = LitePlaylistMembership(
+            specialId = target.specialId,
+            total = total,
+            songs = partial.tracks,
+            pagesComplete = false,
+            rawRowsLoaded = partial.providerRawRowsLoaded,
+        )
+        val source = membershipSource ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+        val result = source.resumeIncrementally(target, seed) { membership ->
+            if (validMembership(target, membership)) {
+                onPartial(base.withMembership(membership))
+            }
+        }
+        return when (result) {
+            is RemoteDataResult.Failure -> result
+            is RemoteDataResult.Success -> {
+                if (!validMembership(target, result.value)) invalidDetail()
+                else RemoteDataResult.Success(base.withMembership(result.value))
+            }
+        }
     }
 
     private fun validMembership(
@@ -295,8 +352,11 @@ internal class KugouLitePlaylistDetailRepository(
             sourceTrackCount = membership.songs.size,
             downloadCapabilities = emptyList(),
             songListUnavailable = false,
-            tracksComplete = membership.pagesComplete,
+            tracksComplete = membership.pagesComplete &&
+                membership.songs.size == membership.rawRowsLoaded,
             providerReportedSongCount = membership.total,
+            providerRawRowsLoaded = membership.rawRowsLoaded,
+            providerPagesComplete = membership.pagesComplete,
         )
 
     /**

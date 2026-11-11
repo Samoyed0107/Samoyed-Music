@@ -77,6 +77,7 @@ internal fun SearchScreen(
     onAlbumClick: (SearchAlbumResult) -> Unit,
     onPlaylistClick: (SearchPlaylistResult) -> Unit,
     canSaveLiteGidOnlyPlaylist: ((com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate) -> Boolean)? = null,
+    liteGidOnlyPlaylistSaveState: ((com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate) -> com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState)? = null,
     onSaveLiteGidOnlyPlaylist: ((com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate) -> Unit)? = null,
     backendPreferenceState: KugouBackendPreferenceState = KugouBackendPreferenceState(),
     modifier: Modifier = Modifier,
@@ -352,24 +353,10 @@ internal fun SearchScreen(
                                                 val qualified = playbackEntry?.let {
                                                     request.copy(playbackEntry = it)
                                                 } ?: request
-                                                // Lite collection writes are testable in Debug; the production
-                                                // action owner still checks Root, identity, metadata and gate.
-                                                val bounded = if (routeBinding.actualBackend == KugouBackend.LITE &&
-                                                    !com.wenking.samoyedmusic.BuildConfig.DEBUG
-                                                ) {
-                                                    qualified.copy(
-                                                        capabilities = qualified.capabilities.copy(
-                                                            favoriteSong = null,
-                                                            playlistSong = null,
-                                                            canAddToPlaylist = false,
-                                                            favoriteUnavailableReason = null,
-                                                            addToPlaylistUnavailableReason = null,
-                                                        ),
-                                                    )
-                                                } else {
-                                                    qualified
-                                                }
-                                                onSongActionRequest(bounded)
+                                                // Build type is not a Provider capability. The qualified
+                                                // action owner still validates backend, account/session,
+                                                // exact song/playlist identity and pending write state.
+                                                onSongActionRequest(qualified)
                                             }
                                         }
                                     },
@@ -506,17 +493,30 @@ internal fun SearchScreen(
                                 val liteDetail = routed?.routeBinding?.actualBackend == KugouBackend.LITE
                                 val gidOnlySaveCandidates = if (
                                     liteDetail && routed != null &&
-                                    canSaveLiteGidOnlyPlaylist != null && onSaveLiteGidOnlyPlaylist != null
+                                    (liteGidOnlyPlaylistSaveState != null || onSaveLiteGidOnlyPlaylist != null)
                                 ) {
                                     routed.playlists.mapNotNull { row ->
-                                        val candidate = com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate
-                                            .fromQualifiedSearchRow(row.result, row.qualifiedRowKey, activeOperation.query)
+                                        val candidate =
+                                            com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate
+                                                .fromQualifiedSearchRow(
+                                                    row.result,
+                                                    row.qualifiedRowKey,
+                                                    activeOperation.query,
+                                                )
                                         if (candidate != null &&
-                                            row.remoteBinding.nativeIdentity.value == candidate.canonicalPlaylist.nativeId &&
-                                            canSaveLiteGidOnlyPlaylist(candidate)
+                                            row.remoteBinding.nativeIdentity.value ==
+                                                candidate.canonicalPlaylist.nativeId
                                         ) row.result.playlist.id to candidate else null
                                     }.toMap()
                                 } else emptyMap()
+                                val gidOnlySaveStates = gidOnlySaveCandidates.mapValues { (_, candidate) ->
+                                    liteGidOnlyPlaylistSaveState?.invoke(candidate)
+                                        ?: if (canSaveLiteGidOnlyPlaylist?.invoke(candidate) == true) {
+                                            com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.NotSaved
+                                        } else {
+                                            com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Unavailable
+                                        }
+                                }
                                 SearchResultsPlaylists(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results.playlists,
@@ -537,10 +537,17 @@ internal fun SearchScreen(
                                         }
                                         else -> null
                                     },
-                                    gidOnlySaveEligible = gidOnlySaveCandidates.keys,
+                                    gidOnlySaveStates = gidOnlySaveStates,
                                     onGidOnlySave = if (onSaveLiteGidOnlyPlaylist != null) { result ->
                                         val candidate = gidOnlySaveCandidates[result.playlist.id]
-                                        if (candidate != null && canSaveLiteGidOnlyPlaylist?.invoke(candidate) == true) {
+                                        val saveState = gidOnlySaveStates[result.playlist.id]
+                                        if (candidate != null &&
+                                            saveState in setOf(
+                                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.NotSaved,
+                                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Failed,
+                                            ) &&
+                                            canSaveLiteGidOnlyPlaylist?.invoke(candidate) == true
+                                        ) {
                                             onSaveLiteGidOnlyPlaylist(candidate)
                                         }
                                     } else null,

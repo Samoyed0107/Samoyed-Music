@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState
 import java.util.Locale
 
 @Composable
@@ -52,7 +53,7 @@ internal fun SearchResultsPlaylists(
     results: List<SearchPlaylistResult>,
     onPlaylistClick: ((SearchPlaylistResult) -> Unit)?,
     qualifiedRowKeys: Map<String, String> = emptyMap(),
-    gidOnlySaveEligible: Set<String> = emptySet(),
+    gidOnlySaveStates: Map<String, LiteGidOnlyPlaylistSaveUiState> = emptyMap(),
     onGidOnlySave: ((SearchPlaylistResult) -> Unit)? = null,
     pagination: SearchPaginationState? = null,
     onLoadMore: (() -> Unit)? = null,
@@ -105,8 +106,15 @@ internal fun SearchResultsPlaylists(
                     onClick = onPlaylistClick
                         ?.takeIf { result.detailActionEnabled }
                         ?.let { callback -> { callback(result) } },
+                    gidOnlySaveState = gidOnlySaveStates[result.playlist.id],
                     onGidOnlySave = onGidOnlySave
-                        ?.takeIf { !result.detailActionEnabled && result.playlist.id in gidOnlySaveEligible }
+                        ?.takeIf {
+                            !result.detailActionEnabled &&
+                                gidOnlySaveStates[result.playlist.id] in setOf(
+                                    LiteGidOnlyPlaylistSaveUiState.NotSaved,
+                                    LiteGidOnlyPlaylistSaveUiState.Failed,
+                                )
+                        }
                         ?.let { callback -> { callback(result) } },
                 )
             }
@@ -143,6 +151,7 @@ private fun PlaylistResultsHeader(totalCount: Int) {
 private fun SearchPlaylistCard(
     result: SearchPlaylistResult,
     onClick: (() -> Unit)?,
+    gidOnlySaveState: LiteGidOnlyPlaylistSaveUiState? = null,
     onGidOnlySave: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -236,14 +245,44 @@ private fun SearchPlaylistCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (onGidOnlySave != null) {
-                    Text(
+                when (gidOnlySaveState) {
+                    LiteGidOnlyPlaylistSaveUiState.NotSaved -> Text(
                         text = "收藏到账号",
-                        modifier = Modifier.clickable(role = Role.Button) { onGidOnlySave() },
+                        modifier = if (onGidOnlySave != null) {
+                            Modifier.clickable(role = Role.Button) { onGidOnlySave() }
+                        } else Modifier,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
                         color = KcpTheme.colors.accent,
                     )
+                    LiteGidOnlyPlaylistSaveUiState.PendingSave -> Text(
+                        text = "收藏中 · 待确认",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF73859E),
+                    )
+                    LiteGidOnlyPlaylistSaveUiState.ConfirmedSaved -> Text(
+                        text = "已收藏",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KcpTheme.colors.accent,
+                    )
+                    LiteGidOnlyPlaylistSaveUiState.Failed -> Text(
+                        text = "收藏失败 · 点此重试",
+                        modifier = if (onGidOnlySave != null) {
+                            Modifier.clickable(role = Role.Button) { onGidOnlySave() }
+                        } else Modifier,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = KcpTheme.colors.accent,
+                    )
+                    LiteGidOnlyPlaylistSaveUiState.Ambiguous -> Text(
+                        text = "收藏结果待核对",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF73859E),
+                    )
+                    LiteGidOnlyPlaylistSaveUiState.Unavailable,
+                    null,
+                    -> Unit
                 }
             }
         }

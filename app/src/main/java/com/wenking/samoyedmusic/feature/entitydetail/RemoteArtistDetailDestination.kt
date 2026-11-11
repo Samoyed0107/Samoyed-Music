@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -13,8 +12,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -66,30 +63,11 @@ internal fun RemoteArtistDetailDestination(
         hasReadAuthority = favoriteContext != null && favoriteOwner != null,
         target = favoriteTarget,
         ownerState = favoriteOwner?.state ?: ArtistFollowOwnerState.Idle,
+        lastConfirmed = favoriteTarget?.let { favoriteOwner?.lastConfirmedState(it) },
     )
-    // Explicit, target-bound confirmation for real account mutations in Debug only.
-    // Release retains a read-only presentation until operation-specific live acceptance.
-    var confirmFollow by remember(canonicalArtistId, favoriteContext?.accountIdentity,
-        favoriteContext?.sessionGeneration) { mutableStateOf<ArtistFollowRelationState?>(null) }
-    val debugCanInteract = com.wenking.samoyedmusic.BuildConfig.DEBUG &&
-        favoriteContext != null && favoriteOwner != null && favoriteTarget != null
-    if (debugCanInteract && confirmFollow != null) {
-        val desired = confirmFollow
-        AlertDialog(
-            onDismissRequest = { confirmFollow = null },
-            title = { Text(if (desired == ArtistFollowRelationState.NotFollowed) "确认关注歌手" else "确认取消关注") },
-            text = { Text("Debug 受控实测：将真实修改当前 ${favoriteContext?.sessionNamespace} 账号的歌手关注关系。仅在明确授权测试该歌手时确认。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmFollow = null
-                    val target = favoriteTarget ?: return@TextButton
-                    if (desired == ArtistFollowRelationState.NotFollowed) favoriteOwner?.follow(target)
-                    else if (desired == ArtistFollowRelationState.Followed) favoriteOwner?.unfollow(target)
-                }) { Text("执行真实操作") }
-            },
-            dismissButton = { TextButton(onClick = { confirmFollow = null }) { Text("取消") } },
-        )
-    }
+    // Normal follow/unfollow is a one-tap account action. The Owner performs the
+    // same-click pre-read, mutation admission, ACK/read-back and stale-authority checks.
+    val canInteract = favoriteContext != null && favoriteOwner != null && favoriteTarget != null
     DisposableEffect(stateOwner, canonicalArtistId) {
         onDispose {
             stateOwner.cancelPlayAllForPresentationExit()
@@ -129,26 +107,26 @@ internal fun RemoteArtistDetailDestination(
             onRemoteVideoClick = onRemoteVideoClick,
             isFavorite = favoritePresentation == ArtistFavoriteReadPresentation.Followed ||
                 favoritePresentation == ArtistFavoriteReadPresentation.PendingFollow,
-            onFavoriteToggle = if (!debugCanInteract ||
+            onFavoriteToggle = if (!canInteract ||
                 favoriteOwner?.state is ArtistFollowOwnerState.Pending ||
                 favoritePresentation == ArtistFavoriteReadPresentation.Loading
             ) null else {
                 {
-                    when (favoritePresentation) {
-                        ArtistFavoriteReadPresentation.Followed ->
-                            confirmFollow = ArtistFollowRelationState.Followed
-                        ArtistFavoriteReadPresentation.NotFollowed ->
-                            confirmFollow = ArtistFollowRelationState.NotFollowed
-                        ArtistFavoriteReadPresentation.Unknown ->
-                            favoriteTarget?.let { favoriteOwner?.refresh(it) }
-                        else -> Unit
+                    val target = favoriteTarget
+                    if (target != null) {
+                        when (favoritePresentation) {
+                            ArtistFavoriteReadPresentation.Followed -> favoriteOwner?.unfollow(target)
+                            ArtistFavoriteReadPresentation.NotFollowed,
+                            ArtistFavoriteReadPresentation.Unknown,
+                            -> favoriteOwner?.follow(target)
+                            else -> Unit
+                        }
                     }
                 }
             },
             favoriteStatusLabel = when (favoritePresentation) {
                 ArtistFavoriteReadPresentation.Loading -> "读取中"
-                ArtistFavoriteReadPresentation.Unknown ->
-                    if (debugCanInteract) "状态未知·点此重试" else "状态未知"
+                ArtistFavoriteReadPresentation.Unknown -> if (canInteract) "状态未知 · 点此关注" else "状态未知"
                 ArtistFavoriteReadPresentation.Unavailable -> "状态不可用"
                 ArtistFavoriteReadPresentation.PendingFollow -> "关注中 · 待确认"
                 ArtistFavoriteReadPresentation.PendingUnfollow -> "取消关注中 · 待确认"
@@ -188,6 +166,7 @@ internal fun artistFavoriteReadPresentation(
     hasReadAuthority: Boolean,
     target: ArtistFollowTarget?,
     ownerState: ArtistFollowOwnerState,
+    lastConfirmed: ArtistFollowRelationState? = null,
 ): ArtistFavoriteReadPresentation {
     if (!hasReadAuthority || target == null) return ArtistFavoriteReadPresentation.Unavailable
     return when (ownerState) {
@@ -211,13 +190,24 @@ internal fun artistFavoriteReadPresentation(
             }
         }
         is ArtistFollowOwnerState.Failed ->
-            if (ownerState.target == target) ArtistFavoriteReadPresentation.Unknown
+            if (ownerState.target == target) lastConfirmed.toFavoritePresentation()
             else ArtistFavoriteReadPresentation.Loading
         is ArtistFollowOwnerState.Ambiguous ->
-            if (ownerState.target == target) ArtistFavoriteReadPresentation.Unknown
-            else ArtistFavoriteReadPresentation.Loading
+            if (ownerState.target == target) {
+                val observed = ownerState.observedState.takeUnless {
+                    it == ArtistFollowRelationState.Unknown
+                } ?: lastConfirmed
+                observed.toFavoritePresentation()
+            } else ArtistFavoriteReadPresentation.Loading
     }
 }
+
+private fun ArtistFollowRelationState?.toFavoritePresentation(): ArtistFavoriteReadPresentation =
+    when (this) {
+        ArtistFollowRelationState.Followed -> ArtistFavoriteReadPresentation.Followed
+        ArtistFollowRelationState.NotFollowed -> ArtistFavoriteReadPresentation.NotFollowed
+        ArtistFollowRelationState.Unknown, null -> ArtistFavoriteReadPresentation.Unknown
+    }
 
 @Composable
 private fun RemoteArtistStatus(

@@ -16,6 +16,7 @@ import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 sealed interface ArtistFollowOwnerState {
@@ -40,6 +41,7 @@ class ArtistFollowOwner(
     private var boundSession: SessionGeneration? = null
     private var boundNamespace: KugouSessionNamespace? = null
     private var boundBackendAuthorityRevision: Long? = null
+    private var lastConfirmed: Pair<ArtistFollowTarget, ArtistFollowRelationState>? = null
 
     var state: ArtistFollowOwnerState by mutableStateOf(ArtistFollowOwnerState.Idle)
         private set
@@ -62,11 +64,17 @@ class ArtistFollowOwner(
         when (val relation = readRepository.readExact(context, target)) {
             ArtistFollowRelationState.Followed,
             ArtistFollowRelationState.NotFollowed,
-            -> ArtistFollowOwnerState.Relation(target, relation)
+            -> {
+                rememberConfirmed(target, relation)
+                ArtistFollowOwnerState.Relation(target, relation)
+            }
             ArtistFollowRelationState.Unknown ->
                 ArtistFollowOwnerState.Failed(target, ArtistFollowFailure.UnknownPreRead)
         }
     }
+
+    internal fun lastConfirmedState(target: ArtistFollowTarget): ArtistFollowRelationState? =
+        lastConfirmed?.takeIf { it.first == target }?.second
 
     fun follow(target: ArtistFollowTarget) {
         val writer = writeRepository ?: return
@@ -77,8 +85,12 @@ class ArtistFollowOwner(
         }
         val token = writer.beginIntent(captured, target, mutationAdmission)
         launchCaptured(target, captured, ArtistFollowRelationState.Followed) { context ->
-            writer.follow(context, target, token)
-                .toOwnerState(target, ArtistFollowRelationState.Followed)
+            resolveWriteWithBoundedReadback(
+                context,
+                target,
+                ArtistFollowRelationState.Followed,
+                writer.follow(context, target, token),
+            )
         }
     }
 
@@ -91,9 +103,63 @@ class ArtistFollowOwner(
         }
         val token = writer.beginIntent(captured, target, mutationAdmission)
         launchCaptured(target, captured, ArtistFollowRelationState.NotFollowed) { context ->
-            writer.unfollow(context, target, token)
-                .toOwnerState(target, ArtistFollowRelationState.NotFollowed)
+            resolveWriteWithBoundedReadback(
+                context,
+                target,
+                ArtistFollowRelationState.NotFollowed,
+                writer.unfollow(context, target, token),
+            )
         }
+    }
+
+    private suspend fun resolveWriteWithBoundedReadback(
+        context: AuthenticatedRequestContext,
+        target: ArtistFollowTarget,
+        desired: ArtistFollowRelationState,
+        outcome: ArtistFollowWriteOutcome,
+    ): ArtistFollowOwnerState {
+        when (outcome) {
+            ArtistFollowWriteOutcome.NoOpAlreadySatisfied -> {
+                rememberConfirmed(target, desired)
+                return ArtistFollowOwnerState.Relation(target, desired)
+            }
+            is ArtistFollowWriteOutcome.Succeeded -> {
+                rememberConfirmed(target, outcome.state)
+                return ArtistFollowOwnerState.Relation(target, outcome.state)
+            }
+            is ArtistFollowWriteOutcome.Failed -> {
+                if (sameAuthority(context, currentContext())) {
+                    val observed = readRepository.readExact(context, target)
+                    if (sameAuthority(context, currentContext()) &&
+                        observed != ArtistFollowRelationState.Unknown
+                    ) rememberConfirmed(target, observed)
+                }
+                return ArtistFollowOwnerState.Failed(target, outcome.failure)
+            }
+            is ArtistFollowWriteOutcome.Ambiguous -> {
+                if (outcome.observedState != ArtistFollowRelationState.Unknown) {
+                    rememberConfirmed(target, outcome.observedState)
+                }
+            }
+        }
+
+        for (waitMillis in listOf(350L, 800L)) {
+            delay(waitMillis)
+            if (!sameAuthority(context, currentContext())) {
+                return ArtistFollowOwnerState.Ambiguous(target, ArtistFollowRelationState.Unknown)
+            }
+            val observed = readRepository.readExact(context, target)
+            if (!sameAuthority(context, currentContext())) {
+                return ArtistFollowOwnerState.Ambiguous(target, ArtistFollowRelationState.Unknown)
+            }
+            if (observed != ArtistFollowRelationState.Unknown) rememberConfirmed(target, observed)
+            if (observed == desired) return ArtistFollowOwnerState.Relation(target, desired)
+        }
+        return ArtistFollowOwnerState.Ambiguous(target, outcome.observedState)
+    }
+
+    private fun rememberConfirmed(target: ArtistFollowTarget, relation: ArtistFollowRelationState) {
+        if (relation != ArtistFollowRelationState.Unknown) lastConfirmed = target to relation
     }
 
     private fun launch(

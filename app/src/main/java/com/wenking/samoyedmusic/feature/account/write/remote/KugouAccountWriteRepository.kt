@@ -124,7 +124,15 @@ internal class KugouAccountWriteRepository(
         val pre = readMembership(context, favorites.providerListId, providerType)
         val snapshot = pre.value ?: return AccountWriteOutcome.Failed(pre.failure!!)
         val matches = snapshot.items.filter { it.canonicalSong == song }
-        if (matches.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
+        if (matches.isEmpty()) {
+            // Absence is authoritative only when every raw membership row has a
+            // canonical song identity. An unresolved row may still be this song.
+            return if (snapshot.hasCompleteCanonicalMembershipTruth()) {
+                AccountWriteOutcome.NoOpAlreadySatisfied
+            } else {
+                AccountWriteOutcome.Ambiguous
+            }
+        }
         if (matches.size != 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val fileId = matches.single().providerFileId?.takeIf(String::isNotBlank)
             ?: return AccountWriteOutcome.Failed(AccountWriteFailure.MissingMembershipFileId)
@@ -138,8 +146,11 @@ internal class KugouAccountWriteRepository(
         val write = execute(context, request, false, mutationAdmission = mutationAdmission)
         val post = readMembership(context, favorites.providerListId, providerType)
         val postSnapshot = post.value ?: return AccountWriteOutcome.Ambiguous
-        return if (!postSnapshot.contains(song)) AccountWriteOutcome.Succeeded()
-        else AccountWriteOutcome.Failed(write.failureWhenNotReconciled())
+        return when {
+            postSnapshot.contains(song) -> AccountWriteOutcome.Failed(write.failureWhenNotReconciled())
+            postSnapshot.hasCompleteCanonicalMembershipTruth() -> AccountWriteOutcome.Succeeded()
+            else -> AccountWriteOutcome.Ambiguous
+        }
     }
 
     override suspend fun collectAlbum(

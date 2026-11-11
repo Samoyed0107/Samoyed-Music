@@ -666,6 +666,41 @@ fun SamoyedMusicApp(
                 currentBackendAuthorityRevision = {
                     backendPreferenceOwner.state.value.preferenceRevision
                 },
+                prepareLiteCollectionContext = { captured ->
+                    if (captured.sessionNamespace !=
+                        com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE
+                    ) {
+                        captured
+                    } else {
+                        fun currentSameAccountWithDfid():
+                            com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext? {
+                            val latest = authRootViewModel.authenticatedRequestContext(KugouBackend.LITE)
+                                ?: return null
+                            val dfid = latest.deviceContext.dfid
+                            return latest.takeIf {
+                                it.accountIdentity == captured.accountIdentity &&
+                                    it.sessionNamespace ==
+                                        com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE &&
+                                    it.sessionGeneration.namespace ==
+                                        com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE &&
+                                    !dfid.isNullOrBlank() && dfid != "-"
+                            }
+                        }
+                        currentSameAccountWithDfid() ?: run {
+                            val application = context.applicationContext as? SamoyedApplication
+                            if (application == null) {
+                                null
+                            } else {
+                                when (application.liteProductionRegistration.ensureInitializedForLiteUse()) {
+                                    com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED,
+                                    com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
+                                    -> currentSameAccountWithDfid()
+                                    else -> null
+                                }
+                            }
+                        }
+                    }
+                },
             )
         },
     )
@@ -966,7 +1001,7 @@ fun SamoyedMusicApp(
                 favoritesMembership = accountFavoritesMembership,
                 canonicalSong = canonicalSong,
                 writeSongEvidence = accountWriteSongEvidence(content, song.id)
-                    ?: if (BuildConfig.DEBUG && selectedBackend == KugouBackend.LITE) {
+                    ?: if (selectedBackend == KugouBackend.LITE) {
                         accountLiteWriteSongEvidence(song)
                     } else {
                         null
@@ -982,7 +1017,7 @@ fun SamoyedMusicApp(
             favoritesMembership = accountFavoritesMembership,
             canonicalSong = canonicalSong,
             writeSongEvidence = accountWriteSongEvidence(content, song.id)
-                ?: if (BuildConfig.DEBUG && selectedBackend == KugouBackend.LITE) {
+                ?: if (selectedBackend == KugouBackend.LITE) {
                     accountLiteWriteSongEvidence(song)
                 } else {
                     null
@@ -990,7 +1025,7 @@ fun SamoyedMusicApp(
             currentPlaybackWriteSongEvidence = accountResolvedPlaybackWriteSongEvidence(
                 song = currentResolvedPlaybackSong,
                 metadata = playerState.currentFavoriteWriteMetadata,
-            ) ?: if (BuildConfig.DEBUG && selectedBackend == KugouBackend.LITE) {
+            ) ?: if (selectedBackend == KugouBackend.LITE) {
                 accountLiteWriteSongEvidence(currentResolvedPlaybackSong)
             } else {
                 null
@@ -1052,12 +1087,12 @@ fun SamoyedMusicApp(
         currentPlaybackMetadata = playerState.currentFavoriteWriteMetadata,
     )
     fun canAddAccountSong(song: Song): Boolean {
-        val liteDebug = BuildConfig.DEBUG && selectedBackend == KugouBackend.LITE
-        if ((selectedBackend != KugouBackend.STANDARD && !liteDebug) || accountPlaylistResolvePending) return false
+        val liteSelected = selectedBackend == KugouBackend.LITE
+        if ((selectedBackend != KugouBackend.STANDARD && !liteSelected) || accountPlaylistResolvePending) return false
         val content = accountLibraryContent ?: return false
         val directEvidence = accountPlaylistSongEvidence(content, song)
-            ?: if (liteDebug) accountLiteWriteSongEvidence(song) else null
-        if (directEvidence == null && (!accountPlaylistSourceEvidenceEligible(song) || liteDebug)) return false
+            ?: if (liteSelected) accountLiteWriteSongEvidence(song) else null
+        if (directEvidence == null && (!accountPlaylistSourceEvidenceEligible(song) || liteSelected)) return false
         return accountOwnedAddTargets(
             content = content,
             authenticated = authenticatedRequestContext != null,
@@ -1238,8 +1273,8 @@ fun SamoyedMusicApp(
         val content = accountLibraryContent
         val captured = authenticatedRequestContext
         val capturedBackend = selectedBackend
-        val liteDebug = BuildConfig.DEBUG && capturedBackend == KugouBackend.LITE
-        if ((capturedBackend != KugouBackend.STANDARD && !liteDebug) || content == null || captured == null ||
+        val liteSelected = capturedBackend == KugouBackend.LITE
+        if ((capturedBackend != KugouBackend.STANDARD && !liteSelected) || content == null || captured == null ||
             accountWriteStateOwner.state is AccountWriteState.Pending || accountPlaylistResolvePending
         ) {
             uiScope.launch { snackbarHostState.showSnackbar("账号歌单写入暂不可用") }
@@ -1249,8 +1284,8 @@ fun SamoyedMusicApp(
         if (targets.isEmpty() || request.songs.isEmpty() || request.songs.size > 30 ||
             request.songs.any { song ->
                 val direct = accountPlaylistSongEvidence(content, song)
-                    ?: if (liteDebug) accountLiteWriteSongEvidence(song) else null
-                direct == null && (!accountPlaylistSourceEvidenceEligible(song) || liteDebug)
+                    ?: if (liteSelected) accountLiteWriteSongEvidence(song) else null
+                direct == null && (!accountPlaylistSourceEvidenceEligible(song) || liteSelected)
             }
         ) {
             uiScope.launch { snackbarHostState.showSnackbar("当前歌曲缺少可验证的账号歌单写入身份，或批量数量超过30首") }
@@ -1263,7 +1298,7 @@ fun SamoyedMusicApp(
                 withTimeoutOrNull(25_000L) {
                     request.songs.map { song ->
                         accountPlaylistSongEvidence(content, song)
-                            ?: if (liteDebug) accountLiteWriteSongEvidence(song)
+                            ?: if (liteSelected) accountLiteWriteSongEvidence(song)
                             else accountPlaylistSourceResolver.resolve(song)
                     }
                 }
@@ -1280,7 +1315,7 @@ fun SamoyedMusicApp(
                     backend,
                     authRootViewModel.authenticatedRequestContext(KugouBackend.STANDARD),
                 )
-                BuildConfig.DEBUG && backend == KugouBackend.LITE ->
+                backend == KugouBackend.LITE ->
                     authRootViewModel.authenticatedRequestContext(KugouBackend.LITE)
                 else -> null
             }
@@ -1461,7 +1496,7 @@ fun SamoyedMusicApp(
                     },
                     onAccountUncollectAlbum = { canonicalAlbum, membershipListId ->
                         val current = authenticatedRequestContext
-                        if (BuildConfig.DEBUG && current != null &&
+                        if (current != null &&
                             (selectedBackend == KugouBackend.STANDARD || selectedBackend == KugouBackend.LITE) &&
                             current.sessionNamespace.backend == selectedBackend &&
                             accountWriteStateOwner.state !is AccountWriteState.Pending
@@ -1488,7 +1523,7 @@ fun SamoyedMusicApp(
                     },
                     onAccountSaveLitePlaylist = { canonicalPlaylist, name, source ->
                         val current = authenticatedRequestContext
-                        val action = if (current != null && BuildConfig.DEBUG && selectedBackend == KugouBackend.LITE) {
+                        val action = if (current != null && selectedBackend == KugouBackend.LITE) {
                             accountLiteRemotePlaylistWriteAction(
                                 presentation = currentAccountLibraryPresentation(),
                                 canonicalPlaylist = canonicalPlaylist,
@@ -1528,7 +1563,7 @@ fun SamoyedMusicApp(
                         val content = currentAccountLibraryPresentation() as? AccountLibraryPresentationState.Content
                         if (current != null &&
                             (selectedBackend == KugouBackend.STANDARD ||
-                                (BuildConfig.DEBUG && selectedBackend == KugouBackend.LITE)) &&
+                                selectedBackend == KugouBackend.LITE) &&
                             accountWriteStateOwner.state !is AccountWriteState.Pending &&
                             providerListIds.isNotEmpty() && providerListIds.distinct().size == providerListIds.size &&
                             providerListIds.all { id ->
@@ -1582,7 +1617,7 @@ fun SamoyedMusicApp(
                     },
                     onAccountUnsaveLitePlaylist = { source ->
                         val current = authenticatedRequestContext
-                        if (current != null && BuildConfig.DEBUG && selectedBackend == KugouBackend.LITE &&
+                        if (current != null && selectedBackend == KugouBackend.LITE &&
                             accountWriteStateOwner.state !is AccountWriteState.Pending
                         ) {
                             accountWriteStateOwner.unsaveLitePlaylist(current, source)
@@ -2103,7 +2138,7 @@ fun SamoyedMusicApp(
                         val currentBackend = backendPreferenceOwner.state.value.backend
                         if (current != null && currentContent != null &&
                             (currentBackend == KugouBackend.STANDARD ||
-                                (BuildConfig.DEBUG && currentBackend == KugouBackend.LITE)) &&
+                                currentBackend == KugouBackend.LITE) &&
                             evidenceAuthority?.accountIdentity == current.accountIdentity &&
                             evidenceAuthority.sessionGeneration == current.sessionGeneration &&
                             evidenceAuthority.sessionNamespace == current.sessionNamespace &&

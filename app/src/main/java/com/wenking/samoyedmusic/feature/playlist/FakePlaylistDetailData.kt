@@ -32,17 +32,30 @@ data class PlaylistDetail(
     val creatorVerified: Boolean = true,
     val searchReportedSongCount: Int? = null,
     val songListUnavailable: Boolean = false,
+    /** True only when the playable canonical queue covers every Provider row. */
     val tracksComplete: Boolean = true,
+    /** Raw Provider-reported row total; never fabricate missing canonical songs from it. */
     val providerReportedSongCount: Int? = null,
+    /** Raw rows consumed across successful Provider pages. */
+    val providerRawRowsLoaded: Int = tracks.size,
+    /** Provider pagination exhausted, independent of canonical mapping completeness. */
+    val providerPagesComplete: Boolean = tracksComplete,
 ) {
     val id: String get() = playlist.id
     val title: String get() = playlist.title
     val songCountLabel: String get() = when {
         songListUnavailable -> "歌曲列表暂不可用"
-        !tracksComplete -> "${tracks.size}首已加载 · 共${providerReportedSongCount ?: searchReportedSongCount ?: sourceTrackCount}首"
-        searchReportedSongCount != null -> "${sourceTrackCount}首已验证 · 搜索报告${searchReportedSongCount}首"
+        !providerPagesComplete ->
+            "${tracks.size}首已加载 · 共${providerReportedSongCount ?: searchReportedSongCount ?: sourceTrackCount}首"
+        providerReportedSongCount != null && sourceTrackCount != providerReportedSongCount ->
+            "${sourceTrackCount}首已验证 · Provider 报告${providerReportedSongCount}首"
+        searchReportedSongCount != null ->
+            "${sourceTrackCount}首已验证 · 搜索报告${searchReportedSongCount}首"
         else -> "${sourceTrackCount}首歌曲"
     }
+
+    val hasCompletePlayableCoverage: Boolean
+        get() = tracksComplete && providerPagesComplete
     val artworkIdentity: String get() = artworkUrl ?: "playlist-cover-$id"
 
     val playAllSelection: PlaylistPlaybackSelection

@@ -69,6 +69,21 @@ internal class KugouRemotePlaylistRepository(
     override suspend fun loadPlaylistIncrementally(
         canonicalPlaylistId: String,
         onPartial: (PlaylistDetail) -> Unit,
+    ): RemoteDataResult<PlaylistDetail> =
+        loadInternal(canonicalPlaylistId, resume = null, onPartial = onPartial)
+
+    override suspend fun resumePlaylistIncrementally(
+        canonicalPlaylistId: String,
+        partial: PlaylistDetail,
+        snapshot: com.wenking.samoyedmusic.feature.playlist.LitePlaylistSearchSnapshot?,
+        onPartial: (PlaylistDetail) -> Unit,
+    ): RemoteDataResult<PlaylistDetail> =
+        loadInternal(canonicalPlaylistId, resume = partial, onPartial = onPartial)
+
+    private suspend fun loadInternal(
+        canonicalPlaylistId: String,
+        resume: PlaylistDetail?,
+        onPartial: (PlaylistDetail) -> Unit,
     ): RemoteDataResult<PlaylistDetail> {
         val catalogRef = RemoteCatalogRef.parseCanonicalId(canonicalPlaylistId)
             ?.takeIf { ref ->
@@ -91,14 +106,21 @@ internal class KugouRemotePlaylistRepository(
             origin = PlaylistOrigin.RemoteCatalog,
             writeOwnership = PlaylistWriteOwnership.ReadOnly,
         )
-        val tracks = mutableListOf<com.wenking.samoyedmusic.core.model.Song>()
+        val resumeAccepted = resume?.takeIf {
+            it.id == canonicalPlaylistId &&
+                !it.providerPagesComplete &&
+                it.providerRawRowsLoaded > 0 &&
+                it.providerReportedSongCount != null
+        }
+        val tracks = resumeAccepted?.tracks?.toMutableList()
+            ?: mutableListOf<com.wenking.samoyedmusic.core.model.Song>()
         val seenBeginIndexes = hashSetOf<Int>()
         val seenPageFingerprints = hashSetOf<String>()
-        var beginIndex = 0
-        var expectedTotal: Int? = null
-        var rawAccounted = 0
+        var beginIndex = resumeAccepted?.providerRawRowsLoaded ?: 0
+        var expectedTotal: Int? = resumeAccepted?.providerReportedSongCount
+        var rawAccounted = beginIndex
 
-        fun snapshot(sourceTrackCount: Int, complete: Boolean): PlaylistDetail = PlaylistDetail(
+        fun snapshot(rawTotal: Int, pagesComplete: Boolean): PlaylistDetail = PlaylistDetail(
             playlist = playlist,
             creator = detail.creatorName,
             description = detail.description,
@@ -108,9 +130,12 @@ internal class KugouRemotePlaylistRepository(
             artworkUrl = detail.artworkUrl,
             creatorArtworkUrl = detail.creatorArtworkUrl,
             creatorId = detail.creatorId,
-            sourceTrackCount = sourceTrackCount,
+            sourceTrackCount = tracks.size,
             creatorVerified = false,
-            tracksComplete = complete,
+            tracksComplete = pagesComplete && tracks.size == rawAccounted,
+            providerReportedSongCount = rawTotal,
+            providerRawRowsLoaded = rawAccounted,
+            providerPagesComplete = pagesComplete,
         )
 
         while (true) {
@@ -126,7 +151,7 @@ internal class KugouRemotePlaylistRepository(
             if (page.totalCount != total) return invalid()
             if (total == 0) {
                 if (detail.detailCount > 0 || page.rawRowCount != 0 || beginIndex != 0) return invalid()
-                return RemoteDataResult.Success(snapshot(sourceTrackCount = 0, complete = true))
+                return RemoteDataResult.Success(snapshot(rawTotal = 0, pagesComplete = true))
             }
             if (page.rawRowCount <= 0) return invalid()
             if (!seenPageFingerprints.add(page.rawPageFingerprint)) return invalid()
@@ -135,10 +160,10 @@ internal class KugouRemotePlaylistRepository(
             tracks += page.songs
             rawAccounted = nextAccounted
 
-            val complete = rawAccounted == total
-            val partial = snapshot(sourceTrackCount = total, complete = complete)
+            val pagesComplete = rawAccounted == total
+            val partial = snapshot(rawTotal = total, pagesComplete = pagesComplete)
             onPartial(partial)
-            if (complete) return RemoteDataResult.Success(partial)
+            if (pagesComplete) return RemoteDataResult.Success(partial)
 
             if (page.rawRowCount < page.pageSize) return invalid()
             val nextBeginIndex = page.beginIndex + page.rawRowCount

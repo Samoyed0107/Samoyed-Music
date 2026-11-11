@@ -328,6 +328,9 @@ class PlaybackService : MediaSessionService() {
                             requireNotNull(playbackAuthRuntimes).lite.mediaAuthAvailability() is
                                 com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability.Available
                         },
+                        authenticatedContext = {
+                            requireNotNull(liteProductionAuthRuntime).authenticatedRequestContext
+                        },
                         prepareLiteDevice = {
                             (application as? com.wenking.samoyedmusic.SamoyedApplication)
                                 ?.liteProductionRegistration?.ensureInitializedForLiteUse()

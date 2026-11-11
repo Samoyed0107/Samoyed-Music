@@ -26,6 +26,7 @@ sealed interface RemotePlaylistState {
     data class Content(
         override val canonicalPlaylistId: String,
         val detail: PlaylistDetail,
+        val appendError: RemoteDataError? = null,
     ) : RemotePlaylistState
 
     data class Empty(override val canonicalPlaylistId: String) : RemotePlaylistState
@@ -78,26 +79,51 @@ class RemotePlaylistStateOwner(
     fun retry(canonicalPlaylistId: String) {
         val current = state
         if (current !is RemotePlaylistState.Error && (current !is RemotePlaylistState.Content ||
-                (!current.detail.songListUnavailable && current.detail.tracksComplete))) return
+                (current.appendError == null && !current.detail.songListUnavailable &&
+                    current.detail.providerPagesComplete))) return
         if (current.canonicalPlaylistId != canonicalPlaylistId) return
         if (canonicalPlaylistId.startsWith("lite-public-search-specialid:") &&
             selectedLiteSnapshot?.matches(canonicalPlaylistId) != true) return
-        startRequest(canonicalPlaylistId, selectedLiteSnapshot)
+        val resume = (current as? RemotePlaylistState.Content)?.detail?.takeIf {
+            !it.providerPagesComplete && it.providerRawRowsLoaded > 0
+        }
+        startRequest(canonicalPlaylistId, selectedLiteSnapshot, resume)
     }
 
-    private fun startRequest(canonicalPlaylistId: String, snapshot: LitePlaylistSearchSnapshot?) {
+    private fun startRequest(
+        canonicalPlaylistId: String,
+        snapshot: LitePlaylistSearchSnapshot?,
+        resume: PlaylistDetail? = null,
+    ) {
         val requestGeneration = generation.incrementAndGet()
-        state = RemotePlaylistState.Loading(canonicalPlaylistId)
+        state = if (resume == null) {
+            RemotePlaylistState.Loading(canonicalPlaylistId)
+        } else {
+            RemotePlaylistState.Content(canonicalPlaylistId, resume, appendError = null)
+        }
         (requestScope ?: viewModelScope).launch {
             val onPartial: (PlaylistDetail) -> Unit = { detail ->
                 if (generation.get() == requestGeneration) {
-                    state = RemotePlaylistState.Content(canonicalPlaylistId, detail)
+                    state = RemotePlaylistState.Content(canonicalPlaylistId, detail, appendError = null)
                 }
             }
-            val result = if (snapshot == null) {
-                repository.loadPlaylistIncrementally(canonicalPlaylistId, onPartial)
-            } else {
-                repository.loadSelectedPlaylistIncrementally(canonicalPlaylistId, snapshot, onPartial)
+            val result = try {
+                if (resume != null) {
+                    repository.resumePlaylistIncrementally(
+                        canonicalPlaylistId,
+                        resume,
+                        snapshot,
+                        onPartial,
+                    )
+                } else if (snapshot == null) {
+                    repository.loadPlaylistIncrementally(canonicalPlaylistId, onPartial)
+                } else {
+                    repository.loadSelectedPlaylistIncrementally(canonicalPlaylistId, snapshot, onPartial)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: RuntimeException) {
+                RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
             }
             if (generation.get() != requestGeneration) return@launch
             state = when (result) {
@@ -105,8 +131,9 @@ class RemotePlaylistStateOwner(
                     val current = state
                     if (current is RemotePlaylistState.Content &&
                         current.canonicalPlaylistId == canonicalPlaylistId &&
-                        !current.detail.tracksComplete
-                    ) current else RemotePlaylistState.Error(canonicalPlaylistId, result.error)
+                        !current.detail.providerPagesComplete
+                    ) current.copy(appendError = result.error)
+                    else RemotePlaylistState.Error(canonicalPlaylistId, result.error)
                 }
                 is RemoteDataResult.Success -> {
                     val detail = result.value
@@ -114,7 +141,7 @@ class RemotePlaylistStateOwner(
                         detail.searchReportedSongCount == null && selectedLiteSnapshot == null) {
                         RemotePlaylistState.Empty(canonicalPlaylistId)
                     } else {
-                        RemotePlaylistState.Content(canonicalPlaylistId, detail)
+                        RemotePlaylistState.Content(canonicalPlaylistId, detail, appendError = null)
                     }
                 }
             }

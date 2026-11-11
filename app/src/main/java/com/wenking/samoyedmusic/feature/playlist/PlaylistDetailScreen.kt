@@ -156,6 +156,7 @@ fun PlaylistDetailScreen(
     val providerTruthState = rememberProviderSongTruthForSongs(
         displayedTracks,
         enrichMissingDuration = downloadQualityPolicy != PlaylistDownloadQualityPolicy.LiteSingleTruthful,
+        incrementalAppendOnly = true,
     )
     val playlistIndexWidth = remember(detail.sourceTrackCount, displayedTracks.size) {
         songIndexColumnWidthForTotal(maxOf(detail.sourceTrackCount, displayedTracks.size))

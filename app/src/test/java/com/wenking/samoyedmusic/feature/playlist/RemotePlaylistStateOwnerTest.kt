@@ -109,6 +109,63 @@ class RemotePlaylistStateOwnerTest {
         )
     }
 
+    @Test
+    fun laterPageFailureKeepsPartialContentAndRetryResumesInsteadOfReloadingFirstPage() = runBlocking {
+        val partial = detail("A", 30).copy(
+            tracksComplete = false,
+            providerReportedSongCount = 60,
+            providerRawRowsLoaded = 30,
+            providerPagesComplete = false,
+        )
+        val complete = partial.copy(
+            tracksComplete = true,
+            providerRawRowsLoaded = 60,
+            providerPagesComplete = true,
+        )
+        var initialLoads = 0
+        var resumes = 0
+        val repository = object : RemotePlaylistRepository {
+            override suspend fun loadPlaylist(canonicalPlaylistId: String) =
+                RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
+
+            override suspend fun loadPlaylistIncrementally(
+                canonicalPlaylistId: String,
+                onPartial: (PlaylistDetail) -> Unit,
+            ): RemoteDataResult<PlaylistDetail> {
+                initialLoads++
+                onPartial(partial)
+                return RemoteDataResult.Failure(RemoteDataError.Network)
+            }
+
+            override suspend fun resumePlaylistIncrementally(
+                canonicalPlaylistId: String,
+                partial: PlaylistDetail,
+                snapshot: LitePlaylistSearchSnapshot?,
+                onPartial: (PlaylistDetail) -> Unit,
+            ): RemoteDataResult<PlaylistDetail> {
+                resumes++
+                assertEquals(30, partial.providerRawRowsLoaded)
+                onPartial(complete)
+                return RemoteDataResult.Success(complete)
+            }
+        }
+        val owner = owner(repository)
+
+        owner.ensurePlaylist("A")
+        yield()
+        val failedPartial = owner.state as RemotePlaylistState.Content
+        assertEquals(RemoteDataError.Network, failedPartial.appendError)
+        assertEquals(30, failedPartial.detail.providerRawRowsLoaded)
+
+        owner.retry("A")
+        yield()
+        val final = owner.state as RemotePlaylistState.Content
+        assertEquals(null, final.appendError)
+        assertTrue(final.detail.providerPagesComplete)
+        assertEquals(1, initialLoads)
+        assertEquals(1, resumes)
+    }
+
     private fun CoroutineScope.owner(repository: RemotePlaylistRepository) =
         RemotePlaylistStateOwner(repository = repository, requestScope = this)
 

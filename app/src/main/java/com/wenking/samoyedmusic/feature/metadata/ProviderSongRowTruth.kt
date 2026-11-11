@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
@@ -31,6 +32,7 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicLong
 
 private const val PROVIDER_PRIVILEGE_BATCH_SIZE = 30
 private val PROVIDER_HASH = Regex("[0-9a-f]{32}")
@@ -293,9 +295,6 @@ internal fun providerSongRowLookup(
     val albumAudioId = song.providerAlbumAudioId
         ?.trim()
         ?.takeIf(POSITIVE_PROVIDER_ID::matches)
-    val canonicalNativeId = canonicalKugouSong?.nativeId
-        ?.trim()
-        ?.takeIf(POSITIVE_PROVIDER_ID::matches)
     if (canonicalKugouSong == null && albumAudioId == null) return null
 
     return ProviderSongRowLookup(
@@ -304,7 +303,7 @@ internal fun providerSongRowLookup(
             ?.trim()
             ?.lowercase()
             ?.takeIf(PROVIDER_HASH::matches),
-        relationSongId = albumAudioId ?: canonicalNativeId,
+        relationSongId = albumAudioId,
         fallbackQuality = song.quality,
         fallbackPlaybackAccess = song.playbackAccess,
         fallbackDurationMs = song.durationMs,
@@ -381,9 +380,12 @@ internal fun rememberProviderSongRowTruth(
             ),
         )
     }
-    var completedLookups by remember(stateKey) {
+    var scheduledLookups by remember(stateKey) {
         mutableStateOf(emptyList<ProviderSongRowLookup>())
     }
+    val requestRevision = remember { AtomicLong(0L) }
+    val loadScope = rememberCoroutineScope()
+
     LaunchedEffect(
         fingerprint,
         privilegeSource,
@@ -393,66 +395,71 @@ internal fun rememberProviderSongRowTruth(
         incrementalAppendOnly,
     ) {
         if (normalized.isEmpty()) {
-            completedLookups = emptyList()
-            state = ProviderSongRowTruthState(
-                loading = false,
-                appending = false,
-                rows = emptyMap(),
-            )
+            requestRevision.incrementAndGet()
+            scheduledLookups = emptyList()
+            state = ProviderSongRowTruthState(false, false, emptyMap())
             return@LaunchedEffect
         }
 
-        val plan = providerSongRowLoadPlan(
-            previousLookups = completedLookups,
-            nextLookups = normalized,
-            resolvedRowKeys = state.rows.keys,
-            incrementalAppendOnly = incrementalAppendOnly,
-        )
-        if (!plan.preserveExisting) {
+        val appendOnly = incrementalAppendOnly &&
+            scheduledLookups.isNotEmpty() &&
+            normalized.size >= scheduledLookups.size &&
+            normalized.take(scheduledLookups.size) == scheduledLookups
+        val revision = if (appendOnly) {
+            requestRevision.get()
+        } else {
+            requestRevision.incrementAndGet()
+        }
+        val pending = if (appendOnly) {
+            normalized.drop(scheduledLookups.size)
+        } else {
+            normalized
+        }
+        scheduledLookups = normalized
+
+        if (!appendOnly) {
             state = ProviderSongRowTruthState(
                 loading = true,
                 appending = false,
                 rows = emptyMap(),
             )
-        } else if (plan.pendingLookups.isNotEmpty()) {
-            state = ProviderSongRowTruthState(
-                loading = false,
-                appending = true,
-                rows = state.rows,
-            )
+        } else if (pending.isNotEmpty()) {
+            state = state.copy(loading = false, appending = true)
         }
-        if (plan.pendingLookups.isEmpty()) {
-            completedLookups = normalized
-            if (state.loading || state.appending) {
-                state = ProviderSongRowTruthState(
-                    loading = false,
-                    appending = false,
-                    rows = state.rows,
-                )
+        if (pending.isEmpty()) {
+            if (requestRevision.get() == revision) {
+                state = state.copy(loading = false, appending = false)
             }
             return@LaunchedEffect
         }
 
-        val loadedRows = loadProviderSongRowTruthProgressively(
-            lookups = plan.pendingLookups,
-            loadPrivileges = privilegeSource::fetchBatch,
-            videoRepository = videoRepository,
-            loadDurations = audioMetadataSource?.let { source -> source::fetchBatch },
-            resolveRelationSongIds = resolveRelationSongIds,
-            onRowsUpdated = { partialRows ->
-                state = ProviderSongRowTruthState(
-                    loading = !plan.preserveExisting,
-                    appending = plan.preserveExisting,
-                    rows = if (plan.preserveExisting) state.rows + partialRows else partialRows,
-                )
-            },
-        )
-        state = ProviderSongRowTruthState(
-            loading = false,
-            appending = false,
-            rows = if (plan.preserveExisting) state.rows + loadedRows else loadedRows,
-        )
-        completedLookups = normalized
+        // Launch in the composition scope rather than the keyed LaunchedEffect scope.
+        // A later append therefore does not cancel metadata enrichment already in flight
+        // for earlier rows. A non-append identity change advances requestRevision and
+        // makes every old callback stale.
+        loadScope.launch {
+            val loadedRows = loadProviderSongRowTruthProgressively(
+                lookups = pending,
+                loadPrivileges = privilegeSource::fetchBatch,
+                videoRepository = videoRepository,
+                loadDurations = audioMetadataSource?.let { source -> source::fetchBatch },
+                resolveRelationSongIds = resolveRelationSongIds,
+                onRowsUpdated = { partialRows ->
+                    if (requestRevision.get() != revision) return@loadProviderSongRowTruthProgressively
+                    state = ProviderSongRowTruthState(
+                        loading = false,
+                        appending = true,
+                        rows = if (appendOnly) state.rows + partialRows else partialRows,
+                    )
+                },
+            )
+            if (requestRevision.get() != revision) return@launch
+            state = ProviderSongRowTruthState(
+                loading = false,
+                appending = false,
+                rows = if (appendOnly) state.rows + loadedRows else loadedRows,
+            )
+        }
     }
     return state
 }
@@ -461,7 +468,12 @@ internal fun rememberProviderSongRowTruth(
 internal fun rememberProviderSongTruthForSongs(
     songs: List<Song>,
     enrichMissingDuration: Boolean = false,
+    incrementalAppendOnly: Boolean = false,
 ): ProviderSongRowTruthState {
     val lookups = remember(songs) { songs.mapNotNull(::providerSongRowLookup) }
-    return rememberProviderSongRowTruth(lookups, enrichMissingDuration)
+    return rememberProviderSongRowTruth(
+        lookups = lookups,
+        enrichMissingDuration = enrichMissingDuration,
+        incrementalAppendOnly = incrementalAppendOnly,
+    )
 }

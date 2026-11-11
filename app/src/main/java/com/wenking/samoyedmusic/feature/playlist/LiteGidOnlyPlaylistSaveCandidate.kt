@@ -7,6 +7,15 @@ import com.wenking.samoyedmusic.feature.account.write.LitePlaylistSourceIdentity
 import com.wenking.samoyedmusic.feature.account.write.verifiedLitePlaylistSourceIdentity
 import com.wenking.samoyedmusic.feature.search.SearchPlaylistResult
 
+enum class LiteGidOnlyPlaylistSaveUiState {
+    NotSaved,
+    PendingSave,
+    ConfirmedSaved,
+    Failed,
+    Ambiguous,
+    Unavailable,
+}
+
 /**
  * Single search-row-qualified, GID-only public playlist Save candidate.
  * A gid-only row cannot be routed as a specialid detail; save is independent of browse.

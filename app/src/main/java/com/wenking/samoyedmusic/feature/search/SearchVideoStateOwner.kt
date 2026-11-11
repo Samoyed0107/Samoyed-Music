@@ -269,6 +269,10 @@ internal class SearchVideoStateOwner(
     }
 
     fun prepareLiteVideo1ForegroundNavigation(result: SearchVideoResult): Boolean {
+        // Registration may have changed while this Search owner stayed alive. Refresh
+        // the real namespace/credential epoch on the explicit new click; stale in-flight
+        // callbacks remain fenced by the integration/dispatcher.
+        liteVideoAuthorityPreference?.let(::updateLiteVideo1Authority)
         val content = state as? SearchVideoRemoteState.Content ?: return false
         val row = content.routedResults?.videos?.singleOrNull {
             it.result.video.id == result.video.id

@@ -85,6 +85,54 @@ class ArtistFollowOwnerTest {
         assertEquals(ArtistFollowRelationState.Followed, state.state)
     }
 
+    @Test
+    fun rejectedUnfollowKeepsLastConfirmedFollowedRelationForUiRollback() {
+        val scope = TestScope(StandardTestDispatcher())
+        var writes = 0
+        val current = AuthenticatedRequestContext(
+            accountIdentity = AccountIdentity(AccountProvider.KUGOU, "artist-rollback"),
+            sessionGeneration = SessionGeneration(45, KugouSessionNamespace.STANDARD),
+            provider = AccountProvider.KUGOU,
+            deviceContext = AuthenticatedDeviceContext("mid", "uuid", "dfid", "android"),
+            executor = AuthenticatedRequestExecutor {
+                writes++
+                com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse(
+                    200,
+                    """{"status":0,"error_code":1}""",
+                )
+            },
+            sessionNamespace = KugouSessionNamespace.STANDARD,
+        )
+        val reader = object : ArtistFollowReadRepository {
+            override suspend fun readExact(
+                context: AuthenticatedRequestContext,
+                target: ArtistFollowTarget,
+            ) = ArtistFollowRelationState.Followed
+
+            override suspend fun readAll(
+                context: AuthenticatedRequestContext,
+                pageSize: Int,
+            ) = ArtistFollowSnapshotResult.Incomplete
+        }
+        val owner = ArtistFollowOwner(
+            readRepository = reader,
+            writeRepository = KugouArtistFollowRepository(reader) { it === current },
+            currentContext = { current },
+            requestScope = scope,
+        )
+        owner.refreshAuthBinding()
+        owner.refresh(target())
+        scope.advanceUntilIdle()
+        assertEquals(ArtistFollowRelationState.Followed, owner.lastConfirmedState(target()))
+
+        owner.unfollow(target())
+        scope.advanceUntilIdle()
+
+        assertTrue(owner.state is ArtistFollowOwnerState.Failed)
+        assertEquals(ArtistFollowRelationState.Followed, owner.lastConfirmedState(target()))
+        assertEquals(1, writes)
+    }
+
     private fun assertStaleDiscard(replacement: () -> AuthenticatedRequestContext?) {
         val scope = TestScope(StandardTestDispatcher())
         val original = context("user-a", 1, KugouSessionNamespace.STANDARD)

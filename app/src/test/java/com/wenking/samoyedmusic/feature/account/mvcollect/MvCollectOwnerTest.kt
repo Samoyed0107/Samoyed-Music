@@ -126,6 +126,49 @@ class MvCollectOwnerTest {
         }
     }
 
+    @Test
+    fun rejectedCancelKeepsLastConfirmedCollectedRelationForUiRollback() {
+        val scope = TestScope(StandardTestDispatcher())
+        var writes = 0
+        val current = AuthenticatedRequestContext(
+            accountIdentity = AccountIdentity(AccountProvider.KUGOU, "mv-rollback"),
+            sessionGeneration = SessionGeneration(44, KugouSessionNamespace.STANDARD),
+            provider = AccountProvider.KUGOU,
+            deviceContext = AuthenticatedDeviceContext("mid", "uuid", "dfid", "android"),
+            executor = AuthenticatedRequestExecutor {
+                writes++
+                com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse(
+                    200,
+                    """{"status":0}""",
+                )
+            },
+            sessionNamespace = KugouSessionNamespace.STANDARD,
+        )
+        val reader = object : MvCollectReadStateRepository {
+            override suspend fun readState(
+                context: AuthenticatedRequestContext,
+                target: MvCollectIdentity,
+            ) = MvCollectState.Collected
+        }
+        val owner = MvCollectOwner(
+            reader = reader,
+            writer = writer(reader) { it === current },
+            currentContext = { current },
+            requestScope = scope,
+        )
+        owner.refreshAuthBinding()
+        owner.refresh(target())
+        scope.advanceUntilIdle()
+        assertEquals(MvCollectState.Collected, owner.lastConfirmedState(target()))
+
+        owner.cancel(target())
+        scope.advanceUntilIdle()
+
+        assertTrue(owner.state is MvCollectOwnerState.Failed)
+        assertEquals(MvCollectState.Collected, owner.lastConfirmedState(target()))
+        assertEquals(1, writes)
+    }
+
     private fun assertStaleDiscard(replacement: () -> AuthenticatedRequestContext?) {
         val scope = TestScope(StandardTestDispatcher())
         val original = context("user-a", 1, KugouSessionNamespace.STANDARD)

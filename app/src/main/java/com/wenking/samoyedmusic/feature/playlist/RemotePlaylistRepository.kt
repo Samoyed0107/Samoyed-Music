@@ -23,6 +23,15 @@ fun interface RemotePlaylistRepository {
         snapshot: LitePlaylistSearchSnapshot?,
         onPartial: (PlaylistDetail) -> Unit,
     ): RemoteDataResult<PlaylistDetail> = loadSelectedPlaylist(canonicalPlaylistId, snapshot)
+
+    suspend fun resumePlaylistIncrementally(
+        canonicalPlaylistId: String,
+        partial: PlaylistDetail,
+        snapshot: LitePlaylistSearchSnapshot?,
+        onPartial: (PlaylistDetail) -> Unit,
+    ): RemoteDataResult<PlaylistDetail> =
+        if (snapshot == null) loadPlaylistIncrementally(canonicalPlaylistId, onPartial)
+        else loadSelectedPlaylistIncrementally(canonicalPlaylistId, snapshot, onPartial)
 }
 
 internal fun defaultRemotePlaylistRepository(context: Context? = null): RemotePlaylistRepository {
@@ -59,6 +68,18 @@ internal fun defaultRemotePlaylistRepository(context: Context? = null): RemotePl
                 lite.loadSelectedPlaylistIncrementally(canonicalPlaylistId, snapshot, onPartial)
             } else {
                 standard.loadPlaylistIncrementally(canonicalPlaylistId, onPartial)
+            }
+
+        override suspend fun resumePlaylistIncrementally(
+            canonicalPlaylistId: String,
+            partial: PlaylistDetail,
+            snapshot: LitePlaylistSearchSnapshot?,
+            onPartial: (PlaylistDetail) -> Unit,
+        ): RemoteDataResult<PlaylistDetail> =
+            if (canonicalPlaylistId.startsWith("lite-public-search-specialid:")) {
+                lite.resumePlaylistIncrementally(canonicalPlaylistId, partial, snapshot, onPartial)
+            } else {
+                standard.resumePlaylistIncrementally(canonicalPlaylistId, partial, null, onPartial)
             }
     }
 }

@@ -75,6 +75,7 @@ class LiteVideoRegisteredAuthorityStoreTest {
         assertNull(valid.toAnonymousPlaybackAuthorityOrNull())
         assertEquals(com.wenking.samoyedmusic.core.lite.Lite529MidDeriver.privacyDenied(), absent.copy(midProvenance = "UNKNOWN").toAnonymousPlaybackAuthorityOrNull()?.deviceContext?.mid)
         assertTrue(absent.copy(mid = "not-decimal").toAnonymousPlaybackAuthorityOrNull() != null)
+        assertTrue(valid.copy(mid = "not-decimal").toAnonymousPlaybackAuthorityOrNull() != null)
         assertEquals(
             LiteVideoContextKind.ANONYMOUS_LITE_529,
             requireNotNull(absent.copy(dfid = "-").toAnonymousPlaybackAuthorityOrNull()).deviceContext.kind,

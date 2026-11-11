@@ -85,7 +85,8 @@ class KugouRemotePlaylistRepositoryTest {
             ) { partial ->
                 publishedSizes += partial.tracks.size
                 completionFlags += partial.tracksComplete
-                assertEquals(total, partial.sourceTrackCount)
+                assertEquals(partial.tracks.size, partial.sourceTrackCount)
+                assertEquals(total, partial.providerReportedSongCount)
             } as RemoteDataResult.Success
 
             val expectedSizes = (KUGOU_PLAYLIST_PAGE_SIZE until total step KUGOU_PLAYLIST_PAGE_SIZE)
@@ -112,7 +113,11 @@ class KugouRemotePlaylistRepositoryTest {
         val result = repository.loadPlaylist(canonicalPlaylistId()) as RemoteDataResult.Success
 
         assertEquals(listOf(0, 30), begins)
-        assertEquals(31, result.value.sourceTrackCount)
+        assertEquals(30, result.value.sourceTrackCount)
+        assertEquals(31, result.value.providerReportedSongCount)
+        assertEquals(31, result.value.providerRawRowsLoaded)
+        assertTrue(result.value.providerPagesComplete)
+        assertFalse(result.value.tracksComplete)
         assertEquals(30, result.value.tracks.size)
         assertEquals("S30", result.value.tracks.last().title)
     }
@@ -125,9 +130,13 @@ class KugouRemotePlaylistRepositoryTest {
 
         val result = repository.loadPlaylist(canonicalPlaylistId()) as RemoteDataResult.Success
 
-        assertEquals(1, result.value.sourceTrackCount)
+        assertEquals(0, result.value.sourceTrackCount)
+        assertEquals(1, result.value.providerReportedSongCount)
+        assertEquals(1, result.value.providerRawRowsLoaded)
+        assertTrue(result.value.providerPagesComplete)
+        assertFalse(result.value.tracksComplete)
         assertTrue(result.value.tracks.isEmpty())
-        assertEquals("1首歌曲", result.value.songCountLabel)
+        assertEquals("0首已验证 · Provider 报告1首", result.value.songCountLabel)
     }
 
     @Test

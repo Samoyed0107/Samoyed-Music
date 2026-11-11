@@ -94,17 +94,10 @@ internal fun LiteVideoRegisteredIdentity.toAnonymousPlaybackAuthorityOrNull(): L
         ?: Lite529MidDeriver.privacyDenied()
     val effectiveGeneration = maxOf(generation, recoveryGeneration)
     if (effectiveGeneration < 0L || credentialEpoch < 0L) return null
-    // A malformed/stale stored DFID must not also suppress the independent
-    // anonymous video source. Only a complete registered device context
-    // excludes it; the anonymous request never forwards that DFID.
-    val registeredDfid = dfid?.takeIf {
-        it.isNotBlank() && it != "-" && it.length <= 256 &&
-            it.none { character ->
-                character.isWhitespace() ||
-                    Character.getType(character) in LITE_REGISTERED_DFID_FORBIDDEN_TYPES
-            }
-    }
-    if (registeredDfid != null) return null
+    // Anonymous video is independent. It yields only to a *fully constructible*
+    // registered authority; a stray DFID with invalid/missing MID must not suppress
+    // a legitimate anonymous public request.
+    if (toPlaybackAuthorityOrNull() != null) return null
 
     return LiteVideoRealPlaybackAuthority(
         deviceContext = LiteVideoDeviceContext(

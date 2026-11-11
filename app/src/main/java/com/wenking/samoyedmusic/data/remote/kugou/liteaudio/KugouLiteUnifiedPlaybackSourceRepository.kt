@@ -15,6 +15,8 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
 import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
 import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.coroutineContext
@@ -32,6 +34,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
     private val shortVip: (suspend (LiteVipSourceRequest) -> LiteVipSourceResult)? = null,
     private val sessionGeneration: (() -> Any?)? = null,
     private val authenticatedAttempt: () -> Boolean = { true },
+    private val authenticatedContext: (() -> AuthenticatedRequestContext?)? = null,
     private val prepareLiteDevice: (suspend () -> Unit)? = null,
 ) : RemotePlaybackSourceRepository {
     override suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult {
@@ -40,23 +43,36 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                 RemotePlaybackSourceFailure.InvalidSource("Lite playback backend is unqualified."),
             )
         }
-        // Acquire a source-backed device registration on first actual Lite
-        // playback use, not at Application startup and not behind a manual UI.
-        // Failure does NOT block other independent authenticated source routes.
-        try {
-            prepareLiteDevice?.invoke()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // Provider paths report their own failures; never fabricate a DFID.
-        }
-        // Bind the whole high -> free -> short attempt to its initial Lite authority.
-        // In particular, an A->B switch must not silently authorize B for A's queue attempt.
+
+        // Capture the occurrence authority before the first suspension. A device registration may
+        // legitimately refresh the same account generation, but an A->B / A->logout transition
+        // must never let the old occurrence borrow the new account's VIP/Short authority.
         val initialGeneration = sessionGeneration?.invoke()
+        val initialContext = authenticatedContext?.invoke()
         val capturedAuthenticatedAttempt = authenticatedAttempt()
-        fun attemptCurrent(): Boolean = sessionGeneration == null || sessionGeneration.invoke() == initialGeneration
+
+        fun sameCapturedAccount(): Boolean {
+            val provider = authenticatedContext
+            if (provider != null) {
+                val current = provider()
+                return if (initialContext == null) {
+                    current == null && !capturedAuthenticatedAttempt
+                } else {
+                    current != null &&
+                        current.sessionNamespace == KugouSessionNamespace.LITE &&
+                        initialContext.sessionNamespace == KugouSessionNamespace.LITE &&
+                        current.accountIdentity == initialContext.accountIdentity
+                }
+            }
+            return sessionGeneration == null || sessionGeneration.invoke() == initialGeneration
+        }
+
+        fun authenticatedPathCurrent(): Boolean =
+            capturedAuthenticatedAttempt && sameCapturedAccount()
+
         fun stale(): RemotePlaybackSourceResult =
             RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied)
+
         fun bindAuthenticatedFallback(source: RemotePlayableSource): RemotePlayableSource {
             if (sessionGeneration == null || !capturedAuthenticatedAttempt) return source
             val delegate = source.guard
@@ -65,7 +81,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                 override val exactUri: String = source.uri
                 override fun isCurrent(): Boolean {
                     if (retired.get()) return false
-                    if (!attemptCurrent() || delegate?.isCurrent() == false) retired.set(true)
+                    if (!sameCapturedAccount() || delegate?.isCurrent() == false) retired.set(true)
                     return !retired.get()
                 }
                 override fun activateForPlayback(): Boolean {
@@ -82,92 +98,130 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             }
             return source.copy(guard = fenced)
         }
-        val quality = request.requestedQuality ?: AudioQuality.Standard
-        if (quality == AudioQuality.Standard) {
-            // Even an otherwise VIP-labeled song may have a genuinely Free Standard rendition.
-            // Free success is meaningful only when the original Provider validates the source.
-            val freeResult = freeStandard.resolve(request.copy(requestedQuality = AudioQuality.Standard))
+
+        fun shortEligible(failure: RemotePlaybackSourceFailure): Boolean = when (failure) {
+            RemotePlaybackSourceFailure.SourceMissing,
+            RemotePlaybackSourceFailure.VipRequired,
+            RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
+            RemotePlaybackSourceFailure.ResourceRedirect,
+            RemotePlaybackSourceFailure.DeviceValidationRequired,
+            RemotePlaybackSourceFailure.InvalidResponse,
+            -> true
+            is RemotePlaybackSourceFailure.Transport ->
+                failure.error == RemoteDataError.Network || failure.error == RemoteDataError.Timeout
+            else -> false
+        }
+
+        suspend fun prepareDeviceIfRequired(failure: RemotePlaybackSourceFailure): Boolean {
+            if (failure != RemotePlaybackSourceFailure.DeviceValidationRequired) return false
+            val prepare = prepareLiteDevice ?: return false
+            try {
+                prepare()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return false
+            }
+            return true
+        }
+
+        suspend fun resolveShort(
+            standardRequest: RemotePlaybackSourceRequest,
+            freeFailure: RemotePlaybackSourceFailure,
+        ): RemotePlaybackSourceResult? {
+            val resolver = shortVip ?: return null
+            if (!authenticatedPathCurrent()) return null
+            val result = resolver(
+                LiteVipSourceRequest(
+                    standardRequest,
+                    LiteVipQualityIntent.EXACT_MANUAL,
+                    allowProviderFreeListenAuthorization =
+                        freeFailure == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
+                ),
+            )
+            if (!sameCapturedAccount()) return stale()
+            return when (result) {
+                is LiteVipSourceResult.Success -> {
+                    val source = result.source
+                    if (source.effectiveQuality == AudioQuality.Standard &&
+                        source.resolvedQuality == AudioQuality.Standard &&
+                        source.playable.resolvedQuality == AudioQuality.Standard
+                    ) {
+                        RemotePlaybackSourceResult.Success(source.playable)
+                    } else {
+                        RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.InvalidResponse)
+                    }
+                }
+                is LiteVipSourceResult.Failure ->
+                    RemotePlaybackSourceResult.Failure(result.failure.toRemoteFailure())
+            }
+        }
+
+        suspend fun resolveStandard(): RemotePlaybackSourceResult {
+            val standardRequest = request.copy(requestedQuality = AudioQuality.Standard)
+            var freeResult = freeStandard.resolve(standardRequest)
             if (freeResult is RemotePlaybackSourceResult.Success) return freeResult
-            if (!attemptCurrent()) return stale()
-            val freeFailure = (freeResult as RemotePlaybackSourceResult.Failure).failure
-            val knownVipFreeRejection =
-                request.playbackAccess == PlaybackAccess.VipRequired &&
-                    freeFailure == RemotePlaybackSourceFailure.InvalidResponse
-            val shortEligible = freeFailure in setOf(
-                    RemotePlaybackSourceFailure.SourceMissing,
-                    RemotePlaybackSourceFailure.VipRequired,
-                    RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
-                    RemotePlaybackSourceFailure.ResourceRedirect,
-                    RemotePlaybackSourceFailure.DeviceValidationRequired,
-                ) || knownVipFreeRejection
+            if (capturedAuthenticatedAttempt && !sameCapturedAccount()) return stale()
+            var freeFailure = (freeResult as RemotePlaybackSourceResult.Failure).failure
+
+            val eligible = shortEligible(freeFailure)
             LiteCdCampaignDiagnostics.freePathDecision(
                 freeFailure,
                 request.playbackAccess == PlaybackAccess.VipRequired,
-                shortEligible,
+                eligible,
                 shortVip != null,
-                attemptCurrent(),
+                sameCapturedAccount(),
             )
-            if (!shortEligible) {
+            if (eligible) {
+                val short = resolveShort(standardRequest, freeFailure)
+                if (short != null) return short
+            } else {
                 LiteAudioPlaybackDiagnostics.emit(
                     coroutineContext[PlaybackDiagnosticAttempt],
                     LiteAudioPlaybackDiagnostics.Stage.SHORT_PATH_NOT_ENTERED,
                     "FREE_TERMINAL",
                 )
-                return freeResult
             }
-            val sourceRequest = LiteVipSourceRequest(
-                request,
-                qualityIntent = when (request.qualityIntent) {
-                    RemotePlaybackQualityIntent.EXACT_MANUAL -> LiteVipQualityIntent.EXACT_MANUAL
-                    RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK -> LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK
-                },
-                allowProviderFreeListenAuthorization =
-                    freeFailure == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
-            )
-            val shortResolver = shortVip
-            val vipResult = if (shortResolver != null) shortResolver(sourceRequest) else vip(sourceRequest)
-            if (!attemptCurrent()) return stale()
-            return when (vipResult) {
-                is LiteVipSourceResult.Success -> {
-                    val source = vipResult.source
-                    if (source.effectiveQuality == AudioQuality.Standard &&
-                        source.resolvedQuality == AudioQuality.Standard &&
-                        source.playable.resolvedQuality == AudioQuality.Standard
-                    ) RemotePlaybackSourceResult.Success(source.playable)
-                    else RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.InvalidResponse)
-                }
-                is LiteVipSourceResult.Failure -> {
-                    if (shortResolver != null) {
-                        RemotePlaybackSourceResult.Failure(vipResult.failure.toRemoteFailure())
-                    } else if (vipResult.failure == LiteVipSourceFailure.LoggedOut ||
-                        vipResult.failure == LiteVipSourceFailure.Restoring
-                    ) {
-                        freeResult
-                    } else {
-                        RemotePlaybackSourceResult.Failure(vipResult.failure.toRemoteFailure())
-                    }
+
+            // Device preparation is branch-local. A healthy authenticated Short path is never
+            // forced to wait for 529/auth refresh, and an already-valid Free request never waits.
+            if (prepareDeviceIfRequired(freeFailure)) {
+                freeResult = freeStandard.resolve(standardRequest)
+                if (freeResult is RemotePlaybackSourceResult.Success) return freeResult
+                if (capturedAuthenticatedAttempt && !sameCapturedAccount()) return stale()
+                freeFailure = (freeResult as RemotePlaybackSourceResult.Failure).failure
+                if (shortEligible(freeFailure)) {
+                    resolveShort(standardRequest, freeFailure)?.let { return it }
                 }
             }
+            return freeResult
         }
 
-        val vipResult = vip(
-            LiteVipSourceRequest(
-                playback = request,
-                qualityIntent = when (request.qualityIntent) {
-                    RemotePlaybackQualityIntent.EXACT_MANUAL -> LiteVipQualityIntent.EXACT_MANUAL
-                    RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK ->
-                        LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK
-                },
-            ),
-        )
-        if (!attemptCurrent()) return stale()
+        val quality = request.requestedQuality ?: AudioQuality.Standard
+        if (quality == AudioQuality.Standard) return resolveStandard()
+
+        val vipResult = if (authenticatedPathCurrent()) {
+            vip(
+                LiteVipSourceRequest(
+                    playback = request,
+                    qualityIntent = when (request.qualityIntent) {
+                        RemotePlaybackQualityIntent.EXACT_MANUAL -> LiteVipQualityIntent.EXACT_MANUAL
+                        RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK ->
+                            LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK
+                    },
+                ),
+            )
+        } else {
+            LiteVipSourceResult.Failure(LiteVipSourceFailure.LoggedOut)
+        }
+        if (!sameCapturedAccount() && capturedAuthenticatedAttempt) return stale()
         if (vipResult is LiteVipSourceResult.Success) {
             return RemotePlaybackSourceResult.Success(vipResult.source.playable)
         }
         val failure = (vipResult as LiteVipSourceResult.Failure).failure
-        // High-quality denial (including HTTP 400) never grants VIP audio.
-        // It also cannot deny an independently authorized Standard source:
-        // resolve each source on its own backend/session/provider merits.
+
+        // Exact manual quality never auto-downgrades. Identity/backend/session failures also
+        // remain real blockers for authenticated sources.
         if (request.qualityIntent == RemotePlaybackQualityIntent.EXACT_MANUAL ||
             failure in setOf(
                 LiteVipSourceFailure.WrongBackend,
@@ -179,66 +233,41 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
         }
 
         LiteAudioPlaybackDiagnostics.emitRenditionDecision(
-            kotlin.coroutines.coroutineContext[com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt],
+            coroutineContext[PlaybackDiagnosticAttempt],
             requested = quality,
             candidate = null,
             effective = AudioQuality.Standard,
             result = "STANDARD_FALLBACK_ENTERED",
         )
-        // First prefer an independently admitted Free Standard source. If it is absent,
-        // a valid Lite session may independently authorize VIP Standard via the Short Path.
-        // Never reuse the high-tier rendition, hash, grant or source URL as Standard.
+
         val standardRequest = request.copy(requestedQuality = AudioQuality.Standard)
-        val freeResult = freeStandard.resolve(standardRequest)
-        if (!attemptCurrent()) return stale()
+        var freeResult = freeStandard.resolve(standardRequest)
+        if (capturedAuthenticatedAttempt && !sameCapturedAccount()) return stale()
         if (freeResult is RemotePlaybackSourceResult.Success) {
             return RemotePlaybackSourceResult.Success(bindAuthenticatedFallback(freeResult.source))
         }
-        if ((freeResult as? RemotePlaybackSourceResult.Failure)?.failure in setOf(
-                RemotePlaybackSourceFailure.SourceMissing,
-                RemotePlaybackSourceFailure.VipRequired,
-                RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
-                RemotePlaybackSourceFailure.ResourceRedirect,
-                RemotePlaybackSourceFailure.DeviceValidationRequired,
-            )
-        ) {
-            val freeFailure = (freeResult as RemotePlaybackSourceResult.Failure).failure
-            val shortResult = shortVip?.invoke(
-                LiteVipSourceRequest(
-                    standardRequest,
-                    LiteVipQualityIntent.EXACT_MANUAL,
-                    allowProviderFreeListenAuthorization =
-                        freeFailure == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
-                ),
-            )
-            if (!attemptCurrent()) return stale()
-            if (shortResult is LiteVipSourceResult.Success) {
-                val source = shortResult.source
-                if (source.effectiveQuality == AudioQuality.Standard &&
-                    source.resolvedQuality == AudioQuality.Standard &&
-                    source.playable.resolvedQuality == AudioQuality.Standard
-                ) return RemotePlaybackSourceResult.Success(source.playable)
-                return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.InvalidResponse)
-            }
-            if (shortResult is LiteVipSourceResult.Failure &&
-                shortResult.failure in setOf(
-                    LiteVipSourceFailure.AccessDenied,
-                    LiteVipSourceFailure.StaleSession,
-                    LiteVipSourceFailure.InvalidIdentity,
-                    LiteVipSourceFailure.InvalidProviderResponse,
-                    LiteVipSourceFailure.MissingContentAuthorization,
-                    LiteVipSourceFailure.Network,
-                    LiteVipSourceFailure.Timeout,
-                    LiteVipSourceFailure.RateLimited,
-                )
-            ) return RemotePlaybackSourceResult.Failure(shortResult.failure.toRemoteFailure())
-            if (shortResult is LiteVipSourceResult.Failure &&
-                shortResult.failure is LiteVipSourceFailure.ReAuthRequired
-            ) return RemotePlaybackSourceResult.Failure(shortResult.failure.toRemoteFailure())
+        var freeFailure = (freeResult as RemotePlaybackSourceResult.Failure).failure
+
+        if (shortEligible(freeFailure)) {
+            val short = resolveShort(standardRequest, freeFailure)
+            if (short != null) return short
         }
-        val terminalFreeFailure = (freeResult as? RemotePlaybackSourceResult.Failure)?.failure
+
+        if (prepareDeviceIfRequired(freeFailure)) {
+            freeResult = freeStandard.resolve(standardRequest)
+            if (capturedAuthenticatedAttempt && !sameCapturedAccount()) return stale()
+            if (freeResult is RemotePlaybackSourceResult.Success) {
+                return RemotePlaybackSourceResult.Success(bindAuthenticatedFallback(freeResult.source))
+            }
+            freeFailure = (freeResult as RemotePlaybackSourceResult.Failure).failure
+            if (shortEligible(freeFailure)) {
+                val short = resolveShort(standardRequest, freeFailure)
+                if (short != null) return short
+            }
+        }
+
         return RemotePlaybackSourceResult.Failure(
-            terminalFreeFailure?.takeUnless {
+            freeFailure.takeUnless {
                 it == RemotePlaybackSourceFailure.SourceMissing ||
                     it == RemotePlaybackSourceFailure.VipRequired ||
                     it == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired

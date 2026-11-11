@@ -18,7 +18,7 @@ class SearchPaginationFooterModeTest {
     }
 
     @Test
-    fun metadataAppendBlocksLoadMoreEvenAfterRepositoryAppendFinishes() {
+    fun metadataAppendDoesNotBlockProviderLoadMore() {
         val pagination = SearchPaginationState.firstPage(
             loadedCount = 60,
             providerTotal = 480,
@@ -30,7 +30,7 @@ class SearchPaginationFooterModeTest {
         )
 
         assertEquals(
-            SearchPaginationFooterMode.Loading,
+            SearchPaginationFooterMode.LoadMore,
             searchPaginationFooterMode(
                 pagination = pagination,
                 metadataAppending = true,

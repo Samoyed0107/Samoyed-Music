@@ -40,6 +40,7 @@ class MvCollectOwner(
     private var boundGeneration: SessionGeneration? = null
     private var boundNamespace: KugouSessionNamespace? = null
     private var boundBackendAuthorityRevision: Long? = null
+    private var lastConfirmed: Pair<MvCollectIdentity, MvCollectState>? = null
 
     var state: MvCollectOwnerState by mutableStateOf(MvCollectOwnerState.Idle)
         private set
@@ -62,11 +63,17 @@ class MvCollectOwner(
         when (val relation = reader.readState(context, target)) {
             MvCollectState.Collected,
             MvCollectState.NotCollected,
-            -> MvCollectOwnerState.Relation(target, relation)
+            -> {
+                rememberConfirmed(target, relation)
+                MvCollectOwnerState.Relation(target, relation)
+            }
             MvCollectState.Unknown ->
                 MvCollectOwnerState.Failed(target, MvCollectWriteFailure.UnknownPreRead)
         }
     }
+
+    internal fun lastConfirmedState(target: MvCollectIdentity): MvCollectState? =
+        lastConfirmed?.takeIf { it.first == target }?.second
 
     fun collect(target: MvCollectIdentity) {
         val captured = currentContext() ?: return
@@ -109,9 +116,31 @@ class MvCollectOwner(
         desired: MvCollectState,
         outcome: MvCollectWriteOutcome,
     ): MvCollectOwnerState {
-        if (outcome !is MvCollectWriteOutcome.Ambiguous) {
-            return outcome.toOwnerState(target, desired)
+        when (outcome) {
+            MvCollectWriteOutcome.NoOpAlreadySatisfied -> {
+                rememberConfirmed(target, desired)
+                return MvCollectOwnerState.Relation(target, desired)
+            }
+            is MvCollectWriteOutcome.Succeeded -> {
+                rememberConfirmed(target, outcome.state)
+                return MvCollectOwnerState.Relation(target, outcome.state)
+            }
+            is MvCollectWriteOutcome.Failed -> {
+                if (sameAuthority(context, currentContext())) {
+                    val observed = reader.readState(context, target)
+                    if (sameAuthority(context, currentContext()) && observed != MvCollectState.Unknown) {
+                        rememberConfirmed(target, observed)
+                    }
+                }
+                return MvCollectOwnerState.Failed(target, outcome.failure)
+            }
+            is MvCollectWriteOutcome.Ambiguous -> {
+                if (outcome.observedState != MvCollectState.Unknown) {
+                    rememberConfirmed(target, outcome.observedState)
+                }
+            }
         }
+
         for (waitMillis in listOf(350L, 800L)) {
             delay(waitMillis)
             if (!sameAuthority(context, currentContext())) {
@@ -121,9 +150,14 @@ class MvCollectOwner(
             if (!sameAuthority(context, currentContext())) {
                 return MvCollectOwnerState.Ambiguous(target, MvCollectState.Unknown)
             }
+            if (observed != MvCollectState.Unknown) rememberConfirmed(target, observed)
             if (observed == desired) return MvCollectOwnerState.Relation(target, desired)
         }
-        return outcome.toOwnerState(target, desired)
+        return MvCollectOwnerState.Ambiguous(target, outcome.observedState)
+    }
+
+    private fun rememberConfirmed(target: MvCollectIdentity, relation: MvCollectState) {
+        if (relation != MvCollectState.Unknown) lastConfirmed = target to relation
     }
 
     private fun launch(

@@ -577,6 +577,89 @@ class AccountWriteStateOwnerTest {
         assertEquals(0, refreshes)
     }
 
+    @Test
+    fun liteFirstCollectionTransparentlyPreparesDeviceAndContinuesSameAccountRefreshOnce() {
+        val scope = TestScope(StandardTestDispatcher())
+        val before = context("lite-user", 40, KugouSessionNamespace.LITE, dfid = null)
+        val after = context("lite-user", 41, KugouSessionNamespace.LITE, dfid = "registered-dfid")
+        var current: AuthenticatedRequestContext? = before
+        var preparations = 0
+        var writes = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> error("admission overload expected") },
+                favoriteWithAdmission = { captured, _, admission ->
+                    assertEquals(after, captured)
+                    assertTrue(admission.tryClaim { true })
+                    writes++
+                    AccountWriteOutcome.Succeeded()
+                },
+            ),
+            currentContext = { current },
+            requestScope = scope,
+            prepareLiteCollectionContext = { captured ->
+                assertEquals(before, captured)
+                preparations++
+                current = after
+                after
+            },
+        )
+
+        owner.favoriteSong(before, song())
+        scope.advanceUntilIdle()
+
+        assertEquals(1, preparations)
+        assertEquals(1, writes)
+        assertTrue(owner.state is AccountWriteState.Succeeded)
+    }
+
+    @Test
+    fun liteCollectionPreparationAccountSwitchDiscardsOldIntentWithoutProviderWrite() {
+        val scope = TestScope(StandardTestDispatcher())
+        val before = context("lite-a", 50, KugouSessionNamespace.LITE, dfid = null)
+        val other = context("lite-b", 51, KugouSessionNamespace.LITE, dfid = "registered-dfid")
+        var current: AuthenticatedRequestContext? = before
+        var writes = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> writes++; AccountWriteOutcome.Succeeded() },
+            ),
+            currentContext = { current },
+            requestScope = scope,
+            prepareLiteCollectionContext = {
+                current = other
+                other
+            },
+        )
+
+        owner.favoriteSong(before, song())
+        scope.advanceUntilIdle()
+
+        assertEquals(0, writes)
+        assertEquals(AccountWriteState.Idle, owner.state)
+    }
+
+    @Test
+    fun liteCollectionUnknownPreparationOutcomeFailsRecoverablyWithoutMutationReplay() {
+        val scope = TestScope(StandardTestDispatcher())
+        val before = context("lite-user", 60, KugouSessionNamespace.LITE, dfid = null)
+        var writes = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ -> writes++; AccountWriteOutcome.Succeeded() },
+            ),
+            currentContext = { before },
+            requestScope = scope,
+            prepareLiteCollectionContext = { null },
+        )
+
+        owner.favoriteSong(before, song())
+        scope.advanceUntilIdle()
+
+        assertEquals(0, writes)
+        assertTrue(owner.state is AccountWriteState.Failed)
+    }
+
     private fun song() = AccountWriteSong(
         canonicalSong = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "song-1"),
         providerHash = "hash",
@@ -590,11 +673,12 @@ class AccountWriteStateOwnerTest {
         user: String,
         generation: Long,
         namespace: KugouSessionNamespace = KugouSessionNamespace.STANDARD,
+        dfid: String? = null,
     ) = AuthenticatedRequestContext(
         accountIdentity = AccountIdentity(AccountProvider.KUGOU, user),
         sessionGeneration = SessionGeneration(generation, namespace),
         provider = AccountProvider.KUGOU,
-        deviceContext = AuthenticatedDeviceContext("mid", "uuid", null, "android"),
+        deviceContext = AuthenticatedDeviceContext("mid", "uuid", dfid, "android"),
         executor = AuthenticatedRequestExecutor { AuthenticatedResponse(500, "unused") },
         sessionNamespace = namespace,
     )
