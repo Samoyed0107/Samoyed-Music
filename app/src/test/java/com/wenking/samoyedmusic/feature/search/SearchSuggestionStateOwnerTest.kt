@@ -21,6 +21,33 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchSuggestionStateOwnerTest {
+    @Test fun liteMissingRegisteredIdentityIsNotProjectedAsEmptyAndRetryKeepsBackend() = runTest {
+        var requests = 0
+        val lite = CountingSuggestionRepository {
+            requests++
+            if (requests == 1) RemoteDataResult.Failure(
+                RemoteDataError.Unknown(
+                    com.wenking.samoyedmusic.feature.search.remote.LITE_SUGGESTIONS_IDENTITY_MISSING,
+                ),
+            ) else RemoteDataResult.Success(suggestions(it))
+        }
+        val owner = SearchSuggestionStateOwner(
+            repository = CountingSuggestionRepository { error("Must remain Lite") },
+            liteRepository = lite,
+            requestScope = this,
+        )
+        owner.updateInput("Qing Tian", null, KugouBackend.LITE)
+        advanceTimeBy(SEARCH_SUGGESTION_DEBOUNCE_MS)
+        runCurrent()
+        assertEquals(SearchSuggestionRemoteState.IdentityNotReady("Qing Tian"), owner.state)
+        owner.retryCurrentQuery()
+        advanceTimeBy(SEARCH_SUGGESTION_DEBOUNCE_MS)
+        runCurrent()
+        assertTrue(owner.state is SearchSuggestionRemoteState.Content)
+        assertEquals(2, requests)
+        assertEquals(KugouBackend.LITE, owner.activeBackend)
+    }
+
     @Test
     fun blankInput_isIdleAndMakesZeroProviderCalls() = runTest {
         val repository = CountingSuggestionRepository { RemoteDataResult.Success(suggestions(it)) }

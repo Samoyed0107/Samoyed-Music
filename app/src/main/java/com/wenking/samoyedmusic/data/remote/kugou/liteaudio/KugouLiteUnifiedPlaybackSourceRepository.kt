@@ -145,13 +145,18 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             return RemotePlaybackSourceResult.Success(vipResult.source.playable)
         }
         val failure = (vipResult as LiteVipSourceResult.Failure).failure
+        // An HTTP 400 never grants a VIP rendition. A separately authenticated/free
+        // Standard source may still be legitimately available on this device. Check it
+        // only in preference mode, under the same session-generation fence.
+        val rejectedPrivilege400 = failure is LiteVipSourceFailure.ProviderFailure &&
+            failure.statusCode == 400
         if (request.qualityIntent == RemotePlaybackQualityIntent.EXACT_MANUAL ||
-            failure !in setOf(
+            (!rejectedPrivilege400 && failure !in setOf(
                 LiteVipSourceFailure.LoggedOut,
                 LiteVipSourceFailure.Restoring,
                 LiteVipSourceFailure.InsufficientEntitlement,
                 LiteVipSourceFailure.SourceUnavailable,
-            )
+            ))
         ) {
             return RemotePlaybackSourceResult.Failure(failure.toRemoteFailure())
         }

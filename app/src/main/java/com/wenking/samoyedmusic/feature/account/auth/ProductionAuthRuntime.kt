@@ -145,6 +145,17 @@ class ProductionAuthRuntime internal constructor(
         launchValidation(delayMillis = 0L, bootstrap = true, reservation = null)
     }
 
+    /**
+     * Explicit Lite registration completion invalidates the old fallback-device executor.
+     * Rebuild its authenticated context using the now-registered device without deleting
+     * either namespace's durable credentials. Only the Lite runtime is touched.
+     */
+    suspend fun refreshAfterLiteDeviceRegistration() {
+        require(sessionNamespace == KugouSessionNamespace.LITE)
+        controller.restore(::publishControllerState)
+        publishControllerState()
+    }
+
     fun requestRevalidation(@Suppress("UNUSED_PARAMETER") trigger: AuthRevalidationTrigger): Boolean {
         synchronized(validationJobLock) {
             activeValidationAdmissionLocked()?.let { return it }

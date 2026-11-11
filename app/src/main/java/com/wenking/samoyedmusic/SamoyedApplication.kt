@@ -3,14 +3,24 @@ package com.wenking.samoyedmusic
 import android.app.Application
 import com.wenking.samoyedmusic.core.lite.Lite529RegistrationOwner
 import com.wenking.samoyedmusic.core.lite.SamoyedLiteRegistrationStore
+import com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationCoordinator
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
 
-/** Process-owned dependencies. Registration remains an explicit offline one-shot operation. */
+/** Process-owned dependencies. Never send registration traffic at application startup. */
 class SamoyedApplication : Application() {
     val liteRegistrationStore: SamoyedLiteRegistrationStore by lazy {
         SamoyedLiteRegistrationStore(this)
     }
     val liteRegistrationOwner: Lite529RegistrationOwner by lazy {
         Lite529RegistrationOwner(liteRegistrationStore)
+    }
+    val liteProductionRegistration: LiteProductionRegistrationCoordinator by lazy {
+        LiteProductionRegistrationCoordinator(
+            this, liteRegistrationStore, liteRegistrationOwner,
+            afterRegistration = {
+                ProductionAuthRuntimes.production(this).lite.refreshAfterLiteDeviceRegistration()
+            },
+        )
     }
 
     /** Explicit preparation only. No startup registration or network execution. */

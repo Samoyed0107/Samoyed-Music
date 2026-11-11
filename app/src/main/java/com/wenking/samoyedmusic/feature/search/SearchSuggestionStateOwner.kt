@@ -12,6 +12,7 @@ import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.feature.search.remote.KugouLiteSearchSuggestionV3RemoteDataSource
+import com.wenking.samoyedmusic.feature.search.remote.LITE_SUGGESTIONS_IDENTITY_MISSING
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -34,6 +35,7 @@ sealed interface SearchSuggestionRemoteState {
         val suggestions: List<SearchSuggestion>,
     ) : SearchSuggestionRemoteState
     data class Empty(override val query: String) : SearchSuggestionRemoteState
+    data class IdentityNotReady(override val query: String) : SearchSuggestionRemoteState
     data class Failure(
         override val query: String,
         val error: RemoteDataError,
@@ -75,6 +77,12 @@ class SearchSuggestionStateOwner(
         startDebounce(normalized, backend)
     }
 
+    /** Explicit retry after a recoverable read failure or confirmed device initialization. */
+    fun retryCurrentQuery() {
+        val query = state.query?.takeIf(String::isNotBlank) ?: return
+        startDebounce(query, activeBackend ?: return)
+    }
+
     private fun startDebounce(normalized: String, backend: KugouBackend) {
         requestJob?.cancel()
         val requestGeneration = generation.incrementAndGet()
@@ -96,7 +104,12 @@ class SearchSuggestionStateOwner(
                     )
                 if (generation.get() != requestGeneration) return@launch
                 state = when (result) {
-                    is RemoteDataResult.Failure -> SearchSuggestionRemoteState.Failure(normalized, result.error)
+                    is RemoteDataResult.Failure ->
+                        if ((result.error as? RemoteDataError.Unknown)?.detail == LITE_SUGGESTIONS_IDENTITY_MISSING) {
+                            SearchSuggestionRemoteState.IdentityNotReady(normalized)
+                        } else {
+                            SearchSuggestionRemoteState.Failure(normalized, result.error)
+                        }
                     is RemoteDataResult.Success -> {
                         if (result.value.isEmpty()) {
                             SearchSuggestionRemoteState.Empty(normalized)

@@ -10,6 +10,39 @@ import java.util.UUID
 class SamoyedLiteRegistrationStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** Only a durably recorded, never-dispatched attempt may be recovered without Provider proof. */
+    fun productionRegistrationState(): LiteRegistrationState = synchronized(PROCESS_LOCK) {
+        val current = readIdentityLocked() ?: return@synchronized LiteRegistrationState.READY
+        if (current.dfid != null && LiteDfidRules.isValid(current.dfid) &&
+            current.mid?.matches(Regex("[0-9]{15,42}")) == true &&
+            current.midProvenance == MidProvenance.SOURCE_VERIFIED_SAMOYED
+        ) return@synchronized LiteRegistrationState.REGISTERED
+        if (current.dfid != null) return@synchronized LiteRegistrationState.INVALID_REGISTRATION
+        if (!prefs.getBoolean(KEY_SPENT, false)) return@synchronized LiteRegistrationState.READY
+        when (prefs.getString(KEY_ATTEMPT_PHASE, null)) {
+            PHASE_PREPARING -> LiteRegistrationState.PROVEN_UNSENT
+            PHASE_DISPATCH_CLAIMED -> LiteRegistrationState.REMOTE_OUTCOME_UNKNOWN
+            else -> LiteRegistrationState.LEGACY_ATTEMPT_UNKNOWN
+        }
+    }
+
+    /** Retire a proven unsent attempt; preserve owned MID/install identity and all account data. */
+    fun recoverProvenUnsent(): Boolean = synchronized(PROCESS_LOCK) {
+        if (productionRegistrationState() != LiteRegistrationState.PROVEN_UNSENT) return@synchronized false
+        val current = readIdentityLocked() ?: return@synchronized false
+        if (current.generation == Long.MAX_VALUE) return@synchronized false
+        prefs.edit()
+            .putLong(KEY_GENERATION, current.generation + 1L)
+            .putBoolean(KEY_SPENT, false)
+            .remove(KEY_ATTEMPT_PHASE)
+            .remove(KEY_REQUEST_TOKEN)
+            .remove(KEY_REQUEST_EPOCH)
+            .remove(KEY_REQUEST_P_SHA256)
+            .remove(KEY_REQUEST_SIGNATURE)
+            .remove(KEY_REQUEST_BODY_SHA256)
+            .commit()
+    }
+
     fun identity(): LiteInstallIdentity = synchronized(PROCESS_LOCK) {
         readIdentityLocked() ?: createIdentityLocked()
     }
@@ -44,6 +77,7 @@ class SamoyedLiteRegistrationStore(context: Context) {
             prefs.edit()
                 .putLong(KEY_GENERATION, generation)
                 .putBoolean(KEY_SPENT, true)
+                .putString(KEY_ATTEMPT_PHASE, PHASE_PREPARING)
                 .putString(KEY_REQUEST_TOKEN, token)
                 .putLong(KEY_REQUEST_EPOCH, identity.credentialEpoch)
                 .remove(KEY_REQUEST_P_SHA256)
@@ -81,11 +115,20 @@ class SamoyedLiteRegistrationStore(context: Context) {
         LitePreparedBinding(p, sig, body)
     }
 
+    /** Persist before invoking HTTP. Any crash after this boundary is REMOTE_OUTCOME_UNKNOWN. */
+    fun claimTransport(attempt: LiteAttempt): Boolean = synchronized(PROCESS_LOCK) {
+        if (productionRegistrationState() != LiteRegistrationState.PROVEN_UNSENT ||
+            !isCurrentLocked(attempt) || preparedBinding(attempt) == null
+        ) return@synchronized false
+        prefs.edit().putString(KEY_ATTEMPT_PHASE, PHASE_DISPATCH_CLAIMED).commit()
+    }
+
     /** Final atomic state fence after request-local decrypt and strict response validation. */
     fun persistValidatedDfid(attempt: LiteAttempt, dfid: String): Boolean = synchronized(PROCESS_LOCK) {
         if (!isCurrentLocked(attempt) || !LiteDfidRules.isValid(dfid)) return@synchronized false
         prefs.edit()
             .putString(KEY_DFID, dfid)
+            .putString(KEY_ATTEMPT_PHASE, PHASE_REGISTERED)
             .remove(KEY_REQUEST_TOKEN)
             .remove(KEY_REQUEST_EPOCH)
             .remove(KEY_REQUEST_P_SHA256)
@@ -161,6 +204,10 @@ class SamoyedLiteRegistrationStore(context: Context) {
         private const val KEY_REQUEST_P_SHA256 = "request_p_sha256"
         private const val KEY_REQUEST_SIGNATURE = "request_signature"
         private const val KEY_REQUEST_BODY_SHA256 = "request_body_sha256"
+        private const val KEY_ATTEMPT_PHASE = "registration_transport_phase_v1"
+        private const val PHASE_PREPARING = "PREPARING_UNSENT"
+        private const val PHASE_DISPATCH_CLAIMED = "DISPATCH_CLAIMED"
+        private const val PHASE_REGISTERED = "REGISTERED"
         private val PROCESS_LOCK = Any()
         private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
         private val MD5_REGEX = Regex("^[0-9a-f]{32}$")
@@ -177,6 +224,11 @@ data class LiteInstallIdentity(
 )
 
 enum class MidProvenance { UNKNOWN, SOURCE_VERIFIED_SAMOYED }
+
+enum class LiteRegistrationState {
+    READY, PROVEN_UNSENT, REMOTE_OUTCOME_UNKNOWN, LEGACY_ATTEMPT_UNKNOWN,
+    INVALID_REGISTRATION, REGISTERED,
+}
 
 data class LiteAttempt(
     val generation: Long,

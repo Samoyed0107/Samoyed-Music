@@ -313,6 +313,55 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
             repository.resolve(request(AudioQuality.HiRes)),
         )
     }
+    @Test fun highPreferenceHttp400MayPlayOnlyIndependentlyQualifiedFreeStandard() = runBlocking {
+        var freeCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                freeCalls++
+                assertEquals(AudioQuality.Standard, it.requestedQuality)
+                RemotePlaybackSourceResult.Success(
+                    RemotePlayableSource("https://fsandroid.kugou.com/free.mp3", AudioQuality.Standard),
+                )
+            },
+            vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.ProviderFailure(400)) },
+            shortVip = { error("HTTP400 cannot authorize short VIP playback") },
+            sessionGeneration = { "session-current" },
+        )
+        val result = repository.resolve(request(AudioQuality.HiRes)) as RemotePlaybackSourceResult.Success
+        assertEquals(AudioQuality.Standard, result.source.resolvedQuality)
+        assertNotNull(result.source.guard)
+        assertEquals(1, freeCalls)
+    }
+
+    @Test fun highExactManualHttp400DoesNotSilentlyDowngrade() = runBlocking {
+        var freeCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                freeCalls++
+                RemotePlaybackSourceResult.Success(RemotePlayableSource("https://fsandroid.kugou.com/free.mp3", AudioQuality.Standard))
+            },
+            vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.ProviderFailure(400)) },
+        )
+        assertEquals(
+            RemotePlaybackSourceResult.Failure(LiteVipSourceFailure.ProviderFailure(400).toRemoteFailure()),
+            repository.resolve(request(AudioQuality.HiRes, RemotePlaybackQualityIntent.EXACT_MANUAL)),
+        )
+        assertEquals(0, freeCalls)
+    }
+
+    @Test fun http400AndMissingRegisteredFreeAuthorityCannotFakePlayableSource() = runBlocking {
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.DeviceValidationRequired)
+            },
+            vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.ProviderFailure(400)) },
+        )
+        assertEquals(
+            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.DeviceValidationRequired),
+            repository.resolve(request(AudioQuality.HiRes)),
+        )
+    }
+
     private val lite = KugouRemoteBinding(
         KugouBackendProvenance.Known(KugouBackend.LITE),
         KugouNativeIdentity(KugouNativeIdentityRole.ALBUM_AUDIO_ID, "222"),
