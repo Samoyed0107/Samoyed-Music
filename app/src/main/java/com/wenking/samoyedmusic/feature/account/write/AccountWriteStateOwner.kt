@@ -25,14 +25,48 @@ sealed interface AccountWritePublishedResult {
     data class Multi(val result: AccountWriteMultiTargetResult) : AccountWritePublishedResult
 }
 
+data class AccountWriteOperationScope(
+    val accountIdentity: AccountIdentity,
+    val sessionGeneration: SessionGeneration,
+    val namespace: KugouSessionNamespace,
+    val operationGeneration: Long,
+    val operationKind: String,
+    val targetKey: String? = null,
+)
+
 sealed interface AccountWriteState {
     data object Idle : AccountWriteState
-    data class Pending(val operationGeneration: Long) : AccountWriteState
-    data class Succeeded(val result: AccountWritePublishedResult) : AccountWriteState
-    data class Partial(val result: AccountWritePublishedResult) : AccountWriteState
-    data class Failed(val result: AccountWritePublishedResult) : AccountWriteState
-    data class Ambiguous(val result: AccountWritePublishedResult) : AccountWriteState
+    data class Pending(
+        val operationGeneration: Long,
+        val operationScope: AccountWriteOperationScope? = null,
+    ) : AccountWriteState
+    data class Succeeded(
+        val result: AccountWritePublishedResult,
+        val operationScope: AccountWriteOperationScope? = null,
+    ) : AccountWriteState
+    data class Partial(
+        val result: AccountWritePublishedResult,
+        val operationScope: AccountWriteOperationScope? = null,
+    ) : AccountWriteState
+    data class Failed(
+        val result: AccountWritePublishedResult,
+        val operationScope: AccountWriteOperationScope? = null,
+    ) : AccountWriteState
+    data class Ambiguous(
+        val result: AccountWritePublishedResult,
+        val operationScope: AccountWriteOperationScope? = null,
+    ) : AccountWriteState
 }
+
+val AccountWriteState.operationScopeOrNull: AccountWriteOperationScope?
+    get() = when (this) {
+        AccountWriteState.Idle -> null
+        is AccountWriteState.Pending -> operationScope
+        is AccountWriteState.Succeeded -> operationScope
+        is AccountWriteState.Partial -> operationScope
+        is AccountWriteState.Failed -> operationScope
+        is AccountWriteState.Ambiguous -> operationScope
+    }
 
 @Stable
 class AccountWriteStateOwner(
@@ -44,6 +78,7 @@ class AccountWriteStateOwner(
     private val currentBackendAuthorityRevision: () -> Long = { 0L },
     private val prepareLiteCollectionContext:
         suspend (AuthenticatedRequestContext) -> AuthenticatedRequestContext? = { it },
+    private val preserveLitePreparationWithoutContext: (AccountIdentity) -> Boolean = { false },
 ) : ViewModel() {
     private val operationGeneration = AtomicLong(0L)
     private val mutationAuthority = MutationAuthorityEpoch(currentBackendAuthorityRevision)
@@ -68,17 +103,21 @@ class AccountWriteStateOwner(
             return
         }
         val preparation = activeLitePreparation
+        val pendingGeneration = (state as? AccountWriteState.Pending)?.operationGeneration
         if (
             preparation != null &&
-            state is AccountWriteState.Pending &&
-            context != null &&
-            preparation.matches(context) &&
+            pendingGeneration == preparation.operationGeneration &&
             backendAuthorityRevision == boundBackendAuthorityRevision
         ) {
-            boundIdentity = context.accountIdentity
-            boundSession = context.sessionGeneration
-            boundNamespace = context.sessionNamespace
-            return
+            if (context != null && preparation.matches(context)) {
+                boundIdentity = context.accountIdentity
+                boundSession = context.sessionGeneration
+                boundNamespace = context.sessionNamespace
+                return
+            }
+            if (context == null && preserveLitePreparationWithoutContext(preparation.accountIdentity)) {
+                return
+            }
         }
         mutationAuthority.advance()
         operationGeneration.incrementAndGet()
@@ -157,7 +196,12 @@ class AccountWriteStateOwner(
         }
 
     fun savePlaylist(context: AuthenticatedRequestContext, command: SavePlaylistCommand) =
-        launchSingle(context, metricOperation = "playlist_save") { operationContext, admission ->
+        launchSingle(
+            context,
+            metricOperation = "playlist_save",
+            targetKey = command.liteSourceIdentity?.let(::litePlaylistWriteScopeTargetKey)
+                ?: "playlist:" + command.canonicalPlaylist.nativeId,
+        ) { operationContext, admission ->
             repository.savePlaylist(operationContext, command, admission)
         }
 
@@ -201,9 +245,10 @@ class AccountWriteStateOwner(
         context: AuthenticatedRequestContext,
         refreshIfCreateUnverified: Boolean = false,
         metricOperation: String = "account_write",
+        targetKey: String? = null,
         operation: suspend (AuthenticatedRequestContext, MutationAdmission) -> AccountWriteOutcome,
     ) {
-        val operationAuthority = beginOperation(context) ?: return
+        val operationAuthority = beginOperation(context, metricOperation, targetKey) ?: return
         val generation = operationAuthority.generation
         val startMs = FavoriteLatencyLog.nowMs()
         FavoriteLatencyLog.emit {
@@ -220,6 +265,7 @@ class AccountWriteStateOwner(
                         AccountWritePublishedResult.Single(
                             AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
                         ),
+                        operationAuthority.scope,
                     )
                 } else {
                     rejectStaleAdmission(generation)
@@ -242,7 +288,7 @@ class AccountWriteStateOwner(
                 activeLitePreparation = null
             }
             if (!mayPublish(operationAuthority, operationContext)) return@launch
-            publish(AccountWritePublishedResult.Single(outcome))
+            publish(AccountWritePublishedResult.Single(outcome), operationAuthority.scope)
             FavoriteLatencyLog.emit {
                 "T5 kind=$metricOperation backend=${operationContext.sessionNamespace} seq=$generation elapsedMs=${FavoriteLatencyLog.nowMs() - startMs} outcome=${outcome.javaClass.simpleName}"
             }
@@ -256,7 +302,7 @@ class AccountWriteStateOwner(
         context: AuthenticatedRequestContext,
         operation: suspend (AuthenticatedRequestContext, () -> MutationAdmission) -> AccountWriteMultiTargetResult,
     ) {
-        val operationAuthority = beginOperation(context) ?: return
+        val operationAuthority = beginOperation(context, "account_write_multi", null) ?: return
         val generation = operationAuthority.generation
         (requestScope ?: viewModelScope).launch {
             val operationContext = prepareOperationContext(context, operationAuthority) ?: run {
@@ -269,6 +315,7 @@ class AccountWriteStateOwner(
                         AccountWritePublishedResult.Single(
                             AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
                         ),
+                        operationAuthority.scope,
                     )
                 } else {
                     rejectStaleAdmission(generation)
@@ -292,13 +339,14 @@ class AccountWriteStateOwner(
                     AccountWritePublishedResult.Single(
                         AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure),
                     ),
+                    operationAuthority.scope,
                 )
                 return@launch
             } finally {
                 activeLitePreparation = null
             }
             if (!mayPublish(operationAuthority, operationContext)) return@launch
-            publish(AccountWritePublishedResult.Multi(result))
+            publish(AccountWritePublishedResult.Multi(result), operationAuthority.scope)
         }
     }
 
@@ -326,17 +374,29 @@ class AccountWriteStateOwner(
         return current
     }
 
-    private fun beginOperation(captured: AuthenticatedRequestContext): OperationAuthority? {
+    private fun beginOperation(
+        captured: AuthenticatedRequestContext,
+        operationKind: String,
+        targetKey: String?,
+    ): OperationAuthority? {
         val current = currentContext() ?: return null
         if (!sameAuthority(current, captured)) return null
         val backendRevision = currentBackendAuthorityRevision()
         val generation = operationGeneration.incrementAndGet()
+        val scope = AccountWriteOperationScope(
+            accountIdentity = current.accountIdentity,
+            sessionGeneration = current.sessionGeneration,
+            namespace = current.sessionNamespace,
+            operationGeneration = generation,
+            operationKind = operationKind,
+            targetKey = targetKey,
+        )
         boundIdentity = current.accountIdentity
         boundSession = current.sessionGeneration
         boundNamespace = current.sessionNamespace
         boundBackendAuthorityRevision = backendRevision
-        state = AccountWriteState.Pending(generation)
-        return OperationAuthority(generation, backendRevision)
+        state = AccountWriteState.Pending(generation, scope)
+        return OperationAuthority(generation, backendRevision, scope)
     }
 
     private fun mayPublish(authority: OperationAuthority, captured: AuthenticatedRequestContext): Boolean {
@@ -362,13 +422,16 @@ class AccountWriteStateOwner(
         refreshAuthBinding()
     }
 
-    private fun publish(result: AccountWritePublishedResult) {
+    private fun publish(
+        result: AccountWritePublishedResult,
+        operationScope: AccountWriteOperationScope? = null,
+    ) {
         val classification = result.classification()
         state = when (classification) {
-            ResultClassification.Succeeded -> AccountWriteState.Succeeded(result)
-            ResultClassification.Partial -> AccountWriteState.Partial(result)
-            ResultClassification.Failed -> AccountWriteState.Failed(result)
-            ResultClassification.Ambiguous -> AccountWriteState.Ambiguous(result)
+            ResultClassification.Succeeded -> AccountWriteState.Succeeded(result, operationScope)
+            ResultClassification.Partial -> AccountWriteState.Partial(result, operationScope)
+            ResultClassification.Failed -> AccountWriteState.Failed(result, operationScope)
+            ResultClassification.Ambiguous -> AccountWriteState.Ambiguous(result, operationScope)
         }
         if (result.hasConfirmedReconciliationEvidence()) {
             onReconciledSuccess(result)
@@ -378,6 +441,7 @@ class AccountWriteStateOwner(
     private data class OperationAuthority(
         val generation: Long,
         val backendRevision: Long,
+        val scope: AccountWriteOperationScope,
     )
 
     private data class ActiveLitePreparation(
@@ -407,6 +471,7 @@ class AccountWriteStateOwner(
             currentBackendAuthorityRevision: () -> Long = { 0L },
             prepareLiteCollectionContext:
                 suspend (AuthenticatedRequestContext) -> AuthenticatedRequestContext? = { it },
+            preserveLitePreparationWithoutContext: (AccountIdentity) -> Boolean = { false },
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -417,6 +482,7 @@ class AccountWriteStateOwner(
                     onUnverifiedCreate = onUnverifiedCreate,
                     currentBackendAuthorityRevision = currentBackendAuthorityRevision,
                     prepareLiteCollectionContext = prepareLiteCollectionContext,
+                    preserveLitePreparationWithoutContext = preserveLitePreparationWithoutContext,
                 ) as T
             }
         }

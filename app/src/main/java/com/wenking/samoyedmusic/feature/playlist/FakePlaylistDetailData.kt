@@ -40,11 +40,17 @@ data class PlaylistDetail(
     val providerRawRowsLoaded: Int = tracks.size,
     /** Provider pagination exhausted, independent of canonical mapping completeness. */
     val providerPagesComplete: Boolean = tracksComplete,
+    /** Next Provider offset proven by the last accepted page; null once pagination is complete. */
+    val providerResumeCursor: Int? = null,
+    /** Fingerprints of accepted Provider pages, retained across bounded Resume attempts. */
+    val providerPageFingerprints: Set<String> = emptySet(),
 ) {
     val id: String get() = playlist.id
     val title: String get() = playlist.title
     val songCountLabel: String get() = when {
         songListUnavailable -> "歌曲列表暂不可用"
+        providerRawRowsLoaded > 0 && tracks.isEmpty() ->
+            "Provider 已返回${providerRawRowsLoaded}条歌曲记录 · 暂无可验证播放身份"
         !providerPagesComplete ->
             "${tracks.size}首已加载 · 共${providerReportedSongCount ?: searchReportedSongCount ?: sourceTrackCount}首"
         providerReportedSongCount != null && sourceTrackCount != providerReportedSongCount ->

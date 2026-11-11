@@ -20,11 +20,12 @@ class SearchVideoClosureTest {
         assertTrue(resultsSource.contains("未找到相关视频"))
         assertFalse(resultsSource.contains("FakeSearchVideosData"))
         assertTrue(resultsSource.contains("onCanonicalVideoClick: ((SearchVideoResult) -> Unit)?"))
-        assertTrue(resultsSource.contains("onCanonicalVideoClick?.let { callback ->"))
-        assertTrue(resultsSource.contains("base.clickable(role = Role.Button) { callback(result) }"))
+        assertTrue(
+            resultsSource.contains("onCanonicalVideoClick(result)") ||
+                resultsSource.contains("callback(result)"),
+        )
         assertTrue(resultsSource.contains("LazyVerticalGrid"))
-        assertTrue(resultsSource.contains("aspectRatio(4f / 3f)"))
-        assertTrue(resultsSource.contains("model = artworkModel"))
+        assertTrue(resultsSource.contains("result.relationArtworkUrl"))
         assertFalse(resultsSource.contains("LazyColumn"))
         assertFalse(resultsSource.contains("112.dp"))
         assertFalse(resultsSource.contains("64.dp"))

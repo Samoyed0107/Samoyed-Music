@@ -50,6 +50,7 @@ import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.matchesSavedPlaylistSource
 import com.wenking.samoyedmusic.feature.account.write.verifiedLitePlaylistSourceIdentity
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 internal class KugouAccountWriteRepository(
     private val readRepository: AccountReadRepository = KugouAccountReadRepository(),
@@ -1029,13 +1030,46 @@ internal class KugouAccountWriteRepository(
             traceLiteSave("final", "verified_success")
             return AccountWriteOutcome.Succeeded(providerListId = write.providerListId)
         }
-        return if (write is WriteAttempt.Rejected && after.isEmpty()) {
+        if (write is WriteAttempt.Rejected && after.isEmpty()) {
             traceLiteSave("final", "rejected_absent")
-            AccountWriteOutcome.Failed(write.failure)
-        } else {
-            traceLiteSave("final", "ambiguous_no_retry")
-            AccountWriteOutcome.Ambiguous
+            return AccountWriteOutcome.Failed(write.failure)
         }
+
+        // The Save mutation is non-idempotent. Never replay it to resolve an uncertain response.
+        // Instead, perform a small bounded authoritative Root readback window for eventual
+        // consistency. A later confirmed relationship may promote the original write to success.
+        val acceptedProviderListId = (write as? WriteAttempt.Accepted)?.providerListId
+        for (delayMs in listOf(75L, 200L)) {
+            delay(delayMs)
+            val retry = readLibrary(context).value ?: continue
+            val retryRows = retry.savedRows(source)
+            traceLiteSave(
+                "readback_recovery",
+                when {
+                    retryRows.size > 1 -> "duplicate_conflict"
+                    retryRows.size == 1 && retry.totalVersion > pre.totalVersion ->
+                        "present_version_increased"
+                    retryRows.size == 1 -> "present_version_unchanged"
+                    retry.totalVersion > pre.totalVersion -> "absent_version_increased"
+                    else -> "absent_version_unchanged"
+                },
+            )
+            if (
+                acceptedProviderListId != null &&
+                retry.totalVersion > pre.totalVersion &&
+                retryRows.size == 1 &&
+                retryRows.single().providerListId == acceptedProviderListId
+            ) {
+                traceLiteSave("final", "verified_success_readback_recovery")
+                return AccountWriteOutcome.Succeeded(providerListId = acceptedProviderListId)
+            }
+            if (write is WriteAttempt.Rejected && retryRows.isEmpty()) {
+                traceLiteSave("final", "rejected_absent_readback_recovery")
+                return AccountWriteOutcome.Failed(write.failure)
+            }
+        }
+        traceLiteSave("final", "ambiguous_after_bounded_readback")
+        return AccountWriteOutcome.Ambiguous
     }
 
     private suspend fun deleteLiteOwnedPlaylist(

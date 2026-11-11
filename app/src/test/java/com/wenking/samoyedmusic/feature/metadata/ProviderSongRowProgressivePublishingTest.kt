@@ -2,6 +2,9 @@ package com.wenking.samoyedmusic.feature.metadata
 
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouPrivilegeEvidence
 import com.wenking.samoyedmusic.data.remote.kugou.KugouQualityPlaybackAccessEvidence
@@ -19,6 +22,67 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProviderSongRowProgressivePublishingTest {
+    @Test
+    fun lateIncrementalBatchCannotErasePreviouslyVerifiedFields() {
+        val previous = ProviderSongRowTruth(
+            highestKnownQuality = AudioQuality.SuperQuality,
+            playbackAccess = PlaybackAccess.VipRequired,
+            mvTarget = com.wenking.samoyedmusic.feature.video.SongRowMvTarget(
+                songRef = RemoteCatalogRef(
+                    RemoteCatalogProvider.Kugou,
+                    RemoteCatalogEntityKind.Song,
+                    "song-1",
+                ),
+                videoRef = RemoteCatalogRef(
+                    RemoteCatalogProvider.Kugou,
+                    RemoteCatalogEntityKind.Video,
+                    "mv-1",
+                ),
+                video = null,
+            ),
+            durationMs = 201_000L,
+        )
+        val lateFallback = ProviderSongRowTruth(
+            highestKnownQuality = AudioQuality.Standard,
+            playbackAccess = PlaybackAccess.Unresolved,
+            mvTarget = null,
+            durationMs = null,
+        )
+
+        val merged = mergeProviderSongRowTruth(
+            existing = mapOf("row" to previous),
+            incoming = mapOf("row" to lateFallback),
+        ).getValue("row")
+
+        assertEquals(AudioQuality.SuperQuality, merged.highestKnownQuality)
+        assertEquals(PlaybackAccess.VipRequired, merged.playbackAccess)
+        assertEquals("mv-1", merged.mvTarget?.videoRef?.nativeId)
+        assertEquals(201_000L, merged.durationMs)
+    }
+
+    @Test
+    fun duplicateHashRowsUseOnePrivilegeRequestIdentity() = runBlocking {
+        val sharedHash = hash(91)
+        val requested = mutableListOf<List<String>>()
+        loadProviderSongRowTruthProgressively(
+            lookups = listOf(
+                ProviderSongRowLookup("row-a", sharedHash, null),
+                ProviderSongRowLookup("row-b", sharedHash, null),
+            ),
+            loadPrivileges = { hashes ->
+                requested += hashes
+                RemoteDataResult.Success(
+                    mapOf(sharedHash to KugouPrivilegeEvidence(PlaybackAccess.Free, emptyMap())),
+                )
+            },
+            videoRepository = VideoRelationRepository {
+                error("No relation IDs: MV repository must not be called")
+            },
+            onRowsUpdated = {},
+        )
+        assertEquals(listOf(listOf(sharedHash)), requested)
+    }
+
     @Test
     fun privilegePublishesBeforeSlowMvAndDuration() = runBlocking {
         val releaseMv = CompletableDeferred<Unit>()

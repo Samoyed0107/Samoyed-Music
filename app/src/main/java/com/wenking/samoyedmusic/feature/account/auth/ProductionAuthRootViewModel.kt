@@ -72,6 +72,11 @@ class ProductionAuthRootViewModel private constructor(
         KugouBackend.LITE -> liteRuntime.authenticatedRequestContext
     }
 
+    internal fun authTransitionRevision(backend: KugouBackend): Long = when (backend) {
+        KugouBackend.STANDARD -> standardRuntime.currentAuthTransitionRevision()
+        KugouBackend.LITE -> liteRuntime.currentAuthTransitionRevision()
+    }
+
     fun loginStateOwner(backend: KugouBackend): ProductionLoginStateOwner = when (backend) {
         KugouBackend.STANDARD -> standardLoginStateOwner
         KugouBackend.LITE -> liteLoginStateOwner

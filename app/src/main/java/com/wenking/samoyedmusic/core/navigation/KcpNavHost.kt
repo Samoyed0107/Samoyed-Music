@@ -71,6 +71,8 @@ import com.wenking.samoyedmusic.feature.account.library.presentation.accountPlay
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteWriteAction
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
+import com.wenking.samoyedmusic.feature.account.write.operationScopeOrNull
+import com.wenking.samoyedmusic.feature.account.write.litePlaylistWriteScopeTargetKey
 import com.wenking.samoyedmusic.feature.account.write.CollectAlbumCommand
 import com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate
 import com.wenking.samoyedmusic.feature.account.write.AccountRemotePlaylistWriteAction
@@ -928,7 +930,44 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.Search.route) {
-            var liteGidSaveIntentKey by remember { mutableStateOf<String?>(null) }
+            val liteGidSaveStates = remember(
+                selectedAuthContext?.accountIdentity,
+                selectedAuthContext?.sessionGeneration,
+            ) {
+                mutableStateMapOf<String, com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState>()
+            }
+            val liteGidWriteScope = accountWriteState.operationScopeOrNull
+            LaunchedEffect(
+                accountWriteState,
+                selectedAuthContext?.accountIdentity,
+                selectedAuthContext?.sessionGeneration,
+            ) {
+                val scope = liteGidWriteScope
+                val targetKey = scope?.targetKey
+                if (
+                    scope != null &&
+                    targetKey != null &&
+                    targetKey.startsWith("lite-gid:") &&
+                    scope.namespace == KugouSessionNamespace.LITE &&
+                    scope.operationKind == "playlist_save" &&
+                    scope.accountIdentity == selectedAuthContext?.accountIdentity &&
+                    scope.sessionGeneration == selectedAuthContext?.sessionGeneration
+                ) {
+                    liteGidSaveStates[targetKey] = when (accountWriteState) {
+                        is AccountWriteState.Pending ->
+                            com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.PendingSave
+                        is AccountWriteState.Succeeded ->
+                            com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.ConfirmedSaved
+                        is AccountWriteState.Failed ->
+                            com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Failed
+                        is AccountWriteState.Ambiguous,
+                        is AccountWriteState.Partial,
+                        -> com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Ambiguous
+                        AccountWriteState.Idle ->
+                            com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Unavailable
+                    }
+                }
+            }
             SearchScreen(
                 onBack = navController::navigateUp,
                 onCancel = navController::navigateUp,
@@ -987,21 +1026,12 @@ fun KcpNavHost(
                             authenticated = true,
                             writePending = false,
                         )
-                        val sameIntent = liteGidSaveIntentKey == candidate.qualifiedRowKey
+                        val scopedState =
+                            liteGidSaveStates[litePlaylistWriteScopeTargetKey(candidate.source)]
                         when {
                             relationshipAction is AccountLiteRemotePlaylistWriteAction.Unsave ->
                                 com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.ConfirmedSaved
-                            sameIntent && accountWritePending ->
-                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.PendingSave
-                            sameIntent && accountWriteState is AccountWriteState.Failed ->
-                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Failed
-                            sameIntent && (
-                                accountWriteState is AccountWriteState.Ambiguous ||
-                                    accountWriteState is AccountWriteState.Partial
-                                ) ->
-                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Ambiguous
-                            sameIntent && accountWriteState is AccountWriteState.Succeeded ->
-                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.PendingSave
+                            scopedState != null -> scopedState
                             relationshipAction is AccountLiteRemotePlaylistWriteAction.Save ->
                                 com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.NotSaved
                             else ->
@@ -1021,7 +1051,6 @@ fun KcpNavHost(
                         ) is AccountLiteRemotePlaylistWriteAction.Save
                     ) {
                         onAccountSaveLitePlaylist(candidate.canonicalPlaylist, candidate.name, candidate.source)
-                        liteGidSaveIntentKey = candidate.qualifiedRowKey
                     }
                 },
                 onPlaylistClick = { result ->

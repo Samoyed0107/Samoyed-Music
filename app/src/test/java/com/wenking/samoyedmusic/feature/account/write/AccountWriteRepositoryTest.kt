@@ -13,6 +13,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecuto
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_CREATE_OWNED_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_SAVE_PLAYLIST_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V3_UNSAVE_PLAYLIST_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_DELETE_SONGS_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_ADD_SONGS_CONTRACT
@@ -141,6 +142,69 @@ class AccountWriteRepositoryTest {
         )
         assertEquals(AccountWriteOutcome.Ambiguous, uncertain)
         assertEquals(1, uncertainRequests.size)
+    }
+
+    @Test
+    fun liteGidSaveAmbiguousPostReadRecoversByReadOnlyReconciliationWithoutReplay() = runBlocking {
+        val source = LitePlaylistSourceIdentity(
+            creatorUserId = "99",
+            sourceListId = "1234",
+            sourceGlobalId = "collection_3_99_1234_0",
+        )
+        val saved = playlistRow("9001", AccountPlaylistRelationship.Saved, null).copy(
+            providerSource = 1,
+            providerType = 1,
+            savedResourceKind = AccountSavedResourceKind.Playlist,
+            creator = AccountPlaylistCreatorIdentity(
+                providerUserId = "99",
+                displayName = "Creator",
+                providerListId = "1234",
+                providerGid = "collection_3_99_1234_0",
+            ),
+        )
+        val read = FakeReadRepository(
+            playlistReads = ArrayDeque(
+                listOf(
+                    liteSuccessLibrary(emptyList(), null, totalVersion = 8),
+                    liteSuccessLibrary(emptyList(), null, totalVersion = 8),
+                    liteSuccessLibrary(listOf(saved), null, totalVersion = 9),
+                ),
+            ),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val responses = ArrayDeque(
+            listOf(
+                AuthenticatedResponse(
+                    200,
+                    """{"status":1,"data":{"userid":42,"total_ver":9,"pre_total_ver":8,"list_count":1,"info":{"code":1,"listid":9001,"list_ver":1}}}""",
+                ),
+            ),
+        )
+        val result = KugouAccountWriteRepository(
+            readRepository = read,
+            liteProviderGate = LiteAccountCollectionWriteProviderGate(
+                releaseAcceptedContracts = setOf(LITE_V4_SAVE_PLAYLIST_CONTRACT),
+            ),
+        ).savePlaylist(
+            liteContext(requests, responses),
+            SavePlaylistCommand(
+                canonicalPlaylist = RemoteCatalogRef(
+                    RemoteCatalogProvider.Kugou,
+                    RemoteCatalogEntityKind.Playlist,
+                    "remote-playlist",
+                ),
+                name = "Remote",
+                providerPrivateFlag = 0,
+                liteSourceIdentity = source,
+            ),
+            MutationAdmission.Always,
+        )
+
+        assertEquals(AccountWriteOutcome.Succeeded(providerListId = "9001"), result)
+        assertEquals(3, read.playlistReadCount)
+        assertEquals(1, requests.size)
+        assertEquals("/cloudlist.service/v4/add_list", requests.single().endpoint)
+        assertEquals("collection_3_99_1234_0", body(requests.single())["list_create_gid"].asString)
     }
 
     @Test

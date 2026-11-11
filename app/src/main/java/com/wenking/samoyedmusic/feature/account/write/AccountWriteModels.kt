@@ -49,6 +49,10 @@ data class LitePlaylistSourceIdentity(
     }
 }
 
+fun litePlaylistWriteScopeTargetKey(source: LitePlaylistSourceIdentity): String =
+    source.sourceGlobalId?.let { "lite-gid:" + it }
+        ?: "lite-list:" + source.creatorUserId + ":" + source.sourceListId
+
 /**
  * Canonical Lite public-playlist source normalization shared by Search Save, Account UI
  * capability projection and the fresh Root mutation preflight.

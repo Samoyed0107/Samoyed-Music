@@ -85,6 +85,7 @@ private data class KugouPlaylistTrackDto(
     val shield: Int?,
     val fileid: String?,
     @SerializedName("audio_id") val audioId: String?,
+    @SerializedName("album_audio_id") val albumAudioId: String?,
 )
 
 private data class KugouPlaylistSingerDto(
@@ -275,6 +276,11 @@ internal class KugouPlaylistTracksResponseParser(
                 providerAlbumId = (dto.albumId ?: dto.albuminfo?.albumId ?: dto.albuminfo?.id)
                     ?.trim()?.takeIf(String::isNotEmpty),
                 providerAudioId = dto.audioId?.trim()?.takeIf(String::isNotEmpty),
+                // MV relation authority must come from an explicit Provider AlbumAudioID.
+                // Never substitute MixSong/native identity for this field.
+                providerAlbumAudioId = dto.albumAudioId
+                    ?.trim()
+                    ?.takeIf { it.matches(Regex("[1-9][0-9]*")) },
             ),
         )
     }

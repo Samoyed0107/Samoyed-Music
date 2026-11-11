@@ -361,7 +361,15 @@ internal fun SearchScreen(
                                         }
                                     },
                                     onMvResult = if (binding?.actualBackend == KugouBackend.LITE) {
-                                        onLiteCanonicalVideoClick
+                                        { result ->
+                                            videoStateOwner.prepareLiteVideo1ForegroundNavigationFromCanonicalRelation(
+                                                result = result,
+                                                onPrepared = { prepared ->
+                                                    onLiteCanonicalVideoClick?.invoke(prepared)
+                                                },
+                                            )
+                                            Unit
+                                        }
                                     } else {
                                         onCanonicalVideoClick
                                     },

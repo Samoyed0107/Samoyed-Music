@@ -53,6 +53,7 @@ class RemotePlaylistStateOwner(
     }
     private val generation = AtomicLong(0L)
     private var selectedLiteSnapshot: LitePlaylistSearchSnapshot? = null
+    private var activeRequestIntent: RequestIntent? = null
 
     var state: RemotePlaylistState by mutableStateOf(RemotePlaylistState.Idle)
         private set
@@ -95,7 +96,16 @@ class RemotePlaylistStateOwner(
         snapshot: LitePlaylistSearchSnapshot?,
         resume: PlaylistDetail? = null,
     ) {
+        val requestIntent = RequestIntent(
+            canonicalPlaylistId = canonicalPlaylistId,
+            snapshot = snapshot,
+            resumeRawRowsLoaded = resume?.providerRawRowsLoaded,
+            resumeReportedTotal = resume?.providerReportedSongCount,
+            resumeTrackIds = resume?.tracks?.map { it.id }.orEmpty(),
+        )
+        if (activeRequestIntent == requestIntent) return
         val requestGeneration = generation.incrementAndGet()
+        activeRequestIntent = requestIntent
         state = if (resume == null) {
             RemotePlaylistState.Loading(canonicalPlaylistId)
         } else {
@@ -126,6 +136,7 @@ class RemotePlaylistStateOwner(
                 RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
             }
             if (generation.get() != requestGeneration) return@launch
+            activeRequestIntent = null
             state = when (result) {
                 is RemoteDataResult.Failure -> {
                     val current = state
@@ -137,8 +148,16 @@ class RemotePlaylistStateOwner(
                 }
                 is RemoteDataResult.Success -> {
                     val detail = result.value
-                    if (detail.sourceTrackCount == 0 && !detail.songListUnavailable &&
-                        detail.searchReportedSongCount == null && selectedLiteSnapshot == null) {
+                    val providerAuthoritativelyEmpty =
+                        detail.sourceTrackCount == 0 &&
+                            detail.providerRawRowsLoaded == 0 &&
+                            detail.providerPagesComplete &&
+                            !detail.songListUnavailable &&
+                            (detail.providerReportedSongCount == null ||
+                                detail.providerReportedSongCount == 0) &&
+                            detail.searchReportedSongCount == null &&
+                            selectedLiteSnapshot == null
+                    if (providerAuthoritativelyEmpty) {
                         RemotePlaylistState.Empty(canonicalPlaylistId)
                     } else {
                         RemotePlaylistState.Content(canonicalPlaylistId, detail, appendError = null)
@@ -147,4 +166,12 @@ class RemotePlaylistStateOwner(
             }
         }
     }
+
+    private data class RequestIntent(
+        val canonicalPlaylistId: String,
+        val snapshot: LitePlaylistSearchSnapshot?,
+        val resumeRawRowsLoaded: Int?,
+        val resumeReportedTotal: Int?,
+        val resumeTrackIds: List<String>,
+    )
 }

@@ -60,6 +60,38 @@ internal data class ProviderSongRowTruthState(
     val rows: Map<String, ProviderSongRowTruth>,
 )
 
+internal fun mergeProviderSongRowTruth(
+    existing: Map<String, ProviderSongRowTruth>,
+    incoming: Map<String, ProviderSongRowTruth>,
+): Map<String, ProviderSongRowTruth> {
+    if (existing.isEmpty()) return incoming
+    if (incoming.isEmpty()) return existing
+    val merged = LinkedHashMap(existing)
+    incoming.forEach { (rowKey, next) ->
+        val previous = merged[rowKey]
+        merged[rowKey] = if (previous == null) {
+            next
+        } else {
+            val previousQualityRank = AudioQuality.providerRequestable.indexOf(previous.highestKnownQuality)
+            val nextQualityRank = AudioQuality.providerRequestable.indexOf(next.highestKnownQuality)
+            previous.copy(
+                highestKnownQuality = when {
+                    next.highestKnownQuality == AudioQuality.Unknown -> previous.highestKnownQuality
+                    previous.highestKnownQuality == AudioQuality.Unknown -> next.highestKnownQuality
+                    nextQualityRank > previousQualityRank -> next.highestKnownQuality
+                    else -> previous.highestKnownQuality
+                },
+                playbackAccess = next.playbackAccess
+                    .takeUnless { it == PlaybackAccess.Unresolved }
+                    ?: previous.playbackAccess,
+                mvTarget = next.mvTarget ?: previous.mvTarget,
+                durationMs = next.durationMs ?: previous.durationMs,
+            )
+        }
+    }
+    return merged
+}
+
 
 internal data class ProviderSongRowLoadPlan(
     val preserveExisting: Boolean,
@@ -449,7 +481,11 @@ internal fun rememberProviderSongRowTruth(
                     state = ProviderSongRowTruthState(
                         loading = false,
                         appending = true,
-                        rows = if (appendOnly) state.rows + partialRows else partialRows,
+                        rows = if (appendOnly) {
+                            mergeProviderSongRowTruth(state.rows, partialRows)
+                        } else {
+                            partialRows
+                        },
                     )
                 },
             )
@@ -457,7 +493,11 @@ internal fun rememberProviderSongRowTruth(
             state = ProviderSongRowTruthState(
                 loading = false,
                 appending = false,
-                rows = if (appendOnly) state.rows + loadedRows else loadedRows,
+                rows = if (appendOnly) {
+                    mergeProviderSongRowTruth(state.rows, loadedRows)
+                } else {
+                    loadedRows
+                },
             )
         }
     }

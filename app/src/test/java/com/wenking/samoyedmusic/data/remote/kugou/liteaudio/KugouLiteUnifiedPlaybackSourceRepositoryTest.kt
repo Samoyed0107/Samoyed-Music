@@ -15,6 +15,15 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceIdentity
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.playback.isAutomaticCloudFallbackEligibleR1
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -57,7 +66,7 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         assertEquals(1, freeCalls)
     }
 
-    @Test fun highAuthenticatedFreeFallbackCannotBeAcceptedAfterAccountSwitch() = runBlocking {
+    @Test fun highPreferenceFreeFallbackRemainsIndependentAfterAuthSessionChanges() = runBlocking {
         var generation = "A"
         val repository = KugouLiteUnifiedPlaybackSourceRepository(
             freeStandard = RemotePlaybackSourceRepository {
@@ -67,10 +76,132 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
             sessionGeneration = { generation },
         )
         val result = repository.resolve(request(AudioQuality.HiRes)) as RemotePlaybackSourceResult.Success
-        assertTrue(result.source.guard!!.isCurrent())
         generation = "B"
-        assertFalse(result.source.guard!!.isCurrent())
-        assertFalse(result.source.guard!!.activateForPlayback())
+        assertEquals(AudioQuality.Standard, result.source.resolvedQuality)
+        assertNull(result.source.guard)
+    }
+
+    @Test fun oldOccurrenceCannotBorrowSameAccountReloginForShort() = runBlocking {
+        val first = authContext("same-user", 10, dfid = "dfid-old")
+        val relogin = authContext("same-user", 12, dfid = "dfid-old")
+        var current: AuthenticatedRequestContext? = first
+        var revision = 100L
+        var shortCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                current = null
+                revision++
+                current = relogin
+                revision++
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing)
+            },
+            vip = { error("Standard occurrence must not use high resolver") },
+            shortVip = {
+                shortCalls++
+                vipSuccess(AudioQuality.Standard)
+            },
+            authenticatedContext = { current },
+            authAuthorityRevision = { revision },
+            authenticatedAttempt = { true },
+        )
+
+        assertTrue(repository.resolve(request(AudioQuality.Standard)) is RemotePlaybackSourceResult.Failure)
+        assertEquals(0, shortCalls)
+    }
+
+    @Test fun occurrenceOwned529RefreshMayAdvanceExactlyOneGenerationAndContinueShort() = runBlocking {
+        val first = authContext("same-user", 20, dfid = null)
+        val refreshed = authContext("same-user", 21, dfid = "registered-dfid")
+        var current: AuthenticatedRequestContext? = first
+        var revision = 200L
+        var freeCalls = 0
+        var shortCalls = 0
+        var prepareCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                freeCalls++
+                if (freeCalls == 1) {
+                    RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.DeviceValidationRequired)
+                } else {
+                    RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing)
+                }
+            },
+            vip = { error("Standard occurrence must not use high resolver") },
+            shortVip = {
+                shortCalls++
+                if (shortCalls == 1) {
+                    LiteVipSourceResult.Failure(LiteVipSourceFailure.DeviceValidationRequired)
+                } else {
+                    vipSuccess(AudioQuality.Standard)
+                }
+            },
+            authenticatedContext = { current },
+            authAuthorityRevision = { revision },
+            authenticatedAttempt = { true },
+            prepareLiteDeviceWithAuthority = { _, awaitAuthRefresh ->
+                prepareCalls++
+                if (!awaitAuthRefresh) {
+                    current = null
+                    revision++
+                    LitePlaybackDevicePreparation(deviceReady = true, causedRegistration = true)
+                } else {
+                    current = refreshed
+                    revision++
+                    LitePlaybackDevicePreparation(
+                        deviceReady = true,
+                        authenticatedAuthority = LitePlaybackAuthAuthority(refreshed, revision),
+                    )
+                }
+            },
+        )
+
+        assertTrue(repository.resolve(request(AudioQuality.Standard)) is RemotePlaybackSourceResult.Success)
+        assertEquals(2, freeCalls)
+        assertEquals(2, shortCalls)
+        assertEquals(2, prepareCalls)
+    }
+
+    @Test fun shortTimeoutDoesNotBlockRequiredDevicePreparationAndFreeRetry() = runBlocking {
+        var freeCalls = 0
+        var prepares = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                freeCalls++
+                if (freeCalls == 1) {
+                    RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.DeviceValidationRequired)
+                } else {
+                    RemotePlaybackSourceResult.Success(
+                        RemotePlayableSource(
+                            "https://fsandroid.kugou.com/free-after-529.mp3",
+                            AudioQuality.Standard,
+                        ),
+                    )
+                }
+            },
+            vip = { error("Standard occurrence must not use high resolver") },
+            shortVip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.Timeout) },
+            prepareLiteDevice = { prepares++ },
+        )
+        assertTrue(repository.resolve(request(AudioQuality.Standard)) is RemotePlaybackSourceResult.Success)
+        assertEquals(1, prepares)
+        assertEquals(2, freeCalls)
+    }
+
+    @Test fun freeHttp400ProviderFailureStillAllowsIndependentShort() = runBlocking {
+        var shortCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                RemotePlaybackSourceResult.Failure(
+                    RemotePlaybackSourceFailure.Transport(
+                        RemoteDataError.ProviderFailure(400, "lite_free_http"),
+                    ),
+                )
+            },
+            vip = { error("Standard occurrence must not use high resolver") },
+            shortVip = { shortCalls++; vipSuccess(AudioQuality.Standard) },
+        )
+        assertTrue(repository.resolve(request(AudioQuality.Standard)) is RemotePlaybackSourceResult.Success)
+        assertEquals(1, shortCalls)
     }
 
     @Test fun anonymousHighPreferenceFreeFallbackRemainsDeviceIndependent() = runBlocking {
@@ -294,7 +425,7 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         )
 
         assertEquals(
-            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied),
+            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.ResourceRedirect),
             repository.resolve(
                 request(AudioQuality.Standard, access = PlaybackAccess.Unresolved),
             ),
@@ -336,7 +467,7 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
             sessionGeneration = { generation },
         )
         assertEquals(
-            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied),
+            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing),
             repository.resolve(request(AudioQuality.HiRes)),
         )
         assertEquals(0, shortCalls)
@@ -373,7 +504,7 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         )
         val result = repository.resolve(request(AudioQuality.HiRes)) as RemotePlaybackSourceResult.Success
         assertEquals(AudioQuality.Standard, result.source.resolvedQuality)
-        assertNotNull(result.source.guard)
+        assertNull(result.source.guard)
         assertEquals(1, freeCalls)
     }
 
@@ -455,6 +586,19 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
                 resolvedQuality = quality,
             ),
         )
+
+    private fun authContext(
+        user: String,
+        generation: Long,
+        dfid: String?,
+    ) = AuthenticatedRequestContext(
+        accountIdentity = AccountIdentity(AccountProvider.KUGOU, user),
+        sessionGeneration = SessionGeneration(generation, KugouSessionNamespace.LITE),
+        provider = AccountProvider.KUGOU,
+        deviceContext = AuthenticatedDeviceContext("mid", "uuid", dfid, "android"),
+        executor = AuthenticatedRequestExecutor { AuthenticatedResponse(500, "unused") },
+        sessionNamespace = KugouSessionNamespace.LITE,
+    )
 
     @Test fun loggedOutStandardFreeUsesExistingDeviceSourceWithoutInvokingVip() = runBlocking {
         var vipCalls = 0
@@ -756,7 +900,7 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
             )
 
             assertEquals(
-                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied),
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.SourceMissing),
                 repository.resolve(request(AudioQuality.Standard)),
             )
             assertEquals(1, prepares)

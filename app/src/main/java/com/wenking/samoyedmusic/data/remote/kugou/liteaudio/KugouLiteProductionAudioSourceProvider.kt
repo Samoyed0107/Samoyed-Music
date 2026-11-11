@@ -139,6 +139,14 @@ internal class KugouLiteProductionAudioSourceProvider(
                     { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_VERIFICATION); failure(RemotePlaybackSourceFailure.DeviceValidationRequired) }
                 KugouLiteAudioSourceOutcome.Unauthorized ->
                     { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_RIGHTS); failure(RemotePlaybackSourceFailure.AccessDenied) }
+                KugouLiteAudioSourceOutcome.RateLimited ->
+                    { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_UNAVAILABLE); failure(RemotePlaybackSourceFailure.Transport(RemoteDataError.RateLimited)) }
+                is KugouLiteAudioSourceOutcome.ProviderHttpFailure ->
+                    { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_UNAVAILABLE); failure(
+                        RemotePlaybackSourceFailure.Transport(
+                            RemoteDataError.ProviderFailure(outcome.statusCode, "lite_free_http"),
+                        ),
+                    ) }
                 KugouLiteAudioSourceOutcome.SourceMissing ->
                     { mark(LiteAudioPlaybackDiagnostics.Stage.PROVIDER_MISSING); failure(RemotePlaybackSourceFailure.SourceMissing) }
                 KugouLiteAudioSourceOutcome.AuthenticatedFreeListenRequired -> {

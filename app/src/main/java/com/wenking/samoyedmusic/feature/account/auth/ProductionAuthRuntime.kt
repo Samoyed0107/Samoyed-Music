@@ -105,6 +105,9 @@ class ProductionAuthRuntime internal constructor(
     val authenticatedRequestContext: AuthenticatedRequestContext?
         get() = (mutableState.value as? ProductionAuthState.LoggedIn)?.context
 
+    internal fun currentAuthTransitionRevision(): Long =
+        controller.currentSnapshot().revision.value
+
     val loginOperations: ProductionLoginOperations = object : ProductionLoginOperations {
         override suspend fun createQrChallenge(): AuthGatewayResult<QrLoginChallenge> =
             controller.createQrChallenge().also { publishAndReconcileInteractiveAuth() }

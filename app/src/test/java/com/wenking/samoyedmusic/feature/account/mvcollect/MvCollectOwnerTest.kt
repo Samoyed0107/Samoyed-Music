@@ -82,6 +82,42 @@ class MvCollectOwnerTest {
     }
 
     @Test
+    fun lastConfirmedRelationIsClearedAcrossAccountAuthorityAndCannotLeakOnFailedRead() {
+        val scope = TestScope(StandardTestDispatcher())
+        val accountA = context("user-a", 7, KugouSessionNamespace.STANDARD)
+        val accountB = context("user-b", 8, KugouSessionNamespace.STANDARD)
+        var current = accountA
+        val reader = object : MvCollectReadStateRepository {
+            override suspend fun readState(
+                context: AuthenticatedRequestContext,
+                target: MvCollectIdentity,
+            ) = if (context.accountIdentity == accountA.accountIdentity) {
+                MvCollectState.Collected
+            } else {
+                MvCollectState.Unknown
+            }
+        }
+        val owner = MvCollectOwner(
+            reader = reader,
+            writer = writer(reader) { it === current },
+            currentContext = { current },
+            requestScope = scope,
+        )
+        owner.refreshAuthBinding()
+        owner.refresh(target())
+        scope.advanceUntilIdle()
+        assertEquals(MvCollectState.Collected, owner.lastConfirmedState(target()))
+
+        current = accountB
+        owner.refreshAuthBinding()
+        assertEquals(null, owner.lastConfirmedState(target()))
+        owner.refresh(target())
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is MvCollectOwnerState.Failed)
+        assertEquals(null, owner.lastConfirmedState(target()))
+    }
+
+    @Test
     fun ambiguousMvWrite_rechecksReadOnlyAndUpdatesCurrentUiWithoutSecondMutation() {
         for (desired in listOf(MvCollectState.Collected, MvCollectState.NotCollected)) {
             val scope = TestScope(StandardTestDispatcher())

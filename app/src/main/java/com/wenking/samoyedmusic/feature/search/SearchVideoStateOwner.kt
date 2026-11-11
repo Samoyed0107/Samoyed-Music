@@ -314,6 +314,111 @@ internal class SearchVideoStateOwner(
         return true
     }
 
+    /**
+     * Song-row MV relation results have canonical Video identity but no Lite Search2 MvHash
+     * provenance. Resolve that missing provider evidence with a bounded, exact-identity Search2
+     * lookup before navigation. Navigation is published only after the same canonical Video ID
+     * is qualified as a real Lite Search2 candidate under the current authority epoch.
+     */
+    fun prepareLiteVideo1ForegroundNavigationFromCanonicalRelation(
+        result: SearchVideoResult,
+        onPrepared: (SearchVideoResult) -> Unit,
+    ): Boolean {
+        liteVideoAuthorityPreference?.let(::updateLiteVideo1Authority)
+        val preference = liteVideoAuthorityPreference
+            ?.takeIf { it.backend == KugouBackend.LITE }
+            ?: return false
+        if (!liteVideoEpochFromRealAuthority) return false
+        val query = buildList {
+            result.video.title.trim().takeIf(String::isNotEmpty)?.let(::add)
+            result.video.artistDisplayNames
+                .joinToString(separator = " ")
+                .trim()
+                .takeIf(String::isNotEmpty)
+                ?.let(::add)
+        }.joinToString(separator = " ").trim()
+        if (query.isEmpty()) return false
+
+        val authorityRevisionAtDispatch = liteVideoAuthorityRevision
+        val preferenceRevisionAtDispatch = preference.preferenceRevision
+        val epochAtDispatch = liteVideoEpochContext
+        (requestScope ?: viewModelScope).launch {
+            var observed = 0
+            for (page in 1..5) {
+                if (!isSameLiteVideoAuthority(
+                        authorityRevisionAtDispatch,
+                        preferenceRevisionAtDispatch,
+                        epochAtDispatch,
+                    )
+                ) return@launch
+                val routed = routedPort.search(query, KugouBackend.LITE, page)
+                    as? SearchCategoryPortResult.Routed
+                    ?: return@launch
+                if (routed.binding.actualBackend != KugouBackend.LITE) return@launch
+                val successful = routed.result as? RemoteDataResult.Success ?: return@launch
+                val qualified = try {
+                    qualifySearchVideoResults(successful.value, routed.binding)
+                } catch (_: RuntimeException) {
+                    return@launch
+                }
+                observed += qualified.videos.size
+                val row = qualified.videos.singleOrNull {
+                    it.result.video.remoteRef == result.video.remoteRef
+                }
+                if (row != null) {
+                    val candidate = row.liteVideo1RouteCandidateOrNull() ?: return@launch
+                    if (!isSameLiteVideoAuthority(
+                            authorityRevisionAtDispatch,
+                            preferenceRevisionAtDispatch,
+                            epochAtDispatch,
+                        )
+                    ) return@launch
+                    liteVideo1Integration.observeSearch2Candidates(
+                        observedBackend = KugouBackend.LITE,
+                        epochContext = epochAtDispatch,
+                        candidates = listOf(candidate),
+                    )
+                    val opened = liteVideo1Integration.openCandidate(
+                        candidate = candidate,
+                        role = LiteVideoRenditionRole.Mp4Sd,
+                    ) as? LiteVideoSearch2IntegrationState.OwnerActive ?: return@launch
+                    if (opened.binding.qualifiedRowKey != row.qualifiedRowKey) return@launch
+                    val provisionalRendition = VideoRendition(
+                        videoRef = result.video.remoteRef,
+                        providerFamily = result.video.remoteRef.provider,
+                        codecFamily = "AVC_H264",
+                        providerTier = "lite-mp4-sd-detail-pending",
+                        providerHash = opened.binding.selection.searchMkvHash.value,
+                        containerFamily = "mp4",
+                    )
+                    LiteVideoForegroundNavigationHandoffRegistry.publish(
+                        LiteVideoForegroundNavigationHandoff(
+                            video = result.video,
+                            relationSongRef = result.relatedSongRef,
+                            provisionalRendition = provisionalRendition,
+                            integration = liteVideo1Integration,
+                        ),
+                    )
+                    onPrepared(result)
+                    return@launch
+                }
+                if (qualified.videos.isEmpty() || observed >= qualified.totalCount) return@launch
+            }
+        }
+        return true
+    }
+
+    private fun isSameLiteVideoAuthority(
+        authorityRevision: Long,
+        preferenceRevision: Long,
+        epoch: LiteVideoSearch2EpochContext,
+    ): Boolean =
+        liteVideoAuthorityRevision == authorityRevision &&
+            liteVideoAuthorityPreference?.backend == KugouBackend.LITE &&
+            liteVideoAuthorityPreference?.preferenceRevision == preferenceRevision &&
+            liteVideoEpochFromRealAuthority &&
+            liteVideoEpochContext == epoch
+
     private fun startLegacyRequest(normalized: String) {
         val requestGeneration = generation.incrementAndGet()
         state = SearchVideoRemoteState.Loading(normalized)

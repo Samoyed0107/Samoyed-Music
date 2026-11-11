@@ -331,10 +331,43 @@ class PlaybackService : MediaSessionService() {
                         authenticatedContext = {
                             requireNotNull(liteProductionAuthRuntime).authenticatedRequestContext
                         },
-                        prepareLiteDevice = {
-                            (application as? com.wenking.samoyedmusic.SamoyedApplication)
-                                ?.liteProductionRegistration?.ensureInitializedForLiteUse()
-                            Unit
+                        authAuthorityRevision = {
+                            requireNotNull(liteProductionAuthRuntime).currentAuthTransitionRevision()
+                        },
+                        prepareLiteDeviceWithAuthority = { expectedAuthority, awaitAuthRefresh ->
+                            val registration = (application as? com.wenking.samoyedmusic.SamoyedApplication)
+                                ?.liteProductionRegistration
+                            if (registration == null) {
+                                LitePlaybackDevicePreparation(false)
+                            } else {
+                                val result = if (awaitAuthRefresh) {
+                                    registration.ensureInitializedForLiteUse()
+                                } else {
+                                    registration.ensureDeviceInitializedForLiteUse()
+                                }
+                                val deviceReady = result in setOf(
+                                    com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED,
+                                    com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
+                                    com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED_AUTH_REFRESHED,
+                                )
+                                val migratedAuthority =
+                                    if (awaitAuthRefresh && deviceReady && expectedAuthority != null) {
+                                        requireNotNull(liteProductionAuthRuntime).authenticatedRequestContext?.let {
+                                            LitePlaybackAuthAuthority(
+                                                it,
+                                                liteProductionAuthRuntime.currentAuthTransitionRevision(),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    }
+                                LitePlaybackDevicePreparation(
+                                    deviceReady = deviceReady,
+                                    authenticatedAuthority = migratedAuthority,
+                                    causedRegistration =
+                                        result == com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
+                                )
+                            }
                         },
                     )
                 } else {

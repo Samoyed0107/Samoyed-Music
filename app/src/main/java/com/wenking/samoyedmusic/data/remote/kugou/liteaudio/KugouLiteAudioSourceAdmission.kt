@@ -20,6 +20,8 @@ internal sealed interface KugouLiteAudioSourceOutcome {
     data object Paywall : KugouLiteAudioSourceOutcome
     data object VerificationRequired : KugouLiteAudioSourceOutcome
     data object Unauthorized : KugouLiteAudioSourceOutcome
+    data object RateLimited : KugouLiteAudioSourceOutcome
+    data class ProviderHttpFailure(val statusCode: Int) : KugouLiteAudioSourceOutcome
     data object SourceMissing : KugouLiteAudioSourceOutcome
     data object AuthenticatedFreeListenRequired : KugouLiteAudioSourceOutcome
     data object InvalidResponse : KugouLiteAudioSourceOutcome
@@ -152,10 +154,23 @@ internal object KugouLiteAudioSourceAdmission {
                 KugouLiteFreeAdmissionClass.RIGHTS_UNAUTHORIZED,
             )
         }
+        if (httpStatus == 429) {
+            return finish(
+                KugouLiteAudioSourceOutcome.RateLimited,
+                KugouLiteFreeAdmissionClass.FINAL_HTTP_INVALID,
+            )
+        }
+        if (httpStatus !in 200..299) {
+            return finish(
+                KugouLiteAudioSourceOutcome.ProviderHttpFailure(httpStatus),
+                KugouLiteFreeAdmissionClass.FINAL_HTTP_INVALID,
+            )
+        }
         if (httpStatus != 200 || body.isEmpty() || body.size > RESPONSE_CAP_BYTES) {
-            val outcome = if (httpStatus in 200..299) KugouLiteAudioSourceOutcome.InvalidResponse
-            else KugouLiteAudioSourceOutcome.Unavailable
-            return finish(outcome, KugouLiteFreeAdmissionClass.FINAL_HTTP_INVALID)
+            return finish(
+                KugouLiteAudioSourceOutcome.InvalidResponse,
+                KugouLiteFreeAdmissionClass.FINAL_HTTP_INVALID,
+            )
         }
         if (!expectedHash.matches(Regex("[0-9a-fA-F]{32}"))) {
             return finish(

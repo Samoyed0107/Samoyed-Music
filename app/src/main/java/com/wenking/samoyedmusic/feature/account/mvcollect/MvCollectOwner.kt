@@ -40,7 +40,7 @@ class MvCollectOwner(
     private var boundGeneration: SessionGeneration? = null
     private var boundNamespace: KugouSessionNamespace? = null
     private var boundBackendAuthorityRevision: Long? = null
-    private var lastConfirmed: Pair<MvCollectIdentity, MvCollectState>? = null
+    private var lastConfirmed: ConfirmedRelation? = null
 
     var state: MvCollectOwnerState by mutableStateOf(MvCollectOwnerState.Idle)
         private set
@@ -55,16 +55,17 @@ class MvCollectOwner(
         ) return
         mutationAuthority.advance()
         operationGeneration.incrementAndGet()
+        lastConfirmed = null
         bind(current, backendAuthorityRevision)
         state = MvCollectOwnerState.Idle
     }
 
-    fun refresh(target: MvCollectIdentity) = launch(target) { context ->
+    fun refresh(target: MvCollectIdentity) = launch(target) { context, generation ->
         when (val relation = reader.readState(context, target)) {
             MvCollectState.Collected,
             MvCollectState.NotCollected,
             -> {
-                rememberConfirmed(target, relation)
+                rememberConfirmed(context, generation, target, relation)
                 MvCollectOwnerState.Relation(target, relation)
             }
             MvCollectState.Unknown ->
@@ -72,8 +73,17 @@ class MvCollectOwner(
         }
     }
 
-    internal fun lastConfirmedState(target: MvCollectIdentity): MvCollectState? =
-        lastConfirmed?.takeIf { it.first == target }?.second
+    internal fun lastConfirmedState(target: MvCollectIdentity): MvCollectState? {
+        val current = currentContext() ?: return null
+        val confirmed = lastConfirmed ?: return null
+        return confirmed.takeIf {
+            it.target == target &&
+                it.accountIdentity == current.accountIdentity &&
+                it.sessionGeneration == current.sessionGeneration &&
+                it.namespace == current.sessionNamespace &&
+                it.backendRevision == currentBackendAuthorityRevision()
+        }?.relation
+    }
 
     fun collect(target: MvCollectIdentity) {
         val captured = currentContext() ?: return
@@ -82,9 +92,9 @@ class MvCollectOwner(
             sameAuthority(captured, currentContext())
         }
         val token = writer.beginIntent(captured, target, mutationAdmission)
-        launchCaptured(target, captured, MvCollectState.Collected) { context ->
+        launchCaptured(target, captured, MvCollectState.Collected) { context, generation ->
             resolveWriteWithBoundedReadback(
-                context, target, MvCollectState.Collected,
+                context, generation, target, MvCollectState.Collected,
                 writer.collect(context, target, token),
             )
         }
@@ -97,9 +107,9 @@ class MvCollectOwner(
             sameAuthority(captured, currentContext())
         }
         val token = writer.beginIntent(captured, target, mutationAdmission)
-        launchCaptured(target, captured, MvCollectState.NotCollected) { context ->
+        launchCaptured(target, captured, MvCollectState.NotCollected) { context, generation ->
             resolveWriteWithBoundedReadback(
-                context, target, MvCollectState.NotCollected,
+                context, generation, target, MvCollectState.NotCollected,
                 writer.cancel(context, target, token),
             )
         }
@@ -112,31 +122,32 @@ class MvCollectOwner(
      */
     private suspend fun resolveWriteWithBoundedReadback(
         context: AuthenticatedRequestContext,
+        generation: Long,
         target: MvCollectIdentity,
         desired: MvCollectState,
         outcome: MvCollectWriteOutcome,
     ): MvCollectOwnerState {
         when (outcome) {
             MvCollectWriteOutcome.NoOpAlreadySatisfied -> {
-                rememberConfirmed(target, desired)
+                rememberConfirmed(context, generation, target, desired)
                 return MvCollectOwnerState.Relation(target, desired)
             }
             is MvCollectWriteOutcome.Succeeded -> {
-                rememberConfirmed(target, outcome.state)
+                rememberConfirmed(context, generation, target, outcome.state)
                 return MvCollectOwnerState.Relation(target, outcome.state)
             }
             is MvCollectWriteOutcome.Failed -> {
                 if (sameAuthority(context, currentContext())) {
                     val observed = reader.readState(context, target)
                     if (sameAuthority(context, currentContext()) && observed != MvCollectState.Unknown) {
-                        rememberConfirmed(target, observed)
+                        rememberConfirmed(context, generation, target, observed)
                     }
                 }
                 return MvCollectOwnerState.Failed(target, outcome.failure)
             }
             is MvCollectWriteOutcome.Ambiguous -> {
                 if (outcome.observedState != MvCollectState.Unknown) {
-                    rememberConfirmed(target, outcome.observedState)
+                    rememberConfirmed(context, generation, target, outcome.observedState)
                 }
             }
         }
@@ -150,19 +161,35 @@ class MvCollectOwner(
             if (!sameAuthority(context, currentContext())) {
                 return MvCollectOwnerState.Ambiguous(target, MvCollectState.Unknown)
             }
-            if (observed != MvCollectState.Unknown) rememberConfirmed(target, observed)
+            if (observed != MvCollectState.Unknown) {
+                rememberConfirmed(context, generation, target, observed)
+            }
             if (observed == desired) return MvCollectOwnerState.Relation(target, desired)
         }
         return MvCollectOwnerState.Ambiguous(target, outcome.observedState)
     }
 
-    private fun rememberConfirmed(target: MvCollectIdentity, relation: MvCollectState) {
-        if (relation != MvCollectState.Unknown) lastConfirmed = target to relation
+    private fun rememberConfirmed(
+        context: AuthenticatedRequestContext,
+        generation: Long,
+        target: MvCollectIdentity,
+        relation: MvCollectState,
+    ) {
+        if (relation == MvCollectState.Unknown || !mayPublish(generation, context)) return
+        lastConfirmed = ConfirmedRelation(
+            accountIdentity = context.accountIdentity,
+            sessionGeneration = context.sessionGeneration,
+            namespace = context.sessionNamespace,
+            backendRevision = currentBackendAuthorityRevision(),
+            operationGeneration = generation,
+            target = target,
+            relation = relation,
+        )
     }
 
     private fun launch(
         target: MvCollectIdentity,
-        operation: suspend (AuthenticatedRequestContext) -> MvCollectOwnerState,
+        operation: suspend (AuthenticatedRequestContext, Long) -> MvCollectOwnerState,
     ) {
         val captured = currentContext() ?: return
         launchCaptured(target, captured, operation = operation)
@@ -172,7 +199,7 @@ class MvCollectOwner(
         target: MvCollectIdentity,
         captured: AuthenticatedRequestContext,
         desired: MvCollectState? = null,
-        operation: suspend (AuthenticatedRequestContext) -> MvCollectOwnerState,
+        operation: suspend (AuthenticatedRequestContext, Long) -> MvCollectOwnerState,
     ) {
         if (!sameAuthority(captured, currentContext())) return
         val generation = operationGeneration.incrementAndGet()
@@ -181,7 +208,7 @@ class MvCollectOwner(
         (requestScope ?: viewModelScope).launch {
             val result = try {
                 if (!mayPublish(generation, captured)) return@launch
-                operation(captured)
+                operation(captured, generation)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -266,6 +293,16 @@ class MvCollectOwner(
         captured.accountIdentity == current.accountIdentity &&
         captured.sessionGeneration == current.sessionGeneration &&
         captured.sessionNamespace == current.sessionNamespace
+
+    private data class ConfirmedRelation(
+        val accountIdentity: AccountIdentity,
+        val sessionGeneration: SessionGeneration,
+        val namespace: KugouSessionNamespace,
+        val backendRevision: Long,
+        val operationGeneration: Long,
+        val target: MvCollectIdentity,
+        val relation: MvCollectState,
+    )
 }
 
 private fun MvCollectWriteOutcome.toOwnerState(

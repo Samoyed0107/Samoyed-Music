@@ -73,6 +73,7 @@ internal class KugouLitePlaylistMembershipSource(
         var total: Int? = initial?.total
         val songs = ArrayList(initial?.songs.orEmpty())
         val seen = initial?.songs.orEmpty().mapTo(HashSet(), Song::id)
+        val pageFingerprints = initial?.pageFingerprints?.toMutableSet() ?: hashSetOf()
         while (true) {
             if (beginIndex > 10_000) return rejected(stage.INCOMPLETE_PAGE)
             val request = try {
@@ -124,6 +125,9 @@ internal class KugouLitePlaylistMembershipSource(
                 }
                 is RemoteDataResult.Success -> result.value
             }
+            if (!pageFingerprints.add(page.rawPageFingerprint)) {
+                return rejected(stage.INCOMPLETE_PAGE)
+            }
             emit(
                 stage.PAGE_PARSED,
                 page.beginIndex,
@@ -157,6 +161,7 @@ internal class KugouLitePlaylistMembershipSource(
                     songs = songs.toList(),
                     pagesComplete = beginIndex == count,
                     rawRowsLoaded = beginIndex,
+                    pageFingerprints = pageFingerprints.toSet(),
                 ),
             )
             if (beginIndex == count) break
@@ -181,6 +186,7 @@ internal class KugouLitePlaylistMembershipSource(
                 songs,
                 pagesComplete = true,
                 rawRowsLoaded = beginIndex,
+                pageFingerprints = pageFingerprints.toSet(),
             ),
         )
     }

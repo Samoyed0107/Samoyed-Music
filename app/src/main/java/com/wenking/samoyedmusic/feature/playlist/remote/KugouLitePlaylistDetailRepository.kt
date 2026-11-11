@@ -178,6 +178,7 @@ internal data class LitePlaylistMembership(
     val songs: List<Song>,
     val pagesComplete: Boolean = true,
     val rawRowsLoaded: Int = if (pagesComplete) total else songs.size,
+    val pageFingerprints: Set<String> = emptySet(),
 )
 
 internal class KugouLitePlaylistDetailRepository(
@@ -316,6 +317,7 @@ internal class KugouLitePlaylistDetailRepository(
             songs = partial.tracks,
             pagesComplete = false,
             rawRowsLoaded = partial.providerRawRowsLoaded,
+            pageFingerprints = partial.providerPageFingerprints,
         )
         val source = membershipSource ?: return RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
         val result = source.resumeIncrementally(target, seed) { membership ->
@@ -357,6 +359,8 @@ internal class KugouLitePlaylistDetailRepository(
             providerReportedSongCount = membership.total,
             providerRawRowsLoaded = membership.rawRowsLoaded,
             providerPagesComplete = membership.pagesComplete,
+            providerResumeCursor = if (membership.pagesComplete) null else membership.rawRowsLoaded,
+            providerPageFingerprints = membership.pageFingerprints,
         )
 
     /**

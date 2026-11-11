@@ -666,37 +666,82 @@ fun SamoyedMusicApp(
                 currentBackendAuthorityRevision = {
                     backendPreferenceOwner.state.value.preferenceRevision
                 },
+                preserveLitePreparationWithoutContext = { expectedIdentity ->
+                    when (val authState = authRootViewModel.authState(KugouBackend.LITE)) {
+                        is com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState.Restoring ->
+                            authState.accountIdentity == expectedIdentity
+                        is com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState.Validating ->
+                            authState.accountIdentity == expectedIdentity
+                        else -> false
+                    }
+                },
                 prepareLiteCollectionContext = { captured ->
                     if (captured.sessionNamespace !=
                         com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE
                     ) {
                         captured
                     } else {
+                        fun hasUsableDfid(
+                            candidate: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext,
+                        ): Boolean {
+                            val dfid = candidate.deviceContext.dfid
+                            return !dfid.isNullOrBlank() && dfid != "-"
+                        }
+                        fun sameAuthority(
+                            left: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext,
+                            right: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext,
+                        ): Boolean =
+                            left.accountIdentity == right.accountIdentity &&
+                                left.sessionNamespace == right.sessionNamespace &&
+                                left.sessionGeneration == right.sessionGeneration
                         fun currentSameAccountWithDfid():
                             com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext? {
                             val latest = authRootViewModel.authenticatedRequestContext(KugouBackend.LITE)
                                 ?: return null
-                            val dfid = latest.deviceContext.dfid
                             return latest.takeIf {
                                 it.accountIdentity == captured.accountIdentity &&
                                     it.sessionNamespace ==
                                         com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE &&
                                     it.sessionGeneration.namespace ==
                                         com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE &&
-                                    !dfid.isNullOrBlank() && dfid != "-"
+                                    hasUsableDfid(it)
                             }
                         }
-                        currentSameAccountWithDfid() ?: run {
+                        val immediate = currentSameAccountWithDfid()
+                        if (immediate != null && sameAuthority(immediate, captured)) {
+                            immediate
+                        } else run {
+                            val before = authRootViewModel.authenticatedRequestContext(KugouBackend.LITE)
+                            if (before == null || !sameAuthority(before, captured)) {
+                                null
+                            } else {
+                            val beforeRevision = authRootViewModel.authTransitionRevision(KugouBackend.LITE)
                             val application = context.applicationContext as? SamoyedApplication
                             if (application == null) {
                                 null
                             } else {
-                                when (application.liteProductionRegistration.ensureInitializedForLiteUse()) {
-                                    com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED,
+                                val preparationResult =
+                                    application.liteProductionRegistration.ensureInitializedForLiteUse()
+                                val after = currentSameAccountWithDfid()
+                                val afterRevision =
+                                    authRootViewModel.authTransitionRevision(KugouBackend.LITE)
+                                when (preparationResult) {
+                                    com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED ->
+                                        after?.takeIf { sameAuthority(it, captured) }
                                     com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
-                                    -> currentSameAccountWithDfid()
+                                    com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED_AUTH_REFRESHED,
+                                    -> after?.takeIf {
+                                        it.accountIdentity == captured.accountIdentity &&
+                                            it.sessionNamespace == captured.sessionNamespace &&
+                                            it.sessionGeneration.namespace == captured.sessionGeneration.namespace &&
+                                            it.sessionGeneration.runtimeIncarnation ==
+                                                captured.sessionGeneration.runtimeIncarnation &&
+                                            it.sessionGeneration.value == captured.sessionGeneration.value + 1L &&
+                                            afterRevision > beforeRevision
+                                    }
                                     else -> null
                                 }
+                            }
                             }
                         }
                     }
