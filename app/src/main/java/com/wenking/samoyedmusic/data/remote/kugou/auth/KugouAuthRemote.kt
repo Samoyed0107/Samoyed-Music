@@ -446,10 +446,11 @@ class KugouAuthProviderGateway(
         if (request.backend != policy.backend) return authenticatedAuthorityMismatchResponse()
         val prepared = try {
             policy.prepare(request, credential, device)
-        } catch (error: UnacceptedAuthProviderWireException) {
+        } catch (_: UnacceptedAuthProviderWireException) {
             return AuthenticatedResponse(
                 statusCode = 400,
-                body = error.message ?: "Authenticated request rejected by provider policy.",
+                body = "Standard authenticated logical request was rejected by the accepted provider policy.",
+                failureCategory = AuthFailureDiagnosticCategory.LOCAL_POLICY_REJECT,
             )
         }
         val providerRequest = prepared.request
@@ -457,6 +458,7 @@ class KugouAuthProviderGateway(
             return AuthenticatedResponse(
                 statusCode = 400,
                 body = "Authenticated request policy produced an insecure URL.",
+                failureCategory = AuthFailureDiagnosticCategory.LOCAL_POLICY_REJECT,
             )
         }
         val transportResult = if (admission != null && transport is GenerationAwareKugouAuthTransport) {
@@ -473,6 +475,8 @@ class KugouAuthProviderGateway(
                     statusCode = result.value.statusCode,
                     body = transformedBody,
                     bodyBytes = runCatching { prepared.responseBodyBytesTransformer(result.value) }.getOrNull(),
+                    failureCategory = AuthFailureDiagnosticCategory.PROVIDER_HTTP_ERROR
+                        .takeIf { result.value.statusCode !in 200..299 },
                     safeProviderHeaders = result.value.headers
                         .filterKeys(SAFE_PROVIDER_RESPONSE_HEADER_NAMES::contains)
                         .filterValues(String::isNotBlank),

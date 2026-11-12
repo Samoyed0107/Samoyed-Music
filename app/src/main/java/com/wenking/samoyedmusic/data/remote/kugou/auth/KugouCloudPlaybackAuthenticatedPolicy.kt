@@ -20,7 +20,7 @@ internal class KugouCloudPlaybackAuthenticatedPolicy(
         }.getOrElse { reject() }
         if (request.query != cloudPlaybackRequest(ref).query) reject()
         if (!Regex("[0-9]+").matches(ref.audioId.orEmpty()) || !Regex("[0-9]+").matches(ref.albumAudioId.orEmpty())) reject()
-        val dfid = device.dfid?.takeIf { it.isNotBlank() && it != "-" } ?: reject()
+        val dfid = device.dfid?.takeIf(String::isNotBlank) ?: "-"
         val time = clockSeconds().takeIf { it >= 0L }?.toString() ?: reject()
         val context = KugouAnonymousContext(device.mid, device.uuid, dfid, credential.accountIdentity.nativeUserId)
         val params = linkedMapOf("dfid" to dfid, "mid" to device.mid, "uuid" to device.uuid,
