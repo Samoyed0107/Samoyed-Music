@@ -183,9 +183,9 @@ internal fun SearchResultsSongs(
 
     val rowProviderTruthState = rememberSearchSongRowProviderTruth(results)
     val rowProviderTruth = rowProviderTruthState.rows
-    val visibleSongs = if (rowProviderTruthState.loading) emptyList() else results.songs.takeWhile { result ->
-        rowProviderTruth.containsKey(result.song.id)
-    }
+    // Provider catalog rows are sufficient for basic visibility and interaction.
+    // Optional privilege/MV/duration enrichment must never gate the base row.
+    val visibleSongs = results.songs
 
     LazyColumn(
         modifier = modifier
@@ -235,46 +235,6 @@ internal fun SearchResultsSongs(
                 }
             }
         }
-        if (rowProviderTruthState.loading) {
-            item(key = "search-row-metadata-loading") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp))
-                        .background(Color.White.copy(alpha = 0.70f))
-                        .drawBehind {
-                            val strokeWidth = 1.dp.toPx()
-                            val halfStroke = strokeWidth / 2f
-                            drawLine(
-                                color = Color.White.copy(alpha = 0.90f),
-                                start = Offset(halfStroke, 0f),
-                                end = Offset(halfStroke, size.height),
-                                strokeWidth = strokeWidth,
-                            )
-                            drawLine(
-                                color = Color.White.copy(alpha = 0.90f),
-                                start = Offset(size.width - halfStroke, 0f),
-                                end = Offset(size.width - halfStroke, size.height),
-                                strokeWidth = strokeWidth,
-                            )
-                            drawLine(
-                                color = Color.White.copy(alpha = 0.90f),
-                                start = Offset(0f, size.height - halfStroke),
-                                end = Offset(size.width, size.height - halfStroke),
-                                strokeWidth = strokeWidth,
-                            )
-                        }
-                        .height(180.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "正在加载歌曲详情…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF64748B),
-                    )
-                }
-            }
-        } else {
             itemsIndexed(
                 items = visibleSongs,
                 key = { index, result ->
@@ -415,11 +375,7 @@ internal fun SearchResultsSongs(
                         SearchPaginationFooter(
                             pagination = pagination,
                             onLoadMore = onLoadMore,
-                            metadataAppending = searchPaginationMetadataPending(
-                                visibleLoadedCount = visibleSongs.size,
-                                resultCount = results.songs.size,
-                                appending = rowProviderTruthState.appending,
-                            ),
+                            metadataAppending = false,
                             visibleLoadedCount = visibleSongs.size,
                         )
                     }
@@ -428,7 +384,6 @@ internal fun SearchResultsSongs(
             item(key = "search-songs-bottom-spacing") {
                 Spacer(modifier = Modifier.height(36.dp))
             }
-        }
     }
 }
 

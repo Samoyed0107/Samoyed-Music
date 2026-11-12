@@ -453,14 +453,14 @@ fun KcpNavHost(
         selectedAccountBackend == KugouBackend.LITE &&
             selectedAuthContext?.sessionNamespace == KugouSessionNamespace.LITE &&
             selectedAuthContext.sessionGeneration.namespace == KugouSessionNamespace.LITE
-    val liteDebugPlaylistWritesSelected = BuildConfig.DEBUG && liteAuthoritySelected
+    val litePlaylistWritesSelected = liteAuthoritySelected
     val accountPlaylistWriteUiEnabled =
-        (standardPrivateAuthoritySelected || liteDebugPlaylistWritesSelected) &&
+        (standardPrivateAuthoritySelected || litePlaylistWritesSelected) &&
             authState.authenticatedAccountIdentityOrNull() != null
     val artistFollowContext = selectedAuthContext?.takeIf {
         when (selectedAccountBackend) {
             KugouBackend.STANDARD -> standardPrivateAuthoritySelected
-            KugouBackend.LITE -> BuildConfig.DEBUG && liteAuthoritySelected
+            KugouBackend.LITE -> liteAuthoritySelected
         }
     }
     val cloudReadAuthorityBinding = cloudReadAuthorityBindingOrNull(
@@ -962,7 +962,7 @@ fun KcpNavHost(
                 },
                 canSaveLiteGidOnlyPlaylist = { candidate ->
                     selectedAccountBackend == KugouBackend.LITE &&
-                        liteDebugPlaylistWritesSelected && authenticatedAccountIdentity != null &&
+                        litePlaylistWritesSelected && authenticatedAccountIdentity != null &&
                         accountLiteRemotePlaylistWriteAction(
                             presentation = accountLibraryPresentation,
                             canonicalPlaylist = candidate.canonicalPlaylist,
@@ -973,7 +973,7 @@ fun KcpNavHost(
                 },
                 onSaveLiteGidOnlyPlaylist = { candidate ->
                     if (selectedAccountBackend == KugouBackend.LITE &&
-                        liteDebugPlaylistWritesSelected && authenticatedAccountIdentity != null &&
+                        litePlaylistWritesSelected && authenticatedAccountIdentity != null &&
                         accountLiteRemotePlaylistWriteAction(
                             presentation = accountLibraryPresentation,
                             canonicalPlaylist = candidate.canonicalPlaylist,
@@ -1898,7 +1898,7 @@ fun KcpNavHost(
                         routeWriteAction as? AccountRoutePlaylistWriteAction.UnsaveSaved
                     val showAccountUnsave = when (selectedAccountBackend) {
                         KugouBackend.STANDARD -> accountUnsaveAction?.canonicalPlaylist != null
-                        KugouBackend.LITE -> BuildConfig.DEBUG && accountUnsaveAction?.liteSourceIdentity != null
+                        KugouBackend.LITE -> accountUnsaveAction?.liteSourceIdentity != null
                     }
                     val authoritativeSnapshot = when (membershipState) {
                         is AccountPlaylistMembershipPresentationState.Content -> membershipState.snapshot
@@ -2099,11 +2099,11 @@ fun KcpNavHost(
                             presentation = accountLibraryPresentation,
                             canonicalPlaylist = canonical,
                             source = liteSourceIdentity,
-                            authenticated = liteDebugPlaylistWritesSelected && authenticatedAccountIdentity != null,
+                            authenticated = litePlaylistWritesSelected && authenticatedAccountIdentity != null,
                             writePending = accountWritePending,
                         )
                     } ?: AccountLiteRemotePlaylistWriteAction.Unavailable
-                    val canAddLiteTracks = liteDebugPlaylistWritesSelected &&
+                    val canAddLiteTracks = litePlaylistWritesSelected &&
                         authenticatedAccountIdentity != null &&
                         accountLibraryContent?.let { content ->
                             accountOwnedAddTargets(
@@ -2348,7 +2348,7 @@ fun KcpNavHost(
                     },
                     isFavorite = false,
                     onFavoriteToggle = null,
-                    onCollectAlbum = { detail, _ ->
+                    onCollectAlbum = { detail ->
                         val albumRef = RemoteCatalogRef.parseCanonicalId(detail.id)
                         val artistIds = detail.artistRefs.mapNotNull { artist ->
                             RemoteCatalogRef.parseCanonicalId(artist.id)

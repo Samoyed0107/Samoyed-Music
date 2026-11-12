@@ -559,8 +559,7 @@ internal fun AccountFavoritesRelationshipContent(
                     KugouBackend.STANDARD -> MvCollectBackendProfile.Standard1005_20489
                     KugouBackend.LITE -> MvCollectBackendProfile.Lite3116_11440
                 }
-                val allowed = if (BuildConfig.DEBUG) setOf(selectedProfile)
-                else emptySet()
+                val allowed = setOf(selectedProfile)
                 val repository = KugouMvCollectReadRepository(
                     profile = selectedProfile,
                     gate = MvCollectProviderGate(readAccepted = allowed),
@@ -609,7 +608,7 @@ internal fun AccountFavoritesRelationshipContent(
         }
     }
     LaunchedEffect(authorityKey, selected, completedMvs, reload) {
-        if (selected != AccountFavoriteCategory.Mvs || completedMvs == null || !BuildConfig.DEBUG) return@LaunchedEffect
+        if (selected != AccountFavoriteCategory.Mvs || completedMvs == null) return@LaunchedEffect
         val captured = context ?: return@LaunchedEffect
         val repository = defaultSearchVideoRepository()
         val verified = linkedMapOf<Long, SearchVideoResult>()
@@ -737,13 +736,7 @@ internal fun AccountFavoritesRelationshipContent(
                 }
             }
             AccountFavoriteCategory.Mvs -> {
-                if (!BuildConfig.DEBUG) {
-                    LibraryEmptyState(
-                        title = "视频收藏未就绪",
-                        message = "MV 收藏列表尚未通过 Release Provider 验收。",
-                        modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
-                    )
-                } else when (val result = mvResult) {
+                when (val result = mvResult) {
                     null -> {
                         LibraryEmptyState(
                             title = "正在读取收藏 MV",

@@ -352,24 +352,10 @@ internal fun SearchScreen(
                                                 val qualified = playbackEntry?.let {
                                                     request.copy(playbackEntry = it)
                                                 } ?: request
-                                                // Lite collection writes are testable in Debug; the production
-                                                // action owner still checks Root, identity, metadata and gate.
-                                                val bounded = if (routeBinding.actualBackend == KugouBackend.LITE &&
-                                                    !com.wenking.samoyedmusic.BuildConfig.DEBUG
-                                                ) {
-                                                    qualified.copy(
-                                                        capabilities = qualified.capabilities.copy(
-                                                            favoriteSong = null,
-                                                            playlistSong = null,
-                                                            canAddToPlaylist = false,
-                                                            favoriteUnavailableReason = null,
-                                                            addToPlaylistUnavailableReason = null,
-                                                        ),
-                                                    )
-                                                } else {
-                                                    qualified
-                                                }
-                                                onSongActionRequest(bounded)
+                                                // Build type is not a Provider capability. The qualified
+                                                // action owner still validates backend, account/session,
+                                                // exact song/playlist identity and pending write state.
+                                                onSongActionRequest(qualified)
                                             }
                                         }
                                     },
