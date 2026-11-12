@@ -327,7 +327,10 @@ enum class MvCollectWriteFailure {
 sealed interface MvCollectWriteOutcome {
     data object NoOpAlreadySatisfied : MvCollectWriteOutcome
     data class Succeeded(val state: MvCollectState) : MvCollectWriteOutcome
-    data class Failed(val failure: MvCollectWriteFailure) : MvCollectWriteOutcome
+    data class Failed(
+        val failure: MvCollectWriteFailure,
+        val observedState: MvCollectState = MvCollectState.Unknown,
+    ) : MvCollectWriteOutcome
     data class Ambiguous(val observedState: MvCollectState = MvCollectState.Unknown) : MvCollectWriteOutcome
 }
 

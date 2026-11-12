@@ -126,6 +126,26 @@ class KugouArtistFollowAuthenticatedPolicyTest {
     }
 
     @Test
+    fun liteUnfollowRequestConstructionAllowsPlaceholderDfidWithoutClaimingProviderAcceptance() {
+        val liteCredential = credential.copy(protocolProfile = LITE_CREDENTIAL_PROFILE)
+        val request = KugouArtistLiteMutationPolicy(
+            follow = false,
+            clockSeconds = { 1_700_000_000L },
+            tempKeyProvider = { "abcdefghijklmnop" },
+        ).prepare(
+            logical(
+                ARTIST_UNFOLLOW_SINGER_PURPOSE,
+                ARTIST_UNFOLLOW_SINGER_ENDPOINT,
+            ).copy(backend = KugouBackend.LITE),
+            liteCredential,
+            device.copy(dfid = null),
+        ).request
+
+        assertEquals("-", request.url.queryParameter("dfid"))
+        assertEquals(ARTIST_UNFOLLOW_SINGER_ENDPOINT, request.url.encodedPath)
+    }
+
+    @Test
     fun liteFollowList_usesConceptRsaKey_andNoExtraUnprovenPageWireFields() {
         val liteCredential = credential.copy(protocolProfile = LITE_CREDENTIAL_PROFILE)
         val wire = KugouArtistLiteListPolicy(clockSeconds = { 1_700_000_000L }).prepare(

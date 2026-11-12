@@ -212,7 +212,10 @@ class KugouMvCollectWriteRepository(
         return when (ack) {
             MvCollectAck.Rejected -> {
                 operationToken.markRemoteResolved(desired)
-                MvCollectWriteOutcome.Failed(MvCollectWriteFailure.ExplicitProviderReject)
+                MvCollectWriteOutcome.Failed(
+                    MvCollectWriteFailure.ExplicitProviderReject,
+                    observedState = post,
+                )
             }
             MvCollectAck.Accepted,
             MvCollectAck.Unknown,

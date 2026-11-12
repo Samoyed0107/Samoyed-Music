@@ -75,7 +75,12 @@ internal fun rememberRealMvCollectUi(
         is MvCollectOwnerState.Ambiguous -> current.target == target
         MvCollectOwnerState.Idle -> false
     }
-    val known = if (matching && current is MvCollectOwnerState.Relation) current.state else null
+    val known = when {
+        matching && current is MvCollectOwnerState.Relation -> current.state
+        matching && current is MvCollectOwnerState.Failed && current.observedState != MvCollectState.Unknown ->
+            current.observedState
+        else -> null
+    }
     val pending = matching && current is MvCollectOwnerState.Pending
     val pendingDesired = if (pending) (current as MvCollectOwnerState.Pending).desired else null
     // Visual intent only; the authoritative relation remains in Owner.Relation.
