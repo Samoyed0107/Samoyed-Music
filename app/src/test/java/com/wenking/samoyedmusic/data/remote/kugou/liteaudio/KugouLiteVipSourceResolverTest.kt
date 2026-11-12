@@ -1500,7 +1500,9 @@ class KugouLiteVipSourceResolverTest {
         val http503 = capture(
             8105L,
             KugouLiteVipSourceResolver(
-                SessionFixture { AuthenticatedResponse(503, "provider secret must never be logged") }.runtime,
+                SessionFixture {
+                    AuthenticatedResponse(503, "provider secret must never be logged", failureCategory = AuthFailureDiagnosticCategory.PROVIDER)
+                }.runtime,
                 { 1L },
             ),
         )

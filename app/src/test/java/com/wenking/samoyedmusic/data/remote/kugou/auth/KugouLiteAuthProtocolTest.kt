@@ -32,6 +32,53 @@ import org.junit.Test
 
 class KugouLiteAuthProtocolTest {
     @Test
+    fun missingDfidPrivilegeAndShortIdentityReachTransportAndPreserveProvider400() = runTest {
+        val recorded = mutableListOf<String>()
+        com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics.setObserverForTesting { recorded += it.render() }
+        try {
+            val transport = LiteProtocolQueueTransport(
+                AuthGatewayResult.Success(KugouAuthHttpResponse(400, "provider-rejection")),
+                AuthGatewayResult.Success(KugouAuthHttpResponse(400, "provider-rejection")),
+            )
+            val executor = KugouLiteAuthProviderGateway(fixedFactory(), transport)
+                .authenticatedExecutor(credential, device.copy(dfid = null))
+            kotlinx.coroutines.withContext(com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt(501L)) {
+                for (logical in listOf(liteVipPrivilegeRequest("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "444", 7), liteVipShortIdentityRequest("9001"))) {
+                    val response = executor.execute(logical)
+                    assertEquals(400, response.statusCode)
+                    assertEquals("provider-rejection", response.body)
+                    assertEquals("PROVIDER_HTTP_ERROR", response.failureCategory?.name)
+                }
+            }
+            assertEquals(listOf("/v2/get_res_privilege/lite", "/openapi/kmr/v2/audio"), transport.requests.map { it.url.encodedPath })
+            assertEquals(2, recorded.count { it.contains("stage=TRANSPORT_RESPONSE category=PROVIDER_HTTP_ERROR http_status=400") })
+            assertFalse(recorded.any { it.contains(credential.token) || it.contains(device.mid) })
+        } finally {
+            com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics.setObserverForTesting(null)
+        }
+    }
+
+    @Test
+    fun malformedVipRequestIsClassifiedLocallyWithoutSendingOrLeakingItsPayload() = runTest {
+        val recorded = mutableListOf<String>()
+        com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics.setObserverForTesting { recorded += it.render() }
+        try {
+            val transport = LiteProtocolQueueTransport()
+            val executor = KugouLiteAuthProviderGateway(fixedFactory(), transport).authenticatedExecutor(credential, device)
+            val response = kotlinx.coroutines.withContext(com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt(502L)) {
+                executor.execute(liteVipShortIdentityRequest("9001").copy(endpoint = "/private-invalid-token"))
+            }
+            assertEquals(400, response.statusCode)
+            assertEquals("LOCAL_POLICY_REJECT", response.failureCategory?.name)
+            assertTrue(transport.requests.isEmpty())
+            assertTrue(recorded.single().contains("stage=REQUEST_REJECTED category=LOCAL_POLICY_REJECT http_status=NONE"))
+            assertFalse(recorded.any { it.contains(credential.token) || it.contains(device.dfid!!) || it.contains("private-invalid-token") })
+        } finally {
+            com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics.setObserverForTesting(null)
+        }
+    }
+
+    @Test
     fun liteGatewayNeverFabricatesDeviceRegistrationFromPlaceholder() = runTest {
         val gateway = KugouLiteAuthProviderGateway()
         val missing = InstallDeviceIdentity("install", "seed", "mid", "uuid", "lite")

@@ -282,7 +282,11 @@ internal class KugouLiteVipSourceResolver(
         responseFailure(privilegeResponse)?.let { sourceFailure ->
             trace(
                 LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_RESULT,
-                diagnosticTransportCategory(sourceFailure),
+                diagnosticTransportCategory(
+                    sourceFailure,
+                    fallback = privilegeResponse.failureCategory?.name
+                        ?.takeIf { it == "LOCAL_POLICY_REJECT" || it == "PROVIDER_HTTP_ERROR" } ?: "HTTP_ERROR",
+                ),
                 privilegeResponse.statusCode,
             )
             return failure(sourceFailure)
@@ -369,7 +373,11 @@ internal class KugouLiteVipSourceResolver(
             responseFailure(response)?.let { sourceFailure ->
                 trace(
                     LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
-                    diagnosticTransportCategory(sourceFailure),
+                    diagnosticTransportCategory(
+                        sourceFailure,
+                        fallback = response.failureCategory?.name
+                            ?.takeIf { it == "LOCAL_POLICY_REJECT" || it == "PROVIDER_HTTP_ERROR" } ?: "HTTP_ERROR",
+                    ),
                     response.statusCode,
                 )
                 entitlementChecked = true
