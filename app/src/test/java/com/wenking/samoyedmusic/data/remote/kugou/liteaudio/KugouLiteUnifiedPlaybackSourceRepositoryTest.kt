@@ -21,6 +21,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class KugouLiteUnifiedPlaybackSourceRepositoryTest {
+    @Test fun devicePreparationLetsPaidSourceFailureReachExistingCloudEligibility() = runBlocking {
+        var registered = false
+        var preparations = 0
+        var freeCalls = 0
+        val repository = KugouLiteUnifiedPlaybackSourceRepository(
+            freeStandard = RemotePlaybackSourceRepository {
+                freeCalls++
+                RemotePlaybackSourceResult.Failure(
+                    if (registered) RemotePlaybackSourceFailure.VipRequired
+                    else RemotePlaybackSourceFailure.DeviceValidationRequired,
+                )
+            },
+            vip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.MissingContentAuthorization) },
+            shortVip = { LiteVipSourceResult.Failure(LiteVipSourceFailure.SourceUnavailable) },
+            prepareLiteDevice = { preparations++; registered = true },
+        )
+
+        val result = repository.resolve(request(AudioQuality.HiRes)) as RemotePlaybackSourceResult.Failure
+        assertEquals(RemotePlaybackSourceFailure.CatalogRestricted, result.failure)
+        assertTrue(result.failure.isAutomaticCloudFallbackEligibleR1())
+        assertEquals(1, preparations)
+        assertEquals(1, freeCalls)
+    }
+
     @Test fun firstLitePlaybackPreparesDeviceWithoutBlockingIndependentSourceFailure() = runBlocking {
         val calls = mutableListOf<String>()
         val repository = KugouLiteUnifiedPlaybackSourceRepository(

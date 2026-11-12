@@ -656,6 +656,39 @@ class AccountWriteStateOwnerTest {
         assertEquals(AccountWriteState.Idle, owner.state)
     }
 
+    @Test
+    fun liteFavoritePreparationFailureEndsPendingAndNextClickCanDispatch() {
+        val scope = TestScope(StandardTestDispatcher())
+        val captured = context("lite-user", 61, namespace = KugouSessionNamespace.LITE)
+        var preparationAvailable = false
+        var repositoryCalls = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(favorite = { actual, _ ->
+                assertTrue(actual === captured)
+                repositoryCalls += 1
+                AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure)
+            }),
+            currentContext = { captured },
+            requestScope = scope,
+            prepareLiteCollectionContext = { if (preparationAvailable) it else null },
+        )
+
+        owner.favoriteSong(captured, song())
+        scope.advanceUntilIdle()
+        assertEquals(AccountWriteState.Failed(AccountWritePublishedResult.Single(
+            AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
+        )), owner.state)
+        assertEquals(0, repositoryCalls)
+
+        preparationAvailable = true
+        owner.favoriteSong(captured, song())
+        scope.advanceUntilIdle()
+        assertEquals(1, repositoryCalls)
+        assertEquals(AccountWriteState.Failed(AccountWritePublishedResult.Single(
+            AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure),
+        )), owner.state)
+    }
+
     private fun song() = AccountWriteSong(
         canonicalSong = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "song-1"),
         providerHash = "hash",

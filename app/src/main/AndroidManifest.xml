@@ -14,6 +14,7 @@
     <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
 
     <application
+        android:name=".SamoyedApplication"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
