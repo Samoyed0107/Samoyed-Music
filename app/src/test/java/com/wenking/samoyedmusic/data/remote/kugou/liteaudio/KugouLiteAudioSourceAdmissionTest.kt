@@ -214,7 +214,7 @@ class KugouLiteAudioSourceAdmissionTest {
             KugouLiteAudioSourceAdmission.admit(401, bytes("{}"), hash),
         )
         assertEquals(
-            KugouLiteAudioSourceOutcome.Unavailable,
+            KugouLiteAudioSourceOutcome.ProviderHttpFailure(500),
             KugouLiteAudioSourceAdmission.admit(500, bytes("{}"), hash),
         )
         assertEquals(

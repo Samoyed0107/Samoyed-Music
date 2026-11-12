@@ -64,12 +64,9 @@ internal class KugouLiteAccountCollectionMutationAuthenticatedPolicy(
             request.binaryBody != null
         ) rejectLiteCollectionMutation("Lite collection operation mismatch.")
 
-        val allowPlaceholderDfid = contract == LITE_V3_UNSAVE_PLAYLIST_CONTRACT ||
-            contract == LITE_V3_UNCOLLECT_ALBUM_CONTRACT
         val (userId, dfid) = validateLiteAccountWriteCredentialAndDevice(
             credential = credential,
             device = device,
-            allowPlaceholderDfid = allowPlaceholderDfid,
         )
         val logical = request.body?.let(::strictLiteCollectionLogicalObject)
             ?: rejectLiteCollectionMutation("Lite collection mutation requires a strict JSON object.")

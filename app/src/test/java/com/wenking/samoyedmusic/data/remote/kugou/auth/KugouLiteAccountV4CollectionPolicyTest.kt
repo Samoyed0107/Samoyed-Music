@@ -272,9 +272,14 @@ class KugouLiteAccountV4CollectionPolicyTest {
     }
 
     @Test
-    fun v3Type1ReverseAcceptsPlaceholderDfid_butV4DeleteSongsAndDeleteOwnedRemainClosed() {
+    fun collectionContractsSignMissingPlaceholderAndRealDfidWithoutRegistration() {
         val factory = KugouLiteAccountCollectionWriteRequestFactory()
         val destination = LiteV4SongDestination("43", providerListVersion = 9, providerType = 0)
+        val song = AccountWriteSong(
+            canonicalSong = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "5566"),
+            providerHash = "abcdef0123456789abcdef0123456789",
+            name = "Track", timelenMs = 0, sizeBytes = 0, providerBitrate = 0,
+        )
         val deleteSongs = factory.deleteSongs(
             destination,
             listOf(LiteV4DeleteSongMember(providerFileId = "9123")),
@@ -288,20 +293,16 @@ class KugouLiteAccountV4CollectionPolicyTest {
         val deleteOwned = factory.deleteList(
             LiteV3DeleteListCommand("43", 10, 0, LITE_V3_DELETE_OWNED_CONTRACT),
         )
-        for (unregistered in listOf(device.copy(dfid = null), device.copy(dfid = "-"))) {
+        for ((dfid, expectedDfid) in listOf(null to "-", "-" to "-", "real-dfid" to "real-dfid")) {
+            val currentDevice = device.copy(dfid = dfid)
             listOf(
+                LITE_V4_SAVE_PLAYLIST_CONTRACT to factory.savePlaylist(
+                    LiteV4SavePlaylistCommand("Remote", 8, LitePlaylistSourceIdentity("99", "1234")),
+                ),
+                LITE_V4_COLLECT_ALBUM_CONTRACT to factory.collectAlbum(LiteAlbumSource2Candidate(789L, 3520L, "Album"), 8),
+                LITE_V4_ADD_SONGS_CONTRACT to factory.addSongs(destination, listOf(LiteV4AddSongOccurrence(song, 4))),
                 LITE_V4_DELETE_SONGS_CONTRACT to deleteSongs,
                 LITE_V3_DELETE_OWNED_CONTRACT to deleteOwned,
-            ).forEach { (contract, logical) ->
-                expectRejected {
-                    KugouLiteAccountCollectionMutationAuthenticatedPolicy(
-                        contract,
-                        productionGate,
-                        clockSeconds = { 1_700_000_000L },
-                    ).prepare(logical, credential, unregistered)
-                }
-            }
-            listOf(
                 LITE_V3_UNSAVE_PLAYLIST_CONTRACT to unsave,
                 LITE_V3_UNCOLLECT_ALBUM_CONTRACT to uncollectAlbum,
             ).forEach { (contract, logical) ->
@@ -309,11 +310,60 @@ class KugouLiteAccountV4CollectionPolicyTest {
                     contract,
                     productionGate,
                     clockSeconds = { 1_700_000_000L },
-                ).prepare(logical, credential, unregistered).request
-                assertEquals("-", prepared.url.queryParameter("dfid"))
-                assertEquals("/cloudlist.service/v3/delete_list", prepared.url.encodedPath)
+                ).prepare(logical, credential, currentDevice).request
+                assertSignedDevice(prepared, expectedDfid)
+                assertEquals(contract.endpoint, prepared.url.encodedPath)
             }
         }
+    }
+
+    @Test
+    fun createSignsMissingPlaceholderAndRealDfidWithoutRegistration() {
+        for ((dfid, expectedDfid) in listOf(null to "-", "-" to "-", "real-dfid" to "real-dfid")) {
+            val create = KugouLiteAccountV4CreateAuthenticatedPolicy(clockSeconds = { 1_700_000_000L })
+                .prepare(KugouLiteAccountV4CreateRequestFactory().createOwned(
+                    LiteV4CreateOwnedCommand("Owned", 8),
+                ), credential, device.copy(dfid = dfid)).request
+            assertSignedDevice(create, expectedDfid)
+            assertEquals("/cloudlist.service/v4/add_list", create.url.encodedPath)
+        }
+    }
+
+    @Test
+    fun placeholderDfidDoesNotRelaxCredentialsBackendOrExactTarget() {
+        val logical = KugouLiteAccountCollectionWriteRequestFactory().deleteSongs(
+            LiteV4SongDestination("43", 9, 0), listOf(LiteV4DeleteSongMember("9123")),
+        )
+        val policy = KugouLiteAccountCollectionMutationAuthenticatedPolicy(LITE_V4_DELETE_SONGS_CONTRACT, productionGate)
+        val unregistered = device.copy(dfid = null)
+        for (invalidCredential in listOf(
+            credential.copy(token = "invalid\ntoken"), credential.copy(protocolProfile = "standard"),
+            credential.copy(accountIdentity = AccountIdentity(AccountProvider.KUGOU, "0")),
+        )) expectRejected { policy.prepare(logical, invalidCredential, unregistered) }
+        expectRejected { policy.prepare(logical.copy(backend = com.wenking.samoyedmusic.core.remote.KugouBackend.STANDARD), credential, unregistered) }
+        expectRejected { policy.prepare(logical.copy(endpoint = "/cloudlist.service/v3/delete_list"), credential, unregistered) }
+        val invalidTarget = JsonParser.parseString(logical.body).asJsonObject.apply {
+            getAsJsonArray("data")[0].asJsonObject.addProperty("fileid", "0")
+        }.toString()
+        expectRejected { policy.prepare(logical.copy(body = invalidTarget), credential, unregistered) }
+    }
+
+    private fun assertSignedDevice(request: okhttp3.Request, expectedDfid: String) {
+        assertEquals(expectedDfid, request.url.queryParameter("dfid"))
+        assertEquals("mid", request.url.queryParameter("mid"))
+        assertEquals("uuid", request.url.queryParameter("uuid"))
+        assertTrue(requireNotNull(request.body).isOneShot())
+        assertNotNull(request.tag(KugouNoAutomaticReplay::class.java))
+        val bodyText = request.bodyText()
+        val body = JsonParser.parseString(bodyText).asJsonObject
+        assertEquals("42", body["userid"].asString)
+        assertEquals("lite-token", body["token"].asString)
+        val salt = "LnT6xpN3khm36zse0QzvmgTZ3waWdRSA"
+        val signedText = salt + request.url.queryParameterNames.filter { it != "signature" }.sorted()
+            .joinToString("") { it + "=" + request.url.queryParameter(it) } + bodyText + salt
+        val expectedSignature = java.security.MessageDigest.getInstance("MD5").digest(signedText.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        assertEquals(expectedSignature, request.url.queryParameter("signature"))
     }
 
     private fun expectRejected(block: () -> Unit) {

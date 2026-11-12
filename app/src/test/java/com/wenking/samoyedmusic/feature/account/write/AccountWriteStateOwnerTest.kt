@@ -56,6 +56,29 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountWriteStateOwnerTest {
     @Test
+    fun defaultLitePreparationPassesCapturedAuthorityAndFailedWriteCanBeClickedAgain() {
+        val scope = TestScope(StandardTestDispatcher())
+        val captured = context("lite-user", 40, KugouSessionNamespace.LITE, dfid = null)
+        var calls = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(favorite = { actual, _ ->
+                assertTrue(actual === captured)
+                calls++
+                if (calls == 1) AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure)
+                else AccountWriteOutcome.Succeeded()
+            }), currentContext = { captured }, requestScope = scope,
+        )
+        owner.favoriteSong(captured, song())
+        scope.advanceUntilIdle()
+        assertEquals(1, calls)
+        assertTrue(owner.state is AccountWriteState.Failed)
+        owner.favoriteSong(captured, song())
+        scope.advanceUntilIdle()
+        assertEquals(2, calls)
+        assertTrue(owner.state is AccountWriteState.Succeeded)
+    }
+
+    @Test
     fun liteFavoritePreparesDeviceOnceAndDispatchesOnlyWithSameCapturedAuthority() {
         val scope = TestScope(StandardTestDispatcher())
         val original = context("lite-user", 41, namespace = KugouSessionNamespace.LITE)

@@ -677,62 +677,6 @@ fun SamoyedMusicApp(
                         current = current,
                     )
                 },
-                prepareLiteCollectionContext = { captured ->
-                    if (captured.sessionNamespace == com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE) {
-                        val dfidCategory = when {
-                            captured.deviceContext.dfid == null -> "MISSING"
-                            captured.deviceContext.dfid?.let(com.wenking.samoyedmusic.core.lite.LiteDfidRules::isValid) == true -> "VALID"
-                            else -> "INVALID"
-                        }
-                        com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog.emit {
-                            "LITE_PREP stage=ENTER dfid=$dfidCategory"
-                        }
-                    }
-                    if (captured.sessionNamespace != com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE) {
-                        captured
-                    } else if (
-                        captured.deviceContext.dfid?.let(
-                            com.wenking.samoyedmusic.core.lite.LiteDfidRules::isValid,
-                        ) == true
-                    ) {
-                        com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog.emit {
-                            "LITE_PREP stage=EXISTING_VALID_DFID"
-                        }
-                        captured
-                    } else {
-                        val application = context.applicationContext as? SamoyedApplication
-                        val registration = application?.liteProductionRegistration
-                        val runtime = (context.applicationContext as? Application)
-                            ?.let(ProductionAuthRuntimes::production)
-                            ?.lite
-                        if (registration == null || runtime == null || !runtime.isCurrent(captured)) {
-                            com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog.emit {
-                                "LITE_PREP stage=REGISTRATION_UNAVAILABLE_OR_STALE coordinator_present=${registration != null} runtime_present=${runtime != null}"
-                            }
-                            null
-                        } else {
-                            val result = registration.ensureDeviceRegisteredForAccountWrite()
-                            com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog.emit {
-                                "LITE_PREP stage=REGISTRATION_RESULT result=$result"
-                            }
-                            when (result) {
-                                com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED,
-                                com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
-                                -> runtime.rebindRegisteredDeviceIfCurrent(captured).also { rebound ->
-                                    com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog.emit {
-                                        "LITE_PREP stage=REBIND_RESULT valid=${rebound != null}"
-                                    }
-                                }
-                                else -> {
-                                    com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog.emit {
-                                        "LITE_PREP stage=REGISTRATION_REJECTED"
-                                    }
-                                    null
-                                }
-                            }
-                        }
-                    }
-                },
             )
         },
     )
