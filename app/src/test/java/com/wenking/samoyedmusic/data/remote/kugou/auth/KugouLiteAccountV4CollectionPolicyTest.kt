@@ -15,6 +15,7 @@ import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_DELETE_SONGS_CONTRA
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_SAVE_PLAYLIST_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V4_COLLECT_ALBUM_CONTRACT
 import com.wenking.samoyedmusic.feature.account.auth.LITE_V3_UNCOLLECT_ALBUM_CONTRACT
+import com.wenking.samoyedmusic.feature.account.auth.LITE_V3_UNSAVE_PLAYLIST_CONTRACT
 import com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate
 import com.wenking.samoyedmusic.feature.account.auth.LiteAccountCollectionWriteProviderGate
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
@@ -268,6 +269,51 @@ class KugouLiteAccountV4CollectionPolicyTest {
         assertEquals(9123, deleteRow["fileid"].asInt)
         assertFalse(deleteRow.has("hash"))
         assertFalse(deleteRow.has("mixsongid"))
+    }
+
+    @Test
+    fun v3Type1ReverseAcceptsPlaceholderDfid_butV4DeleteSongsAndDeleteOwnedRemainClosed() {
+        val factory = KugouLiteAccountCollectionWriteRequestFactory()
+        val destination = LiteV4SongDestination("43", providerListVersion = 9, providerType = 0)
+        val deleteSongs = factory.deleteSongs(
+            destination,
+            listOf(LiteV4DeleteSongMember(providerFileId = "9123")),
+        )
+        val unsave = factory.deleteList(
+            LiteV3DeleteListCommand("43", 10, 1, LITE_V3_UNSAVE_PLAYLIST_CONTRACT),
+        )
+        val uncollectAlbum = factory.deleteList(
+            LiteV3DeleteListCommand("9001", 10, 1, LITE_V3_UNCOLLECT_ALBUM_CONTRACT),
+        )
+        val deleteOwned = factory.deleteList(
+            LiteV3DeleteListCommand("43", 10, 0, LITE_V3_DELETE_OWNED_CONTRACT),
+        )
+        for (unregistered in listOf(device.copy(dfid = null), device.copy(dfid = "-"))) {
+            listOf(
+                LITE_V4_DELETE_SONGS_CONTRACT to deleteSongs,
+                LITE_V3_DELETE_OWNED_CONTRACT to deleteOwned,
+            ).forEach { (contract, logical) ->
+                expectRejected {
+                    KugouLiteAccountCollectionMutationAuthenticatedPolicy(
+                        contract,
+                        productionGate,
+                        clockSeconds = { 1_700_000_000L },
+                    ).prepare(logical, credential, unregistered)
+                }
+            }
+            listOf(
+                LITE_V3_UNSAVE_PLAYLIST_CONTRACT to unsave,
+                LITE_V3_UNCOLLECT_ALBUM_CONTRACT to uncollectAlbum,
+            ).forEach { (contract, logical) ->
+                val prepared = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
+                    contract,
+                    productionGate,
+                    clockSeconds = { 1_700_000_000L },
+                ).prepare(logical, credential, unregistered).request
+                assertEquals("-", prepared.url.queryParameter("dfid"))
+                assertEquals("/cloudlist.service/v3/delete_list", prepared.url.encodedPath)
+            }
+        }
     }
 
     private fun expectRejected(block: () -> Unit) {

@@ -23,6 +23,36 @@ class KugouLiteVipAuthenticatedPolicyTest {
     )
     private val factory = KugouLiteVipWireFactory { NOW }
 
+    @Test fun missingDfidUsesSignedPlaceholderAcrossVipShortAndDownloadWithoutChangingAuthority() {
+        val requests = listOf(
+            liteVipEntitlementRequest(),
+            liteVipPrivilegeRequest(HASH_128, "444", 7),
+            liteVipIdentityRequest("9001"),
+            liteVipShortIdentityRequest("9001"),
+            liteVipShortUserVerifyRequest(),
+            liteVipShortSongAuthRequest("222", HASH_128, "user-authorization"),
+            liteVipChargedSourceRequest(LiteVipChargedSourceLogical("222", "444", HASH_HIGH, AudioQuality.HiRes, 7)),
+            liteDownloadPrivilegeRequest(HASH_HIGH, "444", AudioQuality.HiRes),
+            liteDownloadSourceRequest(LiteDownloadSourceLogical("222", "444", HASH_HIGH, AudioQuality.HiRes, 7)),
+        )
+        for ((dfid, expectedDfid) in listOf(
+            null to "-", "-" to "-", " - " to "-",
+            "lite-vip-dfid" to "lite-vip-dfid", " lite-vip-dfid " to "lite-vip-dfid",
+        )) {
+            for (logical in requests) {
+                val wire = factory.prepare(logical, credential, device.copy(dfid = dfid))
+                val query = wire.url.queryMap()
+                assertEquals(expectedDfid, query["dfid"])
+                assertEquals(device.mid, query["mid"])
+                assertEquals(independentLiteSign(query - "signature", wire.body?.let { wire.bodyText() }.orEmpty()), query["signature"])
+                if (logical.purpose != LITE_VIP_SHORT_IDENTITY_PURPOSE) {
+                    assertEquals("42", query["userid"])
+                    assertEquals("synthetic-lite-token", query["token"])
+                }
+            }
+        }
+    }
+
     @Test fun entitlementWireMatchesOfficialConceptGetAndIndependentSignatureVector() {
         val request = factory.prepare(liteVipEntitlementRequest(), credential, device)
         val query = request.url.queryMap()

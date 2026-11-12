@@ -28,6 +28,45 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class MvCollectOwnerTest {
     @Test
+    fun rejectedCancelPreservesAuthoritativeCollectedStateForNextToggle() {
+        val scope = TestScope(StandardTestDispatcher())
+        val current = context("mv-cancel-reject", 17, KugouSessionNamespace.STANDARD)
+        val reader = object : MvCollectReadStateRepository {
+            override suspend fun readState(
+                context: AuthenticatedRequestContext,
+                target: MvCollectIdentity,
+            ) = MvCollectState.Collected
+        }
+        val rejectingContext = AuthenticatedRequestContext(
+            accountIdentity = current.accountIdentity,
+            sessionGeneration = current.sessionGeneration,
+            provider = current.provider,
+            deviceContext = current.deviceContext,
+            executor = AuthenticatedRequestExecutor {
+                com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse(
+                    200,
+                    """{"status":0}""",
+                )
+            },
+            sessionNamespace = current.sessionNamespace,
+        )
+        val owner = MvCollectOwner(
+            reader = reader,
+            writer = writer(reader) { candidate -> candidate === rejectingContext },
+            currentContext = { rejectingContext },
+            requestScope = scope,
+        )
+        owner.refreshAuthBinding()
+        owner.cancel(target())
+        scope.advanceUntilIdle()
+
+        val failed = owner.state as MvCollectOwnerState.Failed
+        assertEquals(MvCollectWriteFailure.ExplicitProviderReject, failed.failure)
+        assertEquals(MvCollectState.Collected, failed.observedState)
+    }
+
+
+    @Test
     fun accountSwitchLogoutBackendSwitchAndSessionChangeCannotPublishStaleRelation() {
         assertStaleDiscard { context("user-b", 1, KugouSessionNamespace.STANDARD) }
         assertStaleDiscard { null }

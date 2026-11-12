@@ -77,6 +77,8 @@ internal fun rememberRealMvCollectUi(
     }
     val known = when {
         matching && current is MvCollectOwnerState.Relation -> current.state
+        matching && current is MvCollectOwnerState.Failed && current.observedState != MvCollectState.Unknown ->
+            current.observedState
         target != null -> target?.let(owner::lastConfirmedState)
         else -> null
     }

@@ -16,6 +16,7 @@ class LiteProductionRegistrationCoordinator(
     private val owner: Lite529RegistrationOwner,
     private val dispatch: (Lite529PreparedRequest) -> Lite529DispatchResult =
         { prepared -> Lite529OneShotDispatch(owner).execute(prepared) },
+    private val afterRegistration: suspend () -> Unit = {},
 ) {
     @Volatile
     private var lastAcceptedReceipt: LiteDeviceRegistrationReceipt? = null
@@ -38,7 +39,22 @@ class LiteProductionRegistrationCoordinator(
      * DFID. Coalesce with a refresh already started by playback; an already-registered device with
      * a stale fallback executor starts one refresh instead of asking the user to retry the action.
      */
-    suspend fun ensureInitializedForLiteUse(): LiteProductionRegistrationResult =
+    suspend fun ensureInitializedForLiteUse(): LiteProductionRegistrationResult {
+        val result = ensureDeviceInitializedForLiteUse()
+        if (result == LiteProductionRegistrationResult.PROVIDER_ACCEPTED) {
+            try {
+                afterRegistration()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return LiteProductionRegistrationResult.PROVIDER_ACCEPTED_AUTH_REFRESH_PENDING
+            }
+        }
+        return result
+    }
+
+    /** Account writes rebind the exact captured session without rotating Auth after 529. */
+    internal suspend fun ensureDeviceRegisteredForAccountWrite(): LiteProductionRegistrationResult =
         ensureDeviceInitializedForLiteUse()
 
     /** Legacy explicit dev/test entry is not used by the production UI. */

@@ -5,6 +5,8 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.diagnostics.RankPadDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.RuntimeClosureDiagnostics
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.data.remote.kugou.KugouSigningProfile
@@ -13,6 +15,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AccountCredentialEnvelope
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthFailure
+import com.wenking.samoyedmusic.feature.account.auth.AuthFailureDiagnosticCategory
 import com.wenking.samoyedmusic.feature.account.auth.AuthGatewayResult
 import com.wenking.samoyedmusic.feature.account.auth.AuthProviderGateway
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
@@ -1021,9 +1024,15 @@ internal class KugouLiteAuthProviderGateway(
                 else -> error("Unsupported Lite authenticated request purpose.")
             }
         }.getOrElse {
+            LiteAudioPlaybackDiagnostics.emit(
+                coroutineContext[PlaybackDiagnosticAttempt],
+                LiteAudioPlaybackDiagnostics.Stage.REQUEST_REJECTED,
+                "LOCAL_POLICY_REJECT",
+            )
             return AuthenticatedResponse(
                 400,
                 "Lite authenticated logical request was rejected by the accepted provider policy.",
+                failureCategory = AuthFailureDiagnosticCategory.LOCAL_POLICY_REJECT,
             )
         }
         val transportResult = if (admission != null && transport is GenerationAwareKugouAuthTransport) {
@@ -1039,18 +1048,30 @@ internal class KugouLiteAuthProviderGateway(
             transport.execute(providerRequest)
         }
         return when (val result = transportResult) {
-            is AuthGatewayResult.Success -> AuthenticatedResponse(
-                statusCode = result.value.statusCode,
-                body = result.value.body,
-                bodyBytes = result.value.bodyBytes,
-                safeProviderHeaders = result.value.headers
-                    .filterKeys { name ->
-                        LITE_SAFE_PROVIDER_RESPONSE_HEADERS.any { safeName ->
-                            safeName.equals(name, ignoreCase = true)
+            is AuthGatewayResult.Success -> {
+                if (result.value.statusCode !in 200..299) {
+                    LiteAudioPlaybackDiagnostics.emit(
+                        coroutineContext[PlaybackDiagnosticAttempt],
+                        LiteAudioPlaybackDiagnostics.Stage.TRANSPORT_RESPONSE,
+                        "PROVIDER_HTTP_ERROR",
+                        result.value.statusCode,
+                    )
+                }
+                AuthenticatedResponse(
+                    statusCode = result.value.statusCode,
+                    body = result.value.body,
+                    bodyBytes = result.value.bodyBytes,
+                    failureCategory = AuthFailureDiagnosticCategory.PROVIDER_HTTP_ERROR
+                        .takeIf { result.value.statusCode !in 200..299 },
+                    safeProviderHeaders = result.value.headers
+                        .filterKeys { name ->
+                            LITE_SAFE_PROVIDER_RESPONSE_HEADERS.any { safeName ->
+                                safeName.equals(name, ignoreCase = true)
+                            }
                         }
-                    }
-                    .filterValues(String::isNotBlank),
-            )
+                        .filterValues(String::isNotBlank),
+                )
+            }
             is AuthGatewayResult.Failure -> {
                 RuntimeClosureDiagnostics.rankSynthetic599ForPadRank(
                     coroutineContext[RankPadDiagnosticAttempt], result.diagnosticCategory,

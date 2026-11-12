@@ -1409,6 +1409,7 @@ internal class KugouAccountWriteRepository(
 
     private suspend fun readLibrary(context: AuthenticatedRequestContext): ReadValue<AccountLibrarySnapshot> {
         val startedMs = FavoriteLatencyLog.nowMs()
+        FavoriteLatencyLog.emit { "root_read_start backend=${context.sessionNamespace}" }
         return try {
         when (val result = readRepository.readPlaylists(context)) {
             is AccountReadResult.Failure -> ReadValue(failure = mapReadFailure(result.failure))
@@ -1459,6 +1460,7 @@ internal class KugouAccountWriteRepository(
         providerType: Int,
     ): ReadValue<AccountPlaylistTrackSnapshot> {
         val startedMs = FavoriteLatencyLog.nowMs()
+        FavoriteLatencyLog.emit { "membership_read_start backend=${context.sessionNamespace}" }
         return try {
         when (val result = readRepository.readPlaylistMembership(context, providerListId, providerType)) {
         is AccountReadResult.Failure -> ReadValue(failure = mapReadFailure(result.failure))

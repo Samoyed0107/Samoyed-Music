@@ -162,11 +162,11 @@ class LitePlaybackMatrixR2Test {
         for (phase in listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE)) {
             val h = Harness(true, retirePhase = phase)
             assertEquals("phase=$phase",
-                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied),
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AuthRequired),
                 h.bound.resolve(request(AudioQuality.HiRes, true, RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK)))
             assertEquals(phase, h.calls.last().purpose)
             assertEquals(1, h.calls.count { it.purpose == phase })
-            assertEquals(0, h.freeCalls)
+            assertEquals(1, h.freeCalls)
             assertEquals(0, h.shortCalls)
         }
     }

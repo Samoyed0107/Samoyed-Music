@@ -108,6 +108,22 @@ class KugouMvCollectAuthenticatedPoliciesTest {
     }
 
     @Test
+    fun liteMvCancelRequestConstructionAllowsPlaceholderDfidWithoutClaimingProviderAcceptance() {
+        val request = KugouMvCollectLiteCancelPolicy(
+            clockSeconds = { 1700000000L },
+            seedProvider = { "abcdef" },
+        ).prepare(
+            mutationRequest(MV_CANCEL_MUTATE_PURPOSE, MV_CANCEL_ENDPOINT, KugouBackend.LITE),
+            liteCredential,
+            device.copy(dfid = null),
+        ).request
+
+        assertEquals("-", request.url.queryParameter("dfid"))
+        assertEquals(MV_CANCEL_ENDPOINT, request.url.encodedPath)
+        assertNotNull(request.tag(KugouNoAutomaticReplay::class.java))
+    }
+
+    @Test
     fun mvReadAndWritePoliciesAreRegisteredWithoutBuildTypeGate() {
         val production = productionAuthenticatedRequestPolicies()
         assertTrue(production.containsKey(MV_COLLECT_READ_PURPOSE))

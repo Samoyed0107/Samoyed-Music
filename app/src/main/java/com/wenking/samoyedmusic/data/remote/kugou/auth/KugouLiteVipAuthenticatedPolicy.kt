@@ -374,8 +374,9 @@ internal class KugouLiteVipWireFactory(
         require(credential.accountIdentity.provider == AccountProvider.KUGOU)
         val userId = credential.accountIdentity.nativeUserId.trim().also { require(POSITIVE_ID.matches(it)) }
         val token = credential.token.requireLiteVipToken()
-        val dfid = device.dfid?.trim()?.takeIf { it.isNotEmpty() && it != "-" }
-            ?: throw IllegalArgumentException("Lite VIP wire requires a non-placeholder DFID.")
+        // Preserve a registered DFID when available; registration/rights requirements belong to
+        // each Provider endpoint, not a blanket client gate shared by VIP, Short and Download.
+        val dfid = device.dfid?.trim()?.takeIf { it.isNotEmpty() } ?: "-"
         val mid = liteVipMid(device)
         val now = clockSeconds().also { require(it in 1_000_000_000L..9_999_999_999L) }.toString()
         return when (request.purpose) {

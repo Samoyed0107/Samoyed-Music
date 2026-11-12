@@ -56,6 +56,121 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountWriteStateOwnerTest {
     @Test
+    fun liteFavoritePreparesDeviceOnceAndDispatchesOnlyWithSameCapturedAuthority() {
+        val scope = TestScope(StandardTestDispatcher())
+        val original = context("lite-user", 41, namespace = KugouSessionNamespace.LITE)
+        val prepared = AuthenticatedRequestContext(
+            accountIdentity = original.accountIdentity,
+            sessionGeneration = original.sessionGeneration,
+            provider = original.provider,
+            deviceContext = AuthenticatedDeviceContext("mid", "uuid", "registered-dfid", "android"),
+            executor = original.executor,
+            sessionNamespace = original.sessionNamespace,
+        )
+        var current: AuthenticatedRequestContext? = original
+        var prepareCalls = 0
+        var providerDispatches = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { captured, _ ->
+                    providerDispatches += 1
+                    assertEquals(original.accountIdentity, captured.accountIdentity)
+                    assertEquals(original.sessionGeneration, captured.sessionGeneration)
+                    assertEquals("registered-dfid", captured.deviceContext.dfid)
+                    AccountWriteOutcome.Succeeded()
+                },
+            ),
+            currentContext = { current },
+            requestScope = scope,
+            prepareLiteCollectionContext = { captured ->
+                prepareCalls += 1
+                assertTrue(captured === original)
+                current = prepared
+                prepared
+            },
+        )
+
+        owner.favoriteSong(original, song())
+        scope.advanceUntilIdle()
+
+        assertEquals(1, prepareCalls)
+        assertEquals(1, providerDispatches)
+        assertTrue(owner.state is AccountWriteState.Succeeded)
+    }
+
+
+    @Test
+    fun liteFavoriteDoesNotBorrowReplacementAccountAfterDevicePreparationSuspend() {
+        val scope = TestScope(StandardTestDispatcher())
+        val original = context("user-a", 51, namespace = KugouSessionNamespace.LITE)
+        var current: AuthenticatedRequestContext? = original
+        val enteredPreparation = CompletableDeferred<Unit>()
+        val releasePreparation = CompletableDeferred<Unit>()
+        var providerDispatches = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(
+                favorite = { _, _ ->
+                    providerDispatches += 1
+                    AccountWriteOutcome.Succeeded()
+                },
+            ),
+            currentContext = { current },
+            requestScope = scope,
+            prepareLiteCollectionContext = {
+                enteredPreparation.complete(Unit)
+                releasePreparation.await()
+                it
+            },
+        )
+
+        owner.favoriteSong(original, song())
+        scope.runCurrent()
+        assertTrue(enteredPreparation.isCompleted)
+
+        current = context("user-b", 52, namespace = KugouSessionNamespace.LITE)
+        releasePreparation.complete(Unit)
+        scope.advanceUntilIdle()
+
+        assertEquals(0, providerDispatches)
+        assertEquals(AccountWriteState.Idle, owner.state)
+    }
+
+
+    @Test
+    fun liteFavoritePreparationFailureEndsPendingAndNextClickCanDispatch() {
+        val scope = TestScope(StandardTestDispatcher())
+        val captured = context("lite-user", 61, namespace = KugouSessionNamespace.LITE)
+        var preparationAvailable = false
+        var repositoryCalls = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(favorite = { actual, _ ->
+                assertTrue(actual === captured)
+                repositoryCalls += 1
+                AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure)
+            }),
+            currentContext = { captured },
+            requestScope = scope,
+            prepareLiteCollectionContext = { if (preparationAvailable) it else null },
+        )
+
+        owner.favoriteSong(captured, song())
+        scope.advanceUntilIdle()
+        assertEquals(AccountWriteState.Failed(AccountWritePublishedResult.Single(
+            AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
+        )), (owner.state as AccountWriteState.Failed).copy(operationScope = null))
+        assertEquals(0, repositoryCalls)
+
+        preparationAvailable = true
+        owner.favoriteSong(captured, song())
+        scope.advanceUntilIdle()
+        assertEquals(1, repositoryCalls)
+        assertEquals(AccountWriteState.Failed(AccountWritePublishedResult.Single(
+            AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure),
+        )), (owner.state as AccountWriteState.Failed).copy(operationScope = null))
+    }
+
+
+    @Test
     fun liteUiContext_admitsCreateOnce_andBackendChangeRevokesFurtherOwnerWrites() {
         val scope = TestScope(StandardTestDispatcher())
         val lite = context("lite-user", 71, namespace = KugouSessionNamespace.LITE)

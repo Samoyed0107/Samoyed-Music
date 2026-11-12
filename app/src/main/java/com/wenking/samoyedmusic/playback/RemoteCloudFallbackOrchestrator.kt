@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.playback
 
+import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceFailure
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.cloud.provider.CloudReadFailure
@@ -61,10 +62,17 @@ internal class RemoteCloudFallbackOrchestrator(
     private var currentOccurrenceId: PlaybackQueueEntryId? = null
     private var currentRemoteAttemptId: Long? = null
     private val attempted = mutableSetOf<AttemptKey>()
+    private var lastIneligibleAttempt: AttemptKey? = null
     private var state: State = State.Idle
     private var lookupJob: Job? = null
     private var observer: (() -> Unit)? = null
     private val retiredSources = mutableListOf<RetiredCloudFallbackSource>()
+
+    private fun trace(message: String) {
+        if (BuildConfig.DEBUG) runCatching {
+            android.util.Log.d("CloudFallbackTrace", message)
+        }
+    }
 
     fun setStateObserver(observer: (() -> Unit)?) {
         this.observer = observer
@@ -93,20 +101,30 @@ internal class RemoteCloudFallbackOrchestrator(
         if (previousCurrent != nextCurrent || previousAttempt != remoteAttemptId) {
             cancelLookupAndAlternate()
             state = State.Idle
+            lastIneligibleAttempt = null
         }
 
         val id = nextCurrent ?: return
         val entry = nextQueue[id]?.takeIf(PlaybackQueueEntry::requiresRemoteSourceResolution) ?: return
         val failure = (remoteState as? RemotePlaybackSourceState.Failed)?.failure
         if (failure?.isAutomaticCloudFallbackEligibleR1() != true || remoteAttemptId == null) {
+            if (failure != null && remoteAttemptId != null) {
+                val rejected = AttemptKey(id, remoteAttemptId)
+                if (lastIneligibleAttempt != rejected) {
+                    lastIneligibleAttempt = rejected
+                    trace("attempt=$remoteAttemptId stage=ELIGIBILITY eligible=false failure=${failure.javaClass.simpleName}")
+                }
+            }
             return
         }
 
         val key = AttemptKey(id, remoteAttemptId)
         if (key in attempted) return
         attempted += key
+        trace("attempt=$remoteAttemptId stage=ELIGIBILITY eligible=true failure=${failure.javaClass.simpleName}")
         val context = contextProvider(entry)
         if (context == null) {
+            trace("attempt=$remoteAttemptId stage=NO_CLOUD_AUTH")
             state = State.Finished(key)
             observer?.invoke()
             return
@@ -116,6 +134,7 @@ internal class RemoteCloudFallbackOrchestrator(
         state = State.LookingUp(key)
         observer?.invoke()
         lookupJob = scope.launch {
+            trace("attempt=$remoteAttemptId stage=CANDIDATE_LOOKUP_START")
             val result = try {
                 candidateRepository.find(context, entry)
             } catch (cancelled: CancellationException) {
@@ -123,10 +142,16 @@ internal class RemoteCloudFallbackOrchestrator(
             } catch (_: Exception) {
                 CloudFallbackCandidateResult.Unavailable(CloudReadFailure.Network)
             }
-            if (!isStillCurrent(key, entry, context)) return@launch
+            trace("attempt=$remoteAttemptId stage=CANDIDATE_LOOKUP_RESULT category=${result.javaClass.simpleName}")
+            if (!isStillCurrent(key, entry, context)) {
+                trace("attempt=$remoteAttemptId stage=CANDIDATE_STALE")
+                return@launch
+            }
             when (result) {
                 is CloudFallbackCandidateResult.Matched -> {
-                    state = if (cloudSourceStateMachine.bindEphemeralAlternate(id, result.source)) {
+                    val bound = cloudSourceStateMachine.bindEphemeralAlternate(id, result.source)
+                    trace("attempt=$remoteAttemptId stage=CLOUD_SOURCE_BOUND success=$bound")
+                    state = if (bound) {
                         State.Bound(key)
                     } else {
                         State.Finished(key)
@@ -174,6 +199,7 @@ internal class RemoteCloudFallbackOrchestrator(
         currentOccurrenceId = null
         currentRemoteAttemptId = null
         attempted.clear()
+        lastIneligibleAttempt = null
         retiredSources.clear()
         state = State.Idle
         observer = null

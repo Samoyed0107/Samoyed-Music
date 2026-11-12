@@ -110,6 +110,26 @@ internal fun playbackServiceCloudFallbackContext(
     }
 }
 
+/** Registered-device rebinding publishes a runtime context with its dispatch executor. */
+internal fun playbackServiceRegisteredLiteDeviceAuthority(
+    expected: AuthenticatedRequestContext,
+    rebound: AuthenticatedRequestContext,
+    published: AuthenticatedRequestContext?,
+    revision: Long,
+): LitePlaybackAuthAuthority? {
+    if (expected.sessionNamespace != KugouSessionNamespace.LITE ||
+        rebound.accountIdentity != expected.accountIdentity ||
+        rebound.sessionGeneration != expected.sessionGeneration ||
+        rebound.sessionNamespace != expected.sessionNamespace ||
+        published == null ||
+        published.accountIdentity != rebound.accountIdentity ||
+        published.sessionGeneration != rebound.sessionGeneration ||
+        published.sessionNamespace != rebound.sessionNamespace ||
+        published.deviceContext != rebound.deviceContext
+    ) return null
+    return LitePlaybackAuthAuthority(published, revision)
+}
+
 internal data class PlaybackAudioPolicy(val playWithOtherApps: Boolean) {
     val handleAudioFocus: Boolean get() = !playWithOtherApps
 
@@ -319,8 +339,7 @@ class PlaybackService : MediaSessionService() {
                             requireNotNull(liteProductionAuthRuntime),
                             purchasedPlaybackEvidenceSource = litePurchasedPlaybackEvidenceSource,
                         )::resolve,
-                        // The canonical generation clock survives transient UI/Auth availability
-                        // changes. Never use the nullable availability projection as a fence.
+                        // Capture both generation and exact auth context before any 529 suspend.
                         sessionGeneration = {
                             requireNotNull(playbackAuthRuntimes).lite.currentSessionGeneration()
                         },
@@ -361,6 +380,19 @@ class PlaybackService : MediaSessionService() {
                                                 recovery.recoveredContext,
                                                 recovery.finalRevision.value,
                                                 recovery,
+                                            )
+                                        }
+                                    } else if (deviceReady && expectedAuthority != null &&
+                                        expectedAuthority.context.deviceContext.dfid != receipt.registeredDfid
+                                    ) {
+                                        liteProductionAuthRuntime.rebindRegisteredDeviceIfCurrent(
+                                            expectedAuthority.context,
+                                        )?.let { rebound ->
+                                            playbackServiceRegisteredLiteDeviceAuthority(
+                                                expectedAuthority.context,
+                                                rebound,
+                                                liteProductionAuthRuntime.authenticatedRequestContext,
+                                                liteProductionAuthRuntime.currentAuthTransitionRevision(),
                                             )
                                         }
                                     } else {

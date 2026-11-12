@@ -7,13 +7,48 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.*
 import com.wenking.samoyedmusic.data.remote.kugou.auth.*
+import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
+import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.*
 import com.wenking.samoyedmusic.feature.account.purchased.*
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import org.junit.Test
 
 class KugouLiteVipShortPathResolverTest {
+    @Test fun hydrationFailureOriginIsVisibleWithoutDroppingExistingTransportDiagnostics() = runBlocking {
+        val lines = mutableListOf<String>()
+        PlaybackVipRankDiagnostics.setObserverForTesting { lines += it.render() }
+        try {
+            for ((category, expected) in listOf(
+                AuthFailureDiagnosticCategory.TLS to "FAILURE",
+                AuthFailureDiagnosticCategory.PROVIDER to "FAILURE",
+                AuthFailureDiagnosticCategory.LOCAL_POLICY_REJECT to "LOCAL_POLICY_REJECT",
+                AuthFailureDiagnosticCategory.PROVIDER_HTTP_ERROR to "PROVIDER_HTTP_ERROR",
+            )) {
+                lines.clear()
+                val status = if (category == AuthFailureDiagnosticCategory.TLS || category == AuthFailureDiagnosticCategory.PROVIDER) 599 else 400
+                val session = SessionFixture { request ->
+                    when (request.purpose) {
+                        LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(false, vipType = 0))
+                        LITE_VIP_SHORT_IDENTITY_PURPOSE -> AuthenticatedResponse(status, "secret-token-sentinel", failureCategory = category)
+                        else -> error("Failed hydration must not dispatch authorization or source")
+                    }
+                }
+                val result = withContext(PlaybackDiagnosticAttempt(503L)) {
+                    KugouLiteVipShortPathResolver(session.runtime, { 1L })
+                        .resolve(LiteVipSourceRequest(canonicalStandardRequest()))
+                }
+                assertEquals(LiteVipSourceResult.Failure(LiteVipSourceFailure.ProviderFailure(status)), result)
+                assertTrue("$category: $lines", lines.any { it.contains("stage=VIP_IDENTITY_HYDRATION category=$expected http_status=$status") })
+                assertFalse(lines.any { it.contains("secret-token-sentinel") })
+            }
+        } finally {
+            PlaybackVipRankDiagnostics.setObserverForTesting(null)
+        }
+    }
+
     @Test fun nonVipPurchasedHintDoesNotPreblockExactSongAuthorizationAndChargedSource() = runBlocking {
         val calls = mutableListOf<AuthenticatedRequestPurpose>()
         var purchasedLookups = 0

@@ -656,7 +656,7 @@ fun SamoyedMusicApp(
         },
     )
     val accountWriteStateOwner: AccountWriteStateOwner = viewModel(
-        factory = remember(authRootViewModel, backendPreferenceOwner, accountLibraryStateOwner) {
+        factory = remember(authRootViewModel, backendPreferenceOwner, accountLibraryStateOwner, context.applicationContext) {
             AccountWriteStateOwner.productionFactory(
                 currentContext = {
                     val backend = backendPreferenceOwner.state.value.backend
@@ -678,78 +678,56 @@ fun SamoyedMusicApp(
                     )
                 },
                 prepareLiteCollectionContext = { captured ->
-                    if (captured.sessionNamespace !=
-                        com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE
+                    if (captured.sessionNamespace == com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE) {
+                        val dfidCategory = when {
+                            captured.deviceContext.dfid == null -> "MISSING"
+                            captured.deviceContext.dfid?.let(com.wenking.samoyedmusic.core.lite.LiteDfidRules::isValid) == true -> "VALID"
+                            else -> "INVALID"
+                        }
+                        com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog.emit {
+                            "LITE_PREP stage=ENTER dfid=$dfidCategory"
+                        }
+                    }
+                    if (captured.sessionNamespace != com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE) {
+                        captured
+                    } else if (
+                        captured.deviceContext.dfid?.let(
+                            com.wenking.samoyedmusic.core.lite.LiteDfidRules::isValid,
+                        ) == true
                     ) {
+                        com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog.emit {
+                            "LITE_PREP stage=EXISTING_VALID_DFID"
+                        }
                         captured
                     } else {
-                        fun hasUsableDfid(
-                            candidate: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext,
-                        ): Boolean {
-                            val dfid = candidate.deviceContext.dfid
-                            return !dfid.isNullOrBlank() && dfid != "-"
-                        }
-                        fun sameAuthority(
-                            left: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext,
-                            right: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext,
-                        ): Boolean =
-                            left.accountIdentity == right.accountIdentity &&
-                                left.sessionNamespace == right.sessionNamespace &&
-                                left.sessionGeneration == right.sessionGeneration
-                        fun currentSameAccountWithDfid():
-                            com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext? {
-                            val latest = authRootViewModel.authenticatedRequestContext(KugouBackend.LITE)
-                                ?: return null
-                            return latest.takeIf {
-                                it.accountIdentity == captured.accountIdentity &&
-                                    it.sessionNamespace ==
-                                        com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE &&
-                                    it.sessionGeneration.namespace ==
-                                        com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE &&
-                                    hasUsableDfid(it)
+                        val application = context.applicationContext as? SamoyedApplication
+                        val registration = application?.liteProductionRegistration
+                        val runtime = (context.applicationContext as? Application)
+                            ?.let(ProductionAuthRuntimes::production)
+                            ?.lite
+                        if (registration == null || runtime == null || !runtime.isCurrent(captured)) {
+                            com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog.emit {
+                                "LITE_PREP stage=REGISTRATION_UNAVAILABLE_OR_STALE coordinator_present=${registration != null} runtime_present=${runtime != null}"
                             }
-                        }
-                        val immediate = currentSameAccountWithDfid()
-                        if (immediate != null && sameAuthority(immediate, captured)) {
-                            immediate
-                        } else run {
-                            val before = authRootViewModel.authenticatedRequestContext(KugouBackend.LITE)
-                            if (before == null || !sameAuthority(before, captured)) {
-                                null
-                            } else {
-                                val beforeRevision =
-                                    authRootViewModel.authTransitionRevision(KugouBackend.LITE)
-                                val application = context.applicationContext as? SamoyedApplication
-                                if (application == null) {
-                                    null
-                                } else {
-                                    val registration =
-                                        application.liteProductionRegistration
-                                            .ensureDeviceInitializedForLiteUseDetailed()
-                                    val afterDevice = currentSameAccountWithDfid()
-                                    if (afterDevice != null && sameAuthority(afterDevice, captured)) {
-                                        afterDevice
-                                    } else {
-                                        when (registration.result) {
-                                            com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED,
-                                            com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
-                                            -> {
-                                                val recovery =
-                                                    authRootViewModel.recoverLiteAfterDeviceRegistration(
-                                                        expected = captured,
-                                                        expectedRevision = beforeRevision,
-                                                        registration = registration,
-                                                    )
-                                                recovery?.recoveredContext?.takeIf { recovered ->
-                                                    recovery.cause.accountIdentity == captured.accountIdentity &&
-                                                        recovery.cause.sourceGeneration == captured.sessionGeneration &&
-                                                        recovery.cause.sourceRevision.value == beforeRevision &&
-                                                        currentSameAccountWithDfid() == recovered
-                                                }
-                                            }
-                                            else -> null
-                                        }
+                            null
+                        } else {
+                            val result = registration.ensureDeviceRegisteredForAccountWrite()
+                            com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog.emit {
+                                "LITE_PREP stage=REGISTRATION_RESULT result=$result"
+                            }
+                            when (result) {
+                                com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED,
+                                com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
+                                -> runtime.rebindRegisteredDeviceIfCurrent(captured).also { rebound ->
+                                    com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog.emit {
+                                        "LITE_PREP stage=REBIND_RESULT valid=${rebound != null}"
                                     }
+                                }
+                                else -> {
+                                    com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog.emit {
+                                        "LITE_PREP stage=REGISTRATION_REJECTED"
+                                    }
+                                    null
                                 }
                             }
                         }

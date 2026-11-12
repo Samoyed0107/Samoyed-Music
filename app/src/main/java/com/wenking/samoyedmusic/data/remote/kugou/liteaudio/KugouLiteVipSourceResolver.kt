@@ -68,6 +68,7 @@ internal data class LiteVipSourceRequest(
     val pageContext: LiteVipPageContext? = null,
     val module: String = "",
     val allowProviderFreeListenAuthorization: Boolean = false,
+    val expectedAuthContext: AuthenticatedRequestContext? = null,
 ) {
     init {
         require(module.none(Char::isISOControl))
@@ -245,6 +246,13 @@ internal class KugouLiteVipSourceResolver(
                 return failure(sourceFailure)
             }
         }
+        request.expectedAuthContext?.let { expected ->
+            if (
+                context.accountIdentity != expected.accountIdentity ||
+                context.sessionGeneration != expected.sessionGeneration ||
+                context.sessionNamespace != expected.sessionNamespace
+            ) return failure(LiteVipSourceFailure.StaleSession)
+        }
         if (context.sessionNamespace != KugouSessionNamespace.LITE ||
             context.sessionGeneration.namespace != KugouSessionNamespace.LITE
         ) {
@@ -274,7 +282,11 @@ internal class KugouLiteVipSourceResolver(
         responseFailure(privilegeResponse)?.let { sourceFailure ->
             trace(
                 LiteAudioPlaybackDiagnostics.Stage.VIP_PRIVILEGE_RESULT,
-                diagnosticTransportCategory(sourceFailure),
+                diagnosticTransportCategory(
+                    sourceFailure,
+                    fallback = privilegeResponse.failureCategory?.name
+                        ?.takeIf { it == "LOCAL_POLICY_REJECT" || it == "PROVIDER_HTTP_ERROR" } ?: "HTTP_ERROR",
+                ),
                 privilegeResponse.statusCode,
             )
             return failure(sourceFailure)
@@ -361,7 +373,11 @@ internal class KugouLiteVipSourceResolver(
             responseFailure(response)?.let { sourceFailure ->
                 trace(
                     LiteAudioPlaybackDiagnostics.Stage.VIP_ENTITLEMENT_RESULT,
-                    diagnosticTransportCategory(sourceFailure),
+                    diagnosticTransportCategory(
+                        sourceFailure,
+                        fallback = response.failureCategory?.name
+                            ?.takeIf { it == "LOCAL_POLICY_REJECT" || it == "PROVIDER_HTTP_ERROR" } ?: "HTTP_ERROR",
+                    ),
                     response.statusCode,
                 )
                 entitlementChecked = true

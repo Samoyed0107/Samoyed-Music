@@ -417,6 +417,18 @@ class ProductionAuthRuntime internal constructor(
             generationAuthority.isCurrent(context.sessionGeneration)
     }
 
+    /**
+     * Rebinds a newly registered Lite device without rotating session generation.
+     * The controller performs the exact-current check and replacement under its transition lock.
+     */
+    internal fun rebindRegisteredDeviceIfCurrent(
+        context: AuthenticatedRequestContext,
+    ): AuthenticatedRequestContext? {
+        val rebound = controller.rebindRegisteredDeviceIfCurrent(context) ?: return null
+        publishControllerState()
+        return rebound
+    }
+
     internal fun currentSessionGeneration(): SessionGeneration = generationAuthority.current()
 
     internal fun isCurrentSessionGeneration(generation: SessionGeneration): Boolean =

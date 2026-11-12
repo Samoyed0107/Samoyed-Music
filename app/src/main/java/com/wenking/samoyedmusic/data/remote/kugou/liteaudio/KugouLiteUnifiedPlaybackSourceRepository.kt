@@ -54,7 +54,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
     private val authAuthorityRevision: (() -> Long)? = null,
     private val prepareLiteDeviceWithAuthority:
         (suspend (LitePlaybackAuthAuthority?, Boolean) -> LitePlaybackDevicePreparation)? = null,
-    private val prepareLiteDevice: (suspend () -> Unit)? = null,
+    private val prepareLiteDevice: (suspend (AuthenticatedRequestContext?) -> Unit)? = null,
 ) : RemotePlaybackSourceRepository {
     override suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult {
         if (request.remoteBinding?.provenance != KugouBackendProvenance.Known(KugouBackend.LITE)) {
@@ -68,7 +68,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
         // must never let the old occurrence borrow the new account's VIP/Short authority.
         val initialGeneration = sessionGeneration?.invoke()
         val initialContext = authenticatedContext?.invoke()
-        val capturedAuthenticatedAttempt = authenticatedAttempt()
+        val capturedAuthenticatedAttempt = initialContext != null || authenticatedAttempt()
         var authorizedAuthority = initialContext?.let {
             LitePlaybackAuthAuthority(it, authAuthorityRevision?.invoke())
         }
@@ -103,7 +103,6 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             val expected = authorizedAuthority ?: return false
             val next = candidate ?: return false
             val live = currentAuthority() ?: return false
-            val receipt = next.recoveryReceipt ?: return false
             val expectedRevision = expected.revision ?: return false
             val nextRevision = next.revision ?: return false
             val expectedDfid = expected.context.deviceContext.dfid
@@ -115,6 +114,16 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                 expected.context.accountIdentity == next.context.accountIdentity &&
                     expected.context.sessionNamespace == KugouSessionNamespace.LITE &&
                     next.context.sessionNamespace == KugouSessionNamespace.LITE
+            // The functional registration path can rebind the registered device without
+            // rotating the captured session. It must be the exact live result of that rebind.
+            if (sameOwner && validDeviceMigration &&
+                expected.context.sessionGeneration == next.context.sessionGeneration &&
+                next.context == live.context && nextRevision == live.revision
+            ) {
+                authorizedAuthority = next
+                return true
+            }
+            val receipt = next.recoveryReceipt ?: return false
             val exactRecoveryCause =
                 receipt.cause.accountIdentity == expected.context.accountIdentity &&
                     receipt.cause.sourceGeneration == expected.context.sessionGeneration &&
@@ -180,9 +189,10 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                 } catch (_: Exception) {
                     return false
                 }
-                if (awaitAuthRefresh && prepared.authenticatedAuthority != null) {
+                if (prepared.authenticatedAuthority != null) {
                     acceptRegistrationMigration(prepared.authenticatedAuthority)
-                } else if (!awaitAuthRefresh && prepared.causedRegistration) {
+                }
+                if (!awaitAuthRefresh && prepared.causedRegistration) {
                     occurrenceCausedDeviceRegistration = true
                 }
                 return prepared.deviceReady
@@ -190,7 +200,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             if (awaitAuthRefresh) return false
             val prepare = prepareLiteDevice ?: return false
             return try {
-                prepare()
+                prepare(authorizedAuthority?.context)
                 true
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -204,13 +214,17 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             freeFailure: RemotePlaybackSourceFailure,
         ): LiteShortAttempt {
             val resolver = shortVip ?: return LiteShortAttempt.Unavailable
-            if (!authenticatedPathCurrent()) return LiteShortAttempt.Unavailable
+            if (!authenticatedPathCurrent()) {
+                return if (capturedAuthenticatedAttempt) LiteShortAttempt.LocalAuthorityStale
+                else LiteShortAttempt.Unavailable
+            }
             val result = resolver(
                 LiteVipSourceRequest(
                     standardRequest,
                     LiteVipQualityIntent.EXACT_MANUAL,
                     allowProviderFreeListenAuthorization =
                         freeFailure == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
+                    expectedAuthContext = authorizedAuthority?.context,
                 ),
             )
             // Local authority invalidation after dispatch is not a Provider denial. Keep the
@@ -256,7 +270,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                         // The independent Free request has already failed. Only a verified
                         // device-validation failure permits the same occurrence's Free retry.
                         if (freeFailure != RemotePlaybackSourceFailure.DeviceValidationRequired) {
-                            return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied)
+                            return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AuthRequired)
                         }
                     }
                     is LiteShortAttempt.ProviderResult -> {
@@ -290,7 +304,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                         is LiteShortAttempt.ProviderResult -> return short.value
                         LiteShortAttempt.Unavailable -> Unit
                         LiteShortAttempt.LocalAuthorityStale ->
-                            return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied)
+                            return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AuthRequired)
                     }
                 }
             }
@@ -310,21 +324,20 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                         RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK ->
                             LiteVipQualityIntent.PREFERENCE_WITH_FALLBACK
                     },
+                    expectedAuthContext = authorizedAuthority?.context,
                 ),
             )
         } else {
             LiteVipSourceResult.Failure(LiteVipSourceFailure.LoggedOut)
         }
         val vipAuthorityCurrent = authenticatedPathCurrent()
-        // A previously authenticated high-tier occurrence must not borrow a replacement
-        // account/session through a *new* Free or Short fallback request.
-        if (vipAuthorityAtDispatch && !vipAuthorityCurrent) {
-            return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied)
-        }
+        // A stale high result cannot authorize audio, while public Free remains independent.
         if (vipResult is LiteVipSourceResult.Success && vipAuthorityCurrent) {
             return RemotePlaybackSourceResult.Success(vipResult.source.playable)
         }
-        val failure = if (vipResult is LiteVipSourceResult.Success) {
+        val failure = if ((vipAuthorityAtDispatch && !vipAuthorityCurrent) ||
+            vipResult is LiteVipSourceResult.Success
+        ) {
             LiteVipSourceFailure.StaleSession
         } else {
             (vipResult as LiteVipSourceResult.Failure).failure
@@ -362,14 +375,17 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                 -> Unit
                 LiteShortAttempt.LocalAuthorityStale -> {
                     if (freeFailure != RemotePlaybackSourceFailure.DeviceValidationRequired) {
-                        return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied)
+                        return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AuthRequired)
                     }
                 }
                 is LiteShortAttempt.ProviderResult -> {
                     val value = short.value
-                    if (value is RemotePlaybackSourceResult.Success ||
-                        !shortFailureAllowsIndependentFree(value) ||
-                        freeFailure != RemotePlaybackSourceFailure.DeviceValidationRequired
+                    // Exhausted Short must preserve the high-tier failure for Cloud fallback.
+                    if ((value as? RemotePlaybackSourceResult.Failure)?.failure !=
+                        RemotePlaybackSourceFailure.SourceMissing &&
+                        (value is RemotePlaybackSourceResult.Success ||
+                            !shortFailureAllowsIndependentFree(value) ||
+                            freeFailure != RemotePlaybackSourceFailure.DeviceValidationRequired)
                     ) return value
                 }
             }
@@ -387,10 +403,14 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                     prepareDeviceIfRequired(freeFailure, awaitAuthRefresh = true)
                 }
                 when (val short = resolveShort(standardRequest, freeFailure)) {
-                    is LiteShortAttempt.ProviderResult -> return short.value
+                    is LiteShortAttempt.ProviderResult -> {
+                        if ((short.value as? RemotePlaybackSourceResult.Failure)?.failure !=
+                            RemotePlaybackSourceFailure.SourceMissing
+                        ) return short.value
+                    }
                     LiteShortAttempt.Unavailable -> Unit
                     LiteShortAttempt.LocalAuthorityStale ->
-                        return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied)
+                        return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AuthRequired)
                 }
             }
         }
@@ -415,8 +435,8 @@ internal fun LiteVipSourceFailure.toRemoteFailure(): RemotePlaybackSourceFailure
     LiteVipSourceFailure.Network -> RemotePlaybackSourceFailure.Transport(RemoteDataError.Network)
     LiteVipSourceFailure.Timeout -> RemotePlaybackSourceFailure.Transport(RemoteDataError.Timeout)
     LiteVipSourceFailure.RateLimited -> RemotePlaybackSourceFailure.Transport(RemoteDataError.RateLimited)
-    LiteVipSourceFailure.AccessDenied, LiteVipSourceFailure.StaleSession ->
-        RemotePlaybackSourceFailure.AccessDenied
+    LiteVipSourceFailure.AccessDenied -> RemotePlaybackSourceFailure.AccessDenied
+    LiteVipSourceFailure.StaleSession -> RemotePlaybackSourceFailure.AuthRequired
     is LiteVipSourceFailure.TransientAuthFailure -> RemotePlaybackSourceFailure.AuthRequired
     LiteVipSourceFailure.InsufficientEntitlement -> RemotePlaybackSourceFailure.VipRequired
     LiteVipSourceFailure.MissingContentAuthorization -> RemotePlaybackSourceFailure.CatalogRestricted

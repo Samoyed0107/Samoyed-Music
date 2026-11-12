@@ -58,9 +58,15 @@ class MvCollectWriteRepositoryTest {
     @Test
     fun explicitRejectFailsButUnknownAckStaysAmbiguous() = runBlocking {
         val rejected = context("""{"status":0}""")
-        assertTrue(
-            repository(sequenceReader(MvCollectState.NotCollected, MvCollectState.NotCollected))
-                .collect(rejected.context, target()) is MvCollectWriteOutcome.Failed,
+        val rejectedOutcome = repository(
+            sequenceReader(MvCollectState.NotCollected, MvCollectState.NotCollected),
+        ).collect(rejected.context, target())
+        assertEquals(
+            MvCollectWriteOutcome.Failed(
+                MvCollectWriteFailure.ExplicitProviderReject,
+                observedState = MvCollectState.NotCollected,
+            ),
+            rejectedOutcome,
         )
         val unknown = context("""{"oops":1}""")
         assertTrue(

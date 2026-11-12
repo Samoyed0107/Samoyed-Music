@@ -81,6 +81,34 @@ class LiteProductionRegistrationRecoveryTest {
         assertEquals(LiteRegistrationState.READY, coordinator.preflight())
     }
 
+    @Test fun accountWritePreparationReusesRegisteredDeviceWithoutSecond529OrAuthRefresh() = runBlocking {
+        assertTrue(
+            prefs.edit()
+                .putString("install_uuid", "registered-install")
+                .putString("mid", mid)
+                .putString("mid_provenance", "SOURCE_VERIFIED_SAMOYED")
+                .putString("dfid", "provider-issued-dfid")
+                .commit(),
+        )
+        val store = SamoyedLiteRegistrationStore(context)
+        var sends = 0
+        var authRefreshes = 0
+        val coordinator = LiteProductionRegistrationCoordinator(
+            context,
+            store,
+            Lite529RegistrationOwner(store),
+            dispatch = { sends++; error("Registered device must not send another 529") },
+            afterRegistration = { authRefreshes++ },
+        )
+
+        assertEquals(
+            LiteProductionRegistrationResult.ALREADY_REGISTERED,
+            coordinator.ensureDeviceRegisteredForAccountWrite(),
+        )
+        assertEquals(0, sends)
+        assertEquals(0, authRefreshes)
+    }
+
     @Test fun simultaneousAttemptsCannotConsumeTheSameRegistrationSlotTwice() {
         val executor = Executors.newFixedThreadPool(8)
         try {

@@ -22,7 +22,11 @@ sealed interface MvCollectOwnerState {
     data object Idle : MvCollectOwnerState
     data class Pending(val generation: Long, val target: MvCollectIdentity, val desired: MvCollectState? = null) : MvCollectOwnerState
     data class Relation(val target: MvCollectIdentity, val state: MvCollectState) : MvCollectOwnerState
-    data class Failed(val target: MvCollectIdentity, val failure: MvCollectWriteFailure) : MvCollectOwnerState
+    data class Failed(
+        val target: MvCollectIdentity,
+        val failure: MvCollectWriteFailure,
+        val observedState: MvCollectState = MvCollectState.Unknown,
+    ) : MvCollectOwnerState
     data class Ambiguous(val target: MvCollectIdentity, val observed: MvCollectState) : MvCollectOwnerState
 }
 
@@ -154,7 +158,7 @@ class MvCollectOwner(
                         rememberConfirmed(context, generation, target, observed)
                     }
                 }
-                return MvCollectOwnerState.Failed(target, outcome.failure)
+                return MvCollectOwnerState.Failed(target, outcome.failure, outcome.observedState)
             }
             is MvCollectWriteOutcome.Ambiguous -> {
                 if (outcome.observedState != MvCollectState.Unknown) {
@@ -332,6 +336,6 @@ private fun MvCollectWriteOutcome.toOwnerState(
 ): MvCollectOwnerState = when (this) {
     MvCollectWriteOutcome.NoOpAlreadySatisfied -> MvCollectOwnerState.Relation(target, noOpState)
     is MvCollectWriteOutcome.Succeeded -> MvCollectOwnerState.Relation(target, state)
-    is MvCollectWriteOutcome.Failed -> MvCollectOwnerState.Failed(target, failure)
+    is MvCollectWriteOutcome.Failed -> MvCollectOwnerState.Failed(target, failure, observedState)
     is MvCollectWriteOutcome.Ambiguous -> MvCollectOwnerState.Ambiguous(target, observedState)
 }

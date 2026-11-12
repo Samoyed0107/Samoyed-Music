@@ -67,8 +67,10 @@ private fun AuthenticatedResponse.toCloudPlaybackSyntheticFailure(): CloudPlayba
             AuthFailureDiagnosticCategory.TIMEOUT -> CloudPlaybackSourceFailure.Timeout
             AuthFailureDiagnosticCategory.AUTH -> CloudPlaybackSourceFailure.AuthRequired
             AuthFailureDiagnosticCategory.SESSION -> CloudPlaybackSourceFailure.StaleSession
-            AuthFailureDiagnosticCategory.PROVIDER -> CloudPlaybackSourceFailure.ProviderFailure(statusCode)
-            AuthFailureDiagnosticCategory.OTHER -> CloudPlaybackSourceFailure.InvalidResponse
+            AuthFailureDiagnosticCategory.PROVIDER,
+            AuthFailureDiagnosticCategory.PROVIDER_HTTP_ERROR -> CloudPlaybackSourceFailure.ProviderFailure(statusCode)
+            AuthFailureDiagnosticCategory.OTHER,
+            AuthFailureDiagnosticCategory.LOCAL_POLICY_REJECT -> CloudPlaybackSourceFailure.InvalidResponse
             null -> CloudPlaybackSourceFailure.ProviderFailure(statusCode)
         }
 
