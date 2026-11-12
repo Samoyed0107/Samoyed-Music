@@ -45,7 +45,9 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import com.wenking.samoyedmusic.feature.video.VideoCatalogCard
+import com.wenking.samoyedmusic.feature.video.videoCatalogArtworkModel
+import com.wenking.samoyedmusic.feature.video.videoCatalogGridColumns
 
 @Composable
 internal fun SearchResultsVideos(
@@ -90,11 +92,7 @@ internal fun SearchResultsVideos(
             .fillMaxWidth()
             .padding(top = KcpSpacing.md),
     ) {
-        val columnCount = when {
-            maxWidth >= 880.dp -> 4
-            maxWidth >= 640.dp -> 3
-            else -> 2
-        }
+        val columnCount = videoCatalogGridColumns(maxWidth)
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(columnCount),
@@ -155,129 +153,20 @@ private fun SearchVideoCard(
     onCanonicalVideoClick: ((SearchVideoResult) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val video = result.video
-    var artworkLoadFailed by remember(result.relationArtworkUrl) { mutableStateOf(false) }
-    val artworkModel = searchVideoArtworkModel(result.relationArtworkUrl, artworkLoadFailed)
-    val artistDisplay = video.artistDisplayNames.takeIf(List<String>::isNotEmpty)?.joinToString("、")
-
-    val cardShape = RoundedCornerShape(18.dp)
-    val cardModifier = modifier
-        .fillMaxWidth()
-        .shadow(
-            elevation = 2.dp,
-            shape = cardShape,
-            spotColor = Color(0x1F0D1A33),
-            ambientColor = Color(0x0A00A8FF),
-        )
-        .border(1.dp, Color(0xE5E0EBF5), cardShape)
-        .clip(cardShape)
-        .background(Color(0xD9FFFFFF))
-        .let { base ->
-            if (onCanonicalVideoClick != null) {
-                base
-                    .clickable(role = Role.Button) { onCanonicalVideoClick(result) }
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = "播放视频：${video.title}"
-                    }
-            } else {
-                base
-            }
-        }
-        .padding(top = 14.dp, start = 14.dp, end = 14.dp, bottom = 18.dp)
-
-    Column(
-        modifier = cardModifier,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        val coverShape = RoundedCornerShape(12.dp)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(coverShape)
-                .background(Color(0xFFF2F2F2))
-                .semantics {
-                    contentDescription = if (artworkModel != null) {
-                        "视频封面：${video.title}"
-                    } else {
-                        "视频封面不可用：${video.title}"
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (artworkModel != null) {
-                AsyncImage(
-                    model = artworkModel,
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                    onError = { artworkLoadFailed = true },
-                )
-            } else {
-                Text(
-                    text = "暂无封面",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFF73859E),
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-
-            video.durationMs
-                ?.takeIf { durationMs -> durationMs > 0L }
-                ?.let(::formatVideoDuration)
-                ?.let { duration ->
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(8.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color(0xB8000000))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    ) {
-                        Text(
-                            text = duration,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-        }
-
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = video.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = Color(0xFF111827),
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            artistDisplay?.let { artist ->
-                Text(
-                    text = artist,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFF73859E),
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
+    val click = onCanonicalVideoClick?.let { callback -> { callback(result) } }
+    VideoCatalogCard(
+        video = result.video,
+        artworkUrl = result.relationArtworkUrl,
+        onClick = click,
+        modifier = modifier,
+    )
 }
 
 internal fun searchVideoArtworkModel(
     relationArtworkUrl: String?,
     loadFailed: Boolean = false,
 ): String? {
-    if (loadFailed) return null
-    val candidate = relationArtworkUrl?.trim()?.takeIf(String::isNotEmpty) ?: return null
-    return candidate.takeIf { it.toHttpUrlOrNull() != null }
+    return videoCatalogArtworkModel(relationArtworkUrl, loadFailed)
 }
 
 @Composable

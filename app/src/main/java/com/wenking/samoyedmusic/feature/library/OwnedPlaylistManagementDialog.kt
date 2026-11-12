@@ -1,8 +1,10 @@
 package com.wenking.samoyedmusic.feature.library
 
 import android.content.Context
-import androidx.compose.foundation.background
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.scrollBy
@@ -10,28 +12,37 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
+import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistPresentation
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
+import kotlinx.coroutines.launch
 
 /** Strictly account-owned, regular, numeric provider membership identities. */
 internal fun manageableOwnedPlaylists(content: AccountLibraryPresentationState.Content?): List<AccountPlaylistPresentation> =
@@ -104,10 +115,9 @@ internal fun OwnedPlaylistDragHandle(
     val startNow = rememberUpdatedState(onStart)
     val deltaNow = rememberUpdatedState(onDelta)
     val endNow = rememberUpdatedState(onEnd)
-    Text(
-        "☰",
+    Box(
         modifier = Modifier
-            .size(48.dp)
+            .size(36.dp)
             .testTag("owned-playlist-drag-$id")
             .pointerInput(id, authority) {
                 detectDragGestures(
@@ -121,10 +131,16 @@ internal fun OwnedPlaylistDragHandle(
                         }
                     },
                 )
-            }
-            .wrapContentSize(),
-        style = MaterialTheme.typography.titleLarge,
-    )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "☰",
+            color = if (enabled) Color(0xFF66758C) else Color(0xFFCCD6E0),
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
 }
 
 internal class OwnedPlaylistLocalOrder(private val context: Context) {
@@ -185,33 +201,168 @@ internal fun OwnedPlaylistManagementDialog(
     }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
-            modifier = Modifier.fillMaxWidth(0.75f).widthIn(max = 600.dp).heightIn(max = 680.dp),
-            shape = RoundedCornerShape(20.dp),
-            color = KcpTheme.colors.surface,
+            modifier = Modifier
+                .widthIn(min = 520.dp, max = 640.dp)
+                .fillMaxWidth(0.85f)
+                .heightIn(max = 760.dp)
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            shape = RoundedCornerShape(32.dp),
+            color = Color(0xF5FFFFFF),
+            border = BorderStroke(1.2.dp, Color(0xD9D7EBFF)),
+            shadowElevation = 24.dp,
         ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("管理歌单", style = MaterialTheme.typography.titleLarge)
-                Text("仅本机排序 · 不会同步到其他设备", style = MaterialTheme.typography.bodySmall)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = available.isNotEmpty() && selected.size == available.size,
-                        onCheckedChange = { checked -> selected = if (checked) available.toSet() else emptySet() },
-                        enabled = !writePending && !submitted && available.isNotEmpty(),
+            Column(
+                modifier = Modifier
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFFFFFFFF),
+                                Color(0xF5F8FCFF),
+                            )
+                        )
                     )
-                    Text("全选（${selected.size}/${available.size}）", modifier = Modifier.weight(1f))
-                    TextButton(
-                        onClick = { confirm = true },
-                        enabled = canDelete && !writePending && !submitted && selected.isNotEmpty(),
-                    ) { Text("删除所选") }
+                    .padding(horizontal = 28.dp, vertical = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                // Header Row (Figma 1333:6302)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "管理歌单",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = Color(0xFF101829),
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clickable(role = Role.Button, onClick = close),
+                        shape = CircleShape,
+                        color = Color(0x0F14294D),
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Text(
+                                text = "✕",
+                                color = Color(0xFF66758C),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                 }
-                HorizontalDivider()
+
+                // Subtitle Helper (Figma 1333:6306)
+                Text(
+                    text = "长按拖拽调整排序，支持批量选择管理 · 仅本机排序",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = Color(0xFF66758C),
+                )
+
+                // Selection Toolbar (Figma 1333:6307)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val allSelected = available.isNotEmpty() && selected.size == available.size
+                    val selectAllEnabled = !writePending && !submitted && available.isNotEmpty()
+
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(
+                                enabled = selectAllEnabled,
+                                role = Role.Checkbox,
+                            ) {
+                                selected = if (allSelected) emptySet() else available.toSet()
+                            }
+                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(if (allSelected) Color(0xFF00A8FF) else Color(0xE5FFFFFF))
+                                .then(
+                                    if (!allSelected) {
+                                        Modifier.border(BorderStroke(1.5.dp, Color(0xFFB8CCE5)), CircleShape)
+                                    } else Modifier
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (allSelected) {
+                                Text(
+                                    text = "✓",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                        Text(
+                            text = "全选 (${selected.size}/${available.size})",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = if (selectAllEnabled) Color(0xFF1F293D) else Color(0xFF94A3B8),
+                        )
+                    }
+
+                    val canDeleteNow = canDelete && !writePending && !submitted && selected.isNotEmpty()
+                    Surface(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clickable(
+                                enabled = canDeleteNow,
+                                role = Role.Button,
+                                onClick = { confirm = true },
+                            ),
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (canDeleteNow) Color(0x14F04545) else Color(0x08F04545),
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "删除所选",
+                                color = if (canDeleteNow) Color(0xFFF04545) else Color(0x66F04545),
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    color = Color(0x1AD9E8F7),
+                    thickness = 1.dp,
+                )
+
+                // Playlist List (Figma 1333:6313)
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.weight(1f, fill = false).heightIn(min = 100.dp, max = 490.dp),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .heightIn(min = 120.dp, max = 460.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(current, key = { it }) { id ->
                         val row = owned.firstOrNull { it.routeRef.providerListId == id } ?: return@items
                         val dragging = dragId == id
+                        val isSelected = id in selected
+                        val rowSelectEnabled = !writePending && !submitted
+
                         Row(
                             modifier = Modifier
                                 .then(
@@ -225,39 +376,136 @@ internal fun OwnedPlaylistManagementDialog(
                                 .zIndex(if (dragging) 1f else 0f)
                                 .graphicsLayer {
                                     translationY = if (dragging) dragOffsetY else 0f
-                                    shadowElevation = if (dragging) 10.dp.toPx() else 0f
-                                    shape = RoundedCornerShape(10.dp)
+                                    shadowElevation = if (dragging) 12.dp.toPx() else 0f
+                                    shape = RoundedCornerShape(16.dp)
                                 }
                                 .fillMaxWidth()
-                                .height(62.dp)
-                                .then(
-                                    if (dragging) {
-                                        Modifier.background(KcpTheme.colors.surfaceElevated, RoundedCornerShape(10.dp))
-                                    } else Modifier
-                                ),
+                                .height(68.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    when {
+                                        dragging -> Color(0xF5FFFFFF)
+                                        isSelected -> Color(0xF2F0F9FF)
+                                        else -> Color(0xE5F7FBFF)
+                                    }
+                                )
+                                .border(
+                                    BorderStroke(
+                                        1.dp,
+                                        when {
+                                            dragging -> Color(0xFF00A8FF)
+                                            isSelected -> Color(0xE5BAE0FF)
+                                            else -> Color(0xB2D9E8F7)
+                                        }
+                                    ),
+                                    RoundedCornerShape(16.dp),
+                                )
+                                .padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Checkbox(
-                                checked = id in selected,
-                                onCheckedChange = { checked -> selected = if (checked) selected + id else selected - id },
-                                enabled = !writePending && !submitted,
-                            )
+                            // Selection Checkbox (Figma 1333:6428 / 1333:6464)
                             Box(
-                                modifier = Modifier.size(38.dp).background(KcpTheme.colors.surfaceElevated, RoundedCornerShape(8.dp)),
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) Color(0xFF00A8FF) else Color(0xE5FFFFFF))
+                                    .then(
+                                        if (!isSelected) {
+                                            Modifier.border(BorderStroke(1.5.dp, Color(0xFFB8CCE5)), CircleShape)
+                                        } else Modifier
+                                    )
+                                    .clickable(
+                                        enabled = rowSelectEnabled,
+                                        role = Role.Checkbox,
+                                    ) {
+                                        selected = if (isSelected) selected - id else selected + id
+                                    },
                                 contentAlignment = Alignment.Center,
-                            ) { Text("♫") }
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(row.summary.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${row.summary.songCount ?: 0} 首", style = MaterialTheme.typography.bodySmall)
+                            ) {
+                                if (isSelected) {
+                                    Text(
+                                        text = "✓",
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
                             }
+
+                            Spacer(Modifier.width(14.dp))
+
+                            // Artwork cover box (Figma 1333:6431)
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF5C8CB8), Color(0xFF4A749B))
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val artworkUrl = row.artworkUrl
+                                if (!artworkUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = artworkUrl,
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                } else {
+                                    Text(
+                                        text = "♫",
+                                        color = Color.White,
+                                        fontSize = 18.sp,
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.width(14.dp))
+
+                            // Title and count (Figma 1333:6433)
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = row.summary.title,
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = Color(0xFF101829),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${row.summary.songCount ?: 0} 首",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                    color = Color(0xFF66758C),
+                                )
+                            }
+
+                            // Rename Action (Preserved production capability)
                             TextButton(
                                 onClick = {
                                     renameTargetId = id
                                     renameText = row.summary.title
                                 },
                                 enabled = canRename && !writePending && !submitted,
-                            ) { Text("重命名") }
+                            ) {
+                                Text(
+                                    text = "重命名",
+                                    color = if (canRename && !writePending && !submitted) Color(0xFF00A8FF) else Color(0xFF94A3B8),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+
+                            Spacer(Modifier.width(4.dp))
+
+                            // Drag Handle (Figma 1333:6424)
                             OwnedPlaylistDragHandle(
                                 id = id,
                                 authority = authority,
@@ -271,7 +519,7 @@ internal fun OwnedPlaylistManagementDialog(
                                             liveOrder,
                                             id,
                                             dragOffsetY + amountY,
-                                            with(density) { 62.dp.toPx() },
+                                            with(density) { 68.dp.toPx() },
                                         )
                                         order = placement.order
                                         dragOffsetY = placement.residualPx
@@ -294,7 +542,15 @@ internal fun OwnedPlaylistManagementDialog(
                         }
                     }
                 }
-                if (!canDelete) Text("当前 Backend 不支持删除；可使用本机排序。", style = MaterialTheme.typography.bodySmall)
+
+                if (!canDelete) {
+                    Text(
+                        text = "当前 Backend 不支持删除；可使用本机排序。",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = Color(0xFF66758C),
+                    )
+                }
+
                 if (submitted) {
                     val feedback = when (writeState) {
                         is AccountWriteState.Pending, AccountWriteState.Idle ->
@@ -309,10 +565,53 @@ internal fun OwnedPlaylistManagementDialog(
                             if (submittedRename) "重命名结果不明确，请刷新账号歌单后核对，勿立即重复提交"
                             else "删除结果不明确，请刷新账号歌单后核对，勿立即重复提交"
                     }
-                    Text(feedback, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        text = feedback,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = Color(0xFF00A8FF),
+                    )
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = close, enabled = !writePending && (!submitted || writeState !is AccountWriteState.Idle)) { Text("完成") }
+
+                // Footer Row (Figma 1333:6314)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val doneEnabled = !writePending && (!submitted || writeState !is AccountWriteState.Idle)
+                    Surface(
+                        modifier = Modifier
+                            .widthIn(min = 160.dp, max = 220.dp)
+                            .height(48.dp)
+                            .clickable(
+                                enabled = doneEnabled,
+                                role = Role.Button,
+                                onClick = close,
+                            ),
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (doneEnabled) Color(0xFF00A8FF) else Color(0x4D00A8FF),
+                        border = BorderStroke(
+                            1.dp,
+                            if (doneEnabled) Color(0x73B2E5FF) else Color(0x20B2E5FF),
+                        ),
+                        shadowElevation = if (doneEnabled) 6.dp else 0.dp,
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            Text(
+                                text = "完成",
+                                color = if (doneEnabled) Color.White else Color(0xB3FFFFFF),
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         }

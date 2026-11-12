@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.profile
 import com.wenking.samoyedmusic.core.model.PlaylistSummary
 import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.feature.account.session.AccountCapability
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginOrigin
@@ -89,6 +90,36 @@ fun profileIdentityProjection(
     )
 }
 
+/**
+ * Only date formats established by the Profile parser's existing fixtures are rendered as dates.
+ * Numeric rtime/reg_time values may be epoch seconds, milliseconds, or provider-specific:
+ * without a verified live contract, do not guess their unit or turn them into an invented date.
+ */
+/**
+ * Both identity and authenticated session generation must match the current account.
+ * This keeps Favorites art/count scoped across login recovery and Standard/Lite switching.
+ */
+internal fun profileFavoriteScopeMatches(
+    authenticatedIdentity: AccountIdentity?,
+    authenticatedGeneration: SessionGeneration?,
+    libraryIdentity: AccountIdentity?,
+    libraryGeneration: SessionGeneration?,
+): Boolean = authenticatedIdentity != null &&
+    authenticatedGeneration != null &&
+    authenticatedIdentity == libraryIdentity &&
+    authenticatedGeneration == libraryGeneration
+
+internal fun profileRegistrationDateOrNull(raw: String?): String? {
+    val value = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    return when {
+        Regex("""\d{4}-\d{2}-\d{2}""").matches(value) ->
+            runCatching { java.time.LocalDate.parse(value).toString() }.getOrNull()
+        Regex("""\d{4}""").matches(value) ->
+            value.takeIf { it.toInt() in 1900..2100 }
+        else -> null
+    }
+}
+
 fun profileInformationProjection(
     accountIdentity: AccountIdentity,
     state: ProfileState,
@@ -118,7 +149,8 @@ fun profileInformationProjection(
             snapshot?.province?.takeIf(String::isNotBlank),
             snapshot?.city?.takeIf(String::isNotBlank),
         ).joinToString(" ").takeIf(String::isNotBlank)?.let { add(ProfileInformationField("地区", it)) }
-        snapshot?.registrationTime?.takeIf(String::isNotBlank)?.let { add(ProfileInformationField("注册时间", it)) }
+        profileRegistrationDateOrNull(snapshot?.registrationTime)
+            ?.let { add(ProfileInformationField("注册时间", it)) }
         snapshot?.followingCount?.let { add(ProfileInformationField("关注", it.toString())) }
         snapshot?.followerCount?.let { add(ProfileInformationField("粉丝", it.toString())) }
         snapshot?.visitorCount?.let { add(ProfileInformationField("访客", it.toString())) }

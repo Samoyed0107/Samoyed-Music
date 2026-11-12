@@ -252,7 +252,9 @@ class ArtistFollowOwner(
     }
 
     private fun mayPublish(generation: Long, captured: AuthenticatedRequestContext): Boolean =
-        operationGeneration.get() == generation && sameAuthority(captured, currentContext())
+        operationGeneration.get() == generation &&
+            currentBackendAuthorityRevision() == boundBackendAuthorityRevision &&
+            sameAuthority(captured, currentContext())
 
     private fun sameAuthority(
         captured: AuthenticatedRequestContext,

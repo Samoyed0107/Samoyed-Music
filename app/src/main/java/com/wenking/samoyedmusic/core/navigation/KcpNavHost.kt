@@ -203,6 +203,8 @@ import com.wenking.samoyedmusic.feature.playlist.resolvePlaylistDetailRouteSourc
 import com.wenking.samoyedmusic.feature.playlist.resolvePlaylistRouteAuthority
 import com.wenking.samoyedmusic.feature.playlist.preferredMyPlaylistDetailId
 import com.wenking.samoyedmusic.feature.profile.ProfileScreen
+import com.wenking.samoyedmusic.feature.profile.profileFavoriteScopeMatches
+import com.wenking.samoyedmusic.feature.profile.ProfileBackgroundVisibilityPreferenceStore
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileState
 import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryAlbumRouteKind
 import com.wenking.samoyedmusic.feature.recent.ProductionPlaybackHistoryRepositoryProvider
@@ -563,6 +565,12 @@ fun KcpNavHost(
     var playerAppearancePreference by remember(playerAppearancePreferenceStore) {
         mutableStateOf(playerAppearancePreferenceStore.read())
     }
+    val profileBackgroundVisibilityStore = remember(context.applicationContext) {
+        ProfileBackgroundVisibilityPreferenceStore(context.applicationContext)
+    }
+    var showProfileBackground by remember(profileBackgroundVisibilityStore) {
+        mutableStateOf(profileBackgroundVisibilityStore.read())
+    }
     // Phone and Pad renderers now have distinct availability signals.
     // Preserve durable appearance preference across device rotations and app restarts.
     val playerConfiguration = LocalConfiguration.current
@@ -614,6 +622,7 @@ fun KcpNavHost(
         .projectPlayerAppearance(playerAppearanceForRenderer, playerAppearanceAvailability)
         .projectPlaybackQualityPreference(globalPlaybackQualityPreference)
         .projectDefaultMusicService(kugouBackendPreference.backend)
+        .projectProfileBackgroundVisibility(showProfileBackground)
     val messageCenterState = remember { Stage1MessageCenterState() }
     val recentPlaybackStateOwner = remember(context.applicationContext) {
         RecentPlaybackStateOwner(ProductionPlaybackHistoryRepositoryProvider.get(context.applicationContext))
@@ -933,6 +942,7 @@ fun KcpNavHost(
                 musicSummary = myMusicSummary,
                 capabilityAccess = ::myCapabilityAccess,
                 accountStatusMessage = accountStatusMessage,
+                showProfileBackground = showProfileBackground,
                 onProfileClick = { navController.navigate(AppDestination.Profile.route) },
                 onMusicEntryClick = { destination -> navController.navigate(destination.route) },
                 onListeningRankClick = { navController.navigate(AppDestination.ListeningRank.route) },
@@ -1634,6 +1644,7 @@ fun KcpNavHost(
                     val pageLyricsFontEdit = action.pageLyricsFontEditOrNull()
                     val pageLyricsSizeEdit = action.pageLyricsSizeEditOrNull()
                     val playerAppearanceEdit = action.playerAppearanceEditOrNull(playerAppearanceAvailability)
+                    val profileBackgroundEdit = action.profileBackgroundVisibilityEditOrNull(showProfileBackground)
                     when {
                         backendPreferenceEdit != null -> kugouBackendPreferenceOwner.setBackend(backendPreferenceEdit)
                         playbackQualityEdit != null -> playbackQualityPreferenceOwner.setPreference(playbackQualityEdit)
@@ -1651,6 +1662,10 @@ fun KcpNavHost(
                         playerAppearanceEdit != null -> {
                             playerAppearancePreferenceStore.set(playerAppearanceEdit)
                             playerAppearancePreference = playerAppearancePreferenceStore.read()
+                        }
+                        profileBackgroundEdit != null -> {
+                            profileBackgroundVisibilityStore.set(profileBackgroundEdit)
+                            showProfileBackground = profileBackgroundVisibilityStore.read()
                         }
                         else -> settingsUiState = updateSettingsState(settingsUiState, action)
                     }
@@ -1721,11 +1736,36 @@ fun KcpNavHost(
                 profileState = privateProfileState,
                 listeningRankState = privateListeningRankState,
                 publicPlaylists = null,
+                // Reuse My/Favorites owner with BOTH verified account and session generation.
+                // Never display a previous Standard/Lite session's cover/count after account change.
+                favoriteCount = if (
+                    myCapabilityAccess(MyCapability.Favorites) == MyCapabilityAccess.Available &&
+                    profileFavoriteScopeMatches(
+                        authenticatedAccountIdentity,
+                        selectedAuthContext?.sessionGeneration,
+                        accountLibraryContent?.accountIdentity,
+                        accountLibraryContent?.sessionGeneration,
+                    )
+                ) myMusicSummary.favoriteSongCount else null,
+                favoriteArtworkUrls = if (
+                    myCapabilityAccess(MyCapability.Favorites) == MyCapabilityAccess.Available &&
+                    profileFavoriteScopeMatches(
+                        authenticatedAccountIdentity,
+                        selectedAuthContext?.sessionGeneration,
+                        accountLibraryContent?.accountIdentity,
+                        accountLibraryContent?.sessionGeneration,
+                    )
+                ) myFavoriteArtworks.filterNotNull().filter(String::isNotBlank).take(3) else emptyList(),
+                showProfileBackground = showProfileBackground,
                 capabilityAccess = myCapabilityAccess(MyCapability.Profile),
                 onBack = navController::navigateUp,
                 onLoginRequested = onLoginRequested,
                 onListeningRankClick = {
                     navController.navigate(AppDestination.ListeningRank.route)
+                },
+                onFavoriteSongsClick = {
+                    // Favorites destination owns authorization and defaults to 收藏 > 歌曲.
+                    navController.navigate(AppDestination.Favorites.route)
                 },
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
@@ -2347,6 +2387,14 @@ fun KcpNavHost(
                             AppDestination.RemoteVideoGraph.routeFor(
                                 videoRef = target.videoRef.canonicalId(),
                                 relationSongRef = target.songRef.canonicalId(),
+                            ),
+                        )
+                    },
+                    onCatalogVideoClick = { result ->
+                        navController.navigate(
+                            AppDestination.RemoteVideoGraph.routeFor(
+                                videoRef = result.video.id,
+                                relationSongRef = result.relatedSongRef?.canonicalId(),
                             ),
                         )
                     },

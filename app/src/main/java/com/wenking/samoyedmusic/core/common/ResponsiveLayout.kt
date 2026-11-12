@@ -18,20 +18,24 @@ import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 
-fun pageHorizontalPadding(windowWidth: Dp): Dp = when {
+fun pageHorizontalPadding(
+    windowWidth: Dp,
+    compactOverride: Dp? = null,
+): Dp = when {
     windowWidth >= KcpDimensions.expandedWindowWidth -> KcpDimensions.pagePaddingExpanded
     windowWidth >= KcpDimensions.mediumWindowWidth -> KcpDimensions.pagePaddingMedium
-    else -> KcpDimensions.pagePaddingCompact
+    else -> compactOverride ?: KcpDimensions.pagePaddingCompact
 }
 
 @Composable
 fun KcpPage(
     modifier: Modifier = Modifier,
     contentLane: KcpContentLane = KcpContentLane.Default,
+    compactHorizontalPadding: Dp? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val horizontalPadding = pageHorizontalPadding(maxWidth)
+        val horizontalPadding = pageHorizontalPadding(maxWidth, compactHorizontalPadding)
 
         Box(
             modifier = Modifier

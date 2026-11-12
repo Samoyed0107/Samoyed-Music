@@ -107,6 +107,8 @@ import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.account.session.toAccountSessionState
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteStateOwner
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
+import com.wenking.samoyedmusic.feature.account.write.AccountWritePublishedResult
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteOutcome
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteWriteAction
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.account.write.AccountRemotePlaylistWriteAction
@@ -159,6 +161,7 @@ import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddTargetState
 import com.wenking.samoyedmusic.feature.playlist.PlaylistAddToSurface
 import com.wenking.samoyedmusic.feature.playlist.ExistingPlaylistMembership
+import com.wenking.samoyedmusic.feature.playlist.verifiedCreatedOwnedPlaylistRoute
 import com.wenking.samoyedmusic.feature.playlist.LiteSongDownloadQualitySurface
 import com.wenking.samoyedmusic.feature.playlist.liteDownloadAuthorityGenerationOrNull
 import com.wenking.samoyedmusic.feature.playlist.isCurrentLiteDownloadAuthorityGeneration
@@ -191,6 +194,7 @@ import com.wenking.samoyedmusic.playback.PlayerController
 import com.wenking.samoyedmusic.playback.playFromLyric
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -943,6 +947,7 @@ fun SamoyedMusicApp(
     val downloadLibrary: ProductionDownloadLibrary = downloadRootViewModel
     var newPlaylistContext by remember { mutableStateOf<NewPlaylistContext?>(null) }
     var newPlaylistName by remember { mutableStateOf("") }
+    var pendingPlaylistCreateFromAdd by remember { mutableStateOf<PendingPlaylistCreateFromAdd?>(null) }
     var accountPlaylistAddRequest by remember { mutableStateOf<PlaylistAddRequest?>(null) }
     var accountPlaylistAddEvidence by remember { mutableStateOf<List<AccountWriteSong>?>(null) }
     var accountPlaylistAddEvidenceAuthority by remember { mutableStateOf<AuthenticatedRequestContext?>(null) }
@@ -1319,7 +1324,7 @@ fun SamoyedMusicApp(
             }
         }
     }
-    fun openAccountPlaylistAdd(request: PlaylistAddRequest) {
+    fun openAccountPlaylistAddWithPreferred(request: PlaylistAddRequest, preferredProviderListId: String?) {
         val content = accountLibraryContent
         val captured = authenticatedRequestContext
         val capturedBackend = selectedBackend
@@ -1331,7 +1336,8 @@ fun SamoyedMusicApp(
             return
         }
         val targets = accountOwnedAddTargets(content, authenticated = true, writePending = false)
-        if (targets.isEmpty() || request.songs.isEmpty() || request.songs.size > 30 ||
+        // An empty owned-list is a valid create-only picker state, never a valid Add target.
+        if (request.songs.isEmpty() || request.songs.size > 30 ||
             request.songs.any { song ->
                 val direct = accountPlaylistSongEvidence(content, song)
                     ?: if (liteSelected) accountLiteWriteSongEvidence(song) else null
@@ -1384,9 +1390,18 @@ fun SamoyedMusicApp(
             accountPlaylistAddEvidence = resolved.filterNotNull()
             accountPlaylistAddEvidenceAuthority = captured
             accountPlaylistAddRequest = request
-            selectedAccountOwnedRouteIds = emptySet()
+            selectedAccountOwnedRouteIds = targets.singleOrNull { target ->
+                target.routeRef.providerListId == preferredProviderListId
+            }?.let { setOf(it.routeRef.segment) }.orEmpty()
         }
     }
+    // Keep the existing one-argument function reference contract throughout Song Action routes.
+    fun openAccountPlaylistAdd(request: PlaylistAddRequest) {
+        // An explicitly new song intent supersedes any earlier deferred create return.
+        pendingPlaylistCreateFromAdd = null
+        openAccountPlaylistAddWithPreferred(request, preferredProviderListId = null)
+    }
+
     fun currentAccountLibraryPresentation(): AccountLibraryPresentationState =
         AccountLibraryPresentationState.from(
             accountLibraryStateForCurrentContext(
@@ -1394,12 +1409,90 @@ fun SamoyedMusicApp(
                 authenticatedRequestContext,
             ),
         )
+    // Resume the original song intent only after a confirmed Create and fresh Root ID
+    // re-read. Never infer provider ID by title and never auto-send an Add mutation.
+    LaunchedEffect(
+        pendingPlaylistCreateFromAdd,
+        accountWriteStateOwner.state,
+        accountLibraryContent,
+        selectedBackend,
+        backendPreference.preferenceRevision,
+    ) {
+        val pending = pendingPlaylistCreateFromAdd ?: return@LaunchedEffect
+        val origin = pending.origin
+        if (!origin.isCurrentForPlaylistCreate(
+                authenticatedRequestContext, selectedBackend, backendPreference.preferenceRevision,
+            )
+        ) {
+            pendingPlaylistCreateFromAdd = null
+            return@LaunchedEffect
+        }
+        val verifiedId = pending.expectedProviderListId
+        if (verifiedId != null) {
+            val fresh = accountLibraryContent
+            if (fresh != null && !fresh.isRefreshing &&
+                fresh.accountIdentity == origin.authority.accountIdentity &&
+                fresh.sessionGeneration == origin.authority.sessionGeneration &&
+                verifiedCreatedOwnedPlaylistRoute(
+                    verifiedId, origin.priorOwnedProviderIds, fresh.owned,
+                ) != null
+            ) {
+                pendingPlaylistCreateFromAdd = null
+                openAccountPlaylistAddWithPreferred(origin.request, verifiedId)
+            }
+            return@LaunchedEffect
+        }
+        when (val writeState = accountWriteStateOwner.state) {
+            is AccountWriteState.Succeeded -> {
+                val succeeded = (writeState.result as? AccountWritePublishedResult.Single)
+                    ?.outcome as? AccountWriteOutcome.Succeeded
+                val createdId = succeeded?.providerListId?.takeIf { id ->
+                    id.toLongOrNull()?.let { it > 0L } == true &&
+                        id !in origin.priorOwnedProviderIds
+                }
+                if (createdId != null) {
+                    pendingPlaylistCreateFromAdd = pending.copy(expectedProviderListId = createdId)
+                } else {
+                    pendingPlaylistCreateFromAdd = null
+                    snackbarHostState.showSnackbar(
+                        "歌单创建已确认，但未取得可验证的新歌单 ID，请刷新后手动选择",
+                    )
+                }
+            }
+            is AccountWriteState.Failed -> {
+                pendingPlaylistCreateFromAdd = null
+                // Reopening performs source preflight again; nothing is added automatically.
+                openAccountPlaylistAdd(origin.request)
+            }
+            is AccountWriteState.Ambiguous, is AccountWriteState.Partial -> {
+                pendingPlaylistCreateFromAdd = null
+                // The existing failure snackbar warns against blind repeat Create.
+            }
+            AccountWriteState.Idle, is AccountWriteState.Pending -> Unit
+        }
+    }
+    LaunchedEffect(pendingPlaylistCreateFromAdd?.origin) {
+        val origin = pendingPlaylistCreateFromAdd?.origin ?: return@LaunchedEffect
+        delay(60_000L)
+        if (pendingPlaylistCreateFromAdd?.origin == origin) {
+            pendingPlaylistCreateFromAdd = null
+            snackbarHostState.showSnackbar(
+                "创建后尚未确认新增歌单的权威回读，请刷新歌单后再手动添加歌曲",
+            )
+        }
+    }
     LaunchedEffect(
         selectedBackend,
         backendPreference.preferenceRevision,
         authenticatedRequestContext?.accountIdentity,
         authenticatedRequestContext?.sessionGeneration,
+        authenticatedRequestContext?.sessionNamespace,
     ) {
+        pendingPlaylistCreateFromAdd = null
+        if (newPlaylistContext is NewPlaylistContext.AddToPlaylist) {
+            newPlaylistContext = null
+            newPlaylistName = ""
+        }
         accountPlaylistAddRequest = null
         selectedAccountOwnedRouteIds = emptySet()
         accountPlaylistResolveEpoch++
@@ -1879,6 +1972,7 @@ fun SamoyedMusicApp(
                     },
                     onAddToPlaylist = ::openAccountPlaylistAdd,
                     onCreatePlaylist = {
+                        pendingPlaylistCreateFromAdd = null
                         newPlaylistName = ""
                         newPlaylistContext = NewPlaylistContext.My
                     },
@@ -2180,13 +2274,35 @@ fun SamoyedMusicApp(
                         }
                     },
                     onCreatePlaylist = {
-                        accountPlaylistAddRequest = null
-                        accountPlaylistAddEvidence = null
-                        accountPlaylistAddEvidenceAuthority = null
-                        accountPlaylistResolveEpoch++
-                        selectedAccountOwnedRouteIds = emptySet()
-                        newPlaylistName = ""
-                        newPlaylistContext = NewPlaylistContext.My
+                        val authority = accountPlaylistAddEvidenceAuthority
+                        val contentNow = accountLibraryContent
+                        val current = authenticatedRequestContext
+                        if (accountPlaylistAddRequest !== request ||
+                            authority == null || contentNow == null || current == null ||
+                            authority.accountIdentity != current.accountIdentity ||
+                            authority.sessionGeneration != current.sessionGeneration ||
+                            authority.sessionNamespace != current.sessionNamespace ||
+                            accountWritePending
+                        ) {
+                            uiScope.launch {
+                                snackbarHostState.showSnackbar("账号写入权限已变化，请重新打开添加歌单")
+                            }
+                        } else {
+                            newPlaylistContext = NewPlaylistContext.AddToPlaylist(
+                                request = request,
+                                authority = authority,
+                                backend = selectedBackend,
+                                backendRevision = backendPreference.preferenceRevision,
+                                priorOwnedProviderIds = contentNow.owned
+                                    .mapTo(linkedSetOf()) { it.routeRef.providerListId },
+                            )
+                            accountPlaylistAddRequest = null
+                            accountPlaylistAddEvidence = null
+                            accountPlaylistAddEvidenceAuthority = null
+                            accountPlaylistResolveEpoch++
+                            selectedAccountOwnedRouteIds = emptySet()
+                            newPlaylistName = ""
+                        }
                     },
                     onConfirm = {
                         val current = authenticatedRequestContext
@@ -2246,16 +2362,39 @@ fun SamoyedMusicApp(
                         }
                         val name = newPlaylistName.trim()
                         if (name.isBlank()) return@NewPlaylistSurface
+                        val addOrigin = context as? NewPlaylistContext.AddToPlaylist
+                        if (addOrigin != null && !addOrigin.isCurrentForPlaylistCreate(
+                                current, selectedBackend, backendPreference.preferenceRevision,
+                            )
+                        ) {
+                            newPlaylistContext = null
+                            newPlaylistName = ""
+                            return@NewPlaylistSurface
+                        }
                         accountWriteStateOwner.createPlaylist(
                             current,
                             CreatePlaylistCommand(name, providerPrivateFlag = 0),
                         )
+                        val admitted = accountWriteStateOwner.state is AccountWriteState.Pending
+                        if (addOrigin != null && admitted) {
+                            pendingPlaylistCreateFromAdd = PendingPlaylistCreateFromAdd(addOrigin)
+                        }
                         newPlaylistContext = null
                         newPlaylistName = ""
                     },
                     onDismiss = {
+                        val addOrigin = context as? NewPlaylistContext.AddToPlaylist
                         newPlaylistContext = null
                         newPlaylistName = ""
+                        if (addOrigin != null && addOrigin.isCurrentForPlaylistCreate(
+                                authenticatedRequestContext,
+                                selectedBackend,
+                                backendPreference.preferenceRevision,
+                            )
+                        ) {
+                            // A cancel does not create or add. Re-run the read-only song preflight.
+                            openAccountPlaylistAdd(addOrigin.request)
+                        }
                     },
                 )
             }
@@ -2263,9 +2402,33 @@ fun SamoyedMusicApp(
     }
 }
 
-private enum class NewPlaylistContext {
-    My,
+private sealed interface NewPlaylistContext {
+    data object My : NewPlaylistContext
+
+    data class AddToPlaylist(
+        val request: PlaylistAddRequest,
+        val authority: AuthenticatedRequestContext,
+        val backend: KugouBackend,
+        val backendRevision: Long,
+        val priorOwnedProviderIds: Set<String>,
+    ) : NewPlaylistContext
 }
+
+private data class PendingPlaylistCreateFromAdd(
+    val origin: NewPlaylistContext.AddToPlaylist,
+    val expectedProviderListId: String? = null,
+)
+
+private fun NewPlaylistContext.AddToPlaylist.isCurrentForPlaylistCreate(
+    current: AuthenticatedRequestContext?,
+    currentBackend: KugouBackend,
+    currentRevision: Long,
+): Boolean = current != null &&
+    backend == currentBackend &&
+    backendRevision == currentRevision &&
+    authority.accountIdentity == current.accountIdentity &&
+    authority.sessionGeneration == current.sessionGeneration &&
+    authority.sessionNamespace == current.sessionNamespace
 
 internal fun shouldShowMiniPlayer(
     currentRoute: String?,

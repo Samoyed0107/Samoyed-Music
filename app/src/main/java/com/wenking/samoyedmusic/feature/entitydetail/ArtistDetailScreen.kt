@@ -1,17 +1,23 @@
 package com.wenking.samoyedmusic.feature.entitydetail
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -20,11 +26,16 @@ import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.*
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.feature.library.components.*
 import com.wenking.samoyedmusic.feature.metadata.MetadataQualityEvidence
 import com.wenking.samoyedmusic.feature.metadata.songMetadataPresentation
 import com.wenking.samoyedmusic.feature.metadata.rememberProviderSongTruthForSongs
 import com.wenking.samoyedmusic.feature.video.SongRowMvTarget
+import com.wenking.samoyedmusic.feature.search.SearchVideoResult
+import com.wenking.samoyedmusic.feature.search.remote.defaultKugouSearchVideoRepository
+import com.wenking.samoyedmusic.feature.video.videoCatalogGridColumns
+import com.wenking.samoyedmusic.feature.video.defaultVideoRelationRepository
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
@@ -56,6 +67,7 @@ fun ArtistDetailScreen(
     onAlbumClick: (String) -> Unit,
     onVideoClick: (String) -> Unit,
     onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
+    onCatalogVideoClick: ((SearchVideoResult) -> Unit)? = null,
     isFavorite: Boolean,
     onFavoriteToggle: (() -> Unit)?,
     favoriteStatusLabel: String? = null,
@@ -78,46 +90,99 @@ fun ArtistDetailScreen(
     var introductionExpanded by rememberSaveable(detail.id) { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     val providerTruthState = rememberProviderSongTruthForSongs(detail.songs)
+    // Search-first, source-verified singer matches; no playback-source probe blocks first paint.
+    val artistVideoSearchRepository = remember { defaultKugouSearchVideoRepository() }
+    val mvRelationRepository = remember { defaultVideoRelationRepository() }
+    val isRealArtistVideo = detail.videosDeferred && onCatalogVideoClick != null
+    val videoColumns = videoCatalogGridColumns((LocalConfiguration.current.screenWidthDp - 40).coerceAtLeast(0).dp)
+    val loadedSongIds = remember(detail.songs) { detail.songs.map(Song::id) }
+    var catalogVideoRows by remember(detail.id) { mutableStateOf<List<SearchVideoResult>>(emptyList()) }
+    var catalogRequestedPage by remember(detail.id) { mutableIntStateOf(1) }
+    var catalogCompletedPage by remember(detail.id) { mutableIntStateOf(0) }
+    var catalogHasMore by remember(detail.id) { mutableStateOf(true) }
+    var catalogLoading by remember(detail.id) { mutableStateOf(false) }
+    var catalogError by remember(detail.id) { mutableStateOf<RemoteDataError?>(null) }
+    var catalogRetry by remember(detail.id) { mutableIntStateOf(0) }
+    var fallbackProcessedIds by remember(detail.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var fallbackLoading by remember(detail.id) { mutableStateOf(false) }
+    var fallbackError by remember(detail.id) { mutableStateOf<RemoteDataError?>(null) }
+    var fallbackRetry by remember(detail.id) { mutableIntStateOf(0) }
+
+    LaunchedEffect(detail.id, tab, catalogRequestedPage, catalogRetry) {
+        if (!isRealArtistVideo || tab != ArtistDetailTab.Videos ||
+            catalogCompletedPage >= catalogRequestedPage || !catalogHasMore
+        ) return@LaunchedEffect
+        val page = catalogRequestedPage
+        catalogLoading = true
+        catalogError = null
+        when (val fetched = loadArtistVideoSearchPage(
+            artistCanonicalId = detail.id,
+            artistName = detail.name,
+            page = page,
+            repository = artistVideoSearchRepository,
+        )) {
+            is RemoteDataResult.Failure -> {
+                catalogError = fetched.error
+                catalogLoading = false
+            }
+            is RemoteDataResult.Success -> {
+                // Publish real videos immediately, BEFORE possibly slow artwork/relation enrichment.
+                catalogVideoRows = mergeArtistVideoSearchRows(catalogVideoRows, fetched.value.items)
+                catalogCompletedPage = page
+                catalogHasMore = fetched.value.hasMorePages
+                catalogLoading = false
+                if (fetched.value.items.isNotEmpty()) {
+                    val enriched = enrichArtistVideoSearchArtwork(fetched.value.items, mvRelationRepository)
+                    catalogVideoRows = mergeArtistVideoSearchRows(catalogVideoRows, enriched)
+                }
+            }
+        }
+    }
+    // A bounded Song→MV fallback enriches the Artist page without serially blocking Search paint.
+    LaunchedEffect(detail.id, tab, catalogCompletedPage, catalogError, loadedSongIds, fallbackRetry) {
+        if (!isRealArtistVideo || tab != ArtistDetailTab.Videos ||
+            (catalogCompletedPage == 0 && catalogError == null) ||
+            catalogVideoRows.isNotEmpty()
+        ) return@LaunchedEffect
+        val nextSongs = detail.songs.filter { it.id !in fallbackProcessedIds }.take(40)
+        if (nextSongs.isEmpty()) return@LaunchedEffect
+        fallbackLoading = true
+        fallbackError = null
+        when (val fallback = loadArtistSongLinkedMvs(nextSongs, mvRelationRepository)) {
+            is RemoteDataResult.Failure -> fallbackError = fallback.error
+            is RemoteDataResult.Success -> {
+                fallbackProcessedIds = fallbackProcessedIds + nextSongs.map(Song::id)
+                catalogVideoRows = mergeArtistVideoSearchRows(
+                    catalogVideoRows,
+                    fallback.value.map { item ->
+                        SearchVideoResult(
+                            video = item.video,
+                            relatedSongRef = item.songRef,
+                            relationArtworkUrl = item.artworkUrl,
+                        )
+                    },
+                )
+            }
+        }
+        fallbackLoading = false
+    }
     KcpPage(modifier, KcpContentLane.Library) {
         DetailAtmosphere(Modifier.matchParentSize())
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = KcpSpacing.xs)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = KcpSpacing.xs, bottom = 96.dp)) {
             item("artist-header") {
-                BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 184.dp)) {
-                    val compact = maxWidth < 900.dp
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                        LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
-                        Spacer(Modifier.width(if (compact) KcpSpacing.sm else KcpSpacing.xl))
-                        EntityArtwork(
-                            detail.artworkIdentity ?: detail.id,
-                            detail.name,
-                            if (compact) 132.dp else 168.dp,
-                            circle = true,
-                            artworkUrl = detail.artworkUrl,
-                        )
-                        Spacer(Modifier.width(if (compact) KcpSpacing.md else KcpSpacing.xl))
-                        Column(Modifier.weight(1f).heightIn(min = 168.dp), verticalArrangement = Arrangement.Center) {
-                            Text(detail.name, style = MaterialTheme.typography.displaySmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
-                            (detail.followerLabel ?: detail.followerCount?.let { "$it 粉丝" })?.let {
-                                Text(it, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary)
-                            }
-                            detail.descriptor?.takeIf(String::isNotBlank)?.let {
-                                Text(it, style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
-                            }
-                        }
-                        DetailAction(
-                            favoriteStatusLabel ?: if (isFavorite) "已收藏" else "收藏",
-                            LibraryIconGraphic.EmptyCollection,
-                            onFavoriteToggle,
-                            emphasized = isFavorite,
-                        )
-                        LibraryCircleAction(LibraryIconGraphic.More, "歌手更多操作", { notice = "暂无更多可用操作" }, glass = false)
-                    }
-                }
+                ArtistHeroIdentityHeader(
+                    detail = detail,
+                    isFavorite = isFavorite,
+                    onFavoriteToggle = onFavoriteToggle,
+                    favoriteStatusLabel = favoriteStatusLabel,
+                    onBack = onBack,
+                    onMoreClick = { notice = "暂无更多可用操作" },
+                )
                 DetailNotice(notice)
             }
             stickyHeader("artist-tabs") {
                 Column(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {
-                    LibraryCategoryTabs(ArtistDetailTab.entries, tab, ArtistDetailTab::label, { tab = it }, Modifier.fillMaxWidth())
+                    ArtistDetailTabsBar(selectedTab = tab, onTabSelected = { tab = it })
                     if (tab == ArtistDetailTab.Songs) {
                         val playAllPreparing = playAllStatus is ArtistPlayAllStatus.Preparing
                         val playAllFailed = playAllStatus is ArtistPlayAllStatus.Error
@@ -216,14 +281,14 @@ fun ArtistDetailScreen(
                     }
                 }
                 ArtistDetailTab.Albums -> {
-                    itemsIndexed(detail.albums, key = { _, album -> album.id }) { _, album ->
-                        Row(Modifier.fillMaxWidth().height(76.dp).clickable { onAlbumClick(album.id) }, verticalAlignment = Alignment.CenterVertically) {
-                            EntityArtwork(album.id, album.title, 56.dp, artworkUrl = album.artworkUrl)
-                            Spacer(Modifier.width(KcpSpacing.md))
-                            Column {
-                                Text(album.title, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
-                                album.year?.takeIf(String::isNotBlank)?.let { Text(it, color = KcpTheme.colors.textSecondary) }
-                            }
+                    item("artist-albums-grid") {
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val columns = if (maxWidth >= 1100.dp) 5 else if (maxWidth >= 760.dp) 4 else 3
+                            ArtistAlbumsResponsiveGrid(
+                                albums = detail.albums,
+                                onAlbumClick = onAlbumClick,
+                                columns = columns,
+                            )
                         }
                     }
                     if (albumsHasMore || albumLoadMoreError != null) {
@@ -238,20 +303,92 @@ fun ArtistDetailScreen(
                     }
                 }
                 ArtistDetailTab.Videos -> {
-                    if (detail.videosDeferred) {
-                        item("artist-videos-deferred") {
-                            Text(
-                                "歌手视频当前暂不可用。",
-                                modifier = Modifier.padding(vertical = KcpSpacing.xl),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = KcpTheme.colors.textSecondary,
+                    if (isRealArtistVideo) {
+                        item("artist-videos-provenance") {
+                            Column(Modifier.fillMaxWidth().padding(vertical = KcpSpacing.md)) {
+                                Text(
+                                    text = "关联视频 · " + catalogVideoRows.size + " 个已确认结果",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = KcpTheme.colors.textPrimary,
+                                )
+                                Text(
+                                    text = "优先匹配真实视频搜索中的歌手身份；缺少结果时补充已加载歌曲的 MV 关联。不是完整官方歌手视频目录。",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = KcpTheme.colors.textSecondary,
+                                )
+                                if (catalogLoading && catalogVideoRows.isEmpty()) {
+                                    Text(
+                                        "正在加载真实视频搜索结果…",
+                                        color = KcpTheme.colors.textSecondary,
+                                        modifier = Modifier.padding(vertical = KcpSpacing.md),
+                                    )
+                                }
+                                if (catalogError != null) {
+                                    Text("视频搜索暂时失败，可重试或使用歌曲关联结果。", color = KcpTheme.colors.textSecondary)
+                                    TextButton(onClick = { catalogRetry++ }) { Text("重试视频搜索") }
+                                }
+                                if (fallbackLoading && catalogVideoRows.isEmpty()) {
+                                    Text("正在补充已加载歌曲的 MV 关联…", color = KcpTheme.colors.textSecondary)
+                                }
+                                if (fallbackError != null) {
+                                    Text("歌曲关联查询失败。", color = KcpTheme.colors.textSecondary)
+                                    TextButton(onClick = { fallbackRetry++ }) { Text("重试关联查询") }
+                                }
+                                if (!catalogLoading && !fallbackLoading && catalogVideoRows.isEmpty() &&
+                                    catalogCompletedPage > 0 && catalogError == null
+                                ) {
+                                    Text("当前已检索页面暂无确认匹配的歌手 MV，可继续搜索。", color = KcpTheme.colors.textSecondary)
+                                }
+                            }
+                        }
+                        itemsIndexed(
+                            catalogVideoRows.chunked(videoColumns),
+                            key = { _, row -> "artist-video-row-" + row.first().video.id },
+                        ) { _, row ->
+                            ArtistUnifiedVideoGridRow(
+                                items = row,
+                                columns = videoColumns,
+                                onVideoClick = { result -> onCatalogVideoClick?.invoke(result) },
                             )
                         }
+                        item("artist-videos-pagination") {
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
+                                if (catalogHasMore && catalogCompletedPage > 0) {
+                                    TextButton(
+                                        enabled = !catalogLoading,
+                                        onClick = { catalogRequestedPage = catalogCompletedPage + 1 },
+                                    ) {
+                                        Text(if (catalogLoading) "加载搜索结果中…" else "加载更多歌手相关视频")
+                                    }
+                                }
+                                if (catalogLoading && catalogVideoRows.isNotEmpty()) {
+                                    Text("正在加载更多视频…", color = KcpTheme.colors.textSecondary)
+                                }
+                                if (catalogVideoRows.isEmpty() && !fallbackLoading &&
+                                    detail.songs.any { it.id !in fallbackProcessedIds }
+                                ) {
+                                    TextButton(onClick = { fallbackRetry++ }) { Text("继续查找歌曲关联 MV") }
+                                }
+                                if (songsHasMore && onLoadMoreSongs != null) {
+                                    TextButton(
+                                        enabled = !songsLoadingMore,
+                                        onClick = onLoadMoreSongs,
+                                    ) {
+                                        Text(if (songsLoadingMore) "正在加载更多歌曲…" else "加载更多歌曲供关联查询")
+                                    }
+                                }
+                            }
+                        }
                     } else {
-                        itemsIndexed(detail.videos, key = { _, video -> video.id }) { _, video ->
-                            Row(Modifier.fillMaxWidth().height(92.dp).clickable { onVideoClick(video.id) }, verticalAlignment = Alignment.CenterVertically) {
-                                EntityArtwork(video.id, video.title, 72.dp)
-                                Spacer(Modifier.width(KcpSpacing.md)); Column { Text(video.title, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold); Text("MV · ${video.album}", color = KcpTheme.colors.textSecondary) }
+                        item("artist-videos-grid") {
+                            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                val columns = videoCatalogGridColumns(maxWidth)
+                                ArtistVideosResponsiveGrid(
+                                    videos = detail.videos,
+                                    isDeferred = detail.videosDeferred,
+                                    onVideoClick = onVideoClick,
+                                    columns = columns,
+                                )
                             }
                         }
                     }
@@ -288,22 +425,54 @@ private fun ArtistDetailsTabContent(
         val twoColumn = maxWidth >= 720.dp
         val stackedArtworkSize = minOf(maxWidth, 360.dp)
         val artwork: @Composable (Dp) -> Unit = { size ->
-            EntityArtwork(
-                identity = detail.artworkIdentity ?: detail.id,
-                label = detail.name,
-                size = size,
-                artworkUrl = detail.artworkUrl,
-                neutralFallback = neutralArtworkFallback,
-            )
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0x66FFFFFF),
+                border = BorderStroke(1.5.dp, Color(0xA6D9EDFF)),
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = 2.dp,
+                        shape = RoundedCornerShape(24.dp),
+                        spotColor = Color(0x0F0AA3ED),
+                        ambientColor = Color(0x080F1A2E),
+                    )
+                    .padding(12.dp),
+            ) {
+                EntityArtwork(
+                    identity = detail.artworkIdentity ?: detail.id,
+                    label = detail.name,
+                    size = size,
+                    artworkUrl = detail.artworkUrl,
+                    neutralFallback = neutralArtworkFallback,
+                )
+            }
         }
         val introduction: @Composable (Modifier) -> Unit = { contentModifier ->
-            ArtistIntroductionContent(
-                introduction = detail.introduction,
-                disclosure = detail.introductionDisclosure,
-                state = state,
-                onToggle = onToggle,
-                modifier = contentModifier,
-            )
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0x80FFFFFF),
+                border = BorderStroke(1.5.dp, Color(0xA6D9EDFF)),
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
+                modifier = contentModifier
+                    .shadow(
+                        elevation = 2.dp,
+                        shape = RoundedCornerShape(24.dp),
+                        spotColor = Color(0x0F0AA3ED),
+                        ambientColor = Color(0x080F1A2E),
+                    ),
+            ) {
+                ArtistIntroductionContent(
+                    introduction = detail.introduction,
+                    disclosure = detail.introductionDisclosure,
+                    state = state,
+                    onToggle = onToggle,
+                    modifier = Modifier.padding(24.dp),
+                )
+            }
         }
 
         if (twoColumn) {

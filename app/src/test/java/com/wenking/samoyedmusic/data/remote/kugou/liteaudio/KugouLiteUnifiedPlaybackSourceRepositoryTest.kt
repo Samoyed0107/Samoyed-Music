@@ -22,7 +22,10 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
+import com.wenking.samoyedmusic.feature.account.auth.AuthTransitionRevision
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.LiteRegistrationAuthRecoveryCause
+import com.wenking.samoyedmusic.feature.account.auth.LiteRegistrationAuthRecoveryReceipt
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import com.wenking.samoyedmusic.playback.isAutomaticCloudFallbackEligibleR1
 import kotlinx.coroutines.runBlocking
@@ -109,9 +112,9 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         assertEquals(0, shortCalls)
     }
 
-    @Test fun occurrenceOwned529RefreshMayAdvanceExactlyOneGenerationAndContinueShort() = runBlocking {
+    @Test fun occurrenceOwned529RecoveryReceiptAcceptsRealTwoGenerationRestoreAndContinuesShort() = runBlocking {
         val first = authContext("same-user", 20, dfid = null)
-        val refreshed = authContext("same-user", 21, dfid = "registered-dfid")
+        val refreshed = authContext("same-user", 22, dfid = "registered-dfid")
         var current: AuthenticatedRequestContext? = first
         var revision = 200L
         var freeCalls = 0
@@ -149,7 +152,22 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
                     revision++
                     LitePlaybackDevicePreparation(
                         deviceReady = true,
-                        authenticatedAuthority = LitePlaybackAuthAuthority(refreshed, revision),
+                        authenticatedAuthority = LitePlaybackAuthAuthority(
+                            refreshed,
+                            revision,
+                            LiteRegistrationAuthRecoveryReceipt(
+                                cause = LiteRegistrationAuthRecoveryCause(
+                                    accountIdentity = first.accountIdentity,
+                                    sourceGeneration = first.sessionGeneration,
+                                    sourceRevision = AuthTransitionRevision(200L),
+                                    registeredDfid = "registered-dfid",
+                                    registrationAttemptId = 1L,
+                                ),
+                                recoveryOperationId = 1L,
+                                recoveredContext = refreshed,
+                                finalRevision = AuthTransitionRevision(revision),
+                            ),
+                        ),
                     )
                 }
             },

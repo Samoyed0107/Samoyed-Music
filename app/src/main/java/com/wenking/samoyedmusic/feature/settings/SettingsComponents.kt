@@ -1,7 +1,12 @@
 package com.wenking.samoyedmusic.feature.settings
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
@@ -14,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -21,15 +27,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import com.wenking.samoyedmusic.feature.player.PlayerAppearanceAvailability
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -41,21 +48,17 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.wenking.samoyedmusic.core.design.GlassLevel
-import com.wenking.samoyedmusic.core.design.KcpDimensions
-import com.wenking.samoyedmusic.core.design.KcpGlassSurface
+import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
-import com.wenking.samoyedmusic.core.design.KcpRadii
-import com.wenking.samoyedmusic.core.design.KcpSpacing
-import com.wenking.samoyedmusic.core.design.KcpTheme
 
 @Composable
 internal fun SettingsAmbientBackground(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.background(KcpTheme.colors.background)) {
+    Canvas(modifier = modifier.background(Color(0xFFF8FCFF))) {
+        // Figma G06 ambient background: cool ice-white #F8FCFF with soft radial glows
         drawCircle(
-            color = Color(0xFFAADFFF).copy(alpha = 0.13f),
-            radius = size.minDimension * 0.50f,
+            color = Color(0xFFAADFFF).copy(alpha = 0.14f),
+            radius = size.minDimension * 0.52f,
             center = Offset(size.width * 0.16f, size.height * 0.30f),
         )
         drawCircle(
@@ -64,8 +67,8 @@ internal fun SettingsAmbientBackground(modifier: Modifier = Modifier) {
             center = Offset(size.width * 0.86f, size.height * 0.42f),
         )
         drawCircle(
-            color = Color.White.copy(alpha = 0.32f),
-            radius = size.minDimension * 0.42f,
+            color = Color.White.copy(alpha = 0.40f),
+            radius = size.minDimension * 0.44f,
             center = Offset(size.width * 0.53f, size.height * 0.78f),
         )
     }
@@ -78,16 +81,29 @@ internal fun SettingsCategoryNavigation(
     onCategorySelected: (SettingsCategory) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    KcpGlassSurface(
-        level = GlassLevel.Level2,
-        shape = RoundedCornerShape(KcpRadii.xxl),
-        modifier = modifier.fillMaxHeight(),
+    val containerShape = RoundedCornerShape(24.dp) // Figma 48px at 2.25x density
+    Surface(
+        shape = containerShape,
+        color = Color(0x9EFFFFFF), // Figma #FFFFFF9E (Milky Glass 0.62 alpha)
+        border = BorderStroke(1.dp, Color(0x8CFFFFFF)), // Figma #FFFFFF8C (subtle ice-white stroke)
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+        modifier = modifier
+            .fillMaxHeight()
+            .shadow(
+                elevation = 1.dp,
+                shape = containerShape,
+                clip = false,
+                spotColor = Color(0x060D1729),
+                ambientColor = Color(0x060D1729),
+            ),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+                .padding(horizontal = 12.dp, vertical = 16.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             categories.forEach { category ->
                 SettingsCategoryItem(
@@ -106,41 +122,64 @@ private fun SettingsCategoryItem(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(KcpRadii.pill)
-    val selectedBrush = Brush.horizontalGradient(
-        colors = listOf(
-            Color.White.copy(alpha = 0.92f),
-            KcpTheme.colors.accentSoft.copy(alpha = 0.88f),
-        ),
+    val shape = RoundedCornerShape(16.dp) // Figma 36px at 2.25x
+    val transitionDuration = 180 // Figma 180ms Smart Animate transition
+
+    val backgroundColor by animateColorAsState(
+        targetValue = if (selected) Color(0xBDFFFFFF) else Color.Transparent,
+        animationSpec = tween(durationMillis = transitionDuration, easing = FastOutSlowInEasing),
+        label = "TabBgColor",
     )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) Color(0x4240BFFA) else Color.Transparent,
+        animationSpec = tween(durationMillis = transitionDuration, easing = FastOutSlowInEasing),
+        label = "TabBorderColor",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) Color(0xFF00A8F5) else Color(0xFF64748B),
+        animationSpec = tween(durationMillis = transitionDuration, easing = FastOutSlowInEasing),
+        label = "TabContentColor",
+    )
+
+    val shadowModifier = if (selected) {
+        Modifier.shadow(
+            elevation = 2.dp,
+            shape = shape,
+            spotColor = Color(0x1400A8F5),
+            ambientColor = Color(0x1400A8F5),
+        )
+    } else {
+        Modifier
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(52.dp)
             .clip(shape)
-            .then(
-                if (selected) Modifier.background(selectedBrush, shape) else Modifier,
-            )
+            .then(shadowModifier)
+            .background(backgroundColor, shape)
+            .border(1.dp, borderColor, shape)
             .clickable(role = Role.Tab, onClick = onClick)
             .semantics {
                 role = Role.Tab
                 this.selected = selected
                 contentDescription = "设置分类：${category.label}"
             }
-            .padding(horizontal = KcpSpacing.lg),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         SettingsCategoryIcon(
             category = category,
-            tint = if (selected) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary,
-            modifier = Modifier.size(23.dp),
+            tint = contentColor,
+            modifier = Modifier.size(22.dp),
         )
         Text(
             text = category.label,
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (selected) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontSize = 17.sp,
+            color = contentColor,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
         )
     }
 }
@@ -154,15 +193,27 @@ internal fun SettingsContentPanel(
     onChoiceDismissed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    KcpGlassSurface(
-        level = GlassLevel.Level1,
-        shape = RoundedCornerShape(KcpRadii.xxl),
-        modifier = modifier.fillMaxHeight(),
+    val containerShape = RoundedCornerShape(24.dp) // Figma 48px at 2.25x
+    Surface(
+        shape = containerShape,
+        color = Color(0x9EFFFFFF), // Figma #FFFFFF9E (Milky Glass 0.62 alpha)
+        border = BorderStroke(1.dp, Color(0x8CFFFFFF)), // Figma #FFFFFF8C (subtle ice-white stroke)
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+        modifier = modifier
+            .fillMaxHeight()
+            .shadow(
+                elevation = 1.dp,
+                shape = containerShape,
+                clip = false,
+                spotColor = Color(0x060D1729),
+                ambientColor = Color(0x060D1729),
+            ),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = KcpSpacing.xl, vertical = KcpSpacing.md)
+                .padding(horizontal = 32.dp, vertical = 24.dp)
                 .verticalScroll(rememberScrollState())
                 .semantics {
                     contentDescription = "${state.selectedCategory.label}设置内容"
@@ -185,7 +236,10 @@ internal fun SettingsContentPanel(
                         onChoiceDismissed = onChoiceDismissed,
                     )
                     if (index != content.rows.lastIndex) {
-                        HorizontalDivider(color = KcpTheme.colors.divider)
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = Color(0xB2E2E8F0), // Figma #E2E8F0B2
+                        )
                     }
                 }
 
@@ -197,23 +251,51 @@ internal fun SettingsContentPanel(
 
 @Composable
 private fun SettingsDeferredContent(content: SettingsPanelContent.Deferred) {
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.xl),
-        verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+            .padding(vertical = 64.dp, horizontal = 24.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = content.title,
-            style = MaterialTheme.typography.titleLarge,
-            color = KcpTheme.colors.textPrimary,
-            fontWeight = FontWeight.Medium,
-        )
-        Text(
-            text = content.message,
-            style = MaterialTheme.typography.bodyLarge,
-            color = KcpTheme.colors.textSecondary,
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Figma Wave Badge (Node 270:1703): 5 vertical equalizer bars
+            Canvas(modifier = Modifier.size(width = 44.dp, height = 36.dp)) {
+                val stroke = 3.5.dp.toPx()
+                val w = size.width
+                val h = size.height
+                val barColor = Color(0xFF0AA4EC)
+                val bars = listOf(
+                    0.15f to 0.35f,
+                    0.32f to 0.70f,
+                    0.50f to 1.00f,
+                    0.68f to 0.70f,
+                    0.85f to 0.35f,
+                )
+                bars.forEach { (x, scale) ->
+                    drawLine(
+                        color = barColor,
+                        start = Offset(w * x, h * (0.5f - scale / 2)),
+                        end = Offset(w * x, h * (0.5f + scale / 2)),
+                        strokeWidth = stroke,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+            Text(
+                text = "${content.title}功能将在后续版本提供",
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF111827),
+            )
+            Text(
+                text = "当前版本专注基础播放体验（${content.message}）",
+                fontSize = 15.sp,
+                color = Color(0xFF64748B),
+            )
+        }
     }
 }
 
@@ -227,6 +309,7 @@ private fun SettingsRow(
     onChoiceSelected: (String) -> Unit,
     onChoiceDismissed: () -> Unit,
 ) {
+    val isInteractive = row.interaction != SettingsControlInteraction.Passive
     val interactionModifier = when (row.interaction) {
         SettingsControlInteraction.Passive -> Modifier
         SettingsControlInteraction.Toggle -> Modifier
@@ -253,36 +336,44 @@ private fun SettingsRow(
                 }
             }
     }
+
+    val minHeight = 52.dp
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (row.supportingText == null) 64.dp else 76.dp)
+            .heightIn(min = minHeight)
             .then(interactionModifier)
-            .padding(horizontal = KcpSpacing.sm),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 16.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
             Text(
                 text = row.title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = KcpTheme.colors.textPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Normal,
+                color = if (isInteractive) Color(0xFF111827) else Color(0xFF334155),
             )
-            row.supportingText?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = KcpTheme.colors.textSecondary,
-                )
-            }
         }
         Box(contentAlignment = Alignment.CenterEnd) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 if (row.value != null) {
                     Text(
                         text = row.value,
-                        modifier = Modifier.padding(end = KcpSpacing.sm),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = KcpTheme.colors.textSecondary,
+                        fontSize = 15.sp,
+                        color = if (row.interaction == SettingsControlInteraction.Passive) {
+                            Color(0xFF94A3B8)
+                        } else {
+                            Color(0xFF64748B)
+                        },
                     )
                 }
                 when (row.interaction) {
@@ -291,21 +382,22 @@ private fun SettingsRow(
                     )
 
                     SettingsControlInteraction.Choice -> KcpIcon(
-                    graphic = KcpIconGraphic.ChevronRight,
-                    tint = KcpTheme.colors.textSecondary,
-                    modifier = Modifier.size(19.dp),
-                )
+                        graphic = KcpIconGraphic.ChevronRight,
+                        tint = Color(0xFF94A3B8),
+                        modifier = Modifier.size(18.dp),
+                    )
 
                     SettingsControlInteraction.Action -> Text(
                         text = "清除",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = KcpTheme.colors.accent,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF00A8F5),
                     )
 
                     SettingsControlInteraction.Navigation -> KcpIcon(
                         graphic = KcpIconGraphic.ChevronRight,
-                        tint = KcpTheme.colors.textSecondary,
-                        modifier = Modifier.size(19.dp),
+                        tint = Color(0xFF94A3B8),
+                        modifier = Modifier.size(18.dp),
                     )
 
                     SettingsControlInteraction.Passive -> Unit
@@ -332,63 +424,138 @@ private fun SettingsChoiceCard(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val cardShape = RoundedCornerShape(16.dp) // Figma 20px at 2.25x density
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        modifier = Modifier.widthIn(min = 280.dp, max = 360.dp),
-        containerColor = KcpTheme.colors.glassStrong,
-        shape = RoundedCornerShape(KcpRadii.lg),
+        modifier = Modifier
+            .widthIn(min = 280.dp, max = 360.dp)
+            .shadow(
+                elevation = 6.dp,
+                shape = cardShape,
+                spotColor = Color(0x1A0D264D),
+                ambientColor = Color(0x0F0D264D),
+            )
+            .border(1.dp, Color(0x5940BFFA), cardShape), // Figma #40BFFA59 (soft blue border)
+        containerColor = Color(0xF7FAFCFF), // Figma #FAFCFFF0 (Milky Glass popover)
+        shape = cardShape,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
     ) {
-        options.forEach { option ->
-            DropdownMenuItem(
-                text = {
-                    Column {
+        Column(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            options.forEach { option ->
+                val isSelected = option.id == selectedOptionId
+                val itemShape = RoundedCornerShape(10.dp)
+                val itemBackground = if (isSelected) Color(0x0F00A8F5) else Color.Transparent
+
+                DropdownMenuItem(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .clip(itemShape)
+                        .background(itemBackground),
+                    text = {
                         Text(
                             text = option.label,
-                            color = if (option.available) KcpTheme.colors.textPrimary
-                            else KcpTheme.colors.textSecondary,
-                            fontWeight = if (option.id == selectedOptionId) FontWeight.SemiBold
-                            else FontWeight.Normal,
+                            color = when {
+                                !option.available -> Color(0xFF94A3B8)
+                                isSelected -> Color(0xFF00A8F5)
+                                else -> Color(0xFF111827)
+                            },
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            fontSize = 15.sp,
                         )
-                        option.supportingText?.let {
-                            Text(
-                                text = it,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = KcpTheme.colors.textSecondary,
-                            )
+                    },
+                    trailingIcon = {
+                        when {
+                            isSelected -> SettingsOptionSelectedIndicator()
+                            !option.available -> SettingsOptionUnavailableBadge()
+                            else -> SettingsOptionUnselectedIndicator()
                         }
-                    }
-                },
-                trailingIcon = {
-                    when {
-                        option.id == selectedOptionId -> Text("✓", color = KcpTheme.colors.accent)
-                        !option.available -> Text("后续版本", color = KcpTheme.colors.textSecondary)
-                    }
-                },
-                enabled = option.available,
-                onClick = { onSelect(option.id) },
+                    },
+                    enabled = option.available,
+                    onClick = { onSelect(option.id) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsOptionSelectedIndicator() {
+    // Figma Control_Selected (Node 965:5444): Cyan circle with white checkmark
+    Box(
+        modifier = Modifier
+            .size(22.dp)
+            .clip(RoundedCornerShape(100.dp))
+            .background(Color(0xFF00A8FF)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.size(10.dp, 8.dp)) {
+            val stroke = 2.dp.toPx()
+            val path = Path().apply {
+                moveTo(0f, size.height * 0.45f)
+                lineTo(size.width * 0.38f, size.height)
+                lineTo(size.width, 0f)
+            }
+            drawPath(
+                path = path,
+                color = Color.White,
+                style = Stroke(width = stroke, cap = StrokeCap.Round),
             )
         }
     }
 }
 
 @Composable
-private fun SettingsToggleIndicator(checked: Boolean) {
+private fun SettingsOptionUnselectedIndicator() {
+    // Figma Control_Disabled/Unselected radio circle (Node 965:5452)
     Box(
         modifier = Modifier
-            .size(width = 42.dp, height = 24.dp)
-            .clip(RoundedCornerShape(KcpRadii.pill))
-            .background(
-                if (checked) KcpTheme.colors.accent else KcpTheme.colors.divider,
-            )
+            .size(22.dp)
+            .clip(RoundedCornerShape(100.dp))
+            .background(Color(0xFFF1F5F9))
+            .border(1.5.dp, Color(0xFFCBD5E1), RoundedCornerShape(100.dp)),
+    )
+}
+
+@Composable
+private fun SettingsOptionUnavailableBadge() {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(Color(0xFFF1F5F9))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = "后续版本",
+            fontSize = 11.sp,
+            color = Color(0xFF94A3B8),
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+private fun SettingsToggleIndicator(checked: Boolean) {
+    val trackColor = if (checked) Color(0xFF0AA4EC) else Color(0xFFE2E8F0)
+    val alignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
+    Box(
+        modifier = Modifier
+            .size(width = 50.dp, height = 28.dp)
+            .clip(RoundedCornerShape(100.dp))
+            .background(trackColor)
             .padding(3.dp),
     ) {
         Box(
             modifier = Modifier
-                .align(if (checked) Alignment.CenterEnd else Alignment.CenterStart)
-                .size(18.dp)
-                .clip(RoundedCornerShape(KcpRadii.pill))
-                .background(Color.White),
+                .align(alignment)
+                .size(22.dp)
+                .shadow(elevation = 2.dp, shape = RoundedCornerShape(100.dp), spotColor = Color(0x3300264D))
+                .background(Color.White, RoundedCornerShape(100.dp)),
         )
     }
 }
@@ -400,7 +567,7 @@ private fun SettingsCategoryIcon(
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier) {
-        val stroke = 1.7.dp.toPx()
+        val stroke = 1.6.dp.toPx()
         val w = size.width
         val h = size.height
         fun line(start: Offset, end: Offset) = drawLine(
@@ -413,73 +580,91 @@ private fun SettingsCategoryIcon(
 
         when (category) {
             SettingsCategory.Playback -> {
-                drawCircle(tint, w * 0.38f, Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
-                drawCircle(tint, w * 0.11f, Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
-                line(Offset(w * 0.23f, h * 0.16f), Offset(w * 0.31f, h * 0.26f))
+                // Figma Icon_Playback: Outer circle + play triangle + sound indicator dots
+                drawCircle(tint, w * 0.40f, Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
+                val playPath = Path().apply {
+                    moveTo(w * 0.44f, h * 0.35f)
+                    lineTo(w * 0.64f, h * 0.50f)
+                    lineTo(w * 0.44f, h * 0.65f)
+                    close()
+                }
+                drawPath(playPath, tint)
+                drawCircle(tint, stroke * 0.7f, Offset(w * 0.22f, h * 0.28f))
+                drawCircle(tint, stroke * 0.7f, Offset(w * 0.32f, h * 0.18f))
             }
 
-            SettingsCategory.SoundEffects -> listOf(
-                0.18f to 0.54f,
-                0.34f to 0.76f,
-                0.50f to 0.42f,
-                0.66f to 0.68f,
-                0.82f to 0.50f,
-            ).forEach { (x, scale) ->
-                line(Offset(w * x, h * (0.5f - scale / 2)), Offset(w * x, h * (0.5f + scale / 2)))
+            SettingsCategory.SoundEffects -> {
+                // Figma Icon_SoundEffects: 5 vertical equalizer bars
+                listOf(
+                    0.18f to 0.28f,
+                    0.34f to 0.54f,
+                    0.50f to 0.76f,
+                    0.66f to 0.50f,
+                    0.82f to 0.22f,
+                ).forEach { (x, scale) ->
+                    line(Offset(w * x, h * (0.5f - scale / 2)), Offset(w * x, h * (0.5f + scale / 2)))
+                }
             }
 
             SettingsCategory.DownloadsAndStorage -> {
-                drawCircle(tint, w * 0.39f, Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
-                line(Offset(w * 0.5f, h * 0.22f), Offset(w * 0.5f, h * 0.64f))
-                line(Offset(w * 0.34f, h * 0.51f), Offset(w * 0.5f, h * 0.66f))
-                line(Offset(w * 0.66f, h * 0.51f), Offset(w * 0.5f, h * 0.66f))
+                // Figma Icon_DownloadStorage: Outer circle + downward arrow
+                drawCircle(tint, w * 0.40f, Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
+                line(Offset(w * 0.5f, h * 0.30f), Offset(w * 0.5f, h * 0.68f))
+                line(Offset(w * 0.36f, h * 0.54f), Offset(w * 0.5f, h * 0.68f))
+                line(Offset(w * 0.64f, h * 0.54f), Offset(w * 0.5f, h * 0.68f))
             }
 
             SettingsCategory.MusicService -> {
-                drawCircle(tint, w * 0.34f, Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
-                line(Offset(w * 0.42f, h * 0.24f), Offset(w * 0.42f, h * 0.66f))
-                line(Offset(w * 0.42f, h * 0.24f), Offset(w * 0.68f, h * 0.31f))
-                drawCircle(tint, w * 0.10f, Offset(w * 0.34f, h * 0.69f), style = Stroke(stroke))
+                // Eighth visual variant: Outer circle + musical note (stem, note head, beam)
+                drawCircle(tint, w * 0.40f, Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
+                line(Offset(w * 0.56f, h * 0.28f), Offset(w * 0.56f, h * 0.65f))
+                line(Offset(w * 0.56f, h * 0.28f), Offset(w * 0.72f, h * 0.36f))
+                drawCircle(tint, w * 0.11f, Offset(w * 0.45f, h * 0.66f))
             }
 
             SettingsCategory.Personalization -> {
-                drawCircle(tint, w * 0.36f, Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
-                line(Offset(w * 0.35f, h * 0.66f), Offset(w * 0.67f, h * 0.34f))
-                drawCircle(tint, w * 0.06f, Offset(w * 0.35f, h * 0.66f))
+                // Figma Icon_Personalization: Outer circle + diagonal control/slider
+                drawCircle(tint, w * 0.40f, Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
+                line(Offset(w * 0.30f, h * 0.70f), Offset(w * 0.70f, h * 0.30f))
+                drawCircle(tint, stroke * 1.5f, Offset(w * 0.42f, h * 0.58f))
             }
 
             SettingsCategory.LyricsAndSystem -> {
+                // Figma Icon_LyricsSystem: Speech bubble with two lines
                 val path = Path().apply {
-                    moveTo(w * 0.18f, h * 0.24f)
-                    lineTo(w * 0.82f, h * 0.24f)
+                    moveTo(w * 0.18f, h * 0.22f)
+                    lineTo(w * 0.82f, h * 0.22f)
                     lineTo(w * 0.82f, h * 0.68f)
                     lineTo(w * 0.58f, h * 0.68f)
-                    lineTo(w * 0.48f, h * 0.82f)
-                    lineTo(w * 0.44f, h * 0.68f)
+                    lineTo(w * 0.46f, h * 0.82f)
+                    lineTo(w * 0.42f, h * 0.68f)
                     lineTo(w * 0.18f, h * 0.68f)
                     close()
                 }
                 drawPath(path, tint, style = Stroke(stroke, cap = StrokeCap.Round))
-                line(Offset(w * 0.32f, h * 0.43f), Offset(w * 0.68f, h * 0.43f))
+                line(Offset(w * 0.32f, h * 0.40f), Offset(w * 0.68f, h * 0.40f))
+                line(Offset(w * 0.32f, h * 0.52f), Offset(w * 0.56f, h * 0.52f))
             }
 
             SettingsCategory.AccountAndPrivacy -> {
-                drawCircle(tint, w * 0.16f, Offset(w * 0.5f, h * 0.32f), style = Stroke(stroke))
+                // Figma Icon_AccountPrivacy: Avatar (head circle + shoulder arc)
+                drawCircle(tint, w * 0.17f, Offset(w * 0.5f, h * 0.32f), style = Stroke(stroke))
                 drawArc(
                     color = tint,
-                    startAngle = 200f,
-                    sweepAngle = 140f,
+                    startAngle = 195f,
+                    sweepAngle = 150f,
                     useCenter = false,
-                    topLeft = Offset(w * 0.18f, h * 0.46f),
-                    size = androidx.compose.ui.geometry.Size(w * 0.64f, h * 0.45f),
+                    topLeft = Offset(w * 0.20f, h * 0.48f),
+                    size = androidx.compose.ui.geometry.Size(w * 0.60f, h * 0.42f),
                     style = Stroke(stroke, cap = StrokeCap.Round),
                 )
             }
 
             SettingsCategory.About -> {
-                drawCircle(tint, w * 0.38f, Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
-                drawCircle(tint, w * 0.045f, Offset(w * 0.5f, h * 0.33f))
-                line(Offset(w * 0.5f, h * 0.47f), Offset(w * 0.5f, h * 0.68f))
+                // Figma Icon_About: Info circle (circle + dot + line)
+                drawCircle(tint, w * 0.40f, Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
+                drawCircle(tint, stroke * 0.8f, Offset(w * 0.5f, h * 0.33f))
+                line(Offset(w * 0.5f, h * 0.45f), Offset(w * 0.5f, h * 0.68f))
             }
         }
     }

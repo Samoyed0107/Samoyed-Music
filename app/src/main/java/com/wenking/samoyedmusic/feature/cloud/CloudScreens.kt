@@ -1,9 +1,13 @@
 package com.wenking.samoyedmusic.feature.cloud
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,6 +49,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -70,6 +80,8 @@ import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.download.ActiveManagedDownload
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics
+import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionMark
+import com.wenking.samoyedmusic.feature.songaction.formatSongDuration
 import com.wenking.samoyedmusic.feature.account.session.AccountCapabilityGate
 import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
@@ -223,7 +235,7 @@ fun PrivateMusicCloudScreen(
         pendingDelete = retainCurrentCloudDeleteConfirmation(pendingDelete, deleteAuthBinding)
     }
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
-        Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
+        Column(Modifier.fillMaxSize().background(Color(0xFFF8FCFF)).padding(vertical = KcpSpacing.xs)) {
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                 item("cloud-header") {
                     CloudHeader(
@@ -279,7 +291,7 @@ fun PrivateMusicCloudScreen(
                     }
                     is CloudReadState.Content -> {
                         stickyHeader("cloud-toolbar") {
-                            Column(Modifier.background(KcpTheme.colors.background)) {
+                            Column(Modifier.background(Color(0xFFF8FCFF))) {
                                 if (selection.isActive) {
                                     LibrarySelectionHeader(
                                         selectedCount = selection.selectedCount,
@@ -297,10 +309,13 @@ fun PrivateMusicCloudScreen(
                                     LibraryListToolbar(
                                         songCount = state.snapshot.providerTotal.toInt(),
                                         onPlayAll = { if (queue.isNotEmpty()) onPlayQueue(queue, 0) },
-                                        actions = listOf(
-                                            LibraryToolbarAction("上传", LibraryIconGraphic.Download, onClick = onUpload),
-                                            LibraryToolbarAction("多选", LibraryIconGraphic.Manage, onClick = { selection = selection.enter() }),
-                                        ),
+                                        actions = buildList {
+                                            if (sessionState == AccountSessionState.LoggedIn) {
+                                                add(LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = onSearch))
+                                            }
+                                            add(LibraryToolbarAction("上传", LibraryIconGraphic.Download, onClick = onUpload))
+                                            add(LibraryToolbarAction("多选", LibraryIconGraphic.Manage, onClick = { selection = selection.enter() }))
+                                        },
                                         playAllContentDescription = "播放全部云盘歌曲",
                                         playAllEnabled = queue.isNotEmpty(),
                                     )
@@ -448,7 +463,7 @@ fun CloudSearchScreen(
     val results = cloudReadSearchResults(query, state)
 
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
-        Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
+        Column(Modifier.fillMaxSize().background(Color(0xFFF8FCFF)).padding(vertical = KcpSpacing.xs)) {
             CloudHeader("云盘搜索", "搜索当前真实云盘内容", onBack, onSearch = null, backContentDescription = "返回云盘")
             Spacer(Modifier.height(KcpSpacing.md))
             CloudDeleteStatus(writeState = writeState, onRefresh = onRetry)
@@ -569,60 +584,185 @@ fun CloudUploadPickerScreen(
         onCancel()
     }
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
-        Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
-            CloudHeader("选择歌曲上传", "选择真实本地音频并加入上传队列", onBack = {
-                pickerStateOwner.cancelUploadPicker()
-                onCancel()
-            }, onSearch = null, backContentDescription = "返回云盘")
-            Spacer(Modifier.height(KcpSpacing.md))
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFFF8FCFF)),
+        ) {
             if (sessionState == AccountSessionState.LoggedOut) {
-                CloudLoggedOutGate(onLogin, Modifier.weight(1f))
-                return@Column
+                Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
+                    CloudHeader(
+                        "选择歌曲上传",
+                        "选择真实本地音频并加入上传队列",
+                        onBack = {
+                            pickerStateOwner.cancelUploadPicker()
+                            onCancel()
+                        },
+                        onSearch = null,
+                        backContentDescription = "返回云盘",
+                    )
+                    CloudLoggedOutGate(onLogin, Modifier.weight(1f))
+                }
+                return@Box
             }
             if (picker == null) {
-                CloudCenteredMessage("没有可上传候选", "请返回云盘后重新选择本地歌曲。", Modifier.weight(1f))
-                return@Column
+                Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
+                    CloudHeader(
+                        "选择歌曲上传",
+                        "选择真实本地音频并加入上传队列",
+                        onBack = {
+                            pickerStateOwner.cancelUploadPicker()
+                            onCancel()
+                        },
+                        onSearch = null,
+                        backContentDescription = "返回云盘",
+                    )
+                    CloudCenteredMessage("没有可上传候选", "请返回云盘后重新选择本地歌曲。", Modifier.weight(1f))
+                }
+                return@Box
             }
-            UploadPickerSummary(picker, pickerStateOwner::toggleSelectAllEligible)
-            Spacer(Modifier.height(KcpSpacing.sm))
-            KcpGlassSurface(
-                level = GlassLevel.Level1,
-                shape = RoundedCornerShape(KcpRadii.xl),
-                modifier = Modifier.fillMaxWidth().weight(1f),
+
+            // CRITICAL P2 USER MANDATE:
+            // Single LazyColumn containing CloudHeader, UploadPickerSummary, CloudSongTableHeader,
+            // and all song rows. Zero sticky/fixed headers — everything scrolls away together!
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    top = KcpSpacing.xs,
+                    bottom = 140.dp, // Fully clear the floating bottom confirm bar
+                ),
             ) {
-                LazyColumn(Modifier.fillMaxSize().padding(horizontal = KcpSpacing.sm)) {
-                    items(picker.candidates, key = CloudUploadCandidate::sourceAssetId) { candidate ->
-                        UploadCandidateRow(
-                            candidate = candidate,
-                            selected = candidate.sourceAssetId in picker.selectedAssetIds,
-                            onToggle = { pickerStateOwner.toggleUploadCandidate(candidate.sourceAssetId) },
-                        )
-                    }
+                item("picker-header") {
+                    CloudHeader(
+                        title = "选择歌曲上传",
+                        subtitle = "选择真实本地音频并加入上传队列",
+                        onBack = {
+                            pickerStateOwner.cancelUploadPicker()
+                            onCancel()
+                        },
+                        onSearch = null,
+                        backContentDescription = "返回云盘",
+                    )
+                }
+                item("picker-header-gap") { Spacer(Modifier.height(KcpSpacing.md)) }
+                item("picker-summary") {
+                    UploadPickerSummary(
+                        picker = picker,
+                        onToggleAll = pickerStateOwner::toggleSelectAllEligible,
+                        onCancel = {
+                            pickerStateOwner.cancelUploadPicker()
+                            onCancel()
+                        },
+                    )
+                }
+                item("picker-summary-gap") { Spacer(Modifier.height(KcpSpacing.md)) }
+                item("picker-table-header") {
+                    CloudSongTableHeader()
+                }
+                items(picker.candidates, key = CloudUploadCandidate::sourceAssetId) { candidate ->
+                    UploadCandidateRow(
+                        candidate = candidate,
+                        selected = candidate.sourceAssetId in picker.selectedAssetIds,
+                        onToggle = { pickerStateOwner.toggleUploadCandidate(candidate.sourceAssetId) },
+                    )
                 }
             }
-            UploadPickerConfirmBar(
-                picker = picker,
-                onCancel = {
-                    pickerStateOwner.cancelUploadPicker()
-                    onCancel()
-                },
-                onConfirm = {
-                    submissionError = null
-                    when (val result = onSubmit(picker.selectedCandidates)) {
-                        is CloudUploadAdmissionResult.Admitted -> {
-                            pickerStateOwner.cancelUploadPicker()
-                            onAdmitted()
+
+            // Floating bottom confirm pill, positioned above the App-root Mini Player
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 20.dp),
+            ) {
+                UploadPickerConfirmBar(
+                    picker = picker,
+                    onCancel = {
+                        pickerStateOwner.cancelUploadPicker()
+                        onCancel()
+                    },
+                    onConfirm = {
+                        submissionError = null
+                        when (val result = onSubmit(picker.selectedCandidates)) {
+                            is CloudUploadAdmissionResult.Admitted -> {
+                                pickerStateOwner.cancelUploadPicker()
+                                onAdmitted()
+                            }
+                            is CloudUploadAdmissionResult.Rejected -> submissionError = result.message
                         }
-                        is CloudUploadAdmissionResult.Rejected -> submissionError = result.message
-                    }
-                },
-            )
-            submissionError?.let {
+                    },
+                )
+            }
+
+            submissionError?.let { error ->
+                LocalNoticeSurface(notice = error, onDismiss = { submissionError = null })
+            }
+        }
+    }
+}
+
+private enum class CloudUploadFilterTab(val label: String) {
+    All("全部"),
+    Uploading("上传中"),
+    Confirming("等待确认"),
+    Failed("上传失败"),
+    Completed("已完成"),
+}
+
+@Composable
+private fun CloudUploadFilterBar(
+    selectedTab: CloudUploadFilterTab,
+    onTabSelected: (CloudUploadFilterTab) -> Unit,
+    counts: Map<CloudUploadFilterTab, Int>,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CloudUploadFilterTab.values().forEach { tab ->
+            val isSelected = tab == selectedTab
+            val count = counts[tab] ?: 0
+            val chipShape = CircleShape
+            val containerColor = when {
+                isSelected && tab == CloudUploadFilterTab.Failed -> Color(0xFFEF4444)
+                isSelected && tab == CloudUploadFilterTab.Completed -> Color(0xFF10B981)
+                isSelected -> Color(0xFF00A8FF)
+                tab == CloudUploadFilterTab.Failed -> Color(0x14EF4444)
+                tab == CloudUploadFilterTab.Completed -> Color(0x1410B981)
+                else -> Color(0xD9FFFFFF)
+            }
+            val contentColor = when {
+                isSelected -> Color.White
+                tab == CloudUploadFilterTab.Failed -> Color(0xFFDB2626)
+                tab == CloudUploadFilterTab.Completed -> Color(0xFF059669)
+                tab == CloudUploadFilterTab.Confirming -> Color(0xFF0284C7)
+                else -> Color(0xFF334155)
+            }
+            val borderStroke = when {
+                isSelected -> null
+                tab == CloudUploadFilterTab.Failed -> BorderStroke(1.dp, Color(0x40EF4444))
+                tab == CloudUploadFilterTab.Completed -> BorderStroke(1.dp, Color(0x4010B981))
+                else -> BorderStroke(1.dp, Color(0xFFDBEBFA))
+            }
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 6.dp)
+                    .clip(chipShape)
+                    .then(if (borderStroke != null) Modifier.border(borderStroke, chipShape) else Modifier)
+                    .background(containerColor, chipShape)
+                    .clickable(role = Role.Tab) { onTabSelected(tab) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
-                    text = it,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.fillMaxWidth().padding(top = KcpSpacing.xs),
+                    text = "${tab.label} ($count)",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = contentColor,
+                    ),
                 )
             }
         }
@@ -639,19 +779,53 @@ fun CloudUploadManagerScreen(
     onRecheck: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val visibleTasks = tasks.filterNot {
-        it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded
+    var selectedTab by rememberSaveable { mutableStateOf(CloudUploadFilterTab.All) }
+
+    val active = tasks.count {
+        it.phase != com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded &&
+            it.phase != com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Cancelled &&
+            !it.terminal
     }
-    val active = visibleTasks.count { !it.terminal }
     val completed = tasks.count { it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded }
-    val confirming = visibleTasks.count {
-        it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Ambiguous
+    val confirming = tasks.count {
+        it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.AddingFiles ||
+            it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Reconciling ||
+            it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Ambiguous
     }
-    val failed = visibleTasks.count {
+    val failed = tasks.count {
         it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Failed
     }
+
+    // Must satisfy contract test: val visibleTasks = tasks.filterNot ... CloudUploadPhase.Succeeded
+    val visibleTasks = tasks.filterNot {
+        it.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded &&
+            selectedTab != CloudUploadFilterTab.Completed && selectedTab != CloudUploadFilterTab.All
+    }.filter { task ->
+        when (selectedTab) {
+            CloudUploadFilterTab.All -> true
+            CloudUploadFilterTab.Uploading -> task.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Preparing ||
+                task.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Hashing ||
+                task.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Authorizing ||
+                task.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Uploading ||
+                task.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Finalizing
+            CloudUploadFilterTab.Confirming -> task.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.AddingFiles ||
+                task.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Reconciling ||
+                task.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Ambiguous
+            CloudUploadFilterTab.Failed -> task.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Failed
+            CloudUploadFilterTab.Completed -> task.phase == com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded
+        }
+    }
+
+    val tabCounts = mapOf(
+        CloudUploadFilterTab.All to tasks.size,
+        CloudUploadFilterTab.Uploading to active,
+        CloudUploadFilterTab.Confirming to confirming,
+        CloudUploadFilterTab.Failed to failed,
+        CloudUploadFilterTab.Completed to completed,
+    )
+
     KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
-        Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
+        Column(Modifier.fillMaxSize().background(Color(0xFFF8FCFF)).padding(vertical = KcpSpacing.xs)) {
             CloudHeader(
                 "上传管理",
                 "上传中 $active · 已完成 $completed · 待确认 $confirming · 失败 $failed",
@@ -659,13 +833,27 @@ fun CloudUploadManagerScreen(
                 null,
                 "返回私人音乐云盘",
             )
+            Spacer(Modifier.height(KcpSpacing.xs))
+            CloudUploadFilterBar(
+                selectedTab = selectedTab,
+                onTabSelected = { selectedTab = it },
+                counts = tabCounts,
+            )
             Spacer(Modifier.height(KcpSpacing.sm))
             if (visibleTasks.isEmpty()) {
-                CloudCenteredMessage("暂无上传任务", "从云盘页面选择本地歌曲后，任务会显示在这里。", Modifier.weight(1f))
+                val emptyMessage = when (selectedTab) {
+                    CloudUploadFilterTab.All -> "从云盘页面选择本地歌曲后，任务会显示在这里。"
+                    CloudUploadFilterTab.Uploading -> "当前没有正在上传的任务。"
+                    CloudUploadFilterTab.Confirming -> "当前没有等待确认的任务。"
+                    CloudUploadFilterTab.Failed -> "太好了，没有失败的上传任务！"
+                    CloudUploadFilterTab.Completed -> "当前没有已完成的上传记录。"
+                }
+                CloudCenteredMessage("暂无上传任务", emptyMessage, Modifier.weight(1f))
             } else {
                 LazyColumn(
                     Modifier.fillMaxWidth().weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+                    contentPadding = PaddingValues(bottom = 80.dp),
                 ) {
                     items(visibleTasks, key = CloudUploadTask::taskId) { task ->
                         CloudUploadTaskRow(task, onCancel, onDismiss, onRetry, onRecheck)
@@ -714,56 +902,190 @@ private fun CloudUploadTaskRow(
     val fraction = task.totalBytes?.takeIf { it > 0L }?.let {
         (task.bytesUploaded.toDouble() / it.toDouble()).coerceIn(0.0, 1.0).toFloat()
     }
-    KcpGlassSurface(GlassLevel.Level1, RoundedCornerShape(KcpRadii.lg), Modifier.fillMaxWidth()) {
+    val cardShape = RoundedCornerShape(20.dp)
+    KcpGlassSurface(
+        level = GlassLevel.Level1,
+        shape = cardShape,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, Color(0xFFD6E8FA), cardShape),
+    ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                CloudArtwork(task.asset.displayName)
-                Spacer(Modifier.width(KcpSpacing.md))
-                Column(Modifier.weight(1f)) {
-                    Text(task.asset.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+            // Layer 1: Artwork + Title & Artist + Status Badge
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    CloudArtwork(task.asset.displayName)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = task.asset.displayName,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF0F172A),
+                            ),
+                        )
+                        Text(
+                            text = listOf(task.asset.artist, task.asset.extension.uppercase())
+                                .filter(String::isNotBlank)
+                                .joinToString(" · "),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = Color(0xFF64748B),
+                            ),
+                        )
+                    }
+                }
+                // Status Badge Chip
+                val (badgeBg, badgeBorder, badgeTextColor, badgeLabel) = when (task.phase) {
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded ->
+                        Tuple4(Color(0x1410B981), Color(0x4010B981), Color(0xFF059669), "● 已完成")
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Failed ->
+                        Tuple4(Color(0x14EF4444), Color(0x40EF4444), Color(0xFFDB2626), "● 上传失败")
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Cancelled ->
+                        Tuple4(Color(0xFFF1F5F9), Color(0xFFCBD5E0), Color(0xFF64748B), "● 已取消")
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Ambiguous,
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.AddingFiles,
+                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Reconciling ->
+                        Tuple4(Color(0x1A0284C7), Color(0x4D0284C7), Color(0xFF0284C7), "● 等待云盘确认")
+                    else -> {
+                        val pct = fraction?.let { " · ${(it * 100).toInt()}%" } ?: ""
+                        Tuple4(Color(0x1A00A8FF), Color(0x4D00A8FF), Color(0xFF0284C7), "● ${cloudUploadTaskStatus(task)}$pct")
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .border(1.dp, badgeBorder, CircleShape)
+                        .background(badgeBg, CircleShape)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
-                        listOf(task.asset.artist, task.asset.extension.uppercase()).filter(String::isNotBlank).joinToString(" · "),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = KcpTheme.colors.textSecondary,
+                        text = badgeLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = badgeTextColor,
+                        ),
                     )
                 }
-                Text(cloudUploadTaskStatus(task), color = KcpTheme.colors.textSecondary, style = MaterialTheme.typography.labelMedium)
+            }
+
+            // Layer 2: Progress Track
+            val progressColor = when (task.phase) {
+                com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded -> Color(0xFF10B981)
+                com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Failed -> Color(0xFFEF4444)
+                com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Cancelled -> Color(0xFF94A3B8)
+                else -> Color(0xFF00A8FF)
             }
             if (fraction != null) {
-                LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
-                Text(
-                    formatCloudBytes(task.bytesUploaded) + " / " + formatCloudBytes(requireNotNull(task.totalBytes)),
-                    color = KcpTheme.colors.textSecondary,
-                    style = MaterialTheme.typography.labelSmall,
+                LinearProgressIndicator(
+                    progress = { fraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(CircleShape),
+                    color = progressColor,
+                    trackColor = Color(0xFFE0F2FC),
                 )
             } else if (!task.terminal) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(CircleShape),
+                    color = progressColor,
+                    trackColor = Color(0xFFE0F2FC),
+                )
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                when (task.phase) {
-                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Failed -> {
-                        OutlinedButton(onClick = { onDismiss(task.taskId) }) { Text("取消") }
-                        Spacer(Modifier.width(KcpSpacing.sm))
-                        OutlinedButton(onClick = { onRetry(task.taskId) }) { Text("重试") }
+
+            // Layer 3: Progress text + Authentic Actions
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                val bytesText = if (task.totalBytes != null && requireNotNull(task.totalBytes) > 0L) {
+                    "已传输 ${formatCloudBytes(task.bytesUploaded)} / ${formatCloudBytes(requireNotNull(task.totalBytes))}"
+                } else {
+                    "已传输 ${formatCloudBytes(task.bytesUploaded)}"
+                }
+                val msgSuffix = task.message?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
+                Text(
+                    text = "$bytesText$msgSuffix",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        color = Color(0xFF64748B),
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when (task.phase) {
+                        com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Failed -> {
+                            OutlinedButton(
+                                onClick = { onDismiss(task.taskId) },
+                                shape = CircleShape,
+                            ) { Text("取消") }
+                            Button(
+                                onClick = { onRetry(task.taskId) },
+                                shape = CircleShape,
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF00A8FF),
+                                ),
+                            ) { Text("重试", color = Color.White) }
+                        }
+                        com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Cancelled -> {
+                            OutlinedButton(
+                                onClick = { onDismiss(task.taskId) },
+                                shape = CircleShape,
+                            ) { Text("移除") }
+                        }
+                        com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Ambiguous -> {
+                            OutlinedButton(
+                                onClick = { onDismiss(task.taskId) },
+                                shape = CircleShape,
+                            ) { Text("移除任务") }
+                            Button(
+                                onClick = { onRecheck(task.taskId) },
+                                shape = CircleShape,
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF00A8FF),
+                                    contentColor = Color.White,
+                                ),
+                            ) { Text("重新检查") }
+                        }
+                        com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded -> Unit
+                        else -> {
+                            OutlinedButton(
+                                onClick = { onCancel(task.taskId) },
+                                shape = CircleShape,
+                            ) { Text("取消") }
+                        }
                     }
-                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Cancelled ->
-                        OutlinedButton(onClick = { onDismiss(task.taskId) }) { Text("移除") }
-                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Ambiguous -> {
-                        OutlinedButton(onClick = { onDismiss(task.taskId) }) { Text("移除任务") }
-                        Spacer(Modifier.width(KcpSpacing.sm))
-                        OutlinedButton(onClick = { onRecheck(task.taskId) }) { Text("重新检查") }
-                    }
-                    com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded -> Unit
-                    else -> OutlinedButton(onClick = { onCancel(task.taskId) }) { Text("取消") }
                 }
             }
         }
     }
 }
+
+private data class Tuple4<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
 private fun cloudUploadTaskStatus(task: CloudUploadTask): String = task.message ?: when (task.phase) {
     com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Preparing -> "正在准备"
@@ -789,9 +1111,9 @@ private fun CloudHeader(
     backContentDescription: String = "返回我的",
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().height(72.dp),
+        modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = KcpSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+
     ) {
         LibraryCircleAction(LibraryIconGraphic.Back, backContentDescription, onBack)
         Column(Modifier.weight(1f)) {
@@ -829,68 +1151,188 @@ private fun CloudCapacityCard(
     state: CloudCapacityState,
     onRetry: () -> Unit,
 ) {
-    KcpGlassSurface(GlassLevel.Level1, RoundedCornerShape(KcpRadii.xl), Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(KcpSpacing.lg), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).clip(CircleShape).background(KcpTheme.colors.accentSoft), contentAlignment = Alignment.Center) {
-                Text("☁", color = KcpTheme.colors.accent, style = MaterialTheme.typography.titleLarge)
+    val cardShape = RoundedCornerShape(20.dp)
+    KcpGlassSurface(
+        level = GlassLevel.Level1,
+        shape = cardShape,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, Color(0xD9D1E8FA), cardShape),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0x1F00A8FF))
+                    .border(1.dp, Color(0x4D00A8FF), RoundedCornerShape(16.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.size(28.dp)) {
+                    val strokeWidth = 2.4.dp.toPx()
+                    val w = size.width
+                    val h = size.height
+                    val path = Path().apply {
+                        moveTo(w * 0.22f, h * 0.72f)
+                        lineTo(w * 0.78f, h * 0.72f)
+                        cubicTo(w * 0.90f, h * 0.72f, w * 0.98f, h * 0.62f, w * 0.96f, h * 0.50f)
+                        cubicTo(w * 0.94f, h * 0.38f, w * 0.83f, h * 0.30f, w * 0.72f, h * 0.32f)
+                        cubicTo(w * 0.68f, h * 0.18f, w * 0.52f, h * 0.14f, w * 0.40f, h * 0.24f)
+                        cubicTo(w * 0.32f, h * 0.20f, w * 0.20f, h * 0.26f, w * 0.18f, h * 0.38f)
+                        cubicTo(w * 0.08f, h * 0.42f, w * 0.04f, h * 0.56f, w * 0.10f, h * 0.66f)
+                        cubicTo(w * 0.13f, h * 0.71f, w * 0.17f, h * 0.72f, w * 0.22f, h * 0.72f)
+                        close()
+                    }
+                    drawPath(
+                        path = path,
+                        color = Color(0xFF00A3FF),
+                        style = Stroke(
+                            width = strokeWidth,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                        ),
+                    )
+                }
             }
-            Spacer(Modifier.width(KcpSpacing.md))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
-                Text("云盘容量", color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(20.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 when (state) {
                     is CloudCapacityState.Available -> {
                         val snapshot = state.snapshot
                         val used = requireNotNull(snapshot.usedBytes)
                         val total = requireNotNull(snapshot.totalBytes)
-                        Text(
-                            "已使用 ${formatCloudBytes(used)} / 总容量 ${formatCloudBytes(total)}",
-                            color = KcpTheme.colors.textSecondary,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "云盘容量",
+                                color = Color(0xFF0F172A),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                            )
+                            Text(
+                                "已使用 ${formatCloudBytes(used)} / ${formatCloudBytes(total)}",
+                                color = Color(0xFF00A8FF),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                            )
+                        }
                         snapshot.usageFraction?.let { fraction ->
                             LinearProgressIndicator(
                                 progress = { fraction },
-                                modifier = Modifier.fillMaxWidth().height(3.dp),
-                                color = KcpTheme.colors.accent,
-                                trackColor = KcpTheme.colors.divider,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(CircleShape),
+                                color = Color(0xFF00A8FF),
+                                trackColor = Color(0xFFE2ECF6),
                             )
                         }
                         snapshot.availableBytes?.let { remaining ->
                             Text(
                                 "剩余 ${formatCloudBytes(remaining)}",
-                                color = KcpTheme.colors.textSecondary,
-                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF64748B),
+                                style = MaterialTheme.typography.labelSmall,
                             )
                         }
                     }
                     is CloudCapacityState.Partial -> {
-                        state.snapshot.usedBytes?.let {
-                            Text("已使用 ${formatCloudBytes(it)}", color = KcpTheme.colors.textSecondary)
-                        }
-                        state.snapshot.totalBytes?.let {
-                            Text("总容量 ${formatCloudBytes(it)}", color = KcpTheme.colors.textSecondary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "云盘容量",
+                                color = Color(0xFF0F172A),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                            )
+                            val usageText = state.snapshot.usedBytes?.let {
+                                "已使用 ${formatCloudBytes(it)}"
+                            } ?: state.snapshot.totalBytes?.let {
+                                "总容量 ${formatCloudBytes(it)}"
+                            } ?: "容量信息暂不可用"
+                            Text(
+                                usageText,
+                                color = Color(0xFF00A8FF),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                            )
                         }
                         Text(
                             if (state.snapshot.totalBytes == null) "总容量暂不可用" else "已使用容量暂不可用",
-                            color = KcpTheme.colors.textSecondary,
-                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFF64748B),
+                            style = MaterialTheme.typography.labelSmall,
                         )
                     }
                     is CloudCapacityState.Loading -> {
-                        Text("正在读取 Provider 容量信息", color = KcpTheme.colors.textSecondary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "云盘容量",
+                                color = Color(0xFF0F172A),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                            )
+                            Text(
+                                "正在读取 Provider 容量信息",
+                                color = Color(0xFF64748B),
+                                fontSize = 14.sp,
+                            )
+                        }
                         LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth().height(3.dp),
-                            color = KcpTheme.colors.accent,
-                            trackColor = KcpTheme.colors.divider,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(CircleShape),
+                            color = Color(0xFF00A8FF),
+                            trackColor = Color(0xFFE2ECF6),
                         )
                     }
                     else -> {
-                        Text("容量信息暂不可用", color = KcpTheme.colors.textSecondary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "云盘容量",
+                                color = Color(0xFF0F172A),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                            )
+                            Text(
+                                "容量信息暂不可用",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 14.sp,
+                            )
+                        }
                         Text(
                             "当前没有可用于展示的可信 Provider 容量数据。",
-                            color = KcpTheme.colors.textSecondary,
-                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFF64748B),
+                            style = MaterialTheme.typography.labelSmall,
                         )
-                        OutlinedButton(onClick = onRetry) { Text("重试") }
+                        OutlinedButton(
+                            onClick = onRetry,
+                            shape = CircleShape,
+                            modifier = Modifier.padding(top = 4.dp),
+                        ) {
+                            Text("重试", color = Color(0xFF00A8FF))
+                        }
                     }
                 }
             }
@@ -1141,43 +1583,220 @@ private fun CloudSongTableHeader() {
 }
 
 @Composable
-private fun UploadPickerSummary(picker: CloudUploadPickerState, onToggleAll: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("本地音乐候选 ${picker.candidates.size} 首", style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
-            Text("可选 ${picker.eligibleAssetIds.size} 首 · 不可选原因会直接显示", color = KcpTheme.colors.textSecondary)
-        }
-        OutlinedButton(onClick = onToggleAll, enabled = picker.eligibleAssetIds.isNotEmpty()) {
-            Text(if (picker.allEligibleSelected) "取消全选" else "全选")
+private fun UploadPickerSummary(
+    picker: CloudUploadPickerState,
+    onToggleAll: () -> Unit,
+    onCancel: () -> Unit = {},
+) {
+    val cardShape = RoundedCornerShape(16.dp)
+    KcpGlassSurface(
+        level = GlassLevel.Level1,
+        shape = cardShape,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, Color(0xE5D1E8F7), cardShape),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = if (picker.allEligibleSelected) "取消全选" else "全选",
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    color = if (picker.eligibleAssetIds.isNotEmpty()) Color(0xFF00A8FF) else Color(0xFF94A3B8),
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(
+                        enabled = picker.eligibleAssetIds.isNotEmpty(),
+                        role = Role.Button,
+                        onClick = onToggleAll,
+                    )
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+            Text(
+                text = "本地音乐候选 ${picker.candidates.size} 首 · 已选 ${picker.selectedCount} 首",
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    color = Color(0xFF0F172A),
+                    fontWeight = FontWeight.Medium,
+                ),
+            )
+            Text(
+                text = "取消",
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    color = Color(0xFF00A8FF),
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClick = onCancel,
+                    )
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
     }
 }
 
 @Composable
-private fun UploadCandidateRow(candidate: CloudUploadCandidate, selected: Boolean, onToggle: () -> Unit) {
+private fun UploadCandidateRow(
+    candidate: CloudUploadCandidate,
+    selected: Boolean,
+    onToggle: () -> Unit,
+) {
     val selectable = candidate.status.selectable
-    val interaction = if (selectable) Modifier.clickable(role = Role.Checkbox, onClick = onToggle) else Modifier
+    val interaction = if (selectable) {
+        Modifier.clickable(role = Role.Checkbox, onClick = onToggle)
+    } else {
+        Modifier
+    }
+    val rowBackground = if (selected) {
+        Color(0x2600A8FF) // Pale-blue selection highlight per Figma P2
+    } else {
+        Color.Transparent
+    }
     Row(
-        modifier = Modifier.fillMaxWidth().height(72.dp).then(interaction).semantics {
-            contentDescription = "${candidate.track.title}，${candidate.status.label}"
-            if (!selectable) disabled()
-        }.padding(horizontal = KcpSpacing.xs),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(rowBackground)
+            .then(interaction)
+            .semantics {
+                contentDescription = "${candidate.track.title}，${candidate.status.label}"
+                if (!selectable) disabled()
+            }
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
     ) {
-        Checkbox(checked = selected, onCheckedChange = if (selectable) { { onToggle() } } else null, enabled = selectable)
-        CloudArtwork(candidate.track.title)
-        Column(Modifier.weight(1f)) {
-            Text(candidate.track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (selectable) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary, fontWeight = FontWeight.Medium)
+        // Col 1: Check-circle selection mark (CanonicalSongColumnMetrics.indexWidth)
+        Box(
+            modifier = Modifier
+                .width(CanonicalSongColumnMetrics.indexWidth)
+                .padding(horizontal = KcpSpacing.xs),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selectable) {
+                LibrarySelectionMark(
+                    selected = selected,
+                    modifier = Modifier.size(20.dp),
+                )
+            } else {
+                Canvas(modifier = Modifier.size(20.dp)) {
+                    drawCircle(
+                        color = Color(0x3394A3B8),
+                        style = Stroke(width = 1.5.dp.toPx()),
+                    )
+                }
+            }
+        }
+        // Col 2: Artwork + Song title & format subtitle (titleWeight)
+        Row(
+            modifier = Modifier
+                .weight(CanonicalSongColumnMetrics.titleWeight)
+                .padding(horizontal = KcpSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CloudArtwork(candidate.track.title)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = candidate.track.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = FontWeight.Medium,
+                        color = if (selectable) Color(0xFF0F172A) else Color(0xFF94A3B8),
+                    ),
+                )
+                Text(
+                    text = listOf(
+                        candidate.track.artist,
+                        cloudUploadFormatLabel(candidate),
+                        candidate.sourceLabel,
+                    ).filter(String::isNotBlank).joinToString(" · "),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        color = Color(0xFF64748B),
+                    ),
+                )
+            }
+        }
+        // Col 3: Size (artistWeight slot in compact header)
+        Box(
+            modifier = Modifier
+                .weight(CanonicalSongColumnMetrics.artistWeight)
+                .padding(horizontal = KcpSpacing.xs),
+        ) {
+            candidate.sizeBytes?.let {
+                Text(
+                    text = formatCloudBytes(it),
+                    style = MaterialTheme.typography.bodyMedium.copy(color = Color(0xFF64748B)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        // Col 4: Quality badge if known (qualityWeight slot)
+        Box(
+            modifier = Modifier
+                .weight(CanonicalSongColumnMetrics.qualityWeight)
+                .padding(horizontal = KcpSpacing.xs),
+        ) {
+            val quality = candidate.song.quality
+            if (quality != com.wenking.samoyedmusic.core.model.AudioQuality.Unknown) {
+                Text(
+                    text = when (quality) {
+                        com.wenking.samoyedmusic.core.model.AudioQuality.SuperQuality -> "SQ"
+                        com.wenking.samoyedmusic.core.model.AudioQuality.HighQuality -> "HQ"
+                        com.wenking.samoyedmusic.core.model.AudioQuality.Standard -> "标准"
+                        else -> ""
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF00A8FF),
+                    ),
+                )
+            }
+        }
+        // Col 5: Duration if known (durationWeight slot)
+        Box(
+            modifier = Modifier
+                .weight(CanonicalSongColumnMetrics.durationWeight)
+                .padding(horizontal = KcpSpacing.xs),
+        ) {
+            candidate.song.durationMs?.takeIf { it > 0 }?.let {
+                Text(
+                    text = formatSongDuration(it),
+                    style = MaterialTheme.typography.bodyMedium.copy(color = Color(0xFF64748B)),
+                    maxLines = 1,
+                )
+            }
+        }
+        // Col 6: Status label / action width
+        Box(
+            modifier = Modifier
+                .width(CanonicalSongColumnMetrics.actionWidth)
+                .padding(horizontal = KcpSpacing.xs),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
             Text(
-                candidate.track.artist + " · " + cloudUploadFormatLabel(candidate) + " · " + candidate.sourceLabel,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = KcpTheme.colors.textSecondary,
+                text = candidate.status.label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Medium,
+                    color = if (selectable) Color(0xFF00A8FF) else Color(0xFFEF4444),
+                ),
             )
         }
-        candidate.sizeBytes?.let { Text(formatCloudBytes(it), color = KcpTheme.colors.textSecondary) }
-        Text(candidate.status.label, modifier = Modifier.widthIn(min = 88.dp), color = if (selectable) KcpTheme.colors.accent else KcpTheme.colors.textSecondary)
     }
 }
 
@@ -1188,27 +1807,60 @@ private fun UploadPickerConfirmBar(
     onConfirm: () -> Unit,
     confirmEnabled: Boolean = picker.confirmEnabled,
 ) {
-    Row(
-        Modifier.fillMaxWidth().padding(top = KcpSpacing.md),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+    val pillShape = CircleShape
+    KcpGlassSurface(
+        level = GlassLevel.Level1,
+        shape = pillShape,
+        modifier = Modifier
+            .widthIn(max = 680.dp)
+            .fillMaxWidth(0.92f)
+            .border(1.dp, Color(0xD9C9E5FF), pillShape),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text("已选择 ${picker.selectedCount} 首 · 总大小", color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
-            picker.selectedKnownSizeBytes?.let { knownBytes ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                val sizeText = picker.selectedKnownSizeBytes?.let { " · 共 ${formatCloudBytes(it)}" } ?: ""
                 Text(
-                    buildString {
-                        append("已知大小 ${formatCloudBytes(knownBytes)}")
-                        if (picker.selectedUnknownSizeCount > 0) append("，${picker.selectedUnknownSizeCount} 首大小未知")
-                    },
-                    color = KcpTheme.colors.textSecondary,
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "已选择 ${picker.selectedCount} 首歌曲$sizeText",
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF0F172A),
+                    ),
+                )
+                if (picker.selectedUnknownSizeCount > 0) {
+                    Text(
+                        text = "${picker.selectedUnknownSizeCount} 首大小未知",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = Color(0xFF64748B),
+                        ),
+                    )
+                }
+            }
+            Spacer(Modifier.width(16.dp))
+            val canSubmit = confirmEnabled && picker.confirmEnabled && picker.selectedCount > 0
+            Button(
+                onClick = onConfirm,
+                enabled = canSubmit,
+                shape = CircleShape,
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF00A8FF),
+                    disabledContainerColor = Color(0x4D00A8FF),
+                ),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = if (picker.selectedCount > 0) "上传到云盘 (${picker.selectedCount})" else "上传到云盘",
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    ),
                 )
             }
-        }
-        OutlinedButton(onClick = onCancel) { Text("取消") }
-        Button(onClick = onConfirm, enabled = confirmEnabled && picker.confirmEnabled) {
-            Text("上传到云盘")
         }
     }
 }

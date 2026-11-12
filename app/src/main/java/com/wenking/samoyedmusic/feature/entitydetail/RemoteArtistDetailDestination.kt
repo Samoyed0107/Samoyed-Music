@@ -28,6 +28,7 @@ import com.wenking.samoyedmusic.feature.account.artist.ArtistFollowTarget
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.video.SongRowMvTarget
+import com.wenking.samoyedmusic.feature.search.SearchVideoResult
 import com.wenking.samoyedmusic.playback.PlayerUiState
 
 @Composable
@@ -40,6 +41,7 @@ internal fun RemoteArtistDetailDestination(
     onSongActionRequest: (SongActionRequest) -> Unit,
     onAlbumClick: (String) -> Unit,
     onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
+    onCatalogVideoClick: ((SearchVideoResult) -> Unit)? = null,
     favoriteOwner: ArtistFollowOwner?,
     favoriteContext: AuthenticatedRequestContext?,
     modifier: Modifier = Modifier,
@@ -110,6 +112,7 @@ internal fun RemoteArtistDetailDestination(
             onAlbumClick = onAlbumClick,
             onVideoClick = {},
             onRemoteVideoClick = onRemoteVideoClick,
+            onCatalogVideoClick = onCatalogVideoClick,
             isFavorite = favoritePresentation == ArtistFavoriteReadPresentation.Followed ||
                 favoritePresentation == ArtistFavoriteReadPresentation.PendingFollow,
             onFavoriteToggle = if (!canInteract ||

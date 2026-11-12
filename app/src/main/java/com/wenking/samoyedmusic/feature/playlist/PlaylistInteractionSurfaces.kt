@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -31,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,10 +51,13 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
@@ -301,74 +308,337 @@ internal fun PlaylistAddToSurface(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    PlaylistAdaptivePanel(windowWidthDp, onDismiss) {
-        PanelHeader(
-            title = "添加到歌单",
-            onDismiss = onDismiss,
-            trailingAction = {
-                TextButton(onClick = onCreatePlaylist) { Text("+ 新建歌单") }
-            },
-        )
-        Text(
-            "已选 $selectedSongCount 首",
-            modifier = Modifier.padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.xs),
-            style = MaterialTheme.typography.bodyMedium,
-            color = KcpTheme.colors.textSecondary,
-        )
+    PlaylistGlassModalShell(
+        windowWidthDp = windowWidthDp,
+        maxWidth = 620.dp,
+        onDismiss = onDismiss,
+    ) {
         Column(
-            Modifier
-                .heightIn(max = 300.dp)
-                .verticalScroll(rememberScrollState()),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 28.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            targets.forEach { target ->
-                val playlist = target.playlist
-                val fullyExisting = target.existingMembership == ExistingPlaylistMembership.All
-                Row(
+            // 1. Header Row (Figma 1016:5524)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "添加到歌单",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = Color(0xFF101828),
+                )
+
+                // Quick New Playlist Button (Figma 1016:5526)
+                Surface(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clickable(role = Role.Button, onClick = onCreatePlaylist),
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xF5FFFFFF),
+                    border = BorderStroke(1.dp, Color(0x4D00A8FF)),
+                    shadowElevation = 2.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "+",
+                            color = Color(0xFF00A8FF),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "新建歌单",
+                            color = Color(0xFF00A8FF),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+
+            // 2. Subtitle / Instruction (Figma 1016:5528)
+            Text(
+                text = if (selectedSongCount > 0) {
+                    "选择一个或多个可编辑歌单 · 当前已选 $selectedSongCount 首歌曲"
+                } else {
+                    "选择一个或多个可编辑歌单"
+                },
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                color = Color(0xFF6E7C8F),
+            )
+
+            // 3. Playlist List (Figma 1017:5529)
+            if (targets.isEmpty()) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(
-                            enabled = !fullyExisting,
-                            role = Role.Checkbox,
-                        ) { onTargetToggled(playlist.id) }
-                        .semantics { this.selected = target.pending || fullyExisting }
-                        .padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .height(140.dp)
+                        .background(Color(0xE5F7FBFF), RoundedCornerShape(16.dp))
+                        .border(BorderStroke(1.dp, Color(0xE5E0EBF5)), RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Checkbox(
-                        checked = target.pending || fullyExisting,
-                        enabled = !fullyExisting,
-                        onCheckedChange = null,
+                    Text(
+                        text = "暂无可添加的自建歌单，可点击右上角新建歌单",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                        color = Color(0xFF6E7C8F),
                     )
-                    Spacer(Modifier.width(KcpSpacing.sm))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            playlist.title,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = KcpTheme.colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        when (target.existingMembership) {
-                            ExistingPlaylistMembership.All -> "已包含全部"
-                            ExistingPlaylistMembership.Partial -> "已包含部分；添加时仅补齐缺少歌曲"
-                            ExistingPlaylistMembership.None -> null
-                        }?.let { membershipLabel ->
-                            Text(
-                                membershipLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = KcpTheme.colors.textSecondary,
-                            )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    targets.forEach { target ->
+                        val playlist = target.playlist
+                        val fullyExisting = target.existingMembership == ExistingPlaylistMembership.All
+                        val isSelected = target.pending || fullyExisting
+                        val rowEnabled = !fullyExisting
+
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    enabled = rowEnabled,
+                                    role = Role.Checkbox,
+                                ) { onTargetToggled(playlist.id) }
+                                .semantics { this.selected = isSelected },
+                            shape = RoundedCornerShape(16.dp),
+                            color = when {
+                                fullyExisting -> Color(0xA6F5F7FA)
+                                target.pending -> Color(0xF2F2F9FF)
+                                else -> Color(0xE5F7FBFF)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    fullyExisting -> Color(0x99E0E8F0)
+                                    target.pending -> Color(0xE5D9E8F7)
+                                    else -> Color(0xE5E0EBF5)
+                                },
+                            ),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    // Cover / Icon box (Figma 64x64)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(Color(0xFF5C8CB8), Color(0xFF4A749B))
+                                                )
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "♫",
+                                            color = Color.White,
+                                            fontSize = 20.sp,
+                                        )
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Text(
+                                            text = playlist.title,
+                                            style = MaterialTheme.typography.bodyLarge.copy(
+                                                fontSize = 16.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                            color = if (fullyExisting) Color(0xFF94A3B8) else Color(0xFF101828),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+
+                                        val detailText = when (target.existingMembership) {
+                                            ExistingPlaylistMembership.All -> "已包含全部歌曲"
+                                            ExistingPlaylistMembership.Partial -> "${playlist.songCount ?: 0} 首 · 已包含部分；添加时补齐"
+                                            ExistingPlaylistMembership.None -> "${playlist.songCount ?: 0} 首歌曲 · 可编辑"
+                                        }
+                                        Text(
+                                            text = detailText,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                            color = if (fullyExisting) Color(0xFF94A3B8) else Color(0xFF6E7C8F),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.width(12.dp))
+
+                                // Check / Selection indicator (Figma 1017:5537 / 1018:5558)
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                fullyExisting -> Color(0x66CCD6E0)
+                                                target.pending -> Color(0xFF00A8FF)
+                                                else -> Color(0xE5FFFFFF)
+                                            }
+                                        )
+                                        .then(
+                                            if (!target.pending && !fullyExisting) {
+                                                Modifier.border(BorderStroke(1.5.dp, Color(0xFFB8CCE5)), CircleShape)
+                                            } else if (fullyExisting) {
+                                                Modifier.border(BorderStroke(1.dp, Color(0xFFCCD6E0)), CircleShape)
+                                            } else Modifier
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (target.pending) {
+                                        Text(
+                                            text = "✓",
+                                            color = Color.White,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    } else if (fullyExisting) {
+                                        Text(
+                                            text = "—",
+                                            color = Color(0xFF8C9BAE),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
+
+            // 4. Footer Row (Figma 1019:5575)
+            val selectedCount = targets.count { it.pending }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (selectedCount > 0) "已选择 $selectedCount 个歌单" else "未选择歌单",
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = Color(0xFF222D3D),
+                )
+
+                val confirmEnabled = selectedCount > 0
+                Surface(
+                    modifier = Modifier
+                        .height(46.dp)
+                        .clickable(
+                            enabled = confirmEnabled,
+                            role = Role.Button,
+                            onClick = onConfirm,
+                        ),
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (confirmEnabled) Color(0xFF00A8FF) else Color(0x4D00A8FF),
+                    border = BorderStroke(
+                        1.dp,
+                        if (confirmEnabled) Color(0x73B2E5FF) else Color(0x20B2E5FF),
+                    ),
+                    shadowElevation = if (confirmEnabled) 6.dp else 0.dp,
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 36.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "添加",
+                            color = if (confirmEnabled) Color.White else Color(0xB3FFFFFF),
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        )
+                    }
+                }
+            }
         }
-        PanelActions(
-            confirmLabel = "添加",
-            confirmEnabled = targets.any(PlaylistAddTargetState::pending),
-            onConfirm = onConfirm,
-            onDismiss = onDismiss,
-        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlaylistGlassModalShell(
+    windowWidthDp: Int,
+    maxWidth: Dp,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (windowWidthDp < 600) {
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            containerColor = Color(0xF5FFFFFF),
+            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                content = content,
+            )
+        }
+    } else {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(
+                modifier = Modifier
+                    .widthIn(min = 400.dp, max = maxWidth)
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                shape = RoundedCornerShape(32.dp),
+                color = Color(0xF5FFFFFF),
+                border = BorderStroke(1.2.dp, Color(0xD9D7EBFF)),
+                shadowElevation = 24.dp,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFFFFFFFF),
+                                    Color(0xF5F8FCFF),
+                                )
+                            )
+                        ),
+                    content = content,
+                )
+            }
+        }
     }
 }
 
@@ -380,28 +650,137 @@ internal fun NewPlaylistSurface(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    PlaylistAdaptivePanel(windowWidthDp, onDismiss) {
-        PanelHeader("新建歌单", onDismiss)
-        OutlinedTextField(
-            value = name,
-            onValueChange = onNameChange,
+    PlaylistGlassModalShell(
+        windowWidthDp = windowWidthDp,
+        maxWidth = 520.dp,
+        onDismiss = onDismiss,
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.md),
-            label = { Text("歌单名称") },
-            singleLine = true,
-            supportingText = {
-                if (name.isNotEmpty() && name.trim().isEmpty()) {
-                    Text("歌单名称不能为空")
+                .padding(horizontal = 36.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(28.dp),
+        ) {
+            Text(
+                text = "新建歌单",
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = Color(0xFF101828),
+            )
+
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = onNameChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = {
+                        Text(
+                            text = "请输入歌单名称",
+                            color = Color(0xFF8C9BAE),
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp),
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color(0xF2F5F8FC),
+                        unfocusedContainerColor = Color(0xF2F5F8FC),
+                        focusedBorderColor = Color(0xFF00A8FF),
+                        unfocusedBorderColor = Color(0xD9C7DBF0),
+                        focusedTextColor = Color(0xFF101828),
+                        unfocusedTextColor = Color(0xFF101828),
+                        cursorColor = Color(0xFF00A8FF),
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (name.trim().isNotEmpty()) {
+                                onConfirm()
+                            }
+                        }
+                    ),
+                    supportingText = {
+                        if (name.isNotEmpty() && name.trim().isEmpty()) {
+                            Text(
+                                text = "歌单名称不能为空",
+                                color = Color(0xFFF04545),
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(start = 4.dp, top = 2.dp),
+                            )
+                        }
+                    },
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .widthIn(min = 130.dp, max = 180.dp)
+                        .height(48.dp)
+                        .clickable(role = Role.Button, onClick = onDismiss),
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xF5FFFFFF),
+                    border = BorderStroke(1.dp, Color(0xCCCDDCEB)),
+                    shadowElevation = 2.dp,
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Text(
+                            text = "取消",
+                            color = Color(0xFF2A3545),
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                        )
+                    }
                 }
-            },
-        )
-        PanelActions(
-            confirmLabel = "创建",
-            confirmEnabled = name.trim().isNotEmpty(),
-            onConfirm = onConfirm,
-            onDismiss = onDismiss,
-        )
+
+                val confirmEnabled = name.trim().isNotEmpty()
+                Surface(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .widthIn(min = 130.dp, max = 180.dp)
+                        .height(48.dp)
+                        .clickable(
+                            enabled = confirmEnabled,
+                            role = Role.Button,
+                            onClick = onConfirm,
+                        ),
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (confirmEnabled) Color(0xFF00A8FF) else Color(0x4D00A8FF),
+                    border = BorderStroke(
+                        1.dp,
+                        if (confirmEnabled) Color(0x73B2E5FF) else Color(0x20B2E5FF),
+                    ),
+                    shadowElevation = if (confirmEnabled) 6.dp else 0.dp,
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Text(
+                            text = "确定",
+                            color = if (confirmEnabled) Color.White else Color(0xB3FFFFFF),
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -995,7 +995,9 @@ class AccountWriteStateOwnerTest {
             ),
             currentContext = { runtime.authenticatedRequestContext },
             requestScope = this,
-            currentBackendAuthorityRevision = runtime::currentAuthTransitionRevision,
+            // Real production wiring uses backendPreferenceOwner.preferenceRevision here.
+            // Auth transition revision is a separate clock and legitimately advances g->g+2.
+            currentBackendAuthorityRevision = { 7L },
             preserveLitePreparationAuthority = { identity, sourceGeneration, current ->
                 runtime.isLiteRegistrationRecoveryContinuation(identity, sourceGeneration, current)
             },

@@ -33,7 +33,7 @@ class SettingsUiStateTest {
         assertEquals(listOf("与其它应用同时播放", "在线播放音质", "定时关闭"), titles(state, SettingsCategory.Playback))
         assertEquals(listOf("下载音质", "下载位置", "清除缓存"), titles(state, SettingsCategory.DownloadsAndStorage))
         assertEquals(listOf("默认音乐服务"), titles(state, SettingsCategory.MusicService))
-        assertEquals(listOf("主题风格", "播放器外观", "语言"), titles(state, SettingsCategory.Personalization))
+        assertEquals(listOf("主题风格", "显示个人背景图", "播放器外观", "语言"), titles(state, SettingsCategory.Personalization))
         assertEquals(listOf("使用 App 通知栏样式", "车载蓝牙歌词", "桌面歌词", "锁屏歌词", "状态栏歌词",
             "页面歌词字体", "页面歌词字号", "桌面歌词字体", "桌面歌词字号"),
             titles(state, SettingsCategory.LyricsAndSystem))

@@ -84,8 +84,7 @@ class ProviderSongRowProgressivePublishingTest {
     }
 
     @Test
-    fun overlappingIncrementalBatchesCoalesceSharedPrivilegeHashAndLateAOnlyMerges() = runBlocking {
-        val coordinator = ProviderPrivilegeLoadCoordinator()
+    fun overlappingIncrementalBatchesDoNotBlockEachOthersOptionalEnrichment() = runBlocking {
         val sharedHash = hash(92)
         val releaseA = CompletableDeferred<Unit>()
         var loaderCalls = 0
@@ -104,7 +103,7 @@ class ProviderSongRowProgressivePublishingTest {
         val a = async {
             val loaded = loadProviderSongRowTruthProgressively(
                 lookups = listOf(ProviderSongRowLookup("A", sharedHash, "100")),
-                loadPrivileges = { coordinator.load(it, loader) },
+                loadPrivileges = { loader(it) },
                 videoRepository = VideoRelationRepository { refs ->
                     releaseA.await()
                     RemoteDataResult.Success(
@@ -122,7 +121,7 @@ class ProviderSongRowProgressivePublishingTest {
         val b = async {
             val loaded = loadProviderSongRowTruthProgressively(
                 lookups = listOf(ProviderSongRowLookup("B", sharedHash, null)),
-                loadPrivileges = { coordinator.load(it, loader) },
+                loadPrivileges = { loader(it) },
                 videoRepository = VideoRelationRepository {
                     error("B has no relation ID and must not dispatch MV lookup")
                 },
@@ -133,13 +132,13 @@ class ProviderSongRowProgressivePublishingTest {
         b.await()
         assertTrue(state.containsKey("B"))
         assertFalse(a.isCompleted)
-        assertEquals(1, loaderCalls)
+        assertEquals(2, loaderCalls)
 
         releaseA.complete(Unit)
         a.await()
         assertEquals(setOf("A", "B"), state.keys)
         assertEquals(PlaybackAccess.Free, state.getValue("B").playbackAccess)
-        assertEquals(1, loaderCalls)
+        assertEquals(2, loaderCalls)
     }
 
     @Test

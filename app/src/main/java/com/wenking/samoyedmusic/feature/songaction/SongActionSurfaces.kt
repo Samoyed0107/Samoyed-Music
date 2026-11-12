@@ -31,7 +31,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -117,26 +121,20 @@ fun SongOverflowSurface(
     val compact = with(LocalDensity.current) { windowWidthPx.toDp() < 600.dp }
     val content: @Composable () -> Unit = {
         Column(
-            Modifier.widthIn(min = 280.dp, max = 340.dp).padding(vertical = 10.dp, horizontal = 10.dp),
+            Modifier
+                .widthIn(min = 280.dp, max = 340.dp)
+                .padding(vertical = 12.dp, horizontal = 12.dp)
+                .semantics {
+                    paneTitle = title
+                    contentDescription = "歌曲操作: $title"
+                },
         ) {
-            Text(
-                text = title,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                ),
-                color = Color(0xFF141F33),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            HorizontalDivider(color = Color(0xD9DBEBF5), thickness = 1.dp)
-            Spacer(modifier = Modifier.height(6.dp))
+            // Note: In floating popover (Pad), visible title header is removed to match Figma 1049:5616
+            // component authority (no duplicate header in floating menu). Spoken semantics preserved above.
             actions.forEachIndexed { index, action ->
                 if (index > 0 && actions[index - 1].group != action.group) {
                     HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                         color = Color(0xD9DBEBF5),
                         thickness = 1.dp,
                     )
@@ -149,9 +147,31 @@ fun SongOverflowSurface(
     if (compact || anchor == null) {
         ModalBottomSheet(
             onDismissRequest = onDismiss,
-            containerColor = KcpTheme.colors.glassStrong,
+            containerColor = Color(0xF5FFFFFF),
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         ) {
-            Column(Modifier.fillMaxWidth().padding(bottom = KcpSpacing.xl)) { content() }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(bottom = KcpSpacing.xl)
+            ) {
+                // In compact BottomSheet, show a clean subtle title for clarity on small screens
+                Text(
+                    text = title,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                    ),
+                    color = Color(0xFF141F33),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                HorizontalDivider(color = Color(0xD9DBEBF5), thickness = 1.dp)
+                Spacer(modifier = Modifier.height(6.dp))
+                content()
+            }
         }
     } else {
         val marginPx = with(LocalDensity.current) { KcpSpacing.sm.roundToPx() }
@@ -170,7 +190,7 @@ fun SongOverflowSurface(
                         ambientColor = Color(0x1A142E52),
                         spotColor = Color(0x1400A8FF),
                     )
-                    .border(1.dp, Color(0xD9D1E5F7), RoundedCornerShape(20.dp)),
+                    .border(1.dp, Color(0xD9D1E6F7), RoundedCornerShape(20.dp)),
                 content = content,
             )
         }
@@ -203,35 +223,50 @@ private fun SongActionRow(
     action: SongAction,
     onClick: () -> Unit,
 ) {
+    if (action.id == SongActionId.Favorite) {
+        // I01 explicit user override: remove visible favorite/cancel-favorite textual label entirely.
+        // Use the typed, account-scoped relationship state, not localized label wording.
+        I01SongActionFavoriteRow(
+            action = action,
+            onClick = onClick,
+            isFavorite = action.favoriteHeartIsFilledOrNull(),
+        )
+        return
+    }
+
     val interactionModifier = if (action.enabled) {
         Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(Color(0x59F0F9FF))
             .clickable(role = Role.Button, onClick = onClick)
     } else {
         Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(Color(0x2EF0F9FF))
     }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .padding(vertical = 3.dp)
             .then(interactionModifier)
-            .semantics { if (!action.enabled) disabled() }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .semantics {
+                role = Role.Button
+                contentDescription = action.label
+                if (!action.enabled) disabled()
+            }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(28.dp),
             contentAlignment = Alignment.Center,
         ) {
             val iconTint = if (action.enabled) Color(0xD91F2E47) else Color(0x591F2E47)
             Text(
                 text = when (action.id) {
                     SongActionId.PlayNext -> "♪"
-                    SongActionId.Favorite -> if (action.label.contains("取消")) "♥" else "♡"
                     SongActionId.AddToPlaylist -> "✣"
                     SongActionId.Download, SongActionId.DownloadToLocal, SongActionId.CloudDownloadOriginal -> "⇩"
                     SongActionId.Share -> "↗"
@@ -239,7 +274,7 @@ private fun SongActionRow(
                     SongActionId.Quality -> "♫"
                     else -> "•"
                 },
-                fontSize = 15.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Medium,
                 color = iconTint,
             )
@@ -248,7 +283,7 @@ private fun SongActionRow(
             Text(
                 text = action.label,
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                 ),
                 color = when {

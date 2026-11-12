@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.BuildConfig
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
@@ -106,16 +108,22 @@ internal fun PadFavoritesHeader(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
+    val headerHeight = if (isPhone) 48.dp else 56.dp
+    val hPadding = if (isPhone) 16.dp else 24.dp
+    val backSize = if (isPhone) 36.dp else 44.dp
+    val iconSize = if (isPhone) 18.dp else 20.dp
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(56.dp)
-            .padding(horizontal = 24.dp),
+            .height(headerHeight)
+            .padding(horizontal = hPadding),
     ) {
-        // Left: Circular Back Button (Figma Btn_Back)
+        // Left: Circular Back Button (Figma Btn_Back 1210:6068)
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(backSize)
                 .align(Alignment.CenterStart)
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.85f))
@@ -126,7 +134,7 @@ internal fun PadFavoritesHeader(
             LibraryIcon(
                 graphic = LibraryIconGraphic.Back,
                 tint = Color(0xFF111827),
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(iconSize),
             )
         }
 
@@ -141,7 +149,7 @@ internal fun PadFavoritesHeader(
         // Right: Right_Spacer
         Spacer(
             modifier = Modifier
-                .size(44.dp)
+                .size(backSize)
                 .align(Alignment.CenterEnd),
         )
     }
@@ -172,22 +180,23 @@ internal fun AccountPurchasedCategoryTabs(
     onSelected: (AccountPurchasedCategory) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
     Row(
         modifier = modifier
             .fillMaxWidth()
             .height(LibraryDensity.categoryTabsHeight)
-            .padding(horizontal = 120.dp),
+            .padding(horizontal = if (isPhone) 24.dp else 120.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AccountPurchasedCategory.entries.forEachIndexed { index, category ->
-            if (index > 0) Spacer(Modifier.width(56.dp))
+            if (index > 0) Spacer(Modifier.width(if (isPhone) 24.dp else 56.dp))
             val active = category == selected
             Column(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable { onSelected(category) }
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = if (isPhone) 12.dp else 16.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -630,6 +639,14 @@ internal fun AccountFavoritesRelationshipContent(
         ) mvDetails = verified.toMap()
     }
 
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
+    val gridPadding = PaddingValues(
+        horizontal = if (isPhone) 16.dp else 24.dp,
+        vertical = 12.dp,
+    )
+    val gridSpacing = if (isPhone) 12.dp else 16.dp
+    val bottomSpacerHeight = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp
+
     Column(Modifier.fillMaxSize()) {
         if (context == null) {
             Text("需要有效账号会话才能读取这类收藏。", modifier = Modifier.padding(20.dp))
@@ -656,11 +673,11 @@ internal fun AccountFavoritesRelationshipContent(
                     )
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(5),
+                        columns = GridCells.Fixed(if (isPhone) 2 else 5),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = gridPadding,
+                        horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                        verticalArrangement = Arrangement.spacedBy(gridSpacing),
                     ) {
                         items(playlists, key = { it.routeRef.providerListId }) { item ->
                             PlaylistGridCard(
@@ -674,7 +691,7 @@ internal fun AccountFavoritesRelationshipContent(
                             )
                         }
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            Spacer(Modifier.height(84.dp))
+                            Spacer(Modifier.height(bottomSpacerHeight))
                         }
                     }
                 }
@@ -706,11 +723,11 @@ internal fun AccountFavoritesRelationshipContent(
                             )
                         } else {
                             LazyVerticalGrid(
-                                columns = GridCells.Fixed(5),
+                                columns = GridCells.Fixed(if (isPhone) 3 else 5),
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                contentPadding = gridPadding,
+                                horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                                verticalArrangement = Arrangement.spacedBy(gridSpacing),
                             ) {
                                 items(artists, key = { it.providerSingerId }) { artist ->
                                     val detail = artistDetails[artist.providerSingerId]
@@ -728,7 +745,7 @@ internal fun AccountFavoritesRelationshipContent(
                                     )
                                 }
                                 item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Spacer(Modifier.height(84.dp))
+                                    Spacer(Modifier.height(bottomSpacerHeight))
                                 }
                             }
                         }
@@ -761,11 +778,11 @@ internal fun AccountFavoritesRelationshipContent(
                             )
                         } else {
                             LazyVerticalGrid(
-                                columns = GridCells.Fixed(4),
+                                columns = GridCells.Fixed(if (isPhone) 2 else 4),
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                contentPadding = gridPadding,
+                                horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                                verticalArrangement = Arrangement.spacedBy(gridSpacing),
                             ) {
                                 items(rows, key = { it.providerMvId }) { mv ->
                                     val matched = mvDetails[mv.providerMvId]
@@ -785,7 +802,7 @@ internal fun AccountFavoritesRelationshipContent(
                                     )
                                 }
                                 item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Spacer(Modifier.height(84.dp))
+                                    Spacer(Modifier.height(bottomSpacerHeight))
                                 }
                             }
                         }
@@ -812,11 +829,11 @@ internal fun AccountFavoritesRelationshipContent(
                     )
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(5),
+                        columns = GridCells.Fixed(if (isPhone) 2 else 5),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = gridPadding,
+                        horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                        verticalArrangement = Arrangement.spacedBy(gridSpacing),
                     ) {
                         items(rows, key = { it.routeRef.providerListId }) { row ->
                             val originalAlbumId = row.membership.creator?.providerListId
@@ -829,7 +846,7 @@ internal fun AccountFavoritesRelationshipContent(
                             )
                         }
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            Spacer(Modifier.height(84.dp))
+                            Spacer(Modifier.height(bottomSpacerHeight))
                         }
                     }
                 }

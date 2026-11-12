@@ -15,12 +15,14 @@ import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.auth.LiteRegistrationAuthRecoveryReceipt
 import kotlinx.coroutines.CancellationException
 import kotlin.coroutines.coroutineContext
 
 internal data class LitePlaybackAuthAuthority(
     val context: AuthenticatedRequestContext,
     val revision: Long?,
+    val recoveryReceipt: LiteRegistrationAuthRecoveryReceipt? = null,
 )
 
 internal data class LitePlaybackDevicePreparation(
@@ -28,6 +30,12 @@ internal data class LitePlaybackDevicePreparation(
     val authenticatedAuthority: LitePlaybackAuthAuthority? = null,
     val causedRegistration: Boolean = false,
 )
+
+private sealed interface LiteShortAttempt {
+    data object Unavailable : LiteShortAttempt
+    data object LocalAuthorityStale : LiteShortAttempt
+    data class ProviderResult(val value: RemotePlaybackSourceResult) : LiteShortAttempt
+}
 
 /**
  * One Lite source entry for every qualified queue producer.
@@ -95,17 +103,11 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             val expected = authorizedAuthority ?: return false
             val next = candidate ?: return false
             val live = currentAuthority() ?: return false
+            val receipt = next.recoveryReceipt ?: return false
+            val expectedRevision = expected.revision ?: return false
+            val nextRevision = next.revision ?: return false
             val expectedDfid = expected.context.deviceContext.dfid
             val nextDfid = next.context.deviceContext.dfid
-            val generationAdvancedOnce =
-                next.context.sessionGeneration.runtimeIncarnation ==
-                    expected.context.sessionGeneration.runtimeIncarnation &&
-                    next.context.sessionGeneration.namespace ==
-                        expected.context.sessionGeneration.namespace &&
-                    next.context.sessionGeneration.value ==
-                        expected.context.sessionGeneration.value + 1L
-            val revisionAdvanced =
-                expected.revision == null || next.revision == null || next.revision > expected.revision
             val validDeviceMigration =
                 (expectedDfid.isNullOrBlank() || expectedDfid == "-") &&
                     !nextDfid.isNullOrBlank() && nextDfid != "-"
@@ -113,15 +115,21 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                 expected.context.accountIdentity == next.context.accountIdentity &&
                     expected.context.sessionNamespace == KugouSessionNamespace.LITE &&
                     next.context.sessionNamespace == KugouSessionNamespace.LITE
-            if (!sameOwner || !generationAdvancedOnce || !revisionAdvanced ||
-                !validDeviceMigration || !sameAuthority(next, live)
+            val exactRecoveryCause =
+                receipt.cause.accountIdentity == expected.context.accountIdentity &&
+                    receipt.cause.sourceGeneration == expected.context.sessionGeneration &&
+                    receipt.cause.sourceRevision.value == expectedRevision &&
+                    receipt.cause.registeredDfid == nextDfid
+            val exactRecoveryResult =
+                receipt.recoveredContext == next.context &&
+                    receipt.finalRevision.value == nextRevision &&
+                    next.context == live.context &&
+                    live.revision == nextRevision
+            if (!sameOwner || !validDeviceMigration || !exactRecoveryCause || !exactRecoveryResult
             ) return false
             authorizedAuthority = next
             return true
         }
-
-        fun stale(): RemotePlaybackSourceResult =
-            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied)
 
         fun shortEligible(failure: RemotePlaybackSourceFailure): Boolean = when (failure) {
             RemotePlaybackSourceFailure.SourceMissing,
@@ -194,9 +202,9 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
         suspend fun resolveShort(
             standardRequest: RemotePlaybackSourceRequest,
             freeFailure: RemotePlaybackSourceFailure,
-        ): RemotePlaybackSourceResult? {
-            val resolver = shortVip ?: return null
-            if (!authenticatedPathCurrent()) return null
+        ): LiteShortAttempt {
+            val resolver = shortVip ?: return LiteShortAttempt.Unavailable
+            if (!authenticatedPathCurrent()) return LiteShortAttempt.Unavailable
             val result = resolver(
                 LiteVipSourceRequest(
                     standardRequest,
@@ -205,8 +213,10 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                         freeFailure == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired,
                 ),
             )
-            if (!authenticatedPathCurrent()) return stale()
-            return when (result) {
+            // Local authority invalidation after dispatch is not a Provider denial. Keep the
+            // independent Free/device-recovery branch eligible for this playback occurrence.
+            if (!authenticatedPathCurrent()) return LiteShortAttempt.LocalAuthorityStale
+            val remote = when (result) {
                 is LiteVipSourceResult.Success -> {
                     val source = result.source
                     if (source.effectiveQuality == AudioQuality.Standard &&
@@ -221,6 +231,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                 is LiteVipSourceResult.Failure ->
                     RemotePlaybackSourceResult.Failure(result.failure.toRemoteFailure())
             }
+            return LiteShortAttempt.ProviderResult(remote)
         }
 
         suspend fun resolveStandard(): RemotePlaybackSourceResult {
@@ -238,11 +249,24 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                 authenticatedPathCurrent(),
             )
             if (eligible) {
-                val short = resolveShort(standardRequest, freeFailure)
-                if (short != null && (short is RemotePlaybackSourceResult.Success ||
-                        !shortFailureAllowsIndependentFree(short) ||
-                        freeFailure != RemotePlaybackSourceFailure.DeviceValidationRequired)
-                ) return short
+                when (val short = resolveShort(standardRequest, freeFailure)) {
+                    LiteShortAttempt.Unavailable,
+                    -> Unit
+                    LiteShortAttempt.LocalAuthorityStale -> {
+                        // The independent Free request has already failed. Only a verified
+                        // device-validation failure permits the same occurrence's Free retry.
+                        if (freeFailure != RemotePlaybackSourceFailure.DeviceValidationRequired) {
+                            return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied)
+                        }
+                    }
+                    is LiteShortAttempt.ProviderResult -> {
+                        val value = short.value
+                        if (value is RemotePlaybackSourceResult.Success ||
+                            !shortFailureAllowsIndependentFree(value) ||
+                            freeFailure != RemotePlaybackSourceFailure.DeviceValidationRequired
+                        ) return value
+                    }
+                }
             } else {
                 LiteAudioPlaybackDiagnostics.emit(
                     coroutineContext[PlaybackDiagnosticAttempt],
@@ -262,7 +286,12 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                     if (!authenticatedPathCurrent()) {
                         prepareDeviceIfRequired(freeFailure, awaitAuthRefresh = true)
                     }
-                    resolveShort(standardRequest, freeFailure)?.let { return it }
+                    when (val short = resolveShort(standardRequest, freeFailure)) {
+                        is LiteShortAttempt.ProviderResult -> return short.value
+                        LiteShortAttempt.Unavailable -> Unit
+                        LiteShortAttempt.LocalAuthorityStale ->
+                            return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied)
+                    }
                 }
             }
             return freeResult
@@ -271,7 +300,8 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
         val quality = request.requestedQuality ?: AudioQuality.Standard
         if (quality == AudioQuality.Standard) return resolveStandard()
 
-        val vipResult = if (authenticatedPathCurrent()) {
+        val vipAuthorityAtDispatch = authenticatedPathCurrent()
+        val vipResult = if (vipAuthorityAtDispatch) {
             vip(
                 LiteVipSourceRequest(
                     playback = request,
@@ -286,6 +316,11 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
             LiteVipSourceResult.Failure(LiteVipSourceFailure.LoggedOut)
         }
         val vipAuthorityCurrent = authenticatedPathCurrent()
+        // A previously authenticated high-tier occurrence must not borrow a replacement
+        // account/session through a *new* Free or Short fallback request.
+        if (vipAuthorityAtDispatch && !vipAuthorityCurrent) {
+            return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied)
+        }
         if (vipResult is LiteVipSourceResult.Success && vipAuthorityCurrent) {
             return RemotePlaybackSourceResult.Success(vipResult.source.playable)
         }
@@ -322,11 +357,22 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
         var freeFailure = (freeResult as RemotePlaybackSourceResult.Failure).failure
 
         if (shortEligible(freeFailure)) {
-            val short = resolveShort(standardRequest, freeFailure)
-            if (short != null && (short is RemotePlaybackSourceResult.Success ||
-                    !shortFailureAllowsIndependentFree(short) ||
-                    freeFailure != RemotePlaybackSourceFailure.DeviceValidationRequired)
-            ) return short
+            when (val short = resolveShort(standardRequest, freeFailure)) {
+                LiteShortAttempt.Unavailable,
+                -> Unit
+                LiteShortAttempt.LocalAuthorityStale -> {
+                    if (freeFailure != RemotePlaybackSourceFailure.DeviceValidationRequired) {
+                        return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied)
+                    }
+                }
+                is LiteShortAttempt.ProviderResult -> {
+                    val value = short.value
+                    if (value is RemotePlaybackSourceResult.Success ||
+                        !shortFailureAllowsIndependentFree(value) ||
+                        freeFailure != RemotePlaybackSourceFailure.DeviceValidationRequired
+                    ) return value
+                }
+            }
         }
 
         val devicePrepared = prepareDeviceIfRequired(freeFailure)
@@ -340,8 +386,12 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                 if (!authenticatedPathCurrent()) {
                     prepareDeviceIfRequired(freeFailure, awaitAuthRefresh = true)
                 }
-                val short = resolveShort(standardRequest, freeFailure)
-                if (short != null) return short
+                when (val short = resolveShort(standardRequest, freeFailure)) {
+                    is LiteShortAttempt.ProviderResult -> return short.value
+                    LiteShortAttempt.Unavailable -> Unit
+                    LiteShortAttempt.LocalAuthorityStale ->
+                        return RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied)
+                }
             }
         }
 

@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -178,9 +179,18 @@ internal fun VideoPlaybackFramePresentation(
     val visibility = rememberVideoPlaybackControlsVisibility(phase, userPlayIntent)
     val forceControlsVisible = !shouldAutoHideVideoControls(phase, userPlayIntent)
     Box(
-        modifier.clip(shape).background(Color(0xFF09121C)).clickable {
-            visibility.onBareFrameTap(phase, userPlayIntent)
-        }.semantics { contentDescription = "视频播放区域" },
+        modifier
+            .shadow(
+                elevation = 6.dp,
+                shape = shape,
+                spotColor = Color(0x1A0D1A33),
+                ambientColor = Color(0x0F0D1A33),
+            )
+            .clip(shape)
+            .background(Color(0xFF0F141F))
+            .clickable {
+                visibility.onBareFrameTap(phase, userPlayIntent)
+            }.semantics { contentDescription = "视频播放区域" },
     ) {
         VideoPlaybackAspectSurface(
             aspectRatio = aspectRatio,
@@ -421,22 +431,12 @@ internal fun VideoPlaybackFullscreenChrome(
             topActions(restartControlsInactivity)
         }
         if (showTransport) {
-            Box(
-                Modifier.align(Alignment.Center).size(96.dp).clip(CircleShape)
-                    .background(Color.Black.copy(alpha = .28f))
-                    .clickable(enabled = transportEnabled, role = Role.Button, onClick = onPlayPause)
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = if (userPlayIntent) "暂停视频" else "播放视频"
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                LibraryIcon(
-                    if (userPlayIntent) LibraryIconGraphic.Pause else LibraryIconGraphic.Play,
-                    Color.White.copy(alpha = if (transportEnabled) 1f else .48f),
-                    Modifier.size(42.dp),
-                )
-            }
+            VideoGlassCenterPlayPauseButton(
+                userPlayIntent = userPlayIntent,
+                transportEnabled = transportEnabled,
+                onPlayPause = onPlayPause,
+                modifier = Modifier.align(Alignment.Center),
+            )
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(128.dp)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .78f)))),

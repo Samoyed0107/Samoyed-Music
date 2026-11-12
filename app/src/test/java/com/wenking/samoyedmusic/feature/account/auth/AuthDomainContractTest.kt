@@ -466,7 +466,7 @@ class AuthDomainContractTest {
                 AuthGatewayResult.Success(credential)
         }
         val controller = productionController(
-            credentials = R3NamespacedCredentialStore(),
+            credentials = AuthDomainNamespacedCredentialStore(),
             gateway = gateway,
             secureSessionValidator = gateway,
             sessionNamespace = KugouSessionNamespace.LITE,
@@ -2066,8 +2066,10 @@ private class MemoryCredentialStore(initial: AccountCredentialEnvelope? = null) 
     override fun clear() { value.set(null) }
 }
 
-private class R3NamespacedCredentialStore : NamespacedAccountCredentialStore {
-    private val values = linkedMapOf<KugouSessionNamespace, AccountCredentialEnvelope>()
+private class AuthDomainNamespacedCredentialStore(
+    initial: Map<KugouSessionNamespace, AccountCredentialEnvelope> = emptyMap(),
+) : NamespacedAccountCredentialStore {
+    private val values = initial.toMutableMap()
 
     @Synchronized
     override fun load(namespace: KugouSessionNamespace): AccountCredentialEnvelope? = values[namespace]

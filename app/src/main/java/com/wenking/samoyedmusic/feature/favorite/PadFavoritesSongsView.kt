@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,15 +35,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadPlan
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics
+import com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMode
+import com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnPolicy
 import com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionActionId
 import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
@@ -117,6 +123,7 @@ internal fun PadFavoritesSongsView(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isPhone = maxWidth < 600.dp
         val presentation = collectionPickerPresentation(maxWidth.value.toInt())
         val results = songsState.searchResults(songs)
         val sortedSongs = songsState.sortedSongs(songs)
@@ -124,7 +131,16 @@ internal fun PadFavoritesSongsView(
         val selectedIds = songsState.selection.selectedIds.toSet()
         val selectedSongs = sortedSongs.filter { it.id in selectedIds }
         val downloadPlan = downloadLibrary.planDownloads(selectedSongs)
-        val columnPolicy = canonicalResponsiveSongColumnPolicy(maxWidth.value)
+        val columnPolicy = if (isPhone) {
+            CanonicalSongColumnPolicy(
+                mode = CanonicalSongColumnMode.Narrow,
+                showArtistColumn = false,
+                showQualityColumn = false,
+                showDurationColumn = false,
+            )
+        } else {
+            canonicalResponsiveSongColumnPolicy(maxWidth.value)
+        }
         // Enrich verified privilege, duration and MV evidence without hiding base rows.
         val providerTruthState = rememberProviderSongTruthForSongs(songs, enrichMissingDuration = true)
 
@@ -154,7 +170,7 @@ internal fun PadFavoritesSongsView(
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 state = listState,
-                contentPadding = PaddingValues(horizontal = 24.dp),
+                contentPadding = PaddingValues(horizontal = if (isPhone) 12.dp else 24.dp),
             ) {
                 // Toolbar or Search or Selection
                 item("g03-toolbar") {
@@ -218,9 +234,11 @@ internal fun PadFavoritesSongsView(
                     }
                 }
 
-                // Table Header
-                stickyHeader("g03-table-header") {
-                    PadSongTableHeader(modifier = Modifier.fillMaxWidth().background(Color(0xFFF8FCFF)))
+                // Table Header (Hidden on compact phone, shown on Pad)
+                if (!isPhone) {
+                    stickyHeader("g03-table-header") {
+                        PadSongTableHeader(modifier = Modifier.fillMaxWidth().background(Color(0xFFF8FCFF)))
+                    }
                 }
 
                 // Songs content
@@ -275,6 +293,7 @@ internal fun PadFavoritesSongsView(
                                 isPlaying = playback.isPlaying,
                                 playbackEnabled = allowPlayback,
                                 dimTitleWhenPlaybackUnavailable = false,
+                                indexWidth = if (isPhone) 24.dp else CanonicalSongColumnMetrics.indexWidth,
                                 compactDisplay = CanonicalSongRowDisplay(
                                     artist = artistPresentation.label,
                                     highestKnownQuality = presentation.highestKnownQuality,
@@ -345,7 +364,7 @@ internal fun PadFavoritesSongsView(
 
                 // Resident Mini Player coordinate bottom spacer
                 item("g03-bottom-spacer") {
-                    Spacer(Modifier.height(84.dp))
+                    Spacer(Modifier.height(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp))
                 }
             }
 
@@ -403,79 +422,181 @@ internal fun PadSongListToolbar(
     sortPickerContent: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // Left: Play All capsule + Song count
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
+    if (isPhone) {
         Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            // Left: Play All compact capsule + Song count (Figma 1210:6140)
             Row(
-                modifier = Modifier
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(100.dp))
-                    .background(Color.White.copy(alpha = 0.95f))
-                    .border(1.dp, Color(0xFFD1EBFD), RoundedCornerShape(100.dp))
-                    .clickable(enabled = playAllEnabled, onClick = onPlayAll)
-                    .padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                LibraryIcon(
-                    graphic = LibraryIconGraphic.Play,
-                    tint = Color(0xFF00A8FF),
-                    modifier = Modifier.size(16.dp),
-                )
+                Row(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(100.dp))
+                        .background(Color.White.copy(alpha = 0.95f))
+                        .border(1.dp, Color(0xFFD1EBFD), RoundedCornerShape(100.dp))
+                        .clickable(enabled = playAllEnabled, onClick = onPlayAll)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    LibraryIcon(
+                        graphic = LibraryIconGraphic.Play,
+                        tint = Color(0xFF00A8FF),
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = "播放全部",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF00A8FF),
+                    )
+                }
+
                 Text(
-                    text = "播放全部",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF00A8FF),
+                    text = "${songCount}首歌曲",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFF64748B),
                 )
             }
 
-            Text(
-                text = "${songCount}首歌曲",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = Color(0xFF111827),
-            )
-        }
+            // Right: Search, Sort, Manage circular buttons (Figma 1210:6151)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PhoneToolbarActionButton(
+                    graphic = LibraryIconGraphic.Search,
+                    contentDescription = "搜索",
+                    onClick = onSearchClick,
+                )
 
-        // Right: Search, Sort, Manage pills
+                Box {
+                    PhoneToolbarActionButton(
+                        graphic = LibraryIconGraphic.Sort,
+                        contentDescription = "排序",
+                        onClick = onSortClick,
+                    )
+                    sortPickerContent()
+                }
+
+                if (manageEnabled) {
+                    PhoneToolbarActionButton(
+                        graphic = LibraryIconGraphic.Manage,
+                        contentDescription = "管理",
+                        onClick = onManageClick,
+                    )
+                }
+            }
+        }
+    } else {
         Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            PadActionPill(
-                graphic = LibraryIconGraphic.Search,
-                label = "搜索",
-                onClick = onSearchClick,
-            )
+            // Left: Play All capsule + Song count
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(100.dp))
+                        .background(Color.White.copy(alpha = 0.95f))
+                        .border(1.dp, Color(0xFFD1EBFD), RoundedCornerShape(100.dp))
+                        .clickable(enabled = playAllEnabled, onClick = onPlayAll)
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LibraryIcon(
+                        graphic = LibraryIconGraphic.Play,
+                        tint = Color(0xFF00A8FF),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = "播放全部",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF00A8FF),
+                    )
+                }
 
-            Box {
-                PadActionPill(
-                    graphic = LibraryIconGraphic.Sort,
-                    label = "排序",
-                    onClick = onSortClick,
+                Text(
+                    text = "${songCount}首歌曲",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFF111827),
                 )
-                sortPickerContent()
             }
 
-            if (manageEnabled) {
+            // Right: Search, Sort, Manage pills
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 PadActionPill(
-                    graphic = LibraryIconGraphic.Manage,
-                    label = "管理",
-                    onClick = onManageClick,
+                    graphic = LibraryIconGraphic.Search,
+                    label = "搜索",
+                    onClick = onSearchClick,
                 )
+
+                Box {
+                    PadActionPill(
+                        graphic = LibraryIconGraphic.Sort,
+                        label = "排序",
+                        onClick = onSortClick,
+                    )
+                    sortPickerContent()
+                }
+
+                if (manageEnabled) {
+                    PadActionPill(
+                        graphic = LibraryIconGraphic.Manage,
+                        label = "管理",
+                        onClick = onManageClick,
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun PhoneToolbarActionButton(
+    graphic: LibraryIconGraphic,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.85f))
+            .border(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.8f), CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        LibraryIcon(
+            graphic = graphic,
+            tint = Color(0xFF64748B),
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 

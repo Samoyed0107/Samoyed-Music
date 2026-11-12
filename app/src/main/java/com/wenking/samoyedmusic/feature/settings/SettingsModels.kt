@@ -32,6 +32,7 @@ enum class SettingsControl(val title: String, val interaction: SettingsControlIn
     ClearCache("清除缓存", SettingsControlInteraction.Passive),
     DefaultMusicService("默认音乐服务", SettingsControlInteraction.Choice),
     ThemeStyle("主题风格", SettingsControlInteraction.Passive),
+    ShowProfileBackground("显示个人背景图", SettingsControlInteraction.Toggle),
     PlayerAppearance("播放器外观", SettingsControlInteraction.Choice),
     Language("语言", SettingsControlInteraction.Passive),
     AppNotificationStyle("使用 App 通知栏样式", SettingsControlInteraction.Passive),
@@ -92,6 +93,7 @@ object SettingsPanelLayoutContract {
 data class SettingsUiState(
     val selectedCategory: SettingsCategory = SettingsCategory.default,
     val playWithOtherApps: Boolean = true,
+    val showProfileBackground: Boolean = true,
     // Compatibility-only until Audio Download exposes an authoritative quality owner.
     // This field is not user-editable or persisted by Settings.
     val downloadQuality: DownloadQualityPreference = DownloadQualityPreference.Standard,
@@ -126,6 +128,16 @@ fun SettingsAction.playerAppearanceEditOrNull(
 internal fun SettingsUiState.projectDefaultMusicService(
     backend: KugouBackend,
 ): SettingsUiState = if (defaultMusicServiceBackend == backend) this else copy(defaultMusicServiceBackend = backend)
+
+/** The visibility preference is owned by app-local durable storage, not by Settings saveable state. */
+fun SettingsUiState.projectProfileBackgroundVisibility(
+    visible: Boolean,
+): SettingsUiState = if (showProfileBackground == visible) this else copy(showProfileBackground = visible)
+
+fun SettingsAction.profileBackgroundVisibilityEditOrNull(current: Boolean): Boolean? =
+    (this as? SettingsAction.Toggle)
+        ?.takeIf { it.control == SettingsControl.ShowProfileBackground }
+        ?.let { !current }
 
 fun SettingsUiState.projectPlaybackQualityPreference(
     preference: GlobalPlaybackQualityPreference,
@@ -299,6 +311,10 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
         ))
         SettingsCategory.Personalization -> SettingsPanelContent.Rows(listOf(
             SettingsRowUiModel(SettingsControl.ThemeStyle, value = "浅色", supportingText = "当前运行时仅支持浅色主题"),
+            SettingsRowUiModel(
+                SettingsControl.ShowProfileBackground,
+                toggleValue = state.showProfileBackground,
+            ),
             SettingsRowUiModel(
                 SettingsControl.PlayerAppearance,
                 value = state.playerAppearance.label,

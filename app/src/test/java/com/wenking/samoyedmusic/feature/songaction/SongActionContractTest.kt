@@ -124,6 +124,71 @@ class SongActionContractTest {
     }
 
     @Test
+    fun i01HeartUsesTypedMembershipAndDoesNotInferFavoriteFromText() {
+        val request = remoteSongActionRequest(song, SongActionContext.Search)
+        val states = listOf(
+            Triple(AccountFavoriteMembership.NotFavorite, false, true),
+            Triple(AccountFavoriteMembership.Favorite, true, true),
+            Triple(AccountFavoriteMembership.PendingFavorite, true, false),
+            Triple(AccountFavoriteMembership.PendingUnfavorite, false, false),
+        )
+        states.forEach { (membership, isFilled, enabled) ->
+            val action = songActionsFor(request, membership).single { it.id == SongActionId.Favorite }
+            assertEquals(membership, action.favoriteMembership)
+            assertEquals(isFilled, action.favoriteHeartIsFilledOrNull())
+            assertEquals(enabled, action.enabled)
+        }
+        val unknown = songActionsFor(request, AccountFavoriteMembership.Unknown)
+            .single { it.id == SongActionId.Favorite }
+        assertNull(unknown.favoriteHeartIsFilledOrNull())
+        assertFalse(unknown.enabled)
+
+        val renamed = unknown.copy(label = "取消收藏")
+        assertNull(renamed.favoriteHeartIsFilledOrNull())
+        assertFalse(renamed.enabled)
+        assertNull(
+            SongAction(SongActionId.Share, "收藏", group = SongActionGroup.ExternalInformation)
+                .favoriteHeartIsFilledOrNull(),
+        )
+    }
+
+    @Test
+    fun i01SingleHeartClickDispatchesWithoutConfirmationButKeepsDestructiveFences() {
+        val request = remoteSongActionRequest(song, SongActionContext.Favorites)
+        var toggles = 0
+        var confirms = 0
+        val callbacks = SongActionHandlers(
+            onPlayNext = {},
+            onToggleFavorite = { toggles++ },
+            onAddToPlaylist = {},
+            onDownload = {},
+            onShare = {},
+            onShowInformation = {},
+            onConfirmationRequired = { _, _ -> confirms++ },
+        )
+        val add = songActionsFor(request, AccountFavoriteMembership.NotFavorite)
+            .single { it.id == SongActionId.Favorite }
+        val remove = songActionsFor(request, AccountFavoriteMembership.Favorite)
+            .single { it.id == SongActionId.Favorite }
+        dispatchSongAction(add, request, callbacks)
+        dispatchSongAction(remove, request, callbacks)
+        assertEquals(2, toggles)
+        assertEquals(0, confirms)
+
+        val pending = songActionsFor(request, AccountFavoriteMembership.PendingFavorite)
+            .single { it.id == SongActionId.Favorite }
+        dispatchSongAction(pending, request, callbacks)
+        assertEquals(2, toggles)
+        assertEquals(0, confirms)
+
+        val download = downloads.resolve(request)
+        val downloadAction = songActionsFor(download, AccountFavoriteMembership.NotFavorite)
+            .first { it.id == SongActionId.Download }
+        dispatchSongAction(downloadAction, download, callbacks)
+        assertEquals(1, confirms) // Download still requires its existing confirmation route.
+    }
+
+    @Test
     fun favoriteDispatch_usesExistingRootOwner_withoutChangingPlayback() {
         val favorites = FakeFavoriteUiState()
         val player = FakePlayerController(

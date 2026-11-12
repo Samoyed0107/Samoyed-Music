@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.R
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpContentLane
@@ -162,6 +163,7 @@ fun LibraryScreen(
     onCreatePlaylist: () -> Unit = {},
     onRefreshPlaylists: () -> Unit = {},
     onLoginRequested: (LoginRequest) -> Unit = {},
+    showProfileBackground: Boolean = true,
 ) {
     var managementOpen by remember(accountIdentity, selectedAccountBackend) { mutableStateOf(false) }
     val managementAuthority = "${selectedAccountBackend.name}:${accountIdentity?.provider}:${accountIdentity?.nativeUserId}"
@@ -202,14 +204,23 @@ fun LibraryScreen(
     Box(modifier = modifier.fillMaxSize()) {
         MyAmbientBackground()
 
-        KcpPage(contentLane = KcpContentLane.Library) {
+        KcpPage(
+            contentLane = KcpContentLane.Library,
+            compactHorizontalPadding = CompactPageVisualPolicy.PhoneHorizontalPadding,
+        ) {
+            val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+            val isPhone = screenWidth < 600.dp
             LazyColumn(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = MyDensity.PageTopPadding,
-                    bottom = MyDensity.PageBottomPadding,
+                    bottom = if (isPhone) {
+                        CompactPageVisualPolicy.PhoneBottomContentInset
+                    } else {
+                        MyDensity.PageBottomPadding
+                    },
                 ),
             ) {
                 if (sessionState == AccountSessionState.LoggedIn) {
@@ -231,6 +242,7 @@ fun LibraryScreen(
                             staticBackgroundUrl = profileSnapshot
                                 ?.takeIf { it.accountIdentity == verifiedAccountIdentity }
                                 ?.staticBackgroundUrl,
+                            showProfileBackground = showProfileBackground,
                             onClick = onProfileClick,
                         )
                     }
@@ -484,28 +496,31 @@ private fun MyIdentityHeader(
     avatarUrl: String?,
     backgroundUrl: String?,
     staticBackgroundUrl: String?,
+    showProfileBackground: Boolean,
     onClick: () -> Unit,
     enabled: Boolean = true,
 ) {
     MyMilkyGlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = MyDensity.LoggedInIdentityHeight),
-        shape = RoundedCornerShape(16.dp),
+            .heightIn(min = 74.dp),
+        shape = RoundedCornerShape(20.dp),
         onClick = onClick,
         enabled = enabled,
         contentDescription = "打开个人主页",
     ) {
-        ProfileBackgroundLayer(
-            backgroundUrl = backgroundUrl,
-            staticBackgroundUrl = staticBackgroundUrl,
-            scrimColor = Color.White.copy(alpha = 0.78f),
-            modifier = Modifier.matchParentSize(),
-        )
+        if (showProfileBackground) {
+            ProfileBackgroundLayer(
+                backgroundUrl = backgroundUrl,
+                staticBackgroundUrl = staticBackgroundUrl,
+                scrimColor = Color.White.copy(alpha = 0.78f),
+                modifier = Modifier.matchParentSize(),
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -557,6 +572,11 @@ private fun MyIdentityHeader(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            KcpIcon(
+                graphic = KcpIconGraphic.ChevronRight,
+                tint = Color(0xFF86909C),
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -654,20 +674,23 @@ internal fun MyMusicEntries(
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val columnCount = when {
             maxWidth >= FourColumnBreakpoint -> 4
-            maxWidth >= TwoColumnBreakpoint -> 2
-            else -> 1
+            else -> 2 // PHONE_A: 2x2 grid on phone and compact widths, 4 on Pad wide!
         }
+        val isNarrowPhone = maxWidth < TwoColumnBreakpoint
         val cardHeight = if (columnCount == 4) {
             MyDensity.ExpandedMusicCardHeight
+        } else if (isNarrowPhone) {
+            90.dp
         } else {
             MyDensity.StackedMusicCardHeight
         }
+        val cardSpacing = if (isNarrowPhone) 10.dp else 14.dp
 
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(cardSpacing)) {
             entries.chunked(columnCount).forEach { rowEntries ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(cardSpacing),
                 ) {
                     rowEntries.forEach { entry ->
                         MyMusicCard(
@@ -678,9 +701,10 @@ internal fun MyMusicEntries(
                             recovering = recovering,
                             enabled = isEntryEnabled(entry),
                             detailLabelOverride = detailLabel(entry),
+                            isPhoneCompact = isNarrowPhone,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(cardHeight),
+                                .heightIn(min = cardHeight),
                         )
                     }
                     repeat(columnCount - rowEntries.size) {
@@ -701,6 +725,7 @@ private fun MyMusicCard(
     recovering: Boolean,
     enabled: Boolean,
     detailLabelOverride: String? = null,
+    isPhoneCompact: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val detailLabel = when {
@@ -716,98 +741,216 @@ private fun MyMusicCard(
         enabled = enabled,
         contentDescription = "${entry.title}，$detailLabel",
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Three truthful top-of-list artworks. Missing evidence stays a neutral
-            // placeholder; fixed Discover assets must never masquerade as real songs.
-            for (index in 2 downTo 0) {
-                val artwork = metadataArtworkModel(artworkUrls.getOrNull(index))
-                Box(
+        if (isPhoneCompact) {
+            // PHONE_A 2x2 card compact presentation (Figma 1210:6152)
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Top-Left Category Icon
+                Row(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = (10 + index * 4).dp, end = (26 - index * 10).dp)
-                        .size(50.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(Color(0xFFE6F1FB))
-                        .border(0.8.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(9.dp)),
-                    contentAlignment = Alignment.Center,
+                        .align(Alignment.TopStart)
+                        .padding(start = 14.dp, top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
                 ) {
-                    if (artwork != null) {
-                        AsyncImage(
-                            model = artwork,
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop,
+                    MyGraphicIcon(
+                        graphic = entry.source.graphic(),
+                        tint = Color(0xFF00A8FF),
+                        modifier = Modifier.size(20.dp),
+                    )
+                    if (loggedOut && entry.capability().requiresAccount) {
+                        MyGraphicIcon(
+                            graphic = MyGraphic.Lock,
+                            tint = Color(0xFF86909C),
+                            modifier = Modifier.size(12.dp),
                         )
-                    } else {
-                        Text("♪", color = Color(0xFFB2C8DD), fontSize = 18.sp)
+                    }
+                    if (recovering && entry.capability().requiresAccount) {
+                        MyGraphicIcon(
+                            graphic = MyGraphic.Lock,
+                            tint = Color(0xFF86909C),
+                            modifier = Modifier.size(12.dp),
+                        )
                     }
                 }
-            }
 
-            // Top-Left Category Icon
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 16.dp, top = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
-            ) {
-                MyGraphicIcon(
-                    graphic = entry.source.graphic(),
-                    tint = Color(0xFF0088FF),
-                    modifier = Modifier.size(24.dp),
-                )
-                if (loggedOut && entry.capability().requiresAccount) {
-                    MyGraphicIcon(
-                        graphic = MyGraphic.Lock,
-                        tint = Color(0xFF86909C),
-                        modifier = Modifier.size(14.dp),
+                // Artwork stack on the left below icon
+                val hasArtworks = artworkUrls.any { !it.isNullOrBlank() }
+                if (hasArtworks) {
+                    // Back artwork
+                    val backArt = metadataArtworkModel(artworkUrls.getOrNull(1))
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 24.dp, top = 18.dp)
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFE6F1FB))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (backArt != null) {
+                            AsyncImage(
+                                model = backArt,
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                            )
+                        } else {
+                            Text("♪", color = Color(0xFFB2C8DD), fontSize = 16.sp)
+                        }
+                    }
+
+                    // Front artwork with shadow
+                    val frontArt = metadataArtworkModel(artworkUrls.firstOrNull())
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 14.dp, top = 28.dp)
+                            .size(40.dp)
+                            .shadow(4.dp, RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFE6F1FB))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(8.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (frontArt != null) {
+                            AsyncImage(
+                                model = frontArt,
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                            )
+                        } else {
+                            Text("♪", color = Color(0xFFB2C8DD), fontSize = 16.sp)
+                        }
+                    }
+                }
+
+                // Title & Count: positioned to the right of artwork or left-aligned if empty
+                val textStartPadding = if (hasArtworks) 72.dp else 14.dp
+                val textTopPadding = if (hasArtworks) 22.dp else 34.dp
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = textStartPadding, top = textTopPadding, end = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = entry.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontSize = 16.sp,
+                        lineHeight = 20.sp,
+                        color = Color(0xFF1D2129),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = detailLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontSize = 12.sp,
+                        lineHeight = 15.sp,
+                        color = Color(0xFF86909C),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (recovering && entry.capability().requiresAccount) {
+            }
+        } else {
+            // Pad 4-column / Wide layout completely unchanged
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Three truthful top-of-list artworks. Missing evidence stays a neutral
+                // placeholder; fixed Discover assets must never masquerade as real songs.
+                for (index in 2 downTo 0) {
+                    val artwork = metadataArtworkModel(artworkUrls.getOrNull(index))
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = (10 + index * 4).dp, end = (26 - index * 10).dp)
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Color(0xFFE6F1FB))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(9.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (artwork != null) {
+                            AsyncImage(
+                                model = artwork,
+                                contentDescription = null,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                            )
+                        } else {
+                            Text("♪", color = Color(0xFFB2C8DD), fontSize = 18.sp)
+                        }
+                    }
+                }
+
+                // Top-Left Category Icon
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = 16.dp, top = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+                ) {
                     MyGraphicIcon(
-                        graphic = MyGraphic.Lock,
-                        tint = Color(0xFF86909C),
-                        modifier = Modifier.size(14.dp),
+                        graphic = entry.source.graphic(),
+                        tint = Color(0xFF0088FF),
+                        modifier = Modifier.size(24.dp),
+                    )
+                    if (loggedOut && entry.capability().requiresAccount) {
+                        MyGraphicIcon(
+                            graphic = MyGraphic.Lock,
+                            tint = Color(0xFF86909C),
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                    if (recovering && entry.capability().requiresAccount) {
+                        MyGraphicIcon(
+                            graphic = MyGraphic.Lock,
+                            tint = Color(0xFF86909C),
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+
+                // Bottom-Left Title & Count
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 16.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = entry.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontSize = 15.sp,
+                        lineHeight = 18.sp,
+                        color = Color(0xFF1D2129),
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = detailLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontSize = 12.sp,
+                        lineHeight = 15.sp,
+                        color = Color(0xFF86909C),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
 
-            // Bottom-Left Title & Count
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 16.dp, bottom = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = entry.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontSize = 15.sp,
-                    lineHeight = 18.sp,
-                    color = Color(0xFF1D2129),
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = detailLabel,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = 12.sp,
-                    lineHeight = 15.sp,
-                    color = Color(0xFF86909C),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                // Bottom-Right Chevron
+                KcpIcon(
+                    graphic = KcpIconGraphic.ChevronRight,
+                    tint = Color(0xFF86909C),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 14.dp)
+                        .size(16.dp),
                 )
             }
-
-            // Bottom-Right Chevron
-            KcpIcon(
-                graphic = KcpIconGraphic.ChevronRight,
-                tint = Color(0xFF86909C),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 14.dp)
-                    .size(16.dp),
-            )
         }
     }
 }

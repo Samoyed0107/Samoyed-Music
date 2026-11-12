@@ -360,6 +360,7 @@ class PlaybackService : MediaSessionService() {
                                             LitePlaybackAuthAuthority(
                                                 recovery.recoveredContext,
                                                 recovery.finalRevision.value,
+                                                recovery,
                                             )
                                         }
                                     } else {

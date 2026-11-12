@@ -129,7 +129,8 @@ class AccountWriteStateOwner(
         val pendingGeneration = (state as? AccountWriteState.Pending)?.operationGeneration
         if (
             preparation != null &&
-            pendingGeneration == preparation.operationGeneration
+            pendingGeneration == preparation.operationGeneration &&
+            backendAuthorityRevision == preparation.backendRevision
         ) {
             if (
                 context != null &&
@@ -418,6 +419,7 @@ class AccountWriteStateOwner(
             captured.sessionNamespace,
             captured.sessionGeneration,
             authority.generation,
+            authority.backendRevision,
         )
         val prepared = prepareLiteCollectionContext(captured) ?: return null
         if (operationGeneration.get() != authority.generation) return null
@@ -430,11 +432,9 @@ class AccountWriteStateOwner(
             current,
         )
         val currentRevision = currentBackendAuthorityRevision()
-        if (currentRevision != authority.backendRevision) {
-            if (!causalContinuation) return null
-            authority.backendRevision = currentRevision
-            boundBackendAuthorityRevision = currentRevision
-        }
+        // Backend selection is independent of Auth restoration. A return to Lite after
+        // switching away cannot revive an intent created in the previous preference epoch.
+        if (currentRevision != authority.backendRevision) return null
         boundIdentity = current.accountIdentity
         boundSession = current.sessionGeneration
         boundNamespace = current.sessionNamespace
@@ -513,7 +513,7 @@ class AccountWriteStateOwner(
 
     private data class OperationAuthority(
         val generation: Long,
-        var backendRevision: Long,
+        val backendRevision: Long,
         var scope: AccountWriteOperationScope,
     )
 
@@ -568,6 +568,7 @@ class AccountWriteStateOwner(
         val namespace: KugouSessionNamespace,
         val sourceGeneration: SessionGeneration,
         val operationGeneration: Long,
+        val backendRevision: Long,
     ) {
         fun matchesSource(context: AuthenticatedRequestContext): Boolean =
             context.accountIdentity == accountIdentity &&

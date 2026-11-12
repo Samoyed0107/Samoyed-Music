@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +48,7 @@ import androidx.compose.ui.res.painterResource
 import com.wenking.samoyedmusic.R
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -55,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpIcon
@@ -199,12 +202,20 @@ fun DiscoverScreen(
     Box(modifier = modifier.fillMaxSize()) {
         DiscoverAmbientBackground()
 
-        KcpPage {
+        KcpPage(
+            compactHorizontalPadding = CompactPageVisualPolicy.PhoneHorizontalPadding,
+        ) {
+            val screenWidth = LocalConfiguration.current.screenWidthDp.dp
+            val isPhone = screenWidth < 600.dp
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = DiscoverDensity.PageTopPadding,
-                    bottom = DiscoverDensity.PageBottomPadding,
+                    bottom = if (isPhone) {
+                        CompactPageVisualPolicy.PhoneBottomContentInset
+                    } else {
+                        DiscoverDensity.PageBottomPadding
+                    },
                 ),
             ) {
                 item(key = "discover-header") { DiscoverHeader() }
@@ -314,11 +325,11 @@ private fun DiscoverHeroLayout(
     recommendations: List<HeroRecommendation>,
     onTarget: (DiscoverTarget) -> Unit,
 ) {
-    if (recommendations.size < 3) return
+    if (recommendations.isEmpty()) return
 
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         when {
-            maxWidth >= HeroExpandedBreakpoint -> {
+            maxWidth >= HeroExpandedBreakpoint && recommendations.size >= 3 -> {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -346,7 +357,7 @@ private fun DiscoverHeroLayout(
                 }
             }
 
-            maxWidth >= HeroMediumBreakpoint -> {
+            maxWidth >= HeroMediumBreakpoint && recommendations.size >= 3 -> {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     DiscoverHeroCard(
                         recommendation = recommendations[0],
@@ -375,21 +386,25 @@ private fun DiscoverHeroLayout(
             }
 
             else -> {
-                Column(verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
-                    recommendations.forEachIndexed { index, recommendation ->
+                // PHONE_B: Horizontal swipeable / peeking carousel (Figma 1210:6200)
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(end = 16.dp),
+                ) {
+                    itemsIndexed(
+                        items = recommendations,
+                        key = { _, recommendation -> recommendation.id },
+                    ) { index, recommendation ->
                         DiscoverHeroCard(
                             recommendation = recommendation,
                             dominant = index == 0,
                             onTarget = onTarget,
+                            itemCount = recommendations.size,
+                            currentIndex = index,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(
-                                    if (index == 0) {
-                                        DiscoverDensity.CompactDominantHeroHeight
-                                    } else {
-                                        DiscoverDensity.CompactSecondaryHeroHeight
-                                    },
-                                ),
+                                .width(310.dp)
+                                .height(154.dp),
                         )
                     }
                 }
@@ -404,9 +419,11 @@ private fun DiscoverHeroCard(
     dominant: Boolean,
     onTarget: (DiscoverTarget) -> Unit,
     modifier: Modifier = Modifier,
+    itemCount: Int = 1,
+    currentIndex: Int = 0,
 ) {
     val palette = artworkPalette(recommendation.artworkStyle)
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(18.dp)
     val actionContentDescription = heroActionContentDescription(
         target = recommendation.target,
         title = recommendation.title,
@@ -472,10 +489,10 @@ private fun DiscoverHeroCard(
         Text(
             text = recommendation.category,
             modifier = Modifier
-                .padding(start = 16.dp, top = 14.dp)
+                .padding(start = 14.dp, top = 12.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .background(Color.White.copy(alpha = 0.25f))
-                .padding(horizontal = 10.dp, vertical = 3.dp),
+                .padding(horizontal = 9.dp, vertical = 3.dp),
             style = MaterialTheme.typography.labelLarge,
             fontSize = 11.sp,
             lineHeight = 14.sp,
@@ -486,9 +503,9 @@ private fun DiscoverHeroCard(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(
-                    start = 16.dp,
+                    start = 14.dp,
                     end = 56.dp,
-                    bottom = 14.dp,
+                    bottom = 12.dp,
                 ),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -499,8 +516,8 @@ private fun DiscoverHeroCard(
                 } else {
                     MaterialTheme.typography.titleLarge
                 },
-                fontSize = if (dominant) 18.sp else 15.sp,
-                lineHeight = if (dominant) 22.sp else 19.sp,
+                fontSize = if (dominant) 17.sp else 15.sp,
+                lineHeight = if (dominant) 21.sp else 19.sp,
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -509,18 +526,35 @@ private fun DiscoverHeroCard(
             Text(
                 text = recommendation.subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
                 color = Color.White.copy(alpha = 0.85f),
                 fontWeight = FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (itemCount > 1) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    repeat(itemCount) { dotIdx ->
+                        Box(
+                            modifier = Modifier
+                                .width(if (dotIdx == currentIndex) 14.dp else 4.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(1.5.dp))
+                                .background(if (dotIdx == currentIndex) Color.White else Color.White.copy(alpha = 0.45f)),
+                        )
+                    }
+                }
+            }
         }
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 14.dp)
+                .padding(end = 14.dp, bottom = 12.dp)
                 .size(36.dp)
                 .shadow(4.dp, CircleShape, spotColor = Color(0x330D1A33))
                 .clip(CircleShape)
@@ -952,32 +986,59 @@ private fun RecommendationRow(
     onPlaylistClick: (PlaylistSummary) -> Unit,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val visibleCardCount = when {
-            maxWidth >= RecommendationSixColumnBreakpoint -> 6
-            maxWidth >= RecommendationFiveColumnBreakpoint -> 5
-            maxWidth >= RecommendationFourColumnBreakpoint -> 4
-            else -> 2
-        }
-        val gap = DiscoverDensity.RecommendationGap
-        val cardWidth = (maxWidth - gap * (visibleCardCount - 1)) / visibleCardCount
+        val isPhone = maxWidth < 600.dp
+        if (isPhone) {
+            // PHONE_B: 2-column grid layout matching Figma 1210:6529
+            val chunkedRecommendations = recommendations.take(4).chunked(2)
+            Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                chunkedRecommendations.forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(11.dp),
+                    ) {
+                        rowItems.forEach { recommendation ->
+                            RecommendationCard(
+                                recommendation = recommendation,
+                                onClick = { onPlaylistClick(recommendation.playlist) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(110.dp),
+                            )
+                        }
+                        repeat(2 - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        } else {
+            val visibleCardCount = when {
+                maxWidth >= RecommendationSixColumnBreakpoint -> 6
+                maxWidth >= RecommendationFiveColumnBreakpoint -> 5
+                maxWidth >= RecommendationFourColumnBreakpoint -> 4
+                else -> 2
+            }
+            val gap = DiscoverDensity.RecommendationGap
+            val cardWidth = (maxWidth - gap * (visibleCardCount - 1)) / visibleCardCount
 
-        LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(DiscoverDensity.RecommendationRowHeight),
-            horizontalArrangement = Arrangement.spacedBy(gap),
-        ) {
-            items(
-                items = recommendations,
-                key = DiscoverPlaylistRecommendation::id,
-            ) { recommendation ->
-                RecommendationCard(
-                    recommendation = recommendation,
-                    onClick = { onPlaylistClick(recommendation.playlist) },
-                    modifier = Modifier
-                        .width(cardWidth)
-                        .fillMaxHeight(),
-                )
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(DiscoverDensity.RecommendationRowHeight),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+            ) {
+                items(
+                    items = recommendations,
+                    key = DiscoverPlaylistRecommendation::id,
+                ) { recommendation ->
+                    RecommendationCard(
+                        recommendation = recommendation,
+                        onClick = { onPlaylistClick(recommendation.playlist) },
+                        modifier = Modifier
+                            .width(cardWidth)
+                            .fillMaxHeight(),
+                    )
+                }
             }
         }
     }

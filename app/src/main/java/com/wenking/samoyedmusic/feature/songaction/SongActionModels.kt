@@ -37,7 +37,19 @@ data class SongAction(
     val group: SongActionGroup,
     val enabled: Boolean = true,
     val supportingText: String? = null,
+    // Canonical, account-scoped favorite state; never infer heart fill from label text.
+    val favoriteMembership: AccountFavoriteMembership? = null,
 )
+
+/** Visual state only: pending mutation shows desired direction, never server acknowledgment. */
+fun SongAction.favoriteHeartIsFilledOrNull(): Boolean? =
+    if (id != SongActionId.Favorite) null else when (favoriteMembership) {
+        AccountFavoriteMembership.Favorite,
+        AccountFavoriteMembership.PendingFavorite -> true
+        AccountFavoriteMembership.NotFavorite,
+        AccountFavoriteMembership.PendingUnfavorite -> false
+        AccountFavoriteMembership.Unknown, null -> null
+    }
 
 enum class SongActionGroup {
     Playback,
@@ -305,6 +317,7 @@ fun songActionsFor(
                     favoriteMembership != AccountFavoriteMembership.PendingUnfavorite &&
                     request.capabilities.favoriteUnavailableReason == null,
                 supportingText = request.capabilities.favoriteUnavailableReason,
+                favoriteMembership = favoriteMembership,
             ),
         )
     }
