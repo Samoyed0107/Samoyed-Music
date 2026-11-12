@@ -272,7 +272,7 @@ class KugouLiteAccountV4CollectionPolicyTest {
     }
 
     @Test
-    fun reverseCollectionPoliciesCurrentlyFailClosedBeforeWireWithoutRealDfid() {
+    fun v3Type1ReverseAcceptsPlaceholderDfid_butV4DeleteSongsAndDeleteOwnedRemainClosed() {
         val factory = KugouLiteAccountCollectionWriteRequestFactory()
         val destination = LiteV4SongDestination("43", providerListVersion = 9, providerType = 0)
         val deleteSongs = factory.deleteSongs(
@@ -285,11 +285,13 @@ class KugouLiteAccountV4CollectionPolicyTest {
         val uncollectAlbum = factory.deleteList(
             LiteV3DeleteListCommand("9001", 10, 1, LITE_V3_UNCOLLECT_ALBUM_CONTRACT),
         )
+        val deleteOwned = factory.deleteList(
+            LiteV3DeleteListCommand("43", 10, 0, LITE_V3_DELETE_OWNED_CONTRACT),
+        )
         for (unregistered in listOf(device.copy(dfid = null), device.copy(dfid = "-"))) {
             listOf(
                 LITE_V4_DELETE_SONGS_CONTRACT to deleteSongs,
-                LITE_V3_UNSAVE_PLAYLIST_CONTRACT to unsave,
-                LITE_V3_UNCOLLECT_ALBUM_CONTRACT to uncollectAlbum,
+                LITE_V3_DELETE_OWNED_CONTRACT to deleteOwned,
             ).forEach { (contract, logical) ->
                 expectRejected {
                     KugouLiteAccountCollectionMutationAuthenticatedPolicy(
@@ -298,6 +300,18 @@ class KugouLiteAccountV4CollectionPolicyTest {
                         clockSeconds = { 1_700_000_000L },
                     ).prepare(logical, credential, unregistered)
                 }
+            }
+            listOf(
+                LITE_V3_UNSAVE_PLAYLIST_CONTRACT to unsave,
+                LITE_V3_UNCOLLECT_ALBUM_CONTRACT to uncollectAlbum,
+            ).forEach { (contract, logical) ->
+                val prepared = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
+                    contract,
+                    productionGate,
+                    clockSeconds = { 1_700_000_000L },
+                ).prepare(logical, credential, unregistered).request
+                assertEquals("-", prepared.url.queryParameter("dfid"))
+                assertEquals("/cloudlist.service/v3/delete_list", prepared.url.encodedPath)
             }
         }
     }

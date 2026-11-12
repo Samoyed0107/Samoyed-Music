@@ -134,6 +134,7 @@ internal fun preparedLiteAccountCollectionRequest(
 internal fun validateLiteAccountWriteCredentialAndDevice(
     credential: AccountCredentialEnvelope,
     device: InstallDeviceIdentity,
+    allowPlaceholderDfid: Boolean = false,
 ): Pair<Long, String> {
     if (credential.accountIdentity.provider != AccountProvider.KUGOU || credential.protocolProfile != LITE_CREDENTIAL_PROFILE)
         throw UnacceptedAuthProviderWireException("Lite account write credential profile mismatch.")
@@ -142,6 +143,7 @@ internal fun validateLiteAccountWriteCredentialAndDevice(
     if (credential.token.isBlank() || credential.token.any(Char::isISOControl))
         throw UnacceptedAuthProviderWireException("Lite account write token invalid.")
     val dfid = device.dfid?.takeIf { it.isNotBlank() && it != "-" }
+        ?: "-".takeIf { allowPlaceholderDfid }
         ?: throw UnacceptedAuthProviderWireException("Lite account write requires DFID.")
     if (device.mid.isBlank() || device.uuid.isBlank())
         throw UnacceptedAuthProviderWireException("Lite account write requires MID/UUID.")
