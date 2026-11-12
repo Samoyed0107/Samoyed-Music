@@ -191,23 +191,34 @@ class AccountWriteStateOwner(
         val generation = operationAuthority.generation
         val startMs = FavoriteLatencyLog.nowMs()
         FavoriteLatencyLog.emit { "T0 kind=$metricOperation backend=${context.sessionNamespace} seq=$generation" }
+        fun trace(stage: String) {
+            if (metricOperation == "song_collect") {
+                FavoriteLatencyLog.emit { "FAV_TRACE seq=$generation stage=$stage" }
+            }
+        }
         (requestScope ?: viewModelScope).launch {
+            trace("COROUTINE_ENTER")
             if (!isCurrentAuthority(context)) {
+                trace("AUTH_START_REJECT")
                 rejectStaleAdmission(generation)
                 return@launch
             }
+            trace("PREPARE_START")
             val operationContext = if (prepareLiteCollection) {
                 try {
                     prepareLiteCollectionContext(context)
                 } catch (cancelled: CancellationException) {
+                    trace("PREPARE_CANCELLED")
                     throw cancelled
                 } catch (_: Exception) {
+                    trace("PREPARE_EXCEPTION")
                     null
                 }
             } else {
                 context
             }
             if (operationContext == null) {
+                trace("PREPARE_NULL")
                 if (mayPublish(operationAuthority, context)) {
                     publish(
                         AccountWritePublishedResult.Single(
@@ -219,7 +230,9 @@ class AccountWriteStateOwner(
                 }
                 return@launch
             }
+            trace("PREPARE_READY")
             if (!sameAuthority(operationContext, context) || !isCurrentAuthority(operationContext)) {
+                trace("AUTH_RECHECK_REJECT")
                 rejectStaleAdmission(generation)
                 return@launch
             }
@@ -228,14 +241,21 @@ class AccountWriteStateOwner(
                     currentBackendAuthorityRevision() == operationAuthority.backendRevision &&
                     isCurrentAuthority(operationContext)
             }
+            trace("REPOSITORY_ENTER")
             val outcome = try {
                 operation(operationContext, mutationAdmission)
             } catch (cancelled: CancellationException) {
+                trace("REPOSITORY_CANCELLED")
                 throw cancelled
             } catch (_: Exception) {
+                trace("REPOSITORY_EXCEPTION")
                 AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure)
             }
-            if (!mayPublish(operationAuthority, operationContext)) return@launch
+            trace("REPOSITORY_RESULT_${outcome.javaClass.simpleName}")
+            if (!mayPublish(operationAuthority, operationContext)) {
+                trace("PUBLISH_REJECT generation_current=${operationGeneration.get() == generation} backend_current=${currentBackendAuthorityRevision() == operationAuthority.backendRevision} auth_current=${isCurrentAuthority(operationContext)}")
+                return@launch
+            }
             publish(AccountWritePublishedResult.Single(outcome))
             FavoriteLatencyLog.emit {
                 "T5 kind=$metricOperation backend=${operationContext.sessionNamespace} seq=$generation elapsedMs=${FavoriteLatencyLog.nowMs() - startMs} outcome=${outcome.javaClass.simpleName}"
