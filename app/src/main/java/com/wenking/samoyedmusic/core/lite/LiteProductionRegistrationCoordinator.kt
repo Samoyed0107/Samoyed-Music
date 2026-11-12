@@ -25,15 +25,23 @@ class LiteProductionRegistrationCoordinator(
      * The durable one-shot and unknown-outcome defenses remain in force.
      */
     suspend fun ensureInitializedForLiteUse(): LiteProductionRegistrationResult =
-        performRegistration()
+        performRegistration(refreshAuthAfterRegistration = true)
+
+    /**
+     * Account writes need the same durable 529 authority, but must not rotate Auth while an
+     * already-captured user intent is suspended. The caller rebinds the registered device only
+     * if that exact session is still current before dispatching the write.
+     */
+    internal suspend fun ensureDeviceRegisteredForAccountWrite(): LiteProductionRegistrationResult =
+        performRegistration(refreshAuthAfterRegistration = false)
 
     /** Legacy explicit dev/test entry is not used by the production UI. */
     suspend fun registerWithConsent(confirmedByHuman: Boolean): LiteProductionRegistrationResult {
         if (!confirmedByHuman) return LiteProductionRegistrationResult.CONSENT_REQUIRED
-        return performRegistration()
+        return performRegistration(refreshAuthAfterRegistration = true)
     }
 
-    private suspend fun performRegistration(): LiteProductionRegistrationResult =
+    private suspend fun performRegistration(refreshAuthAfterRegistration: Boolean): LiteProductionRegistrationResult =
         withContext(Dispatchers.IO) {
             val registrationResult = synchronized(PRODUCTION_LOCK) {
                 when (preflight()) {
@@ -74,7 +82,7 @@ class LiteProductionRegistrationCoordinator(
                     LiteProductionRegistrationResult.RECOVERY_NOT_SAFE
                 }
             }
-            if (registrationResult == LiteProductionRegistrationResult.PROVIDER_ACCEPTED) {
+            if (registrationResult == LiteProductionRegistrationResult.PROVIDER_ACCEPTED && refreshAuthAfterRegistration) {
                 try {
                     afterRegistration()
                 } catch (cancelled: CancellationException) {

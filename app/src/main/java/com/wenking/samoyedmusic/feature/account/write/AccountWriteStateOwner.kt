@@ -42,6 +42,8 @@ class AccountWriteStateOwner(
     private val onReconciledSuccess: (AccountWritePublishedResult) -> Unit = {},
     private val onUnverifiedCreate: () -> Unit = {},
     private val currentBackendAuthorityRevision: () -> Long = { 0L },
+    private val prepareLiteCollectionContext:
+        suspend (AuthenticatedRequestContext) -> AuthenticatedRequestContext? = { it },
 ) : ViewModel() {
     private val operationGeneration = AtomicLong(0L)
     private val mutationAuthority = MutationAuthorityEpoch(currentBackendAuthorityRevision)
@@ -74,48 +76,47 @@ class AccountWriteStateOwner(
     }
 
     fun favoriteSong(context: AuthenticatedRequestContext, song: AccountWriteSong) =
-        launchSingle(context, metricOperation = "song_collect") { admission ->
-            repository.favoriteSong(context, song, admission)
+        launchSingle(context, metricOperation = "song_collect", prepareLiteCollection = true) { operationContext, admission ->
+            repository.favoriteSong(operationContext, song, admission)
         }
-
     fun unfavoriteSong(context: AuthenticatedRequestContext, song: RemoteCatalogRef) =
-        launchSingle(context, metricOperation = "song_uncollect") { admission ->
-            repository.unfavoriteSong(context, song, admission)
+        launchSingle(context, metricOperation = "song_uncollect") { operationContext, admission ->
+            repository.unfavoriteSong(operationContext, song, admission)
         }
 
     fun collectAlbum(context: AuthenticatedRequestContext, command: CollectAlbumCommand) =
-        launchSingle(context, metricOperation = "album_collect") { admission ->
-            repository.collectAlbum(context, command, admission)
+        launchSingle(context, metricOperation = "album_collect") { operationContext, admission ->
+            repository.collectAlbum(operationContext, command, admission)
         }
 
     fun collectLiteAlbum(
         context: AuthenticatedRequestContext,
         candidate: com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate,
-    ) = launchSingle(context, metricOperation = "lite_album_collect") { admission ->
-        repository.collectLiteAlbum(context, candidate, admission)
+    ) = launchSingle(context, metricOperation = "lite_album_collect", prepareLiteCollection = true) { operationContext, admission ->
+        repository.collectLiteAlbum(operationContext, candidate, admission)
     }
 
     fun uncollectAlbum(
         context: AuthenticatedRequestContext,
         canonicalAlbum: RemoteCatalogRef,
         membershipListId: String,
-    ) = launchSingle(context, metricOperation = "album_uncollect") { admission ->
-        repository.uncollectAlbum(context, canonicalAlbum, membershipListId, admission)
+    ) = launchSingle(context, metricOperation = "album_uncollect") { operationContext, admission ->
+        repository.uncollectAlbum(operationContext, canonicalAlbum, membershipListId, admission)
     }
 
     fun createPlaylist(context: AuthenticatedRequestContext, command: CreatePlaylistCommand) =
-        launchSingle(context, refreshIfCreateUnverified = true) { admission ->
-            repository.createPlaylist(context, command, admission)
+        launchSingle(context, refreshIfCreateUnverified = true) { operationContext, admission ->
+            repository.createPlaylist(operationContext, command, admission)
         }
 
     fun renameOwnedPlaylist(context: AuthenticatedRequestContext, command: RenameOwnedPlaylistCommand) =
-        launchSingle(context) { mutationAdmission ->
-            repository.renameOwnedPlaylist(context, command, mutationAdmission)
+        launchSingle(context) { operationContext, mutationAdmission ->
+            repository.renameOwnedPlaylist(operationContext, command, mutationAdmission)
         }
 
     fun deletePlaylist(context: AuthenticatedRequestContext, providerListId: String) =
-        launchSingle(context) { admission ->
-            repository.deletePlaylist(context, providerListId, admission)
+        launchSingle(context) { operationContext, admission ->
+            repository.deletePlaylist(operationContext, providerListId, admission)
         }
 
     /**
@@ -123,14 +124,14 @@ class AccountWriteStateOwner(
      * Stop after an ambiguous result to avoid further remote side effects under uncertainty.
      */
     fun deleteOwnedPlaylists(context: AuthenticatedRequestContext, providerListIds: List<String>) =
-        launchMulti(context) { admissionFactory ->
+        launchMulti(context) { operationContext, admissionFactory ->
             val results = mutableListOf<AccountWriteTargetResult>()
             for (id in providerListIds.distinct()) {
-                if (!isCurrentAuthority(context)) {
+                if (!isCurrentAuthority(operationContext)) {
                     results += AccountWriteTargetResult(id, AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession))
                     break
                 }
-                val outcome = repository.deletePlaylist(context, id, admissionFactory())
+                val outcome = repository.deletePlaylist(operationContext, id, admissionFactory())
                 results += AccountWriteTargetResult(id, outcome)
                 if (outcome == AccountWriteOutcome.Ambiguous || outcome == AccountWriteOutcome.AmbiguousCreateOutcome ||
                     outcome == AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession)) break
@@ -139,77 +140,105 @@ class AccountWriteStateOwner(
         }
 
     fun savePlaylist(context: AuthenticatedRequestContext, command: SavePlaylistCommand) =
-        launchSingle(context, metricOperation = "playlist_save") { admission ->
-            repository.savePlaylist(context, command, admission)
+        launchSingle(context, metricOperation = "playlist_save", prepareLiteCollection = true) { operationContext, admission ->
+            repository.savePlaylist(operationContext, command, admission)
         }
 
     fun unsavePlaylist(context: AuthenticatedRequestContext, canonicalPlaylist: RemoteCatalogRef) =
-        launchSingle(context, metricOperation = "playlist_unsave") { admission ->
-            repository.unsavePlaylist(context, canonicalPlaylist, admission)
+        launchSingle(context, metricOperation = "playlist_unsave") { operationContext, admission ->
+            repository.unsavePlaylist(operationContext, canonicalPlaylist, admission)
         }
 
     fun unsavePlaylist(
         context: AuthenticatedRequestContext,
         canonicalPlaylist: RemoteCatalogRef,
         liteSourceIdentity: LitePlaylistSourceIdentity,
-    ) = launchSingle(context, metricOperation = "lite_playlist_unsave") { admission ->
-        repository.unsavePlaylist(context, canonicalPlaylist, liteSourceIdentity, admission)
+    ) = launchSingle(context, metricOperation = "lite_playlist_unsave") { operationContext, admission ->
+        repository.unsavePlaylist(operationContext, canonicalPlaylist, liteSourceIdentity, admission)
     }
 
     fun unsaveLitePlaylist(
         context: AuthenticatedRequestContext,
         liteSourceIdentity: LitePlaylistSourceIdentity,
-    ) = launchSingle(context, metricOperation = "lite_playlist_unsave") { admission ->
-        repository.unsaveLitePlaylist(context, liteSourceIdentity, admission)
+    ) = launchSingle(context, metricOperation = "lite_playlist_unsave") { operationContext, admission ->
+        repository.unsaveLitePlaylist(operationContext, liteSourceIdentity, admission)
     }
 
     fun addTracksToOwnedPlaylists(
         context: AuthenticatedRequestContext,
         destinationProviderListIds: List<String>,
         songs: List<AccountWriteSong>,
-    ) = launchMulti(context) { admissionFactory ->
-        repository.addTracksToOwnedPlaylists(context, destinationProviderListIds, songs, admissionFactory)
+    ) = launchMulti(context, prepareLiteCollection = true) { operationContext, admissionFactory ->
+        repository.addTracksToOwnedPlaylists(operationContext, destinationProviderListIds, songs, admissionFactory)
     }
 
     fun removeTracksFromOwnedPlaylists(
         context: AuthenticatedRequestContext,
         destinationProviderListIds: List<String>,
         songs: List<RemoteCatalogRef>,
-    ) = launchMulti(context) { admissionFactory ->
-        repository.removeTracksFromOwnedPlaylists(context, destinationProviderListIds, songs, admissionFactory)
+    ) = launchMulti(context) { operationContext, admissionFactory ->
+        repository.removeTracksFromOwnedPlaylists(operationContext, destinationProviderListIds, songs, admissionFactory)
     }
 
     private fun launchSingle(
         context: AuthenticatedRequestContext,
         refreshIfCreateUnverified: Boolean = false,
         metricOperation: String = "account_write",
-        operation: suspend (MutationAdmission) -> AccountWriteOutcome,
+        prepareLiteCollection: Boolean = false,
+        operation: suspend (AuthenticatedRequestContext, MutationAdmission) -> AccountWriteOutcome,
     ) {
         val operationAuthority = beginOperation(context) ?: return
         val generation = operationAuthority.generation
         val startMs = FavoriteLatencyLog.nowMs()
         FavoriteLatencyLog.emit { "T0 kind=$metricOperation backend=${context.sessionNamespace} seq=$generation" }
-        val mutationAdmission = mutationAuthority.capture {
-            operationGeneration.get() == generation &&
-                currentBackendAuthorityRevision() == operationAuthority.backendRevision &&
-                isCurrentAuthority(context)
-        }
         (requestScope ?: viewModelScope).launch {
             if (!isCurrentAuthority(context)) {
                 rejectStaleAdmission(generation)
                 return@launch
             }
+            val operationContext = if (prepareLiteCollection) {
+                try {
+                    prepareLiteCollectionContext(context)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                context
+            }
+            if (operationContext == null) {
+                if (mayPublish(operationAuthority, context)) {
+                    publish(
+                        AccountWritePublishedResult.Single(
+                            AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
+                        ),
+                    )
+                } else {
+                    rejectStaleAdmission(generation)
+                }
+                return@launch
+            }
+            if (!sameAuthority(operationContext, context) || !isCurrentAuthority(operationContext)) {
+                rejectStaleAdmission(generation)
+                return@launch
+            }
+            val mutationAdmission = mutationAuthority.capture {
+                operationGeneration.get() == generation &&
+                    currentBackendAuthorityRevision() == operationAuthority.backendRevision &&
+                    isCurrentAuthority(operationContext)
+            }
             val outcome = try {
-                operation(mutationAdmission)
+                operation(operationContext, mutationAdmission)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure)
             }
-            if (!mayPublish(operationAuthority, context)) return@launch
+            if (!mayPublish(operationAuthority, operationContext)) return@launch
             publish(AccountWritePublishedResult.Single(outcome))
             FavoriteLatencyLog.emit {
-                "T5 kind=$metricOperation backend=${context.sessionNamespace} seq=$generation elapsedMs=${FavoriteLatencyLog.nowMs() - startMs} outcome=${outcome.javaClass.simpleName}"
+                "T5 kind=$metricOperation backend=${operationContext.sessionNamespace} seq=$generation elapsedMs=${FavoriteLatencyLog.nowMs() - startMs} outcome=${outcome.javaClass.simpleName}"
             }
             // A V5 Create can take effect remotely without returning a trusted listid.
             // Refresh Root only, without replaying Create or claiming success by title.
@@ -221,7 +250,8 @@ class AccountWriteStateOwner(
 
     private fun launchMulti(
         context: AuthenticatedRequestContext,
-        operation: suspend (() -> MutationAdmission) -> AccountWriteMultiTargetResult,
+        prepareLiteCollection: Boolean = false,
+        operation: suspend (AuthenticatedRequestContext, () -> MutationAdmission) -> AccountWriteMultiTargetResult,
     ) {
         val operationAuthority = beginOperation(context) ?: return
         val generation = operationAuthority.generation
@@ -230,18 +260,45 @@ class AccountWriteStateOwner(
                 rejectStaleAdmission(generation)
                 return@launch
             }
+            val operationContext = if (prepareLiteCollection) {
+                try {
+                    prepareLiteCollectionContext(context)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                context
+            }
+            if (operationContext == null) {
+                if (mayPublish(operationAuthority, context)) {
+                    publish(
+                        AccountWritePublishedResult.Single(
+                            AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
+                        ),
+                    )
+                } else {
+                    rejectStaleAdmission(generation)
+                }
+                return@launch
+            }
+            if (!sameAuthority(operationContext, context) || !isCurrentAuthority(operationContext)) {
+                rejectStaleAdmission(generation)
+                return@launch
+            }
             val result = try {
-                operation {
+                operation(operationContext) {
                     mutationAuthority.capture {
                         operationGeneration.get() == generation &&
                             currentBackendAuthorityRevision() == operationAuthority.backendRevision &&
-                            isCurrentAuthority(context)
+                            isCurrentAuthority(operationContext)
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (!mayPublish(operationAuthority, context)) return@launch
+                if (!mayPublish(operationAuthority, operationContext)) return@launch
                 publish(
                     AccountWritePublishedResult.Single(
                         AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure),
@@ -249,7 +306,7 @@ class AccountWriteStateOwner(
                 )
                 return@launch
             }
-            if (!mayPublish(operationAuthority, context)) return@launch
+            if (!mayPublish(operationAuthority, operationContext)) return@launch
             publish(AccountWritePublishedResult.Multi(result))
         }
     }
@@ -314,6 +371,8 @@ class AccountWriteStateOwner(
             onReconciledSuccess: (AccountWritePublishedResult) -> Unit = {},
             onUnverifiedCreate: () -> Unit = {},
             currentBackendAuthorityRevision: () -> Long = { 0L },
+            prepareLiteCollectionContext:
+                suspend (AuthenticatedRequestContext) -> AuthenticatedRequestContext? = { it },
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -323,6 +382,7 @@ class AccountWriteStateOwner(
                     onReconciledSuccess = onReconciledSuccess,
                     onUnverifiedCreate = onUnverifiedCreate,
                     currentBackendAuthorityRevision = currentBackendAuthorityRevision,
+                    prepareLiteCollectionContext = prepareLiteCollectionContext,
                 ) as T
             }
         }

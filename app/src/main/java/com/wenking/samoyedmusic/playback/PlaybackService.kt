@@ -319,8 +319,7 @@ class PlaybackService : MediaSessionService() {
                             requireNotNull(liteProductionAuthRuntime),
                             purchasedPlaybackEvidenceSource = litePurchasedPlaybackEvidenceSource,
                         )::resolve,
-                        // The canonical generation clock survives transient UI/Auth availability
-                        // changes. Never use the nullable availability projection as a fence.
+                        // Capture both generation and exact auth context before any 529 suspend.
                         sessionGeneration = {
                             requireNotNull(playbackAuthRuntimes).lite.currentSessionGeneration()
                         },
@@ -328,10 +327,30 @@ class PlaybackService : MediaSessionService() {
                             requireNotNull(playbackAuthRuntimes).lite.mediaAuthAvailability() is
                                 com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability.Available
                         },
-                        prepareLiteDevice = {
-                            (application as? com.wenking.samoyedmusic.SamoyedApplication)
-                                ?.liteProductionRegistration?.ensureInitializedForLiteUse()
-                            Unit
+                        authenticatedContext = {
+                            requireNotNull(playbackAuthRuntimes).lite.authenticatedRequestContext
+                        },
+                        prepareLiteDevice = prepareLiteDevice@{ expectedContext ->
+                            val runtime = requireNotNull(playbackAuthRuntimes).lite
+                            if (expectedContext != null && !runtime.isCurrent(expectedContext)) {
+                                throw IllegalStateException("Captured Lite auth is stale.")
+                            }
+                            val registration = (application as? com.wenking.samoyedmusic.SamoyedApplication)
+                                ?.liteProductionRegistration
+                                ?: throw IllegalStateException("Lite registration is unavailable.")
+                            val prepared = when (registration.ensureDeviceRegisteredForAccountWrite()) {
+                                com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED,
+                                com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
+                                -> if (expectedContext != null) {
+                                    runtime.rebindRegisteredDeviceIfCurrent(expectedContext) != null
+                                } else {
+                                    true
+                                }
+                                else -> false
+                            }
+                            if (!prepared) {
+                                throw IllegalStateException("Lite device registration is not safely usable.")
+                            }
                         },
                     )
                 } else {

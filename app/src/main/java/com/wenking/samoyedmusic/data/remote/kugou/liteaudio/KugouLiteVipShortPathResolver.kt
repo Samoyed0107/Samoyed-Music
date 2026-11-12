@@ -100,6 +100,13 @@ internal class KugouLiteVipShortPathResolver(
                 },
             )
         }
+        request.expectedAuthContext?.let { expected ->
+            if (
+                context.accountIdentity != expected.accountIdentity ||
+                context.sessionGeneration != expected.sessionGeneration ||
+                context.sessionNamespace != expected.sessionNamespace
+            ) return fail(LiteVipSourceFailure.StaleSession)
+        }
         if (context.sessionNamespace != KugouSessionNamespace.LITE ||
             context.sessionGeneration.namespace != KugouSessionNamespace.LITE ||
             !authRuntime.isCurrent(context)

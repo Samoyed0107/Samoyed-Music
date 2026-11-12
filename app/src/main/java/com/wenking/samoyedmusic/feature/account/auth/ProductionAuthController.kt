@@ -732,12 +732,57 @@ class ProductionAuthController internal constructor(
         publishLoggedInLocked(credential, device, providerExecutor)
     }
 
+    /**
+     * A successful external 529 registration changes only device authority. Rebind it to the
+     * exact still-current session without creating a new session generation, so an account write
+     * can continue once while logout/relogin or account replacement still invalidates it.
+     */
+    internal fun rebindRegisteredDeviceIfCurrent(
+        expected: AuthenticatedRequestContext,
+    ): AuthenticatedRequestContext? = withTransition {
+        val current = (state as? ProductionAuthState.LoggedIn)?.context ?: return@withTransition null
+        val credential = credentialStore.load() ?: return@withTransition null
+        if (
+            expected.sessionNamespace != sessionNamespace ||
+            current.accountIdentity != expected.accountIdentity ||
+            current.sessionGeneration != expected.sessionGeneration ||
+            current.sessionNamespace != expected.sessionNamespace ||
+            !generationAuthority.isCurrent(expected.sessionGeneration) ||
+            credential.accountIdentity != expected.accountIdentity
+        ) return@withTransition null
+
+        val device = installIdentityOwner.getOrCreate()
+        if (device.dfid?.let(com.wenking.samoyedmusic.core.lite.LiteDfidRules::isValid) != true) {
+            return@withTransition null
+        }
+        val rebound = loggedInContextLocked(
+            credential = credential,
+            device = device,
+            generation = expected.sessionGeneration,
+            providerExecutor = gateway.authenticatedExecutor(credential, device),
+        )
+        state = ProductionAuthState.LoggedIn(rebound)
+        rebound
+    }
+
     private fun publishLoggedInLocked(
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
         providerExecutor: AuthenticatedRequestExecutor,
     ) {
         val generation = advanceGenerationLocked()
+        state = ProductionAuthState.LoggedIn(
+            loggedInContextLocked(credential, device, generation, providerExecutor),
+        )
+    }
+
+    private fun loggedInContextLocked(
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+        generation: SessionGeneration,
+        providerExecutor: AuthenticatedRequestExecutor,
+    ): AuthenticatedRequestContext {
+        check(Thread.holdsLock(transitionLock))
         val generationGuardedExecutor = AuthenticatedRequestExecutor { request ->
             if (!generationAuthority.isCurrent(generation)) {
                 return@AuthenticatedRequestExecutor staleAuthenticatedResponse()
@@ -752,15 +797,13 @@ class ProductionAuthController internal constructor(
             }
             if (generationAuthority.isCurrent(generation)) response else staleAuthenticatedResponse()
         }
-        state = ProductionAuthState.LoggedIn(
-            AuthenticatedRequestContext(
-                accountIdentity = credential.accountIdentity,
-                sessionGeneration = generation,
-                provider = credential.accountIdentity.provider,
-                deviceContext = device.authenticatedDeviceContext(),
-                executor = generationGuardedExecutor,
-                sessionNamespace = sessionNamespace,
-            ),
+        return AuthenticatedRequestContext(
+            accountIdentity = credential.accountIdentity,
+            sessionGeneration = generation,
+            provider = credential.accountIdentity.provider,
+            deviceContext = device.authenticatedDeviceContext(),
+            executor = generationGuardedExecutor,
+            sessionNamespace = sessionNamespace,
         )
     }
 

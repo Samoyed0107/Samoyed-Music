@@ -57,7 +57,7 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         assertEquals(1, freeCalls)
     }
 
-    @Test fun highAuthenticatedFreeFallbackCannotBeAcceptedAfterAccountSwitch() = runBlocking {
+    @Test fun highQualifiedFreeFallbackRemainsIndependentAfterAccountSwitch() = runBlocking {
         var generation = "A"
         val repository = KugouLiteUnifiedPlaybackSourceRepository(
             freeStandard = RemotePlaybackSourceRepository {
@@ -67,10 +67,9 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
             sessionGeneration = { generation },
         )
         val result = repository.resolve(request(AudioQuality.HiRes)) as RemotePlaybackSourceResult.Success
-        assertTrue(result.source.guard!!.isCurrent())
+        assertNull(result.source.guard)
         generation = "B"
-        assertFalse(result.source.guard!!.isCurrent())
-        assertFalse(result.source.guard!!.activateForPlayback())
+        assertNull(result.source.guard)
     }
 
     @Test fun anonymousHighPreferenceFreeFallbackRemainsDeviceIndependent() = runBlocking {
@@ -287,7 +286,7 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         )
 
         assertEquals(
-            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied),
+            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AuthRequired),
             repository.resolve(
                 request(AudioQuality.Standard, access = PlaybackAccess.Unresolved),
             ),
@@ -329,7 +328,7 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
             sessionGeneration = { generation },
         )
         assertEquals(
-            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied),
+            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AuthRequired),
             repository.resolve(request(AudioQuality.HiRes)),
         )
         assertEquals(0, shortCalls)
@@ -346,7 +345,7 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
             sessionGeneration = { generation },
         )
         assertEquals(
-            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied),
+            RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AuthRequired),
             repository.resolve(request(AudioQuality.HiRes)),
         )
     }
@@ -366,7 +365,7 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         )
         val result = repository.resolve(request(AudioQuality.HiRes)) as RemotePlaybackSourceResult.Success
         assertEquals(AudioQuality.Standard, result.source.resolvedQuality)
-        assertNotNull(result.source.guard)
+        assertNull(result.source.guard)
         assertEquals(1, freeCalls)
     }
 
@@ -705,7 +704,7 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
         )
     }
 
-    @Test fun malformedHighProviderResponseDoesNotBlockIndependentFreeButStaleSessionDoes() = runBlocking {
+    @Test fun malformedOrStaleHighResultDoesNotBlockIndependentFree() = runBlocking {
         for (failure in listOf(LiteVipSourceFailure.InvalidProviderResponse, LiteVipSourceFailure.StaleSession)) {
             var freeCalls = 0
             val repository = KugouLiteUnifiedPlaybackSourceRepository(
@@ -713,7 +712,7 @@ class KugouLiteUnifiedPlaybackSourceRepositoryTest {
                 vip = { LiteVipSourceResult.Failure(failure) },
             )
             assertTrue(repository.resolve(request(AudioQuality.HiRes)) is RemotePlaybackSourceResult.Failure)
-            assertEquals(if (failure == LiteVipSourceFailure.StaleSession) 0 else 1, freeCalls)
+            assertEquals(1, freeCalls)
         }
     }
 

@@ -652,7 +652,7 @@ fun SamoyedMusicApp(
         },
     )
     val accountWriteStateOwner: AccountWriteStateOwner = viewModel(
-        factory = remember(authRootViewModel, backendPreferenceOwner, accountLibraryStateOwner) {
+        factory = remember(authRootViewModel, backendPreferenceOwner, accountLibraryStateOwner, context.applicationContext) {
             AccountWriteStateOwner.productionFactory(
                 currentContext = {
                     val backend = backendPreferenceOwner.state.value.backend
@@ -665,6 +665,33 @@ fun SamoyedMusicApp(
                 onUnverifiedCreate = accountLibraryStateOwner::refreshAfterMutation,
                 currentBackendAuthorityRevision = {
                     backendPreferenceOwner.state.value.preferenceRevision
+                },
+                prepareLiteCollectionContext = { captured ->
+                    if (captured.sessionNamespace != com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.LITE) {
+                        captured
+                    } else if (
+                        captured.deviceContext.dfid?.let(
+                            com.wenking.samoyedmusic.core.lite.LiteDfidRules::isValid,
+                        ) == true
+                    ) {
+                        captured
+                    } else {
+                        val application = context.applicationContext as? SamoyedApplication
+                        val registration = application?.liteProductionRegistration
+                        val runtime = (context.applicationContext as? Application)
+                            ?.let(ProductionAuthRuntimes::production)
+                            ?.lite
+                        if (registration == null || runtime == null || !runtime.isCurrent(captured)) {
+                            null
+                        } else {
+                            when (registration.ensureDeviceRegisteredForAccountWrite()) {
+                                com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED,
+                                com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
+                                -> runtime.rebindRegisteredDeviceIfCurrent(captured)
+                                else -> null
+                            }
+                        }
+                    }
                 },
             )
         },

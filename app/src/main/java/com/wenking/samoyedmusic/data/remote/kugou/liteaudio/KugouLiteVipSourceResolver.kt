@@ -68,6 +68,7 @@ internal data class LiteVipSourceRequest(
     val pageContext: LiteVipPageContext? = null,
     val module: String = "",
     val allowProviderFreeListenAuthorization: Boolean = false,
+    val expectedAuthContext: AuthenticatedRequestContext? = null,
 ) {
     init {
         require(module.none(Char::isISOControl))
@@ -244,6 +245,13 @@ internal class KugouLiteVipSourceResolver(
                 )
                 return failure(sourceFailure)
             }
+        }
+        request.expectedAuthContext?.let { expected ->
+            if (
+                context.accountIdentity != expected.accountIdentity ||
+                context.sessionGeneration != expected.sessionGeneration ||
+                context.sessionNamespace != expected.sessionNamespace
+            ) return failure(LiteVipSourceFailure.StaleSession)
         }
         if (context.sessionNamespace != KugouSessionNamespace.LITE ||
             context.sessionGeneration.namespace != KugouSessionNamespace.LITE
