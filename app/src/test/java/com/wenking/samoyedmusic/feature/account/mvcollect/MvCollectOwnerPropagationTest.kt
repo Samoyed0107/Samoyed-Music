@@ -13,12 +13,11 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class MvCollectOwnerPropagationTest {
     @Test
-    fun acceptedWritesSettleAfterOldReadWindowOnBothBackendsAndDirections() {
+    fun acceptedWritesFinishWithoutWaitingForListOnBothBackendsAndDirections() {
         forEachRoute { fixture ->
             fixture.availableAt = 3_000L
             fixture.toggle()
             fixture.scope.runCurrent()
-            assertTrue(fixture.owner.state is MvCollectOwnerState.Pending)
             fixture.scope.advanceUntilIdle()
             assertEquals(MvCollectOwnerState.Relation(fixture.target, fixture.desired), fixture.owner.state)
             assertEquals(1, fixture.posts)
@@ -30,7 +29,6 @@ class MvCollectOwnerPropagationTest {
         forEachRoute { fixture ->
             fixture.availableAt = 3_000L
             fixture.toggle()
-            fixture.scope.runCurrent()
             val pending = fixture.owner.state
             fixture.owner.refresh(fixture.target)
             assertSame(pending, fixture.owner.state)
@@ -54,14 +52,15 @@ class MvCollectOwnerPropagationTest {
     }
 
     @Test
-    fun stalledConfirmationReadExitsBudgetAsAmbiguousWithoutAnotherPost() {
+    fun unknownAckStopsImmediatelyWithoutPollingOrAnotherPost() {
         forEachRoute { fixture ->
-            fixture.confirmationReadDelay = 20_000L
+            fixture.unknownAck = true
             fixture.toggle()
             fixture.scope.advanceUntilIdle()
             val outcome = fixture.owner.state as MvCollectOwnerState.Ambiguous
             assertEquals(fixture.desired, outcome.desired)
-            assertEquals(8_000L, fixture.scope.testScheduler.currentTime)
+            assertEquals(0L, fixture.scope.testScheduler.currentTime)
+            assertEquals(0, fixture.reads)
             assertEquals(1, fixture.posts)
         }
     }
@@ -86,6 +85,7 @@ class MvCollectOwnerPropagationTest {
         var revision = 0L
         var confirmationReadDelay = 0L
         var rejected = false
+        var unknownAck = false
         val before = if (desired == MvCollectState.Collected) MvCollectState.NotCollected else MvCollectState.Collected
         val target = requireNotNull(MvCollectTrustedTestFixtures.fromProviderRelation(
             RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "7"),
@@ -101,7 +101,7 @@ class MvCollectOwnerPropagationTest {
                 posts++
                 assertEquals("POST", it.method)
                 assertTrue(it.body.orEmpty().contains("3520"))
-                AuthenticatedResponse(200, if (rejected) """{"status":0}""" else """{"status":1}""")
+                AuthenticatedResponse(200, if (rejected) """{"status":0}""" else if (unknownAck) "{}" else """{"status":1}""")
             },
             sessionNamespace = namespace,
         )
@@ -128,6 +128,11 @@ class MvCollectOwnerPropagationTest {
         ).also { it.refreshAuthBinding() }
 
         fun toggle() {
+            if (posts == 0 && reads == 0) {
+                owner.refresh(target)
+                scope.advanceUntilIdle()
+                reads = 0 // Count operation reads separately from the initial state.
+            }
             if (desired == MvCollectState.Collected) owner.collect(target) else owner.cancel(target)
         }
     }

@@ -13,7 +13,19 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class RealMvCollectUiTest {
     @Test
+    fun initialReadDoesNotBlockImmediateCollectIntent() = forEachRoute { fixture ->
+        fixture.owner.refresh(fixture.target)
+        val button = ui(fixture)
+        assertTrue(button.enabled)
+        button.onToggle()
+        assertEquals(MvCollectState.Collected, (fixture.owner.state as MvCollectOwnerState.Pending).desired)
+        fixture.scope.advanceUntilIdle()
+        assertEquals(1, fixture.posts)
+    }
+
+    @Test
     fun ambiguousIntentStaysSelectedAndRecheckNeverReplaysPost() = forEachRoute { fixture ->
+        fixture.unknownAck = true
         fixture.toggle()
         val pending = ui(fixture)
         assertEquals(fixture.desired == MvCollectState.Collected, pending.collected)
@@ -39,6 +51,7 @@ class RealMvCollectUiTest {
         fixture.scope.advanceUntilIdle()
         assertEquals(MvCollectOwnerState.Relation(fixture.target, fixture.desired), fixture.owner.state)
         assertEquals(1, fixture.posts)
+        fixture.unknownAck = false
         // The next click now uses the confirmed relation and sends the opposite direction.
         ui(fixture).onToggle()
         assertEquals(fixture.before, (fixture.owner.state as MvCollectOwnerState.Pending).desired)
@@ -71,15 +84,16 @@ class RealMvCollectUiTest {
     }
 
     @Test
-    fun failedWriteUsesFreshestDefiniteRelationshipForRollback() = forEachRoute { fixture ->
+    fun failedWriteUsesLastConfirmedRelationshipWithoutExtraRead() = forEachRoute { fixture ->
         fixture.rejected = true
-        // Pre/admission/post see the old relation; Owner's existing extra read is newer.
+        // Reject rolls back without another scan.
         fixture.availableOnRead = 4
         fixture.toggle()
         fixture.scope.advanceUntilIdle()
         val failed = fixture.owner.state as MvCollectOwnerState.Failed
-        assertEquals(fixture.desired, failed.observedState)
-        assertEquals(fixture.desired == MvCollectState.Collected, ui(fixture).collected)
+        assertEquals(fixture.before, failed.observedState)
+        assertEquals(fixture.before == MvCollectState.Collected, ui(fixture).collected)
+        assertEquals(0, fixture.reads)
         assertTrue(ui(fixture).label.contains("失败"))
         assertEquals(1, fixture.posts)
     }

@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,7 +65,6 @@ import com.wenking.samoyedmusic.feature.metadata.metadataDurationLabel
 import com.wenking.samoyedmusic.feature.songaction.*
 import com.wenking.samoyedmusic.core.sharing.launchSystemShare
 import com.wenking.samoyedmusic.core.sharing.textSharePayload
-import kotlinx.coroutines.launch
 
 private data class PendingLiteAlbumProviderNativeAction(
     val request: ProviderNativeSongActionRequest,
@@ -118,9 +118,6 @@ internal fun LiteAlbumDetailDestination(
         activeDetail?.let { LiteAlbumSource2Candidate.fromQualifiedDetail(albumId, it) }
     }
     val resolver = remember { LiteAlbumCollectionReadResolver() }
-    val collectionScope = rememberCoroutineScope()
-    val latestAccountContext by rememberUpdatedState(accountContext)
-    val latestSource by rememberUpdatedState(source)
     val latestAccountWriteState by rememberUpdatedState(accountWriteState)
     var relationRefreshPending by remember(
         albumId,
@@ -162,19 +159,19 @@ internal fun LiteAlbumDetailDestination(
             }
             outcome is AccountWriteOutcome.Succeeded &&
                 outcome.providerListId?.toLongOrNull()?.let { it > 0L } == true -> {
-                // Succeeded already includes the repository's exact Root readback.
+                // The ACK assigns the exact membership for the next uncollect.
                 collection = LiteAlbumCollectionRelation.Collected(requireNotNull(outcome.providerListId))
                 optimisticDesired = null
             }
             outcome is AccountWriteOutcome.Failed -> {
                 optimisticDesired = null
-                reconcileRevision++
             }
+            outcome is AccountWriteOutcome.Succeeded -> Unit
             else -> reconcileRevision++
         }
     }
     LaunchedEffect(source, accountContext, reconcileRevision, optimisticDesired, collectionOutcome) {
-        if (collectionOutcome != null && collectionOutcome !is AccountWriteOutcome.Failed &&
+        if (collectionOutcome != null &&
             optimisticDesired == null) return@LaunchedEffect
         if (optimisticDesired != null && collectionOutcome == null) return@LaunchedEffect
         if (source != null && accountContext != null) {
@@ -212,48 +209,33 @@ internal fun LiteAlbumDetailDestination(
     val collectionAction: (() -> Unit)? = if (
         permitted && source != null && !relationRefreshPending
     ) {
-        if (collectionVisuals.refreshOnly) ({ reconcileRevision++ })
+        if (collectionVisuals.refreshOnly) ({ collectionOutcome = AccountWriteOutcome.Ambiguous; reconcileRevision++ })
         else if (!collectionVisuals.canSubmit) null
         else when (val truth = collection) {
             LiteAlbumCollectionRelation.NotCollected -> ({
-                beginCollectionIntent(true)
-                onCollectAlbum(source)
+                if (optimisticDesired == null) {
+                    beginCollectionIntent(true)
+                    onCollectAlbum(source)
+                }
             })
             is LiteAlbumCollectionRelation.Collected -> ({
-                beginCollectionIntent(false)
-                onUncollectAlbum(
-                    RemoteCatalogRef(
-                        RemoteCatalogProvider.Kugou,
-                        RemoteCatalogEntityKind.Album,
-                        source.nativeAlbumId.toString(),
-                    ),
-                    truth.membershipListId,
-                )
+                if (optimisticDesired == null) {
+                    beginCollectionIntent(false)
+                    onUncollectAlbum(
+                        RemoteCatalogRef(
+                            RemoteCatalogProvider.Kugou,
+                            RemoteCatalogEntityKind.Album,
+                            source.nativeAlbumId.toString(),
+                        ),
+                        truth.membershipListId,
+                    )
+                }
             })
             LiteAlbumCollectionRelation.Unknown -> ({
-                // Unknown is recoverable within this one user intent. Only a read is
-                // performed first; a mutation is issued once, and only if the same
-                // account/session/source still owns this click.
-                val capturedContext = accountContext
-                val capturedSource = source
-                relationRefreshPending = true
-                collectionScope.launch {
-                    val resolved = resolver.resolve(capturedContext, capturedSource)
-                    val currentContext = latestAccountContext
-                    val currentSource = latestSource
-                    val stillCurrent =
-                        currentContext?.accountIdentity == capturedContext.accountIdentity &&
-                            currentContext?.sessionGeneration == capturedContext.sessionGeneration &&
-                            currentContext?.sessionNamespace == capturedContext.sessionNamespace &&
-                            currentSource == capturedSource && latestAccountWriteState !is AccountWriteState.Pending
-                    if (stillCurrent) {
-                        collection = resolved
-                        if (resolved == LiteAlbumCollectionRelation.NotCollected) {
-                            beginCollectionIntent(true)
-                            onCollectAlbum(capturedSource)
-                        }
-                    }
-                    relationRefreshPending = false
+                // Project immediately; the repository's pre-read prevents duplicate POSTs.
+                if (optimisticDesired == null) {
+                    beginCollectionIntent(true)
+                    onCollectAlbum(source)
                 }
             })
         }

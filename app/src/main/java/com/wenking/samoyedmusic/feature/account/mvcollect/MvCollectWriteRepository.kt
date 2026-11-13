@@ -35,7 +35,6 @@ class KugouMvCollectWriteRepository(
                 target,
                 collect = true,
                 operationToken = operationToken,
-                preliminaryPreRequired = false,
             )
         } finally {
             operationToken.release()
@@ -52,7 +51,6 @@ class KugouMvCollectWriteRepository(
             target,
             collect = true,
             operationToken = operationToken,
-            preliminaryPreRequired = true,
         )
     } finally {
         operationToken.release()
@@ -69,7 +67,6 @@ class KugouMvCollectWriteRepository(
                 target,
                 collect = false,
                 operationToken = operationToken,
-                preliminaryPreRequired = false,
             )
         } finally {
             operationToken.release()
@@ -86,7 +83,6 @@ class KugouMvCollectWriteRepository(
             target,
             collect = false,
             operationToken = operationToken,
-            preliminaryPreRequired = true,
         )
     } finally {
         operationToken.release()
@@ -97,7 +93,6 @@ class KugouMvCollectWriteRepository(
         target: MvCollectIdentity,
         collect: Boolean,
         operationToken: MvCollectOperationToken,
-        preliminaryPreRequired: Boolean,
     ): MvCollectWriteOutcome {
         val accepted = if (collect) gate.collectAccepted else gate.cancelAccepted
         if (profile !in accepted) {
@@ -106,15 +101,6 @@ class KugouMvCollectWriteRepository(
         val backend = profile.backend()
         if (!hasAuthority(context, backend) || !isContextCurrent(context)) {
             return MvCollectWriteOutcome.Failed(MvCollectWriteFailure.StaleAuthority)
-        }
-        if (preliminaryPreRequired) {
-            val preliminaryPre = reader.readState(context, target)
-            if (!isContextCurrent(context)) {
-                return MvCollectWriteOutcome.Failed(MvCollectWriteFailure.StaleAuthority)
-            }
-            if (preliminaryPre == MvCollectState.Unknown) {
-                return MvCollectWriteOutcome.Failed(MvCollectWriteFailure.UnknownPreRead)
-            }
         }
         return operationToken.resolve {
             if (!isContextCurrent(context)) {
@@ -132,31 +118,15 @@ class KugouMvCollectWriteRepository(
                     operationToken.clearPendingIfObserved(observed)
                 }
 
-                val admissionPre = reader.readState(context, target)
-                if (!isContextCurrent(context)) {
-                    MvCollectWriteOutcome.Failed(MvCollectWriteFailure.StaleAuthority)
-                } else if (!operationToken.isCurrentIntent()) {
-                    MvCollectWriteOutcome.Ambiguous()
-                } else if (admissionPre == MvCollectState.Unknown) {
-                    MvCollectWriteOutcome.Failed(MvCollectWriteFailure.UnknownPreRead)
-                } else {
-                    val desired = if (collect) MvCollectState.Collected else MvCollectState.NotCollected
-                    if (admissionPre == desired) {
-                        if (operationToken.isCurrentIntent()) {
-                            MvCollectWriteOutcome.NoOpAlreadySatisfied
-                        } else {
-                            MvCollectWriteOutcome.Ambiguous()
-                        }
-                    } else if (!operationToken.tryClaimMutationAdmission {
-                            hasAuthority(context, backend) && isContextCurrent(context)
-                        }
-                    ) {
-                        MvCollectWriteOutcome.Ambiguous()
-                    } else {
-                        operationToken.runAdmitted {
-                            resolveMutation(context, target, collect, admissionPre, operationToken)
-                        } ?: MvCollectWriteOutcome.Ambiguous()
+                if (!operationToken.tryClaimMutationAdmission {
+                        hasAuthority(context, backend) && isContextCurrent(context)
                     }
+                ) {
+                    MvCollectWriteOutcome.Ambiguous()
+                } else {
+                    operationToken.runAdmitted {
+                        resolveMutation(context, target, collect, operationToken)
+                    } ?: MvCollectWriteOutcome.Ambiguous()
                 }
             }
         } ?: MvCollectWriteOutcome.Ambiguous()
@@ -166,11 +136,9 @@ class KugouMvCollectWriteRepository(
         context: AuthenticatedRequestContext,
         target: MvCollectIdentity,
         collect: Boolean,
-        pre: MvCollectState,
         operationToken: MvCollectOperationToken,
     ): MvCollectWriteOutcome {
         val desired = if (collect) MvCollectState.Collected else MvCollectState.NotCollected
-        if (pre == desired) return MvCollectWriteOutcome.NoOpAlreadySatisfied
 
         if (!isContextCurrent(context)) {
             return MvCollectWriteOutcome.Failed(MvCollectWriteFailure.StaleAuthority)
@@ -200,26 +168,17 @@ class KugouMvCollectWriteRepository(
         }
         val ack = response.toAck()
 
-        // Never issue a readback with stale authority after one mutation may have reached Provider.
         if (!isContextCurrent(context)) return MvCollectWriteOutcome.Ambiguous()
-        val post = reader.readState(context, target)
-        if (!isContextCurrent(context)) return MvCollectWriteOutcome.Ambiguous()
-        if (post == desired) {
-            operationToken.markRemoteResolved(desired)
-            return MvCollectWriteOutcome.Succeeded(desired)
-        }
-        if (post == MvCollectState.Unknown) return MvCollectWriteOutcome.Ambiguous()
         return when (ack) {
+            MvCollectAck.Accepted -> {
+                operationToken.markRemoteResolved(desired)
+                MvCollectWriteOutcome.Succeeded(desired)
+            }
             MvCollectAck.Rejected -> {
                 operationToken.markRemoteResolved(desired)
-                MvCollectWriteOutcome.Failed(
-                    MvCollectWriteFailure.ExplicitProviderReject,
-                    observedState = post,
-                )
+                MvCollectWriteOutcome.Failed(MvCollectWriteFailure.ExplicitProviderReject)
             }
-            MvCollectAck.Accepted,
-            MvCollectAck.Unknown,
-            -> MvCollectWriteOutcome.Ambiguous(post)
+            MvCollectAck.Unknown -> MvCollectWriteOutcome.Ambiguous()
         }
     }
 
@@ -358,7 +317,7 @@ internal class MvCollectOperationCoordinator(
      * A newer intent that linearizes before this claim disqualifies the old command
      * before any mutation wire. Once this claim succeeds, the operation is treated
      * as admitted/in-flight: it may send at most once and keeps the per-target
-     * resolution mutex through authoritative POST-read reconciliation.
+     * resolution mutex until the one POST finishes.
      */
     fun tryClaimMutationAdmission(
         version: Long,

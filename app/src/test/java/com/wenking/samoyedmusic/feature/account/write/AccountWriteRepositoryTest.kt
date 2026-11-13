@@ -41,6 +41,84 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AccountWriteRepositoryTest {
+    @Test
+    fun albumAckMembershipNeverAuthorizesOtherAccountSessionBackendOrTarget() = runBlocking {
+        val album = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "789")
+        for (change in 0..3) {
+            val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(successLibrary(emptyList(), null))))
+            val requests = mutableListOf<AuthenticatedRequest>()
+            val ctx = context(requests, executor = {
+                AuthenticatedResponse(200, """{"status":1,"data":{"info":{"code":1,"listid":9001}}}""")
+            })
+            val repo = KugouAccountWriteRepository(reads)
+            assertEquals(AccountWriteOutcome.Succeeded("9001"), repo.collectAlbum(ctx, CollectAlbumCommand(album, "Album", 3520)))
+            val changed = when (change) {
+                0 -> ctx.copy(accountIdentity = AccountIdentity(AccountProvider.KUGOU, "other"))
+                1 -> ctx.copy(sessionGeneration = SessionGeneration(99, KugouSessionNamespace.STANDARD))
+                2 -> ctx.copy(sessionGeneration = SessionGeneration(7, KugouSessionNamespace.LITE), sessionNamespace = KugouSessionNamespace.LITE)
+                else -> ctx
+            }
+            val target = if (change == 3) album.copy(nativeId = "790") else album
+            assertTrue(repo.uncollectAlbum(changed, target, "9001") is AccountWriteOutcome.Failed)
+            assertEquals(1, requests.size)
+            assertEquals(2, reads.playlistReadCount)
+        }
+    }
+
+    @Test
+    fun albumAckMembershipCanBeCancelledBeforeRootCatchesUpOnBothBackends() = runBlocking {
+        for (lite in listOf(false, true)) {
+            val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+                if (lite) liteSuccessLibrary(emptyList(), null) else successLibrary(emptyList(), null))))
+            val requests = mutableListOf<AuthenticatedRequest>()
+            val responses = ArrayDeque(listOf(
+                AuthenticatedResponse(200, """{"status":1,"data":{"info":{"code":1,"listid":9001}}}"""),
+                AuthenticatedResponse(200, """{"status":1,"code":0}""")))
+            val ctx = if (lite) liteContext(requests, responses) else context(requests, executor = { responses.removeFirst() })
+            val repo = KugouAccountWriteRepository(reads)
+            val album = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "789")
+            val collected = if (lite) repo.collectLiteAlbum(ctx,
+                com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate(789, 3520, "Album"),
+                MutationAdmission.Always) else repo.collectAlbum(ctx, CollectAlbumCommand(album, "Album", 3520))
+            assertEquals(AccountWriteOutcome.Succeeded("9001"), collected)
+            assertEquals(AccountWriteOutcome.Succeeded(), repo.uncollectAlbum(ctx, album, "9001"))
+            assertEquals(2, requests.size)
+            assertEquals(9001, body(requests.last())["listid"].asInt)
+            assertEquals(1, reads.playlistReadCount)
+        }
+    }
+
+    @Test
+    fun albumOuterSuccessWithoutResourceCodeOrIdentityIsUnknown() = runBlocking {
+        val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(successLibrary(emptyList(), null))))
+        val requests = mutableListOf<AuthenticatedRequest>()
+        assertEquals(AccountWriteOutcome.Ambiguous, KugouAccountWriteRepository(reads).collectAlbum(
+            context(requests, executor = { AuthenticatedResponse(200, """{"status":1,"error_code":0}""") }),
+            CollectAlbumCommand(RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "789"), "Album", 3520)))
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun albumNativeAckSucceedsWithoutPostRootOrOptionalCounters() = runBlocking {
+        val standardReads = FakeReadRepository(playlistReads = ArrayDeque(listOf(successLibrary(emptyList(), null))))
+        val standardRequests = mutableListOf<AuthenticatedRequest>()
+        val nativeAck = """{"status":1,"data":{"info":{"code":1,"listid":9001}}}"""
+        val album = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "789")
+        assertEquals(AccountWriteOutcome.Succeeded("9001"), KugouAccountWriteRepository(standardReads).collectAlbum(
+            context(standardRequests, executor = { AuthenticatedResponse(200, nativeAck) }),
+            CollectAlbumCommand(album, "Album", 3520)))
+        assertEquals(1, standardReads.playlistReadCount)
+        assertEquals(1, standardRequests.size)
+        val liteReads = FakeReadRepository(playlistReads = ArrayDeque(listOf(liteSuccessLibrary(emptyList(), null))))
+        val liteRequests = mutableListOf<AuthenticatedRequest>()
+        assertEquals(AccountWriteOutcome.Succeeded("9001"), KugouAccountWriteRepository(liteReads).collectLiteAlbum(
+            liteContext(liteRequests, ArrayDeque(listOf(AuthenticatedResponse(200, nativeAck)))),
+            com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate(789, 3520, "Album"),
+            MutationAdmission.Always))
+        assertEquals(1, liteReads.playlistReadCount)
+        assertEquals(1, liteRequests.size)
+    }
+
     @Test fun successfulSaveAckConflictingWithKnownAlbumMembershipRemainsAmbiguous() = runBlocking {
         for (lite in listOf(false, true)) {
             val album = playlistRow("9001", AccountPlaylistRelationship.Saved, null).copy(
@@ -308,7 +386,7 @@ class AccountWriteRepositoryTest {
                 """{"status":1,"data":{"userid":42,"total_ver":9,"pre_total_ver":8,"list_count":1,"info":{"code":1,"listid":9001,"list_ver":1}}}""",
             )))), source, MutationAdmission.Always)
         assertEquals(AccountWriteOutcome.Succeeded(providerListId = "9001"), result)
-        assertEquals(2, read.playlistReadCount)
+        assertEquals(1, read.playlistReadCount)
         assertEquals(1, requests.size)
         assertEquals("/cloudlist.service/v4/add_list", requests.single().endpoint)
         assertEquals(2, body(requests.single())["source"].asInt)
@@ -668,7 +746,7 @@ class AccountWriteRepositoryTest {
         val payload = JsonParser.parseString(requests.single().body).asJsonObject
         assertEquals(2, payload["source"].asInt)
         assertEquals("456", payload["list_create_listid"].asString)
-        assertEquals(2, reads.playlistReadCount)
+        assertEquals(1, reads.playlistReadCount)
     }
 
     @Test
@@ -724,7 +802,7 @@ class AccountWriteRepositoryTest {
         assertEquals(992, payload["listid"].asInt)
         assertEquals(18, payload["total_ver"].asInt)
         assertEquals(saved.providerType, payload["type"].asInt)
-        assertEquals(2, reads.playlistReadCount)
+        assertEquals(1, reads.playlistReadCount)
     }
 
     @Test
@@ -787,7 +865,7 @@ class AccountWriteRepositoryTest {
         )
         assertEquals(AccountWriteOutcome.Ambiguous, ambiguous)
         assertEquals(1, requests.size)
-        assertEquals(2, reads.playlistReadCount)
+        assertEquals(1, reads.playlistReadCount)
     }
 
     @Test
@@ -854,7 +932,7 @@ class AccountWriteRepositoryTest {
     }
 
     @Test
-    fun albumCollectPostWriteIncompleteRelationshipTruth_isAmbiguous() = runBlocking {
+    fun albumCollectAckDoesNotWaitForIncompletePostRoot() = runBlocking {
         val anchor = playlistRow("991", AccountPlaylistRelationship.Saved, null).copy(
             providerSource = 2,
             savedResourceKind = AccountSavedResourceKind.Album,
@@ -878,7 +956,8 @@ class AccountWriteRepositoryTest {
             context(requests, executor = { AuthenticatedResponse(200, successEnvelope("992")) }),
             command,
         )
-        assertEquals(AccountWriteOutcome.Ambiguous, outcome)
+        assertEquals(AccountWriteOutcome.Succeeded("992"), outcome)
+        assertEquals(1, reads.playlistReadCount)
         assertEquals(1, requests.size)
     }
 

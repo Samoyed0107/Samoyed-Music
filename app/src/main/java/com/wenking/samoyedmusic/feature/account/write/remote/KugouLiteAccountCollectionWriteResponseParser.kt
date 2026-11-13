@@ -20,6 +20,22 @@ internal class KugouLiteAccountCollectionWriteResponseParser {
         } else result
     }
 
+    fun parseAlbumCollect(response: AuthenticatedResponse): KugouWriteResponseResult =
+        KugouAccountWriteResponseParser().parseAlbumCollect(response)
+
+    /** Single V3 delete needs its business envelope, not local cache counters. */
+    fun parseAlbumUncollect(response: AuthenticatedResponse): KugouWriteResponseResult {
+        staleOrHttpFailure(response)?.let { return it }
+        val root = strictRoot(response) ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        val status = root.strictIntOrNull("status") ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        if (status != 1) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        for (name in listOf("error_code", "code").filter(root::has)) {
+            val code = root.strictIntOrNull(name) ?: return KugouWriteResponseResult.UnknownAcknowledgement
+            if (code != 0) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+        return KugouWriteResponseResult.Accepted()
+    }
+
     fun parseAddList(response: AuthenticatedResponse): KugouWriteResponseResult {
         staleOrHttpFailure(response)?.let { return it }
         val root = strictRoot(response) ?: return KugouWriteResponseResult.UnknownAcknowledgement

@@ -58,6 +58,8 @@ internal fun albumCollectionVisuals(
     return AlbumCollectionVisuals(
         selected = visibleDesired ?: (confirmedCollected == true),
         label = when {
+            outcome is AccountWriteOutcome.Succeeded && visibleDesired != null ->
+                if (visibleDesired) "已收藏" else "收藏"
             refreshing -> "正在核对收藏状态…"
             failed -> "收藏操作失败 · 重试"
             awaitingReadback && outcome == AccountWriteOutcome.Ambiguous -> "收藏结果待核对 · 点此刷新"

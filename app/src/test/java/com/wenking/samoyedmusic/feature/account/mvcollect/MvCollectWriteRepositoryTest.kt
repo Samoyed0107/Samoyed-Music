@@ -23,19 +23,32 @@ import org.junit.Test
 
 class MvCollectWriteRepositoryTest {
     @Test
-    fun preUnknownDoesNotWrite_andSatisfiedStateIsNoOp() = runBlocking {
-        val fixture = context()
-        val unknown = repository(sequenceReader(MvCollectState.Unknown))
-        assertTrue(unknown.collect(fixture.context, target()) is MvCollectWriteOutcome.Failed)
-        assertTrue(fixture.requests.isEmpty())
-
-        val noOp = repository(sequenceReader(MvCollectState.Collected)).collect(fixture.context, target())
-        assertEquals(MvCollectWriteOutcome.NoOpAlreadySatisfied, noOp)
-        assertTrue(fixture.requests.isEmpty())
+    fun successfulAckNeedsNoCollectionReadAndErrorCodeCannotBeIgnored() = runBlocking {
+        val noReads = object : MvCollectReadStateRepository {
+            override suspend fun readState(context: AuthenticatedRequestContext, target: MvCollectIdentity): MvCollectState =
+                error("A fresh MV intent must not scan the collection list")
+        }
+        val accepted = context("""{"status":1,"error_code":0}""")
+        assertEquals(MvCollectWriteOutcome.Succeeded(MvCollectState.Collected),
+            repository(noReads).collect(accepted.context, target()))
+        assertEquals(1, accepted.requests.size)
+        val rejected = context("""{"status":1,"error_code":9}""")
+        assertTrue(repository(noReads).collect(rejected.context, target()) is MvCollectWriteOutcome.Failed)
+        assertEquals(1, rejected.requests.size)
     }
 
     @Test
-    fun collectOneMutationThenAuthoritativeReadback() = runBlocking {
+    fun initialUnknownOrStaleCollectedListCannotBlockExplicitIntent() = runBlocking {
+        for (oldState in MvCollectState.entries) {
+            val fixture = context()
+            assertEquals(MvCollectWriteOutcome.Succeeded(MvCollectState.Collected),
+                repository(sequenceReader(oldState)).collect(fixture.context, target()))
+            assertEquals(1, fixture.requests.size)
+        }
+    }
+
+    @Test
+    fun collectOneMutationThenSemanticAck() = runBlocking {
         val fixture = context("""{"status":1}""")
         val outcome = repository(sequenceReader(MvCollectState.NotCollected, MvCollectState.Collected))
             .collect(fixture.context, target())
@@ -47,7 +60,7 @@ class MvCollectWriteRepositoryTest {
     }
 
     @Test
-    fun cancelRequiresAuthoritativeNotCollectedReadback() = runBlocking {
+    fun cancelUsesSemanticAckWithoutReadback() = runBlocking {
         val fixture = context("""{"status":1}""")
         val outcome = repository(sequenceReader(MvCollectState.Collected, MvCollectState.NotCollected))
             .cancel(fixture.context, target())
@@ -64,7 +77,6 @@ class MvCollectWriteRepositoryTest {
         assertEquals(
             MvCollectWriteOutcome.Failed(
                 MvCollectWriteFailure.ExplicitProviderReject,
-                observedState = MvCollectState.NotCollected,
             ),
             rejectedOutcome,
         )
@@ -76,44 +88,32 @@ class MvCollectWriteRepositoryTest {
     }
 
     @Test
-    fun responseLossNeverRetries_andReadbackMayResolveSuccess() = runBlocking {
+    fun responseLossStaysAmbiguousAndNeverRetries() = runBlocking {
         val fixture = context(throwOnMutation = true)
         val outcome = repository(sequenceReader(MvCollectState.NotCollected, MvCollectState.Collected))
             .collect(fixture.context, target())
-        assertEquals(MvCollectWriteOutcome.Succeeded(MvCollectState.Collected), outcome)
+        assertTrue(outcome is MvCollectWriteOutcome.Ambiguous)
         assertEquals(1, fixture.requests.size)
     }
 
     @Test
-    fun contradictoryPositivePostReadCannotUpgradeCollectToSucceeded() = runBlocking {
-        val responses = ArrayDeque(
-            listOf(
-                """{"status":1,"error_code":0,"data":{"ver":7,"ctotal":0,"info":[]}}""",
-                """{"status":1}""",
-                """{"status":1,"error_code":0,"data":{"ver":7,"ctotal":0,"info":[{"video_id":3520,"is_short":0,"provider":"A","video_name":"MV"}]}}""",
-            ),
-        )
-        val requests = mutableListOf<AuthenticatedRequest>()
-        val executor = AuthenticatedRequestExecutor { request ->
-            requests += request
-            AuthenticatedResponse(200, responses.removeFirst())
+    fun unknownAckDoesNotReadOrReplayEvenWhenListWouldLookSuccessful() = runBlocking {
+        val fixture = context("{}")
+        var reads = 0
+        val reader = object : MvCollectReadStateRepository {
+            override suspend fun readState(context: AuthenticatedRequestContext, target: MvCollectIdentity): MvCollectState {
+                reads++
+                return MvCollectState.Collected
+            }
         }
-        val context = AuthenticatedRequestContext(
-            accountIdentity = AccountIdentity(AccountProvider.KUGOU, "42"),
-            sessionGeneration = SessionGeneration(1, KugouSessionNamespace.STANDARD),
-            provider = AccountProvider.KUGOU,
-            deviceContext = AuthenticatedDeviceContext("mid", "uuid", "dfid", "android"),
-            executor = executor,
-            sessionNamespace = KugouSessionNamespace.STANDARD,
-        )
-        val read = KugouMvCollectReadRepository(
-            profile = MvCollectBackendProfile.Standard1005_20489,
-            gate = openGate(),
-            isContextCurrent = { true },
-        )
-        val outcome = repository(read).collect(context, target())
-        assertTrue(outcome is MvCollectWriteOutcome.Ambiguous)
-        assertEquals(1, requests.count { it.purpose == MV_COLLECT_MUTATE_PURPOSE })
+        assertTrue(repository(reader).collect(fixture.context, target()) is MvCollectWriteOutcome.Ambiguous)
+        assertEquals(0, reads)
+        assertEquals(1, fixture.requests.size)
+        val unresolved = context("{}")
+        val neverSettles = repository(sequenceReader(MvCollectState.NotCollected))
+        assertTrue(neverSettles.collect(unresolved.context, target()) is MvCollectWriteOutcome.Ambiguous)
+        assertTrue(neverSettles.collect(unresolved.context, target()) is MvCollectWriteOutcome.Ambiguous)
+        assertEquals(1, unresolved.requests.size)
     }
 
     @Test
@@ -158,7 +158,7 @@ class MvCollectWriteRepositoryTest {
             isContextCurrent = { current },
         )
         assertTrue(repo.collect(fixture.context, target()) is MvCollectWriteOutcome.Ambiguous)
-        assertEquals(1, reads)
+        assertEquals(0, reads)
         assertEquals(1, fixture.requests.size)
     }
 

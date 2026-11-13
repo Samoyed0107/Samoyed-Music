@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -186,6 +187,7 @@ private fun AlbumPillAction(
     emphasized: Boolean = false,
 ) {
     val isEnabled = onClick != null
+    val selectedColor = if (graphic == LibraryIconGraphic.EmptyCollection) Color(0xFFE84C64) else Color(0xFF00A8FF)
     val interactionModifier = if (onClick != null) {
         Modifier
             .clickable(role = Role.Button, onClick = onClick)
@@ -205,10 +207,11 @@ private fun AlbumPillAction(
             )
             .border(
                 width = 1.dp,
-                color = if (emphasized) Color(0xFF00A8FF).copy(alpha = 0.40f) else Color(0xFFE0EDFA),
+                color = if (emphasized) selectedColor.copy(alpha = 0.40f) else Color(0xFFE0EDFA),
                 shape = RoundedCornerShape(KcpRadii.pill),
             )
             .then(interactionModifier)
+            .semantics { if (graphic == LibraryIconGraphic.EmptyCollection) selected = emphasized }
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -216,7 +219,7 @@ private fun AlbumPillAction(
         LibraryIcon(
             graphic = graphic,
             tint = when {
-                emphasized -> Color(0xFF00A8FF)
+                emphasized -> selectedColor
                 !isEnabled -> Color(0xFF94A3B8)
                 else -> Color(0xFF64748B)
             },
@@ -230,7 +233,7 @@ private fun AlbumPillAction(
                 fontWeight = FontWeight.Bold,
             ),
             color = when {
-                emphasized -> Color(0xFF00A8FF)
+                emphasized -> selectedColor
                 !isEnabled -> Color(0xFF94A3B8)
                 else -> Color(0xFF0F172A)
             },

@@ -2,8 +2,7 @@ package com.wenking.samoyedmusic.feature.video
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.remote.KugouBackend
@@ -41,22 +40,10 @@ internal fun rememberRealMvCollectUi(
         context.sessionNamespace == selectedNamespace &&
         context.sessionGeneration.namespace == selectedNamespace
     // The Provider relation contract already owns auth, identity, admission, ACK and
-    // read-back correctness. Build type is not a Provider permission.
+    // semantic ACK correctness. Build type is not a Provider permission.
     val writesEnabled = readAuthorized
-    val target by produceState<MvCollectIdentity?>(
-        null, ref, relationSongRef, video?.title, readAuthorized,
-    ) {
-        value = if (!readAuthorized || ref == null) null else {
-            // A real provider song-to-MV relation is stronger than a catalog
-            // title search. Search is a bounded fallback and requires exact ID equality.
-            if (relationSongRef != null) {
-                MvCollectIdentity.fromTrustedProviderSongRelation(relationSongRef, ref)
-            } else {
-                selectedBackend?.let { backend ->
-                    video?.title?.let { MvCollectIdentity.fromTrustedSearch(it, backend, ref) }
-                }
-            }
-        }
+    val target = remember(video, readAuthorized) {
+        video?.takeIf { readAuthorized }?.let(MvCollectIdentity::fromProviderVideo)
     }
     LaunchedEffect(
         target,
@@ -65,7 +52,9 @@ internal fun rememberRealMvCollectUi(
         context?.sessionNamespace,
     ) {
         owner.refreshAuthBinding()
-        if (readAuthorized && target != null) owner.refresh(requireNotNull(target))
+        if (readAuthorized && target != null && owner.projectedState(target) !is MvCollectOwnerState.Relation) {
+            owner.refresh(target)
+        }
     }
     return realMvCollectUi(target, owner, readAuthorized, writesEnabled)
 }
@@ -92,7 +81,7 @@ internal fun realMvCollectUi(
         target != null -> target?.let(owner::lastConfirmedState)
         else -> null
     }
-    val pending = matching && current is MvCollectOwnerState.Pending
+    val pending = matching && current is MvCollectOwnerState.Pending && current.desired != null
     val unresolved = current as? MvCollectOwnerState.Ambiguous
     val pendingDesired = if (pending) (current as MvCollectOwnerState.Pending).desired else null
     val visualDesired = pendingDesired ?: unresolved?.desired
@@ -121,7 +110,7 @@ internal fun realMvCollectUi(
                 // A callback can outlive its composition frame. Re-read Pending and
                 // the confirmed relation before deciding whether or which write to send.
                 when (val latest = owner.projectedState(exact)) {
-                    is MvCollectOwnerState.Pending -> Unit
+                    is MvCollectOwnerState.Pending -> if (latest.desired == null) owner.collect(exact)
                     is MvCollectOwnerState.Ambiguous -> owner.refresh(exact)
                     else -> {
                         val latestKnown = when (latest) {

@@ -118,22 +118,26 @@ internal fun RemoteAlbumDetailDestination(
         if (outcome == collectionOutcome) return@LaunchedEffect
         collectionOutcome = outcome
         when {
+            outcome is AccountWriteOutcome.Succeeded && !desired -> {
+                relation = AlbumCollectionRelation.NotCollected(0L)
+                optimisticAlbumDesired = null
+            }
             outcome is AccountWriteOutcome.Succeeded && desired &&
                 outcome.providerListId?.toLongOrNull()?.let { it > 0L } == true -> {
-                // The repository has already reconciled this exact membership.
+                // The ACK assigns this exact Album membership.
                 relation = AlbumCollectionRelation.Collected(requireNotNull(outcome.providerListId))
                 optimisticAlbumDesired = null
             }
             outcome is AccountWriteOutcome.Failed -> {
                 optimisticAlbumDesired = null
-                albumReconcileRevision++
             }
+            outcome is AccountWriteOutcome.Succeeded -> Unit
             else -> albumReconcileRevision++
         }
     }
     LaunchedEffect(catalogAlbum, albumAuthorityKey, loadedAlbum?.id, albumReconcileRevision,
         optimisticAlbumDesired, collectionOutcome) {
-        if (collectionOutcome != null && collectionOutcome !is AccountWriteOutcome.Failed &&
+        if (collectionOutcome != null &&
             optimisticAlbumDesired == null) return@LaunchedEffect
         if (optimisticAlbumDesired != null && collectionOutcome == null) return@LaunchedEffect
         if (accountBackend == KugouBackend.STANDARD &&
@@ -216,18 +220,22 @@ internal fun RemoteAlbumDetailDestination(
                     accountContext.sessionNamespace != com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace.STANDARD ||
                     accountContext.sessionGeneration.namespace != accountContext.sessionNamespace ||
                     accountWritePending || relationRefreshPending || loadedAlbum?.id != canonicalAlbumId -> null
-                collectionVisuals.refreshOnly -> ({ albumReconcileRevision++ })
+                collectionVisuals.refreshOnly -> ({ collectionOutcome = AccountWriteOutcome.Ambiguous; albumReconcileRevision++ })
                 !collectionVisuals.canSubmit -> null
                 relation is AlbumCollectionRelation.Collected && onUncollectAlbum != null -> ({
-                    beginCollectionIntent(false)
-                    onUncollectAlbum.invoke(state.album, relation as AlbumCollectionRelation.Collected)
+                    if (optimisticAlbumDesired == null) {
+                        beginCollectionIntent(false)
+                        onUncollectAlbum.invoke(state.album, relation as AlbumCollectionRelation.Collected)
+                    }
                 })
                 (relation is AlbumCollectionRelation.NotCollected || relation is AlbumCollectionRelation.Unknown) &&
                     onCollectAlbum != null && isSingleVerifiedAlbumArtist -> ({
                     // Unknown is not a two-click refresh gate. The write repository pre-reads
                     // the relationship and becomes a no-op when it is already satisfied.
-                    beginCollectionIntent(true)
-                    onCollectAlbum.invoke(state.album)
+                    if (optimisticAlbumDesired == null) {
+                        beginCollectionIntent(true)
+                        onCollectAlbum.invoke(state.album)
+                    }
                 })
                 else -> null
             },

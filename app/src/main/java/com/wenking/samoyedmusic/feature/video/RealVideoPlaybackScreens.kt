@@ -542,6 +542,7 @@ private fun VideoMetadataPillAction(
     emphasized: Boolean = false,
 ) {
     val foreground = when {
+        emphasized && graphic == LibraryIconGraphic.EmptyCollection -> Color(0xFFE84C64)
         !enabled -> KcpTheme.colors.textSecondary.copy(alpha = .52f)
         emphasized -> KcpTheme.colors.accent
         else -> KcpTheme.colors.textPrimary

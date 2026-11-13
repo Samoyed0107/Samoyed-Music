@@ -15,9 +15,7 @@ import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface MvCollectOwnerState {
     data object Idle : MvCollectOwnerState
@@ -117,6 +115,7 @@ class MvCollectOwner(
     }
 
     fun collect(target: MvCollectIdentity) {
+        if ((projectedState(target) as? MvCollectOwnerState.Pending)?.desired != null) return
         val captured = currentContext() ?: return
         if (!sameAuthority(captured, currentContext())) return
         val mutationAdmission = mutationAuthority.capture {
@@ -124,7 +123,7 @@ class MvCollectOwner(
         }
         val token = writer.beginIntent(captured, target, mutationAdmission)
         launchCaptured(target, captured, MvCollectState.Collected) { context, generation ->
-            resolveWriteWithBoundedReadback(
+            resolveWrite(
                 context, generation, target, MvCollectState.Collected,
                 writer.collect(context, target, token),
             )
@@ -132,6 +131,7 @@ class MvCollectOwner(
     }
 
     fun cancel(target: MvCollectIdentity) {
+        if ((projectedState(target) as? MvCollectOwnerState.Pending)?.desired != null) return
         val captured = currentContext() ?: return
         if (!sameAuthority(captured, currentContext())) return
         val mutationAdmission = mutationAuthority.capture {
@@ -139,19 +139,14 @@ class MvCollectOwner(
         }
         val token = writer.beginIntent(captured, target, mutationAdmission)
         launchCaptured(target, captured, MvCollectState.NotCollected) { context, generation ->
-            resolveWriteWithBoundedReadback(
+            resolveWrite(
                 context, generation, target, MvCollectState.NotCollected,
                 writer.cancel(context, target, token),
             )
         }
     }
 
-    /**
-     * Provider may acknowledge a write before its collection-list read catches up.
-     * Retry READS only: never resend an MV mutation, never claim success from ACK alone.
-     * The outer operation generation still suppresses stale UI publication.
-     */
-    private suspend fun resolveWriteWithBoundedReadback(
+    private fun resolveWrite(
         context: AuthenticatedRequestContext,
         generation: Long,
         target: MvCollectIdentity,
@@ -168,44 +163,15 @@ class MvCollectOwner(
                 return MvCollectOwnerState.Relation(target, outcome.state)
             }
             is MvCollectWriteOutcome.Failed -> {
-                var latestObserved = outcome.observedState
-                if (mayPublish(generation, context)) {
-                    val observed = reader.readState(context, target)
-                    if (mayPublish(generation, context) && observed != MvCollectState.Unknown) {
-                        latestObserved = observed
-                        rememberConfirmed(context, generation, target, observed)
-                    }
-                }
-                return MvCollectOwnerState.Failed(target, outcome.failure, latestObserved)
+                return MvCollectOwnerState.Failed(
+                    target, outcome.failure,
+                    outcome.observedState.takeUnless { it == MvCollectState.Unknown }
+                        ?: lastConfirmedState(target) ?: MvCollectState.Unknown,
+                )
             }
-            is MvCollectWriteOutcome.Ambiguous -> {
-                if (outcome.observedState != MvCollectState.Unknown) {
-                    rememberConfirmed(context, generation, target, outcome.observedState)
-                }
-            }
+            is MvCollectWriteOutcome.Ambiguous ->
+                return MvCollectOwnerState.Ambiguous(target, outcome.observedState, desired)
         }
-
-        var lastObserved = outcome.observedState
-        // Real traces still showed stale lists after 3.8 s, with later reads settling.
-        // This is a finite read-only allowance, not a Provider consistency guarantee.
-        return withTimeoutOrNull(8_000L) {
-            for (waitMillis in listOf(350L, 800L, 1_500L, 2_500L)) {
-                delay(waitMillis)
-                if (!mayPublish(generation, context)) {
-                    return@withTimeoutOrNull MvCollectOwnerState.Ambiguous(target, MvCollectState.Unknown, desired)
-                }
-                val observed = reader.readState(context, target)
-                if (!mayPublish(generation, context)) {
-                    return@withTimeoutOrNull MvCollectOwnerState.Ambiguous(target, MvCollectState.Unknown, desired)
-                }
-                lastObserved = observed
-                if (observed != MvCollectState.Unknown) {
-                    rememberConfirmed(context, generation, target, observed)
-                }
-                if (observed == desired) return@withTimeoutOrNull MvCollectOwnerState.Relation(target, desired)
-            }
-            MvCollectOwnerState.Ambiguous(target, lastObserved, desired)
-        } ?: MvCollectOwnerState.Ambiguous(target, lastObserved, desired)
     }
 
     private fun rememberConfirmed(
@@ -286,7 +252,7 @@ class MvCollectOwner(
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 require(modelClass.isAssignableFrom(MvCollectOwner::class.java))
                 // Build type is not a Provider admission signal. The profile gate remains
-                // exact, while auth/session identity and write/read-back checks stay enforced.
+                // exact, while auth/session identity and semantic ACK checks stay enforced.
                 val allowed = setOf(profile)
                 val gate = MvCollectProviderGate(
                     readAccepted = setOf(profile),

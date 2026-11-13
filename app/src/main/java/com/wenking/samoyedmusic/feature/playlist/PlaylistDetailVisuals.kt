@@ -356,7 +356,7 @@ private fun PlaylistAction(
             .background(Color.White.copy(alpha = 0.95f))
             .border(
                 width = 1.dp,
-                color = if (emphasized) Color(0xFF00A8FF).copy(alpha = 0.40f) else Color(0xFFE0EDFA),
+                color = if (emphasized) Color(0xFFE84C64).copy(alpha = 0.40f) else Color(0xFFE0EDFA),
                 shape = RoundedCornerShape(KcpRadii.pill),
             )
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
@@ -371,7 +371,7 @@ private fun PlaylistAction(
     ) {
         LibraryIcon(
             graphic = graphic,
-            tint = if (emphasized) Color(0xFF00A8FF) else Color(0xFF64748B),
+            tint = if (emphasized) Color(0xFFE84C64) else Color(0xFF64748B),
             modifier = Modifier.size(13.dp),
         )
         Text(
@@ -381,7 +381,7 @@ private fun PlaylistAction(
                 lineHeight = 16.sp,
                 fontWeight = FontWeight.Bold,
             ),
-            color = if (emphasized) Color(0xFF00A8FF) else Color(0xFF0F172A),
+            color = if (emphasized) Color(0xFFE84C64) else Color(0xFF0F172A),
         )
     }
 }

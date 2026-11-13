@@ -64,6 +64,51 @@ internal class KugouAccountWriteRepository(
     private val liteResponseParser: KugouLiteAccountCollectionWriteResponseParser = KugouLiteAccountCollectionWriteResponseParser(),
     private val liteProviderGate: LiteAccountCollectionWriteProviderGate = LiteAccountCollectionWriteProviderGate.PRODUCTION,
 ) : AccountWriteRepository {
+    // Retain only the latest ACK-bound Album membership, for immediate exact uncollect
+    // while Root is still catching up. This is local to this repository instance.
+    private data class AcknowledgedAlbum(
+        val account: com.wenking.samoyedmusic.feature.account.auth.AccountIdentity,
+        val generation: com.wenking.samoyedmusic.feature.account.auth.SessionGeneration,
+        val namespace: KugouSessionNamespace,
+        val album: RemoteCatalogRef,
+        val membershipId: String,
+    )
+    private var acknowledgedAlbum: AcknowledgedAlbum? = null
+
+    private fun AccountWriteOutcome.rememberAlbum(
+        context: AuthenticatedRequestContext,
+        album: RemoteCatalogRef,
+    ): AccountWriteOutcome = also {
+        val id = (this as? AccountWriteOutcome.Succeeded)?.providerListId
+            ?.takeIf { it.toLongOrNull()?.let { value -> value > 0L } == true }
+        if (id != null) acknowledgedAlbum = AcknowledgedAlbum(
+            context.accountIdentity, context.sessionGeneration, context.sessionNamespace, album, id,
+        )
+    }
+
+    private suspend fun uncollectAcknowledgedAlbum(
+        context: AuthenticatedRequestContext,
+        album: RemoteCatalogRef,
+        membershipId: String,
+        admission: MutationAdmission,
+    ): AccountWriteOutcome? {
+        val captured = acknowledgedAlbum?.takeIf {
+            it.account == context.accountIdentity && it.generation == context.sessionGeneration &&
+                it.namespace == context.sessionNamespace && it.album == album && it.membershipId == membershipId
+        } ?: return null
+        val lite = context.isLiteSession()
+        // Both upstream single-delete requests allow total_ver=0; it is not an ACK gate.
+        val request = if (lite) liteRequestFactory.deleteList(
+            LiteV3DeleteListCommand(membershipId, 0L, 1, LITE_V3_UNCOLLECT_ALBUM_CONTRACT),
+        ) else requestFactory.unsavePlaylist(AccountWriteDeleteContext(membershipId.toLong(), 0L, 1))
+        val result = execute(context, request, false,
+            responseParserOverride = if (lite) liteResponseParser::parseAlbumUncollect else responseParser::parseAlbumUncollect,
+            mutationAdmission = admission,
+        ).albumOutcome()
+        if (result is AccountWriteOutcome.Succeeded && acknowledgedAlbum == captured) acknowledgedAlbum = null
+        return result
+    }
+
     override suspend fun favoriteSong(
         context: AuthenticatedRequestContext,
         song: AccountWriteSong,
@@ -167,8 +212,7 @@ internal class KugouAccountWriteRepository(
         command: CollectAlbumCommand,
         mutationAdmission: MutationAdmission,
     ): AccountWriteOutcome {
-        // The repository itself enforces Standard authority plus pre/post relationship
-        // truth. Build type is not a Provider admission requirement.
+        // Enforce Standard authority and avoid duplicate collection. Build type is not a Provider admission requirement.
         if (context.sessionNamespace != KugouSessionNamespace.STANDARD ||
             context.sessionGeneration.namespace != context.sessionNamespace
         ) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
@@ -189,36 +233,16 @@ internal class KugouAccountWriteRepository(
         ) return AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession)
 
         // V5 Album body differs from saved Playlist source=1; never reuse it.
-        val write = execute(context, requestFactory.collectAlbum(command), requireProviderListId = true)
-        val post = readLibrary(context)
-        val afterRoot = post.value ?: return AccountWriteOutcome.Ambiguous
-        if (afterRoot.totalVersion < root.totalVersion) return AccountWriteOutcome.Ambiguous
-        val postTruth = validateAlbumRelationshipTruth(afterRoot.playlists)
-        val afterSource2 = (postTruth as? AlbumRelationshipTruthValidation.Complete)?.albums
-            ?: return AccountWriteOutcome.Ambiguous
-        val after = afterSource2.filter { it.catalogAlbum == command.canonicalAlbum }
-        if (after.size > 1) return AccountWriteOutcome.Ambiguous
-        if (after.size == 1) {
-            val assigned = (write as? WriteAttempt.Accepted)?.providerListId
-            return if (assigned == null || assigned == after.single().membership.providerListId)
-                AccountWriteOutcome.Succeeded(providerListId = after.single().membership.providerListId)
-                else AccountWriteOutcome.Ambiguous
-        }
-        return when (write) {
-            // A malformed/undecodable ACK after V5 dispatch does not prove
-            // that the non-idempotent Album collection failed.
-            is WriteAttempt.Rejected ->
-                if (write.failure == AccountWriteFailure.InvalidResponse)
-                    AccountWriteOutcome.Ambiguous
-                else AccountWriteOutcome.Failed(write.failure)
-            else -> AccountWriteOutcome.Ambiguous
-        }
+        return execute(
+            context, requestFactory.collectAlbum(command), requireProviderListId = false,
+            responseParserOverride = responseParser::parseAlbumCollect,
+        ).albumOutcome().rememberAlbum(context, command.canonicalAlbum)
     }
 
     /**
      * Standard Album uncollect candidate: remove only a uniquely verified
      * source=2 saved membership. NEVER pass the catalog album id as listid.
-     * The operation remains bound to exact membership identity, Provider ACK and Root read-back.
+     * The operation remains bound to exact membership identity, Provider ACK; no post-write Root is required.
      */
     override suspend fun uncollectAlbum(
         context: AuthenticatedRequestContext,
@@ -242,6 +266,7 @@ internal class KugouAccountWriteRepository(
             canonicalAlbum.entityKind != RemoteCatalogEntityKind.Album ||
             membershipListId.toLongOrNull()?.let { it > 0L } != true
         ) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        uncollectAcknowledgedAlbum(context, canonicalAlbum, membershipListId, mutationAdmission)?.let { return it }
         val beforeRead = readLibrary(context)
         val root = beforeRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(beforeRead.failure))
         val before = (validateAlbumRelationshipTruth(root.playlists) as? AlbumRelationshipTruthValidation.Complete)
@@ -269,20 +294,9 @@ internal class KugouAccountWriteRepository(
                     ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
             ),
         )
-        val write = execute(context, request, requireProviderListId = false)
-        val afterRead = readLibrary(context)
-        val post = afterRead.value ?: return AccountWriteOutcome.Ambiguous
-        val postRelations = (validateAlbumRelationshipTruth(post.playlists) as? AlbumRelationshipTruthValidation.Complete)
-            ?.albums ?: return AccountWriteOutcome.Ambiguous
-        val absent = postRelations.none {
-            it.catalogAlbum == canonicalAlbum || it.membership.providerListId == membershipListId
-        }
-        return when {
-            write is WriteAttempt.Accepted && absent && post.totalVersion > root.totalVersion ->
-                AccountWriteOutcome.Succeeded()
-            write is WriteAttempt.Rejected && !absent -> AccountWriteOutcome.Failed(write.failure)
-            else -> AccountWriteOutcome.Ambiguous
-        }
+        return execute(context, request, requireProviderListId = false,
+            responseParserOverride = responseParser::parseAlbumUncollect,
+        ).albumOutcome()
     }
 
     /** Lite V4 Album: no prior Album anchor and no hard-coded source=2 row limit. */
@@ -311,33 +325,12 @@ internal class KugouAccountWriteRepository(
                     context.sessionGeneration.namespace == context.sessionNamespace
             }
         ) return AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession)
-        val write = execute(
-            context, request, requireProviderListId = true,
-            responseParserOverride = liteResponseParser::parseAddList,
-        )
-        // Read back once even for an undecodable ACK; never replay a write.
-        val postRead = readLibrary(context)
-        val post = postRead.value ?: return AccountWriteOutcome.Ambiguous
-        val postTruth = validateAlbumRelationshipTruth(post.playlists) as? AlbumRelationshipTruthValidation.Complete
-            ?: return AccountWriteOutcome.Ambiguous
-        val rows = postTruth.albums.filter { it.catalogAlbum.nativeId == candidate.nativeAlbumId.toString() }
-        val row = rows.singleOrNull()?.membership
-        // Root may omit the singer id; an explicit mismatch is not accepted.
-        val observedSinger = row?.creator?.providerUserId
-        if (observedSinger != null && observedSinger.toLongOrNull() != candidate.creatorAuthorId) {
-            return AccountWriteOutcome.Ambiguous
-        }
-        return when {
-            write is WriteAttempt.Accepted &&
-                post.totalVersion > root.totalVersion && row != null &&
-                write.providerListId == row.providerListId &&
-                row.relationship == AccountPlaylistRelationship.Saved &&
-                row.providerSource == 2 && row.providerType == 1 ->
-                AccountWriteOutcome.Succeeded(providerListId = row.providerListId)
-            write is WriteAttempt.Rejected && rows.isEmpty() ->
-                AccountWriteOutcome.Failed(write.failure)
-            else -> AccountWriteOutcome.Ambiguous
-        }
+        return execute(
+            context, request, requireProviderListId = false,
+            responseParserOverride = liteResponseParser::parseAlbumCollect,
+        ).albumOutcome().rememberAlbum(context, RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, candidate.nativeAlbumId.toString(),
+        ))
     }
 
     private suspend fun uncollectLiteAlbum(
@@ -352,6 +345,7 @@ internal class KugouAccountWriteRepository(
             canonicalAlbum.nativeId.toLongOrNull()?.let { it > 0L } != true ||
             membershipListId.toIntOrNull()?.let { it > 0 } != true
         ) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        uncollectAcknowledgedAlbum(context, canonicalAlbum, membershipListId, mutationAdmission)?.let { return it }
         val rootRead = readLibrary(context)
         val root = rootRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(rootRead.failure))
         val pre = validateAlbumRelationshipTruth(root.playlists) as? AlbumRelationshipTruthValidation.Complete
@@ -372,24 +366,17 @@ internal class KugouAccountWriteRepository(
                     context.sessionGeneration.namespace == context.sessionNamespace
             }
         ) return AccountWriteOutcome.Failed(AccountWriteFailure.StaleSession)
-        val write = execute(
+        return execute(
             context, request, requireProviderListId = false,
-            responseParserOverride = liteResponseParser::parseDeleteList,
-        )
-        val postRead = readLibrary(context)
-        val post = postRead.value ?: return AccountWriteOutcome.Ambiguous
-        val after = validateAlbumRelationshipTruth(post.playlists) as? AlbumRelationshipTruthValidation.Complete
-            ?: return AccountWriteOutcome.Ambiguous
-        val removed = after.albums.none {
-            it.catalogAlbum == canonicalAlbum || it.membership.providerListId == membershipListId
-        } && post.playlists.none { it.providerListId == membershipListId }
-        return when {
-            write is WriteAttempt.Accepted && removed && post.totalVersion > root.totalVersion ->
-                AccountWriteOutcome.Succeeded()
-            write is WriteAttempt.Rejected && !removed ->
-                AccountWriteOutcome.Failed(write.failure)
-            else -> AccountWriteOutcome.Ambiguous
-        }
+            responseParserOverride = liteResponseParser::parseAlbumUncollect,
+        ).albumOutcome()
+    }
+
+    private fun WriteAttempt.albumOutcome(): AccountWriteOutcome = when (this) {
+        is WriteAttempt.Accepted -> AccountWriteOutcome.Succeeded(providerListId)
+        is WriteAttempt.Rejected -> if (failure == AccountWriteFailure.InvalidResponse)
+            AccountWriteOutcome.Ambiguous else AccountWriteOutcome.Failed(failure)
+        else -> AccountWriteOutcome.Ambiguous
     }
 
     override suspend fun createPlaylist(

@@ -350,6 +350,48 @@ internal class KugouAccountWriteResponseParser {
         return KugouWriteResponseResult.Accepted(nativeMembershipId)
     }
 
+    /** Album add-list ACK; counters/version are optional synchronization metadata. */
+    fun parseAlbumCollect(response: AuthenticatedResponse): KugouWriteResponseResult {
+        val resource = runCatching { JsonParser.parseString(response.body).asJsonObject }
+            .getOrNull()?.objectOrNull("data")?.objectOrNull("info")
+        val resourceCode = resource?.strictAckIntOrNull("code")
+        if (resourceCode != null && resourceCode != 1)
+            return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        val native = parsePlaylistSave(response)
+        if (native !is KugouWriteResponseResult.Accepted || native.providerListId != null) return native
+        val legacy = parse(response, requireProviderListId = true)
+        if (legacy is KugouWriteResponseResult.Accepted) return legacy
+        // info.code=1 is a resource ACK even when its optional membership ID is absent.
+        val root = runCatching { JsonParser.parseString(response.body).asJsonObject }.getOrNull()
+        return if (root?.objectOrNull("data")?.objectOrNull("info")?.strictAckIntOrNull("code") == 1)
+            native else KugouWriteResponseResult.UnknownAcknowledgement
+    }
+
+    fun parseAlbumUncollect(response: AuthenticatedResponse): KugouWriteResponseResult {
+        val envelope = parse(response, requireProviderListId = false)
+        if (envelope !is KugouWriteResponseResult.Accepted) return envelope
+        val root = runCatching { JsonParser.parseString(response.body).asJsonObject }.getOrNull()
+            ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        for (name in listOf("code", "error_code").filter(root::has)) {
+            val code = root.strictAckIntOrNull(name) ?: return KugouWriteResponseResult.UnknownAcknowledgement
+            if (code != 0) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+        val info = root.objectOrNull("data")?.get("info") ?: return envelope
+        val rows = when {
+            info.isJsonArray -> info.asJsonArray.toList()
+            info.isJsonObject -> listOf(info)
+            else -> return KugouWriteResponseResult.UnknownAcknowledgement
+        }
+        for (element in rows) {
+            val row = element.takeIf(JsonElement::isJsonObject)?.asJsonObject
+                ?: return KugouWriteResponseResult.UnknownAcknowledgement
+            if (!row.has("code")) continue
+            val code = row.strictAckIntOrNull("code") ?: return KugouWriteResponseResult.UnknownAcknowledgement
+            if (code != 1) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+        return envelope
+    }
+
     fun parseCreate(response: AuthenticatedResponse): KugouWriteResponseResult {
         if (response.statusCode == AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS) {
             return KugouWriteResponseResult.Rejected(AccountWriteFailure.StaleSession)

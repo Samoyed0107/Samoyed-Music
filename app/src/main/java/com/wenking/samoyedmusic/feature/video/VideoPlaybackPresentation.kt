@@ -470,7 +470,7 @@ internal fun VideoFullscreenCircleAction(
             .semantics { role = Role.Button; this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
-        LibraryIcon(graphic, Color.White, Modifier.size(22.dp))
+        LibraryIcon(graphic, if (selected && graphic == LibraryIconGraphic.EmptyCollection) Color(0xFFE84C64) else Color.White, Modifier.size(22.dp))
     }
 }
 

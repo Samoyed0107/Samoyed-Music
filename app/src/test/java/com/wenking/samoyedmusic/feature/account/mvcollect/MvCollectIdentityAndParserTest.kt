@@ -30,6 +30,15 @@ import org.junit.Test
 
 class MvCollectIdentityAndParserTest {
     @Test
+    fun providerVideoAlreadyCarriesExactMvIdWithoutMetadataSearch() {
+        val video = Video(videoRef("3520"), "An arbitrary display title", 1000)
+        assertEquals(3520L, MvCollectIdentity.fromProviderVideo(video)?.providerMvId)
+        assertNull(MvCollectIdentity.fromProviderVideo(video.copy(remoteRef = videoRef("not-an-id"))))
+        assertEquals(MvCollectAck.Unknown, parseMvCollectAck("""{"status":1,"error_code":"bad"}"""))
+        assertEquals(MvCollectAck.Rejected, parseMvCollectAck("""{"status":1,"error_code":9}"""))
+    }
+
+    @Test
     fun qualification_bindsProviderBatchSongRelationToExactProviderMvId() = runBlocking {
         val song = songRef("7")
         val video = videoRef("3520")

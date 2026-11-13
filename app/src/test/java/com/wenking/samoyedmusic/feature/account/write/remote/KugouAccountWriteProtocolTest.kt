@@ -17,6 +17,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouAccountWriteProtocolTest {
+    @Test fun albumUncollectCannotIgnoreConflictingProviderError() {
+        assertTrue(KugouAccountWriteResponseParser().parseAlbumUncollect(AuthenticatedResponse(200,
+            """{"status":1,"code":0,"error_code":9}""")) is KugouWriteResponseResult.Rejected)
+    }
+
+    @Test fun albumAckIgnoresOptionalCountersButHonorsResourceRejects() {
+        val parser = KugouAccountWriteResponseParser()
+        assertEquals(KugouWriteResponseResult.Accepted(), parser.parseAlbumCollect(AuthenticatedResponse(200,
+            """{"status":1,"data":{"info":{"code":1}}}""")))
+        assertTrue(parser.parseAlbumCollect(AuthenticatedResponse(200,
+            """{"status":1,"data":{"info":{"code":0,"listid":9001}}}""")) is KugouWriteResponseResult.Rejected)
+        assertTrue(parser.parseAlbumUncollect(AuthenticatedResponse(200,
+            """{"status":1,"code":0,"data":{"info":[{"listid":9001,"code":0}]}}""")) is KugouWriteResponseResult.Rejected)
+        assertEquals(KugouWriteResponseResult.Accepted(), parser.parseAlbumUncollect(AuthenticatedResponse(200,
+            """{"status":1,"code":0}""")))
+    }
+
     @Test fun playlistSaveCannotIgnoreMalformedOrConflictingTopLevelCodes() {
         val parser = KugouAccountWriteResponseParser()
         for (fields in listOf("\"code\":\"bad\"", "\"code\":0,\"error_code\":42")) {

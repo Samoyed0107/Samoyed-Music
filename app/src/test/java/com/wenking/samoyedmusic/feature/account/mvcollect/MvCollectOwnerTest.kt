@@ -57,6 +57,8 @@ class MvCollectOwnerTest {
             requestScope = scope,
         )
         owner.refreshAuthBinding()
+        owner.refresh(target())
+        scope.advanceUntilIdle()
         owner.cancel(target())
         scope.advanceUntilIdle()
 
@@ -93,7 +95,7 @@ class MvCollectOwnerTest {
         owner.collect(target())
         assertEquals(MvCollectState.Collected, (owner.state as MvCollectOwnerState.Pending).desired)
         owner.cancel(target())
-        assertEquals(MvCollectState.NotCollected, (owner.state as MvCollectOwnerState.Pending).desired)
+        assertEquals(MvCollectState.Collected, (owner.state as MvCollectOwnerState.Pending).desired) // duplicate blocked
     }
 
     @Test
@@ -188,7 +190,7 @@ class MvCollectOwnerTest {
     }
 
     @Test
-    fun ambiguousMvWrite_rechecksReadOnlyAndUpdatesCurrentUiWithoutSecondMutation() {
+    fun acceptedMvWriteUpdatesCurrentUiWithoutAnyCollectionScan() {
         for (desired in listOf(MvCollectState.Collected, MvCollectState.NotCollected)) {
             val scope = TestScope(StandardTestDispatcher())
             val before = if (desired == MvCollectState.Collected) MvCollectState.NotCollected
@@ -227,7 +229,7 @@ class MvCollectOwnerTest {
             scope.advanceUntilIdle()
             val resolved = owner.state as MvCollectOwnerState.Relation
             assertEquals(desired, resolved.state)
-            assertEquals(3, reads) // pre, immediate post, delayed authoritative recheck
+            assertEquals(0, reads) // no pre/post/delayed scan
             assertEquals(1, writes) // never retry Provider mutation
         }
     }
