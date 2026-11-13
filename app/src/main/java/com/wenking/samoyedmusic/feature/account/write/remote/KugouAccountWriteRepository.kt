@@ -39,6 +39,10 @@ import com.wenking.samoyedmusic.feature.account.write.AccountWriteFailure
 import com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteMultiTargetResult
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteOutcome
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
+import com.wenking.samoyedmusic.feature.account.write.AccountWritePublishedResult
+import com.wenking.samoyedmusic.feature.account.write.acknowledgedPlaylistSave
+import com.wenking.samoyedmusic.feature.account.write.litePlaylistWriteScopeTargetKey
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteRepository
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteSong
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteTargetResult
@@ -50,7 +54,6 @@ import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.matchesSavedPlaylistSource
 import com.wenking.samoyedmusic.feature.account.write.verifiedLitePlaylistSourceIdentity
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 
 internal class KugouAccountWriteRepository(
     private val readRepository: AccountReadRepository = KugouAccountReadRepository(),
@@ -585,37 +588,18 @@ internal class KugouAccountWriteRepository(
             mutationAdmission = mutationAdmission,
         )
         FavoriteLatencyLog.emit { "playlist_save_ack_result backend=standard class=${write.javaClass.simpleName}" }
-        val post = readLibrary(context)
-        val rows = post.value?.savedRows(command.canonicalPlaylist) ?: return AccountWriteOutcome.Ambiguous
-        val assignedId = (write as? WriteAttempt.Accepted)?.providerListId
-        val assignedRows = post.value.playlists.filter { row ->
-            assignedId != null &&
-                row.providerListId == assignedId &&
-                row.relationship == AccountPlaylistRelationship.Saved &&
-                row.providerType == 1 &&
-                row.providerSource == 1 &&
-                row.savedResourceKind == AccountSavedResourceKind.Playlist
+        if (write is WriteAttempt.Accepted && write.providerListId != null) {
+            if (snapshot.playlists.any { it.providerListId == write.providerListId &&
+                    it.conflictsWithPlaylistSource(command.canonicalPlaylist, null) }
+            ) return AccountWriteOutcome.Ambiguous
+            return AccountWriteOutcome.Succeeded(providerListId = write.providerListId)
         }
-        tracePlaylistSaveReadback("standard", "post", post.value, rows, assignedId)
-        return when {
-            rows.size > 1 -> AccountWriteOutcome.Ambiguous
-            rows.size == 1 -> {
-                val reconciled = rows.single()
-                if (assignedId != null && assignedId != reconciled.providerListId) {
-                    AccountWriteOutcome.Ambiguous
-                } else {
-                    AccountWriteOutcome.Succeeded(providerListId = reconciled.providerListId)
-                }
-            }
-            assignedRows.size == 1 -> AccountWriteOutcome.Succeeded(providerListId = assignedRows.single().providerListId)
-            assignedRows.size > 1 -> AccountWriteOutcome.Ambiguous
-            // The root can lag the write. Without a confirmed rejection, a single
-            // missing post-read relationship is not proof that Save failed.
-            else -> when (write) {
-                is WriteAttempt.Rejected -> AccountWriteOutcome.Failed(write.failure)
-                else -> AccountWriteOutcome.Ambiguous
-            }
-        }
+        if (write is WriteAttempt.Rejected) return AccountWriteOutcome.Failed(write.failure)
+        if (write is WriteAttempt.UnknownAcknowledgement) return AccountWriteOutcome.Ambiguous
+        // Only an undecidable ACK needs a single read-only reconciliation. Never repeat POST.
+        val rows = readLibrary(context).value?.savedRows(command.canonicalPlaylist)
+        return if (rows?.size == 1) AccountWriteOutcome.Succeeded(rows.single().providerListId)
+        else AccountWriteOutcome.Ambiguous
     }
 
     override suspend fun unsavePlaylist(
@@ -688,6 +672,39 @@ internal class KugouAccountWriteRepository(
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         }
         return unsaveLitePlaylistInternal(context, liteSourceIdentity, mutationAdmission)
+    }
+
+    override suspend fun unsaveAcknowledgedPlaylist(
+        context: AuthenticatedRequestContext,
+        canonicalPlaylist: RemoteCatalogRef?,
+        liteSourceIdentity: LitePlaylistSourceIdentity?,
+        acknowledgedSave: AccountWriteState.Succeeded,
+        mutationAdmission: MutationAdmission,
+    ): AccountWriteOutcome {
+        val lite = context.isLiteSession()
+        val targetKey = if (lite) liteSourceIdentity?.let(::litePlaylistWriteScopeTargetKey)
+            else canonicalPlaylist?.let { "playlist:" + it.nativeId }
+        if (targetKey == null || acknowledgedSave.acknowledgedPlaylistSave(context, targetKey) == null ||
+            (lite && !liteAuthorityAccepted(context, LITE_V3_UNSAVE_PLAYLIST_CONTRACT))
+        ) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val membershipId = ((acknowledgedSave.result as AccountWritePublishedResult.Single).outcome
+            as AccountWriteOutcome.Succeeded).providerListId!!
+        val preRead = readLibrary(context)
+        val pre = preRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(preRead.failure))
+        val rows = pre.playlists.filter { it.providerListId == membershipId }
+        if (rows.size > 1 || rows.any { it.conflictsWithPlaylistSource(canonicalPlaylist, liteSourceIdentity) }
+        ) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+        val request = if (lite) liteRequestFactory.deleteList(LiteV3DeleteListCommand(
+            membershipId, pre.totalVersion, 1, LITE_V3_UNSAVE_PLAYLIST_CONTRACT,
+        )) else requestFactory.unsavePlaylist(AccountWriteDeleteContext(membershipId.toLong(), pre.totalVersion, 1))
+        val write = execute(context, request, false,
+            responseParserOverride = if (lite) liteResponseParser::parseDeleteList else null,
+            mutationAdmission = mutationAdmission)
+        if (write is WriteAttempt.Rejected) return AccountWriteOutcome.Failed(write.failure)
+        val post = readLibrary(context).value ?: return AccountWriteOutcome.Ambiguous
+        return if (write is WriteAttempt.Accepted && post.playlists.none { it.providerListId == membershipId } &&
+            (!lite || post.totalVersion > pre.totalVersion)
+        ) AccountWriteOutcome.Succeeded() else AccountWriteOutcome.Ambiguous
     }
 
     override suspend fun addTracksToOwnedPlaylists(
@@ -1011,7 +1028,7 @@ internal class KugouAccountWriteRepository(
             context,
             request,
             requireProviderListId = true,
-            responseParserOverride = liteResponseParser::parseAddList,
+            responseParserOverride = liteResponseParser::parsePlaylistSave,
             mutationAdmission = mutationAdmission,
         )
         traceLiteSave("ack", when (write) {
@@ -1019,70 +1036,16 @@ internal class KugouAccountWriteRepository(
             is WriteAttempt.Rejected -> write.failure.javaClass.simpleName
             else -> "unconfirmed"
         })
-        val postRead = readLibrary(context)
-        val post = postRead.value
-        if (post == null) {
-            traceLiteSave("post_root", "unavailable_reconcile_bounded")
-        } else {
-            val after = post.savedRows(source)
-            tracePlaylistSaveReadback("lite", "post", post, after, (write as? WriteAttempt.Accepted)?.providerListId)
-            traceLiteSave("post_relation", when {
-                after.size > 1 -> "duplicate_conflict"
-                after.size == 1 && post.totalVersion > pre.totalVersion -> "present_version_increased"
-                after.size == 1 -> "present_version_unchanged"
-                post.totalVersion > pre.totalVersion -> "absent_version_increased"
-                else -> "absent_version_unchanged"
-            })
-            if (
-                write is WriteAttempt.Accepted &&
-                after.size == 1 &&
-                write.providerListId != null &&
-                after.single().providerListId == write.providerListId
-            ) {
-                traceLiteSave("final", "verified_success")
-                return AccountWriteOutcome.Succeeded(providerListId = write.providerListId)
+        return when (write) {
+            is WriteAttempt.Accepted -> write.providerListId?.let { id ->
+                if (pre.playlists.any { it.providerListId == id && it.conflictsWithPlaylistSource(null, source) })
+                    AccountWriteOutcome.Ambiguous
+                else AccountWriteOutcome.Succeeded(id)
             }
-            if (write is WriteAttempt.Rejected && after.isEmpty()) {
-                traceLiteSave("final", "rejected_absent")
-                return AccountWriteOutcome.Failed(write.failure)
-            }
+                ?: AccountWriteOutcome.Ambiguous
+            is WriteAttempt.Rejected -> AccountWriteOutcome.Failed(write.failure)
+            else -> AccountWriteOutcome.Ambiguous
         }
-
-        // The Save mutation is non-idempotent. Never replay it to resolve an uncertain response.
-        // Instead, perform a small bounded authoritative Root readback window for eventual
-        // consistency. A later confirmed relationship may promote the original write to success.
-        val acceptedProviderListId = (write as? WriteAttempt.Accepted)?.providerListId
-        for (delayMs in listOf(75L, 200L)) {
-            delay(delayMs)
-            val retry = readLibrary(context).value ?: continue
-            val retryRows = retry.savedRows(source)
-            tracePlaylistSaveReadback("lite", "retry", retry, retryRows, acceptedProviderListId)
-            traceLiteSave(
-                "readback_recovery",
-                when {
-                    retryRows.size > 1 -> "duplicate_conflict"
-                    retryRows.size == 1 && retry.totalVersion > pre.totalVersion ->
-                        "present_version_increased"
-                    retryRows.size == 1 -> "present_version_unchanged"
-                    retry.totalVersion > pre.totalVersion -> "absent_version_increased"
-                    else -> "absent_version_unchanged"
-                },
-            )
-            if (
-                acceptedProviderListId != null &&
-                retryRows.size == 1 &&
-                retryRows.single().providerListId == acceptedProviderListId
-            ) {
-                traceLiteSave("final", "verified_success_readback_recovery")
-                return AccountWriteOutcome.Succeeded(providerListId = acceptedProviderListId)
-            }
-            if (write is WriteAttempt.Rejected && retryRows.isEmpty()) {
-                traceLiteSave("final", "rejected_absent_readback_recovery")
-                return AccountWriteOutcome.Failed(write.failure)
-            }
-        }
-        traceLiteSave("final", "ambiguous_after_bounded_readback")
-        return AccountWriteOutcome.Ambiguous
     }
 
     private suspend fun deleteLiteOwnedPlaylist(
@@ -1365,37 +1328,31 @@ internal class KugouAccountWriteRepository(
             providerGate = liteProviderGate,
         ) != null
 
-    /** Debug evidence only: distinguish absent ACK ID from source/classification mismatch. */
-    private fun tracePlaylistSaveReadback(
-        backend: String,
-        stage: String,
-        snapshot: AccountLibrarySnapshot?,
-        sourceMatches: List<AccountPlaylistMembership>,
-        assignedId: String?,
-    ) = FavoriteLatencyLog.emit {
-        val assignedRows = snapshot?.playlists.orEmpty().filter { assignedId != null && it.providerListId == assignedId }
-        "playlist_save_root backend=$backend stage=$stage version=${snapshot?.totalVersion} " +
-            "sourceMatches=${sourceMatches.size} ackIdPresent=${assignedId != null} ackRows=${assignedRows.size} " +
-            "ackSourceMatch=${sourceMatches.any { it.providerListId == assignedId }} " +
-            "ackSaved=${assignedRows.count { it.relationship == AccountPlaylistRelationship.Saved }} " +
-            "ackPlaylist=${assignedRows.count { it.providerSource == 1 && it.savedResourceKind == AccountSavedResourceKind.Playlist }}"
-    }
-
     private fun AccountLibrarySnapshot.savedRows(source: LitePlaylistSourceIdentity): List<AccountPlaylistMembership> =
-        playlists.filter { row ->
-            val normalized = verifiedLitePlaylistSourceIdentity(
-                creatorUserId = row.creator?.providerUserId,
-                explicitSourceListId = row.creator?.providerListId,
-                sourceGlobalId = row.creator?.providerGid,
-            )
-            row.relationship == AccountPlaylistRelationship.Saved &&
-                row.providerType == 1 &&
-                row.providerSource == 1 &&
-                row.savedResourceKind == AccountSavedResourceKind.Playlist &&
-                normalized?.creatorUserId == source.creatorUserId &&
-                normalized.sourceListId == source.sourceListId &&
-                (source.sourceGlobalId == null || normalized.sourceGlobalId == source.sourceGlobalId)
+        playlists.filter { it.matchesSavedPlaylistSource(source) }
+
+    /** Only explicit contradictions invalidate an ACK-bound ID; missing source fields do not. */
+    private fun AccountPlaylistMembership.conflictsWithPlaylistSource(
+        canonical: RemoteCatalogRef?,
+        source: LitePlaylistSourceIdentity?,
+    ): Boolean {
+        if (relationship != AccountPlaylistRelationship.Saved || providerType != 1 ||
+            providerSource == 2 || savedResourceKind == AccountSavedResourceKind.Album
+        ) return true
+        val sourceGid = creator?.providerGid?.takeIf { it.isNotBlank() && it != "0" }
+        val expectedGid = source?.sourceGlobalId ?: canonical?.nativeId
+        if (sourceGid != null && expectedGid != null && sourceGid != expectedGid) return true
+        val expectedSource = source ?: canonical?.nativeId?.let {
+            verifiedLitePlaylistSourceIdentity(null, null, it)
         }
+        if (expectedSource != null) {
+            val userId = creator?.providerUserId?.toLongOrNull()?.takeIf { it > 0L }
+            val listId = creator?.providerListId?.toLongOrNull()?.takeIf { it > 0L }
+            if (userId != null && userId.toString() != expectedSource.creatorUserId) return true
+            if (listId != null && listId.toString() != expectedSource.sourceListId) return true
+        }
+        return false
+    }
 
     private suspend fun readOwnedTarget(
         context: AuthenticatedRequestContext,

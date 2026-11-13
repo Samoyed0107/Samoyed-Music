@@ -53,9 +53,6 @@ class LiteGidOnlyPlaylistSaveCandidateTest {
             row().copy(creatorId = "2248574974"), "row", "query",
         ))
         assertNull(LiteGidOnlyPlaylistSaveCandidate.fromQualifiedSearchRow(
-            row().copy(creatorId = null), "row", "query",
-        ))
-        assertNull(LiteGidOnlyPlaylistSaveCandidate.fromQualifiedSearchRow(
             row().copy(detailActionEnabled = true), "row", "query",
         ))
         assertNull(LiteGidOnlyPlaylistSaveCandidate.fromQualifiedSearchRow(
@@ -70,6 +67,15 @@ class LiteGidOnlyPlaylistSaveCandidateTest {
         assertNull(LiteGidOnlyPlaylistSaveCandidate.fromQualifiedSearchRow(
             row().copy(sourceGlobalId = "not-a-gid"), "row", "query",
         ))
+    }
+
+    @Test
+    fun gidOnlyRecoversMissingOptionalCreatorFromExactQualifiedRowGid() {
+        val selected = requireNotNull(LiteGidOnlyPlaylistSaveCandidate.fromQualifiedSearchRow(
+            row().copy(creatorId = null), "row", "query"))
+        assertEquals("2248574973", selected.source.creatorUserId)
+        assertEquals("2", selected.source.sourceListId)
+        assertEquals(gid, selected.source.sourceGlobalId)
     }
 
     @Test

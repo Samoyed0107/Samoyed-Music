@@ -17,11 +17,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouAccountWriteProtocolTest {
+    @Test fun playlistSaveCannotIgnoreMalformedOrConflictingTopLevelCodes() {
+        val parser = KugouAccountWriteResponseParser()
+        for (fields in listOf("\"code\":\"bad\"", "\"code\":0,\"error_code\":42")) {
+            assertTrue(parser.parsePlaylistSave(AuthenticatedResponse(200,
+                """{"status":1,$fields,"data":{"info":{"code":1,"listid":9001}}}"""))
+                !is KugouWriteResponseResult.Accepted)
+        }
+    }
+
+    @Test fun playlistNativeSuccessDoesNotRequireOptionalTopLevelCode() {
+        val parser = KugouAccountWriteResponseParser()
+        assertEquals(KugouWriteResponseResult.Accepted("9001"), parser.parsePlaylistSave(
+            AuthenticatedResponse(200, """{"status":1,"data":{"info":{"code":1,"listid":9001}}}""")))
+        assertTrue(parser.parsePlaylistSave(AuthenticatedResponse(200,
+            """{"status":1,"code":42,"data":{"info":{"code":1,"listid":9001}}}"""))
+            is KugouWriteResponseResult.Rejected)
+    }
+
     @Test fun playlistSaveAckCanOmitAssignedIdButCannotInventOneOrAcceptMalformedSuccess() {
         val parser = KugouAccountWriteResponseParser()
         assertEquals(KugouWriteResponseResult.Accepted(),
             parser.parsePlaylistSave(AuthenticatedResponse(200, """{"status":1,"code":0}""")))
-        assertEquals(KugouWriteResponseResult.Accepted("9001"),
+        assertEquals(KugouWriteResponseResult.Accepted(),
             parser.parsePlaylistSave(AuthenticatedResponse(200, """{"status":1,"code":0,"data":{"listid":9001}}""")))
         assertEquals(KugouWriteResponseResult.Accepted("9001"),
             parser.parsePlaylistSave(AuthenticatedResponse(200,

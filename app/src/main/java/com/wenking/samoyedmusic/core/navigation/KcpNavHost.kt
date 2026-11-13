@@ -2302,7 +2302,9 @@ fun KcpNavHost(
                                         membershipRefreshing = playlistMembershipRefreshing(),
                                     )
                                     if (currentUi.refreshOnly) latestPlaylistRefresh()
-                                    else if (currentUi.enabled) when (action) {
+                                    else if (currentUi.enabled && currentUi.selected && liteSourceIdentity != null) {
+                                        latestUnsaveLitePlaylist(liteSourceIdentity)
+                                    } else if (currentUi.enabled) when (action) {
                                         is AccountLiteRemotePlaylistWriteAction.Save ->
                                             latestSaveLitePlaylist(action.canonicalPlaylist, detail.playlist.title, action.source)
                                         is AccountLiteRemotePlaylistWriteAction.Unsave ->
@@ -2389,6 +2391,7 @@ fun KcpNavHost(
                                         membershipRefreshing = playlistMembershipRefreshing(),
                                     )
                                     if (currentUi.refreshOnly) latestPlaylistRefresh()
+                                    else if (currentUi.enabled && currentUi.selected) latestUnsavePlaylist(authority.ref)
                                     else if (currentUi.enabled) when (action) {
                                         is AccountRemotePlaylistWriteAction.Save ->
                                             latestSavePlaylist(authority.ref, detail.title)

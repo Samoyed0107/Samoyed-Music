@@ -74,6 +74,23 @@ internal fun AccountWriteState?.blocksLitePlaylistSave(): Boolean =
         this is AccountWriteState.Partial ||
         (this is AccountWriteState.Succeeded && operationScope?.operationKind != "lite_playlist_unsave")
 
+/** The existing scoped Save result is sufficient authority for its exact membership ID. */
+internal fun AccountWriteState.acknowledgedPlaylistSave(
+    context: AuthenticatedRequestContext,
+    targetKey: String,
+): AccountWriteState.Succeeded? {
+    val saved = this as? AccountWriteState.Succeeded ?: return null
+    val scope = saved.operationScope ?: return null
+    val outcome = (saved.result as? AccountWritePublishedResult.Single)?.outcome as? AccountWriteOutcome.Succeeded
+        ?: return null
+    return saved.takeIf {
+        scope.operationKind == "playlist_save" && scope.targetKey == targetKey &&
+            scope.accountIdentity == context.accountIdentity && scope.sessionGeneration == context.sessionGeneration &&
+            scope.namespace == context.sessionNamespace && context.sessionGeneration.namespace == scope.namespace &&
+            outcome.providerListId?.toLongOrNull()?.let { it > 0L } == true
+    }
+}
+
 @Stable
 class AccountWriteStateOwner(
     private val repository: AccountWriteRepository = KugouAccountWriteRepository(),
@@ -291,24 +308,32 @@ class AccountWriteStateOwner(
         }
     }
 
-    fun unsavePlaylist(context: AuthenticatedRequestContext, canonicalPlaylist: RemoteCatalogRef) =
-        launchSingle(context, metricOperation = "playlist_unsave", targetKey = "playlist:" + canonicalPlaylist.nativeId) { operationContext, admission ->
-            repository.unsavePlaylist(operationContext, canonicalPlaylist, admission)
+    fun unsavePlaylist(context: AuthenticatedRequestContext, canonicalPlaylist: RemoteCatalogRef) {
+        val targetKey = "playlist:" + canonicalPlaylist.nativeId
+        val saved = state.acknowledgedPlaylistSave(context, targetKey)
+        launchSingle(context, metricOperation = "playlist_unsave", targetKey = targetKey) { operationContext, admission ->
+            if (saved != null) repository.unsaveAcknowledgedPlaylist(operationContext, canonicalPlaylist, null, saved, admission)
+            else repository.unsavePlaylist(operationContext, canonicalPlaylist, admission)
         }
+    }
 
     fun unsavePlaylist(
         context: AuthenticatedRequestContext,
         canonicalPlaylist: RemoteCatalogRef,
         liteSourceIdentity: LitePlaylistSourceIdentity,
-    ) = launchSingle(context, metricOperation = "lite_playlist_unsave", targetKey = litePlaylistWriteScopeTargetKey(liteSourceIdentity)) { operationContext, admission ->
-        repository.unsavePlaylist(operationContext, canonicalPlaylist, liteSourceIdentity, admission)
-    }
+    ) = if (context.sessionNamespace == KugouSessionNamespace.LITE) unsaveLitePlaylist(context, liteSourceIdentity)
+        else unsavePlaylist(context, canonicalPlaylist)
 
     fun unsaveLitePlaylist(
         context: AuthenticatedRequestContext,
         liteSourceIdentity: LitePlaylistSourceIdentity,
-    ) = launchSingle(context, metricOperation = "lite_playlist_unsave", targetKey = litePlaylistWriteScopeTargetKey(liteSourceIdentity)) { operationContext, admission ->
-        repository.unsaveLitePlaylist(operationContext, liteSourceIdentity, admission)
+    ) {
+        val targetKey = litePlaylistWriteScopeTargetKey(liteSourceIdentity)
+        val saved = litePlaylistWriteState(context, liteSourceIdentity)?.acknowledgedPlaylistSave(context, targetKey)
+        launchSingle(context, metricOperation = "lite_playlist_unsave", targetKey = targetKey) { operationContext, admission ->
+            if (saved != null) repository.unsaveAcknowledgedPlaylist(operationContext, null, liteSourceIdentity, saved, admission)
+            else repository.unsaveLitePlaylist(operationContext, liteSourceIdentity, admission)
+        }
     }
 
     fun addTracksToOwnedPlaylists(

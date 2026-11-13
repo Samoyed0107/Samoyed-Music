@@ -122,6 +122,18 @@ interface AccountWriteRepository {
     ): AccountWriteOutcome =
         AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
 
+    suspend fun unsaveAcknowledgedPlaylist(
+        context: AuthenticatedRequestContext,
+        canonicalPlaylist: RemoteCatalogRef?,
+        liteSourceIdentity: LitePlaylistSourceIdentity?,
+        acknowledgedSave: AccountWriteState.Succeeded,
+        mutationAdmission: MutationAdmission,
+    ): AccountWriteOutcome = when {
+        liteSourceIdentity != null -> unsaveLitePlaylist(context, liteSourceIdentity, mutationAdmission)
+        canonicalPlaylist != null -> unsavePlaylist(context, canonicalPlaylist, mutationAdmission)
+        else -> AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
+    }
+
     suspend fun addTracksToOwnedPlaylists(
         context: AuthenticatedRequestContext,
         destinationProviderListIds: List<String>,

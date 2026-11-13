@@ -62,9 +62,10 @@ internal fun verifiedLitePlaylistSourceIdentity(
     explicitSourceListId: String?,
     sourceGlobalId: String?,
 ): LitePlaylistSourceIdentity? {
-    val creator = creatorUserId?.toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
-    val gid = sourceGlobalId?.takeIf(String::isNotBlank)
-    val explicitList = explicitSourceListId?.let { raw ->
+    val creator = creatorUserId?.toLongOrNull()?.takeIf { it > 0L }?.toString()
+    if (!creatorUserId.isNullOrBlank() && creatorUserId != "0" && creator == null) return null
+    val gid = sourceGlobalId?.takeIf { it.isNotBlank() && it != "0" }
+    val explicitList = explicitSourceListId?.takeIf(String::isNotBlank)?.let { raw ->
         val value = raw.toLongOrNull() ?: return null
         when {
             value > 0L -> value.toString()
@@ -79,11 +80,11 @@ internal fun verifiedLitePlaylistSourceIdentity(
         val parts = gid.split('_')
         val gidCreator = parts[2].toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
         val gidList = parts[3].toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
-        if (gidCreator != creator || (explicitList != null && explicitList != gidList)) return null
-        return LitePlaylistSourceIdentity(creator, gidList, gid)
+        if ((creator != null && gidCreator != creator) || (explicitList != null && explicitList != gidList)) return null
+        return LitePlaylistSourceIdentity(gidCreator, gidList, gid)
     }
     val sourceList = explicitList ?: return null
-    return LitePlaylistSourceIdentity(creator, sourceList)
+    return LitePlaylistSourceIdentity(creator ?: return null, sourceList)
 }
 
 data class CreatePlaylistCommand(

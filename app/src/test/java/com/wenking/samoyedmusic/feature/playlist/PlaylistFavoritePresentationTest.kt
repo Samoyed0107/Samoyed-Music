@@ -6,6 +6,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaylistFavoritePresentationTest {
+    @Test fun successfulSaveWithKnownMembershipEnablesUnsaveWhileRootLags() {
+        for (namespace in listOf(KugouSessionNamespace.STANDARD, KugouSessionNamespace.LITE)) {
+            val context = context(namespace)
+            val scope = scope(context, true)
+            val state = AccountWriteState.Succeeded(
+                AccountWritePublishedResult.Single(AccountWriteOutcome.Succeeded("9001")), scope)
+            val ui = playlistFavoritePresentation(true, false, false, state, context, scope.targetKey!!)
+            assertTrue(ui.selected)
+            assertTrue(ui.enabled)
+            assertFalse(ui.refreshOnly)
+            assertNull(ui.acknowledgedScope)
+        }
+    }
+
     @Test fun pendingPreservesControlAndDesiredSelectionOnBothBackendsAndDirections() {
         for (namespace in listOf(KugouSessionNamespace.STANDARD, KugouSessionNamespace.LITE)) {
             for (desired in listOf(true, false)) {

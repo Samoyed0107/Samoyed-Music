@@ -41,6 +41,110 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AccountWriteRepositoryTest {
+    @Test fun successfulSaveAckConflictingWithKnownAlbumMembershipRemainsAmbiguous() = runBlocking {
+        for (lite in listOf(false, true)) {
+            val album = playlistRow("9001", AccountPlaylistRelationship.Saved, null).copy(
+                providerSource = 2, savedResourceKind = AccountSavedResourceKind.Album)
+            val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+                if (lite) liteSuccessLibrary(listOf(album), null) else successLibrary(listOf(album), null))))
+            val requests = mutableListOf<AuthenticatedRequest>()
+            val replies = ArrayDeque(listOf(AuthenticatedResponse(200,
+                """{"status":1,"code":0,"data":{"info":{"code":1,"listid":9001}}}""")))
+            val auth = if (lite) liteContext(requests, replies) else context(requests, replies)
+            val result = KugouAccountWriteRepository(reads).savePlaylist(auth,
+                SavePlaylistCommand(playlist("1234"), "Public", 0,
+                    if (lite) LitePlaylistSourceIdentity("99", "1234") else null))
+            assertEquals(AccountWriteOutcome.Ambiguous, result)
+            assertEquals(1, requests.size)
+            assertEquals(1, reads.playlistReadCount)
+        }
+    }
+
+    @Test fun acknowledgedUnsaveRejectsWrongTargetSessionBackendAndMembership() = runBlocking {
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val auth = context(requests)
+        val canonical = playlist("collection_3_99_1234_0")
+        val scope = AccountWriteOperationScope(auth.accountIdentity, auth.sessionGeneration,
+            auth.sessionNamespace, 1, "playlist_save", "playlist:" + canonical.nativeId)
+        val saved = AccountWriteState.Succeeded(AccountWritePublishedResult.Single(AccountWriteOutcome.Succeeded("9001")), scope)
+        val invalid = listOf(saved.copy(operationScope = scope.copy(targetKey = "playlist:other")),
+            saved.copy(operationScope = scope.copy(sessionGeneration = SessionGeneration(99))),
+            saved.copy(operationScope = scope.copy(namespace = KugouSessionNamespace.LITE)),
+            saved.copy(result = AccountWritePublishedResult.Single(AccountWriteOutcome.Succeeded())),
+            saved.copy(operationScope = scope.copy(accountIdentity = AccountIdentity(AccountProvider.KUGOU, "other"))))
+        for (proof in invalid) {
+            assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
+                KugouAccountWriteRepository(FakeReadRepository()).unsaveAcknowledgedPlaylist(
+                    auth, canonical, null, proof, MutationAdmission.Always))
+        }
+        val wrongPlaylist = playlistRow("9001", AccountPlaylistRelationship.Saved, null).copy(
+            creator = AccountPlaylistCreatorIdentity("98", null, "9999", "collection_3_98_9999_0"))
+        for (row in listOf(wrongPlaylist, wrongPlaylist.copy(creator =
+            AccountPlaylistCreatorIdentity("98", null, "9999", null)), wrongPlaylist.copy(providerSource = 2,
+            savedResourceKind = AccountSavedResourceKind.Album))) {
+            assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
+                KugouAccountWriteRepository(FakeReadRepository(playlistReads = ArrayDeque(listOf(
+                    successLibrary(listOf(row), null))))).unsaveAcknowledgedPlaylist(
+                    auth, canonical, null, saved, MutationAdmission.Always))
+        }
+        assertTrue(requests.isEmpty())
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun saveThenExplicitUnsaveUsesAckMembershipBeforeRootSyncOnBothBackends() {
+        for (lite in listOf(false, true)) {
+            val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+                if (lite) liteSuccessLibrary(emptyList(), null, 8) else successLibrary(emptyList(), null, 8),
+                if (lite) liteSuccessLibrary(emptyList(), null, 8) else successLibrary(emptyList(), null, 8),
+                if (lite) liteSuccessLibrary(emptyList(), null, 9) else successLibrary(emptyList(), null, 9))))
+            val requests = mutableListOf<AuthenticatedRequest>()
+            val replies = ArrayDeque(listOf(
+                AuthenticatedResponse(200, """{"status":1,"code":0,"data":{"info":{"code":1,"listid":9001}}}"""),
+                AuthenticatedResponse(200, """{"status":1,"code":0,"data":{"userid":42,"total_ver":9,"pre_total_ver":8,"list_count":0}}""")))
+            val auth = if (lite) liteContext(requests, replies) else context(requests, replies)
+            val scope = kotlinx.coroutines.test.TestScope(kotlinx.coroutines.test.StandardTestDispatcher())
+            val owner = AccountWriteStateOwner(KugouAccountWriteRepository(reads), { auth }, scope)
+            val source = LitePlaylistSourceIdentity("99", "1234")
+            val canonical = playlist("1234")
+            owner.savePlaylist(auth, SavePlaylistCommand(canonical, "Public", 0, if (lite) source else null))
+            scope.testScheduler.advanceUntilIdle()
+            assertTrue(owner.state is AccountWriteState.Succeeded)
+            if (lite) owner.unsaveLitePlaylist(auth, source) else owner.unsavePlaylist(auth, canonical)
+            scope.testScheduler.advanceUntilIdle()
+            assertEquals(2, requests.size)
+            assertEquals(9001, body(requests.last())["listid"].asInt)
+            assertTrue(owner.state is AccountWriteState.Succeeded)
+        }
+    }
+
+    @Test fun liteSaveNativeAckDoesNotRequireOptionalRevisionMetadata() = runBlocking {
+        val source = LitePlaylistSourceIdentity("99", "1234")
+        val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(liteSuccessLibrary(emptyList(), null))))
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val result = KugouAccountWriteRepository(reads).savePlaylist(
+            liteContext(requests, ArrayDeque(listOf(AuthenticatedResponse(200,
+                """{"status":1,"data":{"info":{"code":1,"listid":9001}}}""")))),
+            SavePlaylistCommand(playlist("1234"), "Public", 0, source))
+        assertEquals(AccountWriteOutcome.Succeeded("9001"), result)
+        assertEquals(1, requests.size)
+        assertEquals(1, reads.playlistReadCount)
+    }
+
+    @Test fun liteUnsaveMatchesSourcePairWhenOptionalGidIsAbsent() = runBlocking {
+        val source = LitePlaylistSourceIdentity("99", "1234", "collection_3_99_1234_0")
+        val saved = playlistRow("9001", AccountPlaylistRelationship.Saved, null).copy(
+            providerSource = 1, savedResourceKind = AccountSavedResourceKind.Playlist,
+            creator = AccountPlaylistCreatorIdentity("99", null, "1234", null))
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val result = KugouAccountWriteRepository(FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            liteSuccessLibrary(listOf(saved), null, 8), liteSuccessLibrary(emptyList(), null, 9)))))
+            .unsaveLitePlaylist(liteContext(requests, ArrayDeque(listOf(AuthenticatedResponse(200,
+                """{"status":1,"data":{"userid":42,"total_ver":9,"pre_total_ver":8,"list_count":0}}""")))),
+                source, MutationAdmission.Always)
+        assertEquals(AccountWriteOutcome.Succeeded(), result)
+        assertEquals(9001, body(requests.single())["listid"].asInt)
+    }
+
     private fun nonAlbumSourceThree() = playlistRow("9888", AccountPlaylistRelationship.Saved, null).copy(
         providerSource = 3,
         providerType = 1,
@@ -89,12 +193,12 @@ class AccountWriteRepositoryTest {
                     SavePlaylistCommand(playlist(source.sourceGlobalId!!), "Public", 0, source))
             assertEquals(AccountWriteOutcome.Succeeded("9001"), outcome)
             assertEquals(1, requests.size)
-            assertEquals(if (delayed) 3 else 2, reads.playlistReadCount)
+            assertEquals(1, reads.playlistReadCount)
             assertEquals(0, body(requests.single())["list_create_listid"].asInt)
         }
     }
 
-    @Test fun litePlaylistMissingOrConflictingRelationStaysAmbiguousWithOnePost() = runBlocking {
+    @Test fun litePlaylistSuccessAckDoesNotWaitForRootProjectionWithOnePost() = runBlocking {
         val source = LitePlaylistSourceIdentity("99", "1234", "collection_3_99_1234_0")
         val exact = playlistRow("9001", AccountPlaylistRelationship.Saved, null).copy(
             providerSource = 1, savedResourceKind = AccountSavedResourceKind.Playlist,
@@ -116,9 +220,9 @@ class AccountWriteRepositoryTest {
                 .savePlaylist(liteContext(requests, ArrayDeque(listOf(AuthenticatedResponse(200,
                     """{"status":1,"data":{"userid":42,"total_ver":9,"pre_total_ver":8,"list_count":1,"info":{"code":1,"listid":9001,"list_ver":1}}}""")))),
                     SavePlaylistCommand(playlist(source.sourceGlobalId!!), "Public", 0, source))
-            assertEquals(AccountWriteOutcome.Ambiguous, outcome)
+            assertEquals(AccountWriteOutcome.Succeeded("9001"), outcome)
             assertEquals(1, requests.size)
-            assertEquals(4, reads.playlistReadCount)
+            assertEquals(1, reads.playlistReadCount)
         }
     }
 
@@ -226,7 +330,7 @@ class AccountWriteRepositoryTest {
     }
 
     @Test
-    fun liteGidSaveAmbiguousPostReadRecoversByReadOnlyReconciliationWithoutReplay() = runBlocking {
+    fun liteGidSaveSuccessDoesNotReadOrRetryUnavailablePostRoot() = runBlocking {
         val source = LitePlaylistSourceIdentity(
             creatorUserId = "99",
             sourceListId = "1234",
@@ -282,7 +386,7 @@ class AccountWriteRepositoryTest {
         )
 
         assertEquals(AccountWriteOutcome.Succeeded(providerListId = "9001"), result)
-        assertEquals(3, read.playlistReadCount)
+        assertEquals(1, read.playlistReadCount)
         assertEquals(1, requests.size)
         assertEquals("/cloudlist.service/v4/add_list", requests.single().endpoint)
         assertEquals("collection_3_99_1234_0", body(requests.single())["list_create_gid"].asString)
@@ -1235,7 +1339,7 @@ class AccountWriteRepositoryTest {
     }
 
     @Test
-    fun saveAcceptedButImmediateRootUnchanged_isAmbiguousNotFalseFailure() = runBlocking {
+    fun saveAcceptedWithMembershipIdSucceedsWithoutPostRoot() = runBlocking {
         val source = playlist("provider-original")
         val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
             successLibrary(emptyList(), null, totalVersion = 12L),
@@ -1243,12 +1347,13 @@ class AccountWriteRepositoryTest {
         )))
         val requests = mutableListOf<AuthenticatedRequest>()
         val outcome = KugouAccountWriteRepository(reads).savePlaylist(
-            context(requests, ArrayDeque(listOf(AuthenticatedResponse(200, successEnvelope(listId = "9191"))))),
+            context(requests, ArrayDeque(listOf(AuthenticatedResponse(200,
+                """{"status":1,"data":{"info":{"code":1,"listid":9191}}}""")))),
             SavePlaylistCommand(source, "Source", 0),
         )
-        assertEquals(AccountWriteOutcome.Ambiguous, outcome)
+        assertEquals(AccountWriteOutcome.Succeeded("9191"), outcome)
         assertEquals(1, requests.size)
-        assertEquals(2, reads.playlistReadCount)
+        assertEquals(1, reads.playlistReadCount)
     }
 
     @Test

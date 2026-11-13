@@ -297,7 +297,7 @@ internal sealed interface KugouWriteResponseResult {
 }
 
 internal class KugouAccountWriteResponseParser {
-    /** Save obtains its membership ID from exact Root readback; Create still requires an ACK ID. */
+    /** Native add-list success carries info.code=1 and the saved membership's listid. */
     fun parsePlaylistSave(response: AuthenticatedResponse): KugouWriteResponseResult {
         if (response.statusCode !in 200..299) return parse(response, requireProviderListId = true)
         val root = runCatching {
@@ -306,7 +306,7 @@ internal class KugouAccountWriteResponseParser {
         val data = root.objectOrNull("data")
         val info = data?.objectOrNull("info")
         FavoriteLatencyLog.emit {
-            "playlist_save_ack backend=standard status=${root.strictAckIntOrNull("status")} " +
+            "playlist_save_ack status=${root.strictAckIntOrNull("status")} " +
                 "code=${root.firstStrictAckInt("code", "error_code")} " +
                 "topId=${root.has("listid") || root.has("list_id")} " +
                 "dataId=${data?.has("listid") == true || data?.has("list_id") == true} " +
@@ -316,9 +316,12 @@ internal class KugouAccountWriteResponseParser {
         val status = root.strictAckIntOrNull("status") ?: return KugouWriteResponseResult.UnknownAcknowledgement
         if (status != 1) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
         val code = root.firstStrictAckInt("code", "error_code")
-            ?: return KugouWriteResponseResult.UnknownAcknowledgement
-        if (code != 0) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        for (name in listOf("code", "error_code").filter(root::has)) {
+            val explicitCode = root.strictAckIntOrNull(name) ?: return KugouWriteResponseResult.UnknownAcknowledgement
+            if (explicitCode != 0) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
         val infoCode = info?.strictAckIntOrNull("code")
+        if (code == null && infoCode != 1) return KugouWriteResponseResult.UnknownAcknowledgement
         if (info != null && infoCode == null) return KugouWriteResponseResult.UnknownAcknowledgement
         if (infoCode != null && infoCode != 1) {
             return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
@@ -340,7 +343,11 @@ internal class KugouAccountWriteResponseParser {
         ) return KugouWriteResponseResult.UnknownAcknowledgement
         val distinctIds = ids.distinct()
         if (distinctIds.size > 1) return KugouWriteResponseResult.UnknownAcknowledgement
-        return KugouWriteResponseResult.Accepted(distinctIds.singleOrNull())
+        // Legacy outer success can be reconciled by Root, but does not authorize an ACK-bound delete.
+        val nativeMembershipId = if (infoCode == 1 &&
+            (info?.has("listid") == true || info?.has("list_id") == true)
+        ) distinctIds.singleOrNull() else null
+        return KugouWriteResponseResult.Accepted(nativeMembershipId)
     }
 
     fun parseCreate(response: AuthenticatedResponse): KugouWriteResponseResult {

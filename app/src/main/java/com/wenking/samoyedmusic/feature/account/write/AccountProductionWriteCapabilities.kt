@@ -322,8 +322,9 @@ internal fun accountLiteSavedSourceIdentity(
     membership: AccountPlaylistMembership,
 ): LitePlaylistSourceIdentity? {
     if (membership.relationship != AccountPlaylistRelationship.Saved ||
-        membership.providerType != 1 || membership.providerSource != 1 ||
-        membership.savedResourceKind != AccountSavedResourceKind.Playlist
+        membership.providerType != 1 || membership.providerSource == 2 ||
+        membership.savedResourceKind == AccountSavedResourceKind.Album ||
+        (membership.providerSource != null && membership.providerSource !in 0..1)
     ) return null
     val creator = membership.creator ?: return null
     return verifiedLitePlaylistSourceIdentity(
@@ -374,17 +375,7 @@ fun accountLiteRemotePlaylistWriteAction(
         AccountLibraryPresentationState.Empty -> save
         is AccountLibraryPresentationState.Content -> {
             val exact = presentation.saved.filter { row ->
-                val membership = row.membership
-                membership.relationship == AccountPlaylistRelationship.Saved &&
-                    membership.providerType == 1 &&
-                    membership.providerSource == 1 &&
-                    membership.savedResourceKind == AccountSavedResourceKind.Playlist &&
-                    membership.creator?.providerUserId == identity.creatorUserId &&
-                    if (identity.sourceGlobalId != null) {
-                        membership.creator.providerGid == identity.sourceGlobalId
-                    } else {
-                        membership.creator.providerListId == identity.sourceListId
-                    }
+                row.membership.matchesSavedPlaylistSource(identity)
             }
             when (exact.size) {
                 0 -> save

@@ -4,6 +4,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteOperationScope
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
 import com.wenking.samoyedmusic.feature.account.write.operationScopeOrNull
+import com.wenking.samoyedmusic.feature.account.write.acknowledgedPlaylistSave
 
 internal data class PlaylistFavoritePresentation(
     val visible: Boolean,
@@ -41,6 +42,9 @@ internal fun playlistFavoritePresentation(
             if (desired) "收藏中 · 待确认" else "取消中 · 待确认")
         is AccountWriteState.Succeeded, is AccountWriteState.Ambiguous -> {
             if (available && saved == desired) normal.copy(acknowledgedScope = scope)
+            else if (writeState.acknowledgedPlaylistSave(context, targetKey) != null) {
+                PlaylistFavoritePresentation(true, true, !writePending, "已收藏")
+            }
             else if (writeState is AccountWriteState.Ambiguous) {
                 if (membershipRefreshing) {
                     PlaylistFavoritePresentation(true, desired, false, "正在核对…", refreshOnly = true)

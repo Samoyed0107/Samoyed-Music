@@ -31,6 +31,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouAccountReadRepositoryTest {
+    @Test fun savedPlaylistWithCollectionGidAllowsMissingOrDefaultSourceButKeepsAlbumDistinct() = runBlocking {
+        for (source in listOf<Int?>(null, 0, 1, 2, 99)) {
+            val response = playlistEnvelope(92, 1, 1, listOf(playlistRow(
+                listId = "9001", gid = "collection_3_99_1234_0", type = 1, isDef = 0,
+                title = "Saved", source = source)))
+            val row = (KugouAccountReadRepository().readPlaylists(context(ArrayDeque(listOf(
+                AuthenticatedResponse(200, response))))) as AccountReadResult.Success).value.playlists.single()
+            assertEquals(when (source) {
+                2 -> AccountSavedResourceKind.Album
+                99 -> AccountSavedResourceKind.Unknown
+                else -> AccountSavedResourceKind.Playlist
+            }, row.savedResourceKind)
+        }
+    }
+
     @Test
     fun savedRootSourceKindPreservesPlaylistAndAlbumDistinctionWithoutInventingAlbumIdentity() = runBlocking {
         val sameTitle = "同名收藏"

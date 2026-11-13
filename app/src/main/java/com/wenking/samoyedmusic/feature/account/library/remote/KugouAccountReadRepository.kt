@@ -829,6 +829,10 @@ internal class KugouAccountReadRepository(
             providerType != 1 -> AccountSavedResourceKind.Unknown
             providerSource == 1 -> AccountSavedResourceKind.Playlist
             providerSource == 2 -> AccountSavedResourceKind.Album
+            (providerSource == null || providerSource == 0) &&
+                listOf("list_create_gid", "global_collection_id").any {
+                    row.stringOrNull(it)?.startsWith("collection_") == true
+                } -> AccountSavedResourceKind.Playlist
             else -> AccountSavedResourceKind.Unknown
         }
         val canProjectGlobalCollectionAsPlaylist =

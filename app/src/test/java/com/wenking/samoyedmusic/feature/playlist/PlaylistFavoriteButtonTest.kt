@@ -57,6 +57,16 @@ class PlaylistFavoriteButtonTest {
                 assertEquals(source, liteSourceIdentity)
                 return response.await()
             }
+            override suspend fun unsaveAcknowledgedPlaylist(
+                context: AuthenticatedRequestContext, canonicalPlaylist: RemoteCatalogRef?,
+                liteSourceIdentity: LitePlaylistSourceIdentity?, acknowledgedSave: AccountWriteState.Succeeded,
+                mutationAdmission: MutationAdmission,
+            ): AccountWriteOutcome {
+                writes += false
+                val outcome = (acknowledgedSave.result as AccountWritePublishedResult.Single).outcome
+                assertEquals(AccountWriteOutcome.Succeeded("9001"), outcome)
+                return response.await()
+            }
         }
         val owner = AccountWriteStateOwner(repository, { auth }, requestScope)
         compose.setContent {
@@ -82,7 +92,7 @@ class PlaylistFavoriteButtonTest {
                     onToggleSaved = {
                         if (ui.refreshOnly) refreshes++
                         else if (ui.enabled) {
-                            if (saved) {
+                            if (ui.selected) {
                                 if (isLite) owner.unsaveLitePlaylist(auth, source) else owner.unsavePlaylist(auth, canonical)
                             } else owner.savePlaylist(auth, SavePlaylistCommand(canonical, "Playlist", 0, if (isLite) source else null))
                         }
@@ -94,8 +104,7 @@ class PlaylistFavoriteButtonTest {
         compose.onNodeWithContentDescription("收藏中 · 待确认").assertExists().assertIsSelected().assertIsNotEnabled()
         compose.runOnIdle { requestScope.runCurrent(); assertEquals(listOf(true), writes) }
         compose.runOnIdle { response.complete(AccountWriteOutcome.Succeeded("9001")); requestScope.advanceUntilIdle() }
-        compose.onNodeWithContentDescription("已收藏").assertExists().assertIsSelected().assertIsNotEnabled()
-        compose.runOnIdle { rootSaved.value = true }
+        compose.onNodeWithContentDescription("已收藏").assertExists().assertIsSelected().assertIsEnabled()
         compose.onNodeWithContentDescription("已收藏").assertIsEnabled().performClick()
         compose.onNodeWithContentDescription("取消中 · 待确认").assertIsNotSelected().assertIsNotEnabled()
         compose.runOnIdle {
@@ -105,8 +114,7 @@ class PlaylistFavoriteButtonTest {
             response.complete(AccountWriteOutcome.Succeeded())
             requestScope.advanceUntilIdle()
         }
-        compose.onNodeWithContentDescription("收藏").assertExists().assertIsNotSelected().assertIsNotEnabled()
-        compose.runOnIdle { rootSaved.value = false }
+        compose.onNodeWithContentDescription("收藏").assertExists().assertIsNotSelected().assertIsEnabled()
         compose.onNodeWithContentDescription("收藏").assertIsEnabled().performClick()
         compose.runOnIdle {
             response = CompletableDeferred()
