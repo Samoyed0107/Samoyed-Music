@@ -23,6 +23,9 @@ class KugouAccountWriteProtocolTest {
             parser.parsePlaylistSave(AuthenticatedResponse(200, """{"status":1,"code":0}""")))
         assertEquals(KugouWriteResponseResult.Accepted("9001"),
             parser.parsePlaylistSave(AuthenticatedResponse(200, """{"status":1,"code":0,"data":{"listid":9001}}""")))
+        assertEquals(KugouWriteResponseResult.Accepted("9001"),
+            parser.parsePlaylistSave(AuthenticatedResponse(200,
+                """{"status":1,"code":0,"data":{"info":{"code":1,"listid":9001}}}""")))
         assertEquals(KugouWriteResponseResult.UnknownAcknowledgement,
             parser.parsePlaylistSave(AuthenticatedResponse(200, """{"status":1,"code":0,"listid":0}""")))
         assertTrue(parser.parsePlaylistSave(AuthenticatedResponse(200,
@@ -31,9 +34,11 @@ class KugouAccountWriteProtocolTest {
             """{"status":1}""")) !is KugouWriteResponseResult.Accepted)
         assertTrue(parser.parsePlaylistSave(AuthenticatedResponse(200,
             """{"status":1.5,"code":0}""")) !is KugouWriteResponseResult.Accepted)
+        assertTrue(parser.parsePlaylistSave(AuthenticatedResponse(200,
+            """{"status":1,"code":0,"data":{"info":{"code":0,"listid":9001}}}""")) is KugouWriteResponseResult.Rejected)
         assertEquals(KugouWriteResponseResult.UnknownAcknowledgement,
             parser.parsePlaylistSave(AuthenticatedResponse(200,
-                """{"status":1,"code":0,"data":{"info":{"code":0,"listid":9001}}}""")))
+                """{"status":1,"code":0,"listid":9001,"data":{"info":{"code":1,"listid":9002}}}""")))
     }
 
     @Test fun standardPlaylistSaveCarriesStructuredSourceOwnerAndListId() {

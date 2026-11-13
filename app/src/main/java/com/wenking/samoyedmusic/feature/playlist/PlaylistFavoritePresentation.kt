@@ -42,7 +42,11 @@ internal fun playlistFavoritePresentation(
         is AccountWriteState.Succeeded, is AccountWriteState.Ambiguous -> {
             if (available && saved == desired) normal.copy(acknowledgedScope = scope)
             else if (writeState is AccountWriteState.Ambiguous) {
-                PlaylistFavoritePresentation(true, desired, !writePending, "结果待核对 · 点击核对", refreshOnly = true)
+                if (membershipRefreshing) {
+                    PlaylistFavoritePresentation(true, desired, false, "正在核对…", refreshOnly = true)
+                } else {
+                    PlaylistFavoritePresentation(true, desired, !writePending, "结果待核对 · 点击核对", refreshOnly = true)
+                }
             } else if (membershipRefreshing) {
                 PlaylistFavoritePresentation(true, desired, false, if (desired) "已收藏" else "收藏")
             } else PlaylistFavoritePresentation(true, desired, !writePending,

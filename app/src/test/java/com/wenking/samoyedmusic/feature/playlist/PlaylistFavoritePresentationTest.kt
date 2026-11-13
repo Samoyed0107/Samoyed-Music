@@ -41,11 +41,18 @@ class PlaylistFavoritePresentationTest {
         val scope = scope(context, true)
         val ambiguous = playlistFavoritePresentation(true, false, false,
             AccountWriteState.Ambiguous(AccountWritePublishedResult.Single(AccountWriteOutcome.Ambiguous), scope),
-            context, scope.targetKey!!)
+            context, scope.targetKey!!, membershipRefreshing = false)
         assertTrue(ambiguous.selected)
         assertTrue(ambiguous.refreshOnly)
         assertTrue(ambiguous.enabled)
         assertTrue(ambiguous.label.contains("待核对"))
+        val refreshing = playlistFavoritePresentation(true, false, false,
+            AccountWriteState.Ambiguous(AccountWritePublishedResult.Single(AccountWriteOutcome.Ambiguous), scope),
+            context, scope.targetKey!!, membershipRefreshing = true)
+        assertTrue(refreshing.selected)
+        assertTrue(refreshing.refreshOnly)
+        assertFalse(refreshing.enabled)
+        assertTrue(refreshing.label.contains("正在核对"))
         val failed = playlistFavoritePresentation(true, false, false,
             AccountWriteState.Failed(AccountWritePublishedResult.Single(AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure)), scope),
             context, scope.targetKey!!)

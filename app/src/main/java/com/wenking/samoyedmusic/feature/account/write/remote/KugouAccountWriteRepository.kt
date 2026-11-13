@@ -587,18 +587,28 @@ internal class KugouAccountWriteRepository(
         FavoriteLatencyLog.emit { "playlist_save_ack_result backend=standard class=${write.javaClass.simpleName}" }
         val post = readLibrary(context)
         val rows = post.value?.savedRows(command.canonicalPlaylist) ?: return AccountWriteOutcome.Ambiguous
-        tracePlaylistSaveReadback("standard", "post", post.value, rows, (write as? WriteAttempt.Accepted)?.providerListId)
+        val assignedId = (write as? WriteAttempt.Accepted)?.providerListId
+        val assignedRows = post.value.playlists.filter { row ->
+            assignedId != null &&
+                row.providerListId == assignedId &&
+                row.relationship == AccountPlaylistRelationship.Saved &&
+                row.providerType == 1 &&
+                row.providerSource == 1 &&
+                row.savedResourceKind == AccountSavedResourceKind.Playlist
+        }
+        tracePlaylistSaveReadback("standard", "post", post.value, rows, assignedId)
         return when {
             rows.size > 1 -> AccountWriteOutcome.Ambiguous
             rows.size == 1 -> {
                 val reconciled = rows.single()
-                val assigned = (write as? WriteAttempt.Accepted)?.providerListId
-                if (assigned != null && assigned != reconciled.providerListId) {
+                if (assignedId != null && assignedId != reconciled.providerListId) {
                     AccountWriteOutcome.Ambiguous
                 } else {
                     AccountWriteOutcome.Succeeded(providerListId = reconciled.providerListId)
                 }
             }
+            assignedRows.size == 1 -> AccountWriteOutcome.Succeeded(providerListId = assignedRows.single().providerListId)
+            assignedRows.size > 1 -> AccountWriteOutcome.Ambiguous
             // The root can lag the write. Without a confirmed rejection, a single
             // missing post-read relationship is not proof that Save failed.
             else -> when (write) {

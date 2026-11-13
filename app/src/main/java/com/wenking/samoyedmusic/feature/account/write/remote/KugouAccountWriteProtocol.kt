@@ -318,13 +318,29 @@ internal class KugouAccountWriteResponseParser {
         val code = root.firstStrictAckInt("code", "error_code")
             ?: return KugouWriteResponseResult.UnknownAcknowledgement
         if (code != 0) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
-        val parsed = parse(response, requireProviderListId = true)
-        if (parsed != KugouWriteResponseResult.UnknownAcknowledgement) return parsed
-        // Do not reinterpret invalid IDs or an unproven nested ACK layout as success.
-        if (root.has("listid") || root.has("list_id") ||
-            data?.has("listid") == true || data?.has("list_id") == true || info != null
+        val infoCode = info?.strictAckIntOrNull("code")
+        if (info != null && infoCode == null) return KugouWriteResponseResult.UnknownAcknowledgement
+        if (infoCode != null && infoCode != 1) {
+            return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+
+        val ids = mutableListOf<String>()
+        fun collectIds(container: JsonObject?, vararg names: String): Boolean {
+            container ?: return true
+            names.filter(container::has).forEach { name ->
+                val raw = container.firstString(name) ?: return false
+                val normalized = raw.toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return false
+                ids += normalized
+            }
+            return true
+        }
+        if (!collectIds(root, "listid", "list_id") ||
+            !collectIds(data, "listid", "list_id") ||
+            !collectIds(info, "listid", "list_id")
         ) return KugouWriteResponseResult.UnknownAcknowledgement
-        return KugouWriteResponseResult.Accepted()
+        val distinctIds = ids.distinct()
+        if (distinctIds.size > 1) return KugouWriteResponseResult.UnknownAcknowledgement
+        return KugouWriteResponseResult.Accepted(distinctIds.singleOrNull())
     }
 
     fun parseCreate(response: AuthenticatedResponse): KugouWriteResponseResult {

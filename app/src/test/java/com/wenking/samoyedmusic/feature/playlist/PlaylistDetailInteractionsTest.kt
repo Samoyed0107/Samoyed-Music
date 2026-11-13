@@ -301,5 +301,6 @@ class PlaylistDetailInteractionsTest {
         ).readText()
         assertFalse(source.contains("总时长"))
         assertFalse(source.contains("歌单总播放时长"))
+        assertFalse(source.contains("text = detail.songCountLabel"))
     }
 }

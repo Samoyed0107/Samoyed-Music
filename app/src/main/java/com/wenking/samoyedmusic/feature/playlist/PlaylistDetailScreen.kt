@@ -284,16 +284,6 @@ fun PlaylistDetailScreen(
                         Text("查看原始公开歌单歌曲（当前收藏副本仍为 0 首）")
                     }
                 }
-                if (!detail.providerPagesComplete ||
-                    detail.providerReportedSongCount?.let { it != detail.tracks.size } == true ||
-                    detail.searchReportedSongCount?.let { it != detail.tracks.size } == true
-                ) {
-                    Text(
-                        text = detail.songCountLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = KcpTheme.colors.textSecondary,
-                    )
-                }
                 }
                 interactionState.feedback?.let { message ->
                     item("playlist-feedback") {

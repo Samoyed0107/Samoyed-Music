@@ -63,10 +63,15 @@ internal fun verifiedLitePlaylistSourceIdentity(
     sourceGlobalId: String?,
 ): LitePlaylistSourceIdentity? {
     val creator = creatorUserId?.toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
-    val explicitList = explicitSourceListId?.let { raw ->
-        raw.toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
-    }
     val gid = sourceGlobalId?.takeIf(String::isNotBlank)
+    val explicitList = explicitSourceListId?.let { raw ->
+        val value = raw.toLongOrNull() ?: return null
+        when {
+            value > 0L -> value.toString()
+            value == 0L && gid != null -> null
+            else -> return null
+        }
+    }
     if (gid != null) {
         if (gid.length !in 16..120 ||
             !Regex("collection_[0-9]+_[0-9]+_[0-9]+_[0-9]+").matches(gid)

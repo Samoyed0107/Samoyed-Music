@@ -73,7 +73,7 @@ class AccountWriteRepositoryTest {
         val source = LitePlaylistSourceIdentity("99", "1234", "collection_3_99_1234_0")
         val saved = playlistRow("9001", AccountPlaylistRelationship.Saved, null).copy(
             providerSource = 1, savedResourceKind = AccountSavedResourceKind.Playlist,
-            creator = AccountPlaylistCreatorIdentity("99", null, "1234", source.sourceGlobalId))
+            creator = AccountPlaylistCreatorIdentity("99", null, "0", source.sourceGlobalId))
         for (delayed in listOf(false, true)) {
             val reads = FakeReadRepository(playlistReads = ArrayDeque(buildList {
                 add(liteSuccessLibrary(emptyList(), null, totalVersion = 8))
@@ -90,6 +90,7 @@ class AccountWriteRepositoryTest {
             assertEquals(AccountWriteOutcome.Succeeded("9001"), outcome)
             assertEquals(1, requests.size)
             assertEquals(if (delayed) 3 else 2, reads.playlistReadCount)
+            assertEquals(0, body(requests.single())["list_create_listid"].asInt)
         }
     }
 
@@ -1248,6 +1249,29 @@ class AccountWriteRepositoryTest {
         assertEquals(AccountWriteOutcome.Ambiguous, outcome)
         assertEquals(1, requests.size)
         assertEquals(2, reads.playlistReadCount)
+    }
+
+    @Test
+    fun standardNestedAckMembershipCanReconcileExactSavedRowWhenSourceProjectionIsMissing() = runBlocking {
+        val source = playlist("provider-original")
+        val assigned = playlistRow("9191", AccountPlaylistRelationship.Saved, null).copy(
+            providerSource = 1,
+            providerType = 1,
+            savedResourceKind = AccountSavedResourceKind.Playlist,
+            creator = null,
+        )
+        val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
+            successLibrary(emptyList(), null, totalVersion = 12L),
+            successLibrary(listOf(assigned), null, totalVersion = 13L),
+        )))
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val outcome = KugouAccountWriteRepository(reads).savePlaylist(
+            context(requests, ArrayDeque(listOf(AuthenticatedResponse(200,
+                """{"status":1,"code":0,"data":{"info":{"code":1,"listid":9191}}}""")))),
+            SavePlaylistCommand(source, "Source", 0),
+        )
+        assertEquals(AccountWriteOutcome.Succeeded("9191"), outcome)
+        assertEquals(1, requests.size)
     }
 
     @Test

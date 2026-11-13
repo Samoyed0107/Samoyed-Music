@@ -119,14 +119,16 @@ private fun buildSaveBody(logical: JsonObject, userId: Long, token: String): Str
         logical.strictString("list_create_gid").takeIf(String::isNotBlank)
             ?: rejectLiteCollectionMutation("Lite V4 Save gid is blank.")
     }
-    if (sourceListId <= 0L) rejectLiteCollectionMutation("Lite V4 Save source listid must be positive.")
     if (gid != null) {
         val parts = gid.split('_')
         if (parts.size != 5 || parts[0] != "collection" ||
             parts.drop(1).any { !it.matches(Regex("[0-9]+")) } ||
             parts[2].toLongOrNull() != creatorUserId ||
-            parts[3].toLongOrNull() != sourceListId
-        ) rejectLiteCollectionMutation("Lite V4 Save gid and original creator/listid disagree.")
+            parts[3].toLongOrNull()?.let { it > 0L } != true ||
+            sourceListId != 0L
+        ) rejectLiteCollectionMutation("Lite V4 Save gid-backed source identity is invalid.")
+    } else if (sourceListId <= 0L) {
+        rejectLiteCollectionMutation("Lite V4 Save source listid must be positive without gid.")
     }
     return JsonObject().apply {
         addProperty("userid", userId)
