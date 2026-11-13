@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface MvCollectOwnerState {
     data object Idle : MvCollectOwnerState
@@ -27,7 +28,11 @@ sealed interface MvCollectOwnerState {
         val failure: MvCollectWriteFailure,
         val observedState: MvCollectState = MvCollectState.Unknown,
     ) : MvCollectOwnerState
-    data class Ambiguous(val target: MvCollectIdentity, val observed: MvCollectState) : MvCollectOwnerState
+    data class Ambiguous(
+        val target: MvCollectIdentity,
+        val observed: MvCollectState,
+        val desired: MvCollectState? = null,
+    ) : MvCollectOwnerState
 }
 
 @Stable
@@ -64,16 +69,27 @@ class MvCollectOwner(
         state = MvCollectOwnerState.Idle
     }
 
-    fun refresh(target: MvCollectIdentity) = launch(target) { context, generation ->
-        when (val relation = reader.readState(context, target)) {
-            MvCollectState.Collected,
-            MvCollectState.NotCollected,
-            -> {
-                rememberConfirmed(context, generation, target, relation)
-                MvCollectOwnerState.Relation(target, relation)
+    fun refresh(target: MvCollectIdentity) {
+        val current = projectedState(target)
+        // A second page using this Owner must not supersede an in-flight write.
+        if (current is MvCollectOwnerState.Pending && current.desired != null) return
+        val unresolvedDesired = (current as? MvCollectOwnerState.Ambiguous)?.desired
+        val captured = currentContext() ?: return
+        launchCaptured(target, captured, unresolvedDesired) { context, generation ->
+            val relation = reader.readState(context, target)
+            if (unresolvedDesired != null && relation != unresolvedDesired) {
+                return@launchCaptured MvCollectOwnerState.Ambiguous(target, relation, unresolvedDesired)
             }
-            MvCollectState.Unknown ->
-                MvCollectOwnerState.Failed(target, MvCollectWriteFailure.UnknownPreRead)
+            when (relation) {
+                MvCollectState.Collected,
+                MvCollectState.NotCollected,
+                -> {
+                    rememberConfirmed(context, generation, target, relation)
+                    MvCollectOwnerState.Relation(target, relation)
+                }
+                MvCollectState.Unknown ->
+                    MvCollectOwnerState.Failed(target, MvCollectWriteFailure.UnknownPreRead)
+            }
         }
     }
 
@@ -152,13 +168,15 @@ class MvCollectOwner(
                 return MvCollectOwnerState.Relation(target, outcome.state)
             }
             is MvCollectWriteOutcome.Failed -> {
-                if (sameAuthority(context, currentContext())) {
+                var latestObserved = outcome.observedState
+                if (mayPublish(generation, context)) {
                     val observed = reader.readState(context, target)
-                    if (sameAuthority(context, currentContext()) && observed != MvCollectState.Unknown) {
+                    if (mayPublish(generation, context) && observed != MvCollectState.Unknown) {
+                        latestObserved = observed
                         rememberConfirmed(context, generation, target, observed)
                     }
                 }
-                return MvCollectOwnerState.Failed(target, outcome.failure, outcome.observedState)
+                return MvCollectOwnerState.Failed(target, outcome.failure, latestObserved)
             }
             is MvCollectWriteOutcome.Ambiguous -> {
                 if (outcome.observedState != MvCollectState.Unknown) {
@@ -167,21 +185,27 @@ class MvCollectOwner(
             }
         }
 
-        for (waitMillis in listOf(350L, 800L)) {
-            delay(waitMillis)
-            if (!sameAuthority(context, currentContext())) {
-                return MvCollectOwnerState.Ambiguous(target, MvCollectState.Unknown)
+        var lastObserved = outcome.observedState
+        // Real traces still showed stale lists after 3.8 s, with later reads settling.
+        // This is a finite read-only allowance, not a Provider consistency guarantee.
+        return withTimeoutOrNull(8_000L) {
+            for (waitMillis in listOf(350L, 800L, 1_500L, 2_500L)) {
+                delay(waitMillis)
+                if (!mayPublish(generation, context)) {
+                    return@withTimeoutOrNull MvCollectOwnerState.Ambiguous(target, MvCollectState.Unknown, desired)
+                }
+                val observed = reader.readState(context, target)
+                if (!mayPublish(generation, context)) {
+                    return@withTimeoutOrNull MvCollectOwnerState.Ambiguous(target, MvCollectState.Unknown, desired)
+                }
+                lastObserved = observed
+                if (observed != MvCollectState.Unknown) {
+                    rememberConfirmed(context, generation, target, observed)
+                }
+                if (observed == desired) return@withTimeoutOrNull MvCollectOwnerState.Relation(target, desired)
             }
-            val observed = reader.readState(context, target)
-            if (!sameAuthority(context, currentContext())) {
-                return MvCollectOwnerState.Ambiguous(target, MvCollectState.Unknown)
-            }
-            if (observed != MvCollectState.Unknown) {
-                rememberConfirmed(context, generation, target, observed)
-            }
-            if (observed == desired) return MvCollectOwnerState.Relation(target, desired)
-        }
-        return MvCollectOwnerState.Ambiguous(target, outcome.observedState)
+            MvCollectOwnerState.Ambiguous(target, lastObserved, desired)
+        } ?: MvCollectOwnerState.Ambiguous(target, lastObserved, desired)
     }
 
     private fun rememberConfirmed(

@@ -67,6 +67,16 @@ internal fun rememberRealMvCollectUi(
         owner.refreshAuthBinding()
         if (readAuthorized && target != null) owner.refresh(requireNotNull(target))
     }
+    return realMvCollectUi(target, owner, readAuthorized, writesEnabled)
+}
+
+/** Shared by Single and Fullscreen; all callbacks consult the current Owner state. */
+internal fun realMvCollectUi(
+    target: MvCollectIdentity?,
+    owner: MvCollectOwner,
+    readAuthorized: Boolean,
+    writesEnabled: Boolean = readAuthorized,
+): RealMvCollectUi {
     val current = target?.let(owner::projectedState) ?: MvCollectOwnerState.Idle
     val matching = when (current) {
         is MvCollectOwnerState.Relation -> current.target == target
@@ -83,9 +93,11 @@ internal fun rememberRealMvCollectUi(
         else -> null
     }
     val pending = matching && current is MvCollectOwnerState.Pending
+    val unresolved = current as? MvCollectOwnerState.Ambiguous
     val pendingDesired = if (pending) (current as MvCollectOwnerState.Pending).desired else null
+    val visualDesired = pendingDesired ?: unresolved?.desired
     // Visual intent only; the authoritative relation remains in Owner.Relation.
-    val displayedCollected = if (pendingDesired != null) pendingDesired == MvCollectState.Collected
+    val displayedCollected = if (visualDesired != null) visualDesired == MvCollectState.Collected
         else known == MvCollectState.Collected
     val label = when {
         !readAuthorized -> "收藏状态不可读取"
@@ -93,9 +105,10 @@ internal fun rememberRealMvCollectUi(
         pending -> if (pendingDesired == MvCollectState.Collected) "收藏中 · 待确认"
             else if (pendingDesired == MvCollectState.NotCollected) "取消中 · 待确认"
             else "读取中"
+        unresolved != null -> "结果待核对 · 点击核对"
+        current is MvCollectOwnerState.Failed -> "操作失败 · 点击重试"
         known == MvCollectState.Collected -> "已收藏"
         known == MvCollectState.NotCollected -> "收藏"
-        current is MvCollectOwnerState.Ambiguous && matching -> "结果待核对 · 点此收藏"
         else -> "状态未知 · 点此收藏"
     }
     return RealMvCollectUi(
@@ -104,13 +117,23 @@ internal fun rememberRealMvCollectUi(
         enabled = writesEnabled && target != null && !pending,
         onToggle = {
             val exact = target
-            if (writesEnabled && exact != null && !pending) {
-                when (known) {
-                    MvCollectState.Collected -> owner.cancel(exact)
-                    MvCollectState.NotCollected,
-                    MvCollectState.Unknown,
-                    null,
-                    -> owner.collect(exact)
+            if (writesEnabled && exact != null) {
+                // A callback can outlive its composition frame. Re-read Pending and
+                // the confirmed relation before deciding whether or which write to send.
+                when (val latest = owner.projectedState(exact)) {
+                    is MvCollectOwnerState.Pending -> Unit
+                    is MvCollectOwnerState.Ambiguous -> owner.refresh(exact)
+                    else -> {
+                        val latestKnown = when (latest) {
+                            is MvCollectOwnerState.Relation -> latest.state
+                            is MvCollectOwnerState.Failed -> latest.observedState.takeUnless {
+                                it == MvCollectState.Unknown
+                            } ?: owner.lastConfirmedState(exact)
+                            else -> owner.lastConfirmedState(exact)
+                        }
+                        if (latestKnown == MvCollectState.Collected) owner.cancel(exact)
+                        else owner.collect(exact)
+                    }
                 }
             }
         },
