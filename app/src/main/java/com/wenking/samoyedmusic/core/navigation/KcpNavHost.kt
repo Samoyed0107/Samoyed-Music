@@ -51,6 +51,8 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.playlist.playlistFavoritePresentation
+import com.wenking.samoyedmusic.feature.playlist.liteGidOnlyPlaylistSaveUiState
+import com.wenking.samoyedmusic.feature.account.write.blocksLitePlaylistSave
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteOperationScope
 import com.wenking.samoyedmusic.feature.account.write.litePlaylistWriteScopeTargetKey
 import com.wenking.samoyedmusic.core.model.Video
@@ -1029,10 +1031,7 @@ fun KcpNavHost(
                 },
                 canSaveLiteGidOnlyPlaylist = { candidate ->
                     val persisted = liteGidPlaylistWriteState(candidate.source)
-                    val unresolved = persisted is AccountWriteState.Pending ||
-                        persisted is AccountWriteState.Ambiguous ||
-                        persisted is AccountWriteState.Partial ||
-                        persisted is AccountWriteState.Succeeded
+                    val unresolved = persisted.blocksLitePlaylistSave()
                     selectedAccountBackend == KugouBackend.LITE &&
                         litePlaylistWritesSelected && authenticatedAccountIdentity != null &&
                         !unresolved &&
@@ -1059,29 +1058,7 @@ fun KcpNavHost(
                             authenticated = true,
                             writePending = false,
                         )
-                        val scopedState = when (liteGidPlaylistWriteState(candidate.source)) {
-                            is AccountWriteState.Pending ->
-                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.PendingSave
-                            is AccountWriteState.Succeeded ->
-                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.ConfirmedSaved
-                            is AccountWriteState.Failed ->
-                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Failed
-                            is AccountWriteState.Ambiguous,
-                            is AccountWriteState.Partial,
-                            -> com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Ambiguous
-                            AccountWriteState.Idle,
-                            null,
-                            -> null
-                        }
-                        when {
-                            relationshipAction is AccountLiteRemotePlaylistWriteAction.Unsave ->
-                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.ConfirmedSaved
-                            scopedState != null -> scopedState
-                            relationshipAction is AccountLiteRemotePlaylistWriteAction.Save ->
-                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.NotSaved
-                            else ->
-                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Unavailable
-                        }
+                        liteGidOnlyPlaylistSaveUiState(relationshipAction, liteGidPlaylistWriteState(candidate.source))
                     }
                 },
                 onSaveLiteGidOnlyPlaylist = { candidate ->
@@ -1097,6 +1074,23 @@ fun KcpNavHost(
                     ) {
                         onAccountSaveLitePlaylist(candidate.canonicalPlaylist, candidate.name, candidate.source)
                     }
+                },
+                onVerifyLiteGidOnlyPlaylist = if (playlistMembershipRefreshing()) null else {
+                    { latestPlaylistRefresh() }
+                },
+                onLiteGidOnlyPlaylistMembershipObserved = { candidate ->
+                    val action = accountLiteRemotePlaylistWriteAction(
+                        latestPlaylistLibrary, candidate.canonicalPlaylist, candidate.source,
+                        latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.LITE, false,
+                    )
+                    val ui = playlistFavoritePresentation(
+                        action !is AccountLiteRemotePlaylistWriteAction.Unavailable,
+                        action is AccountLiteRemotePlaylistWriteAction.Unsave,
+                        latestFavoritePending, latestLitePlaylistWrite(candidate.source) ?: AccountWriteState.Idle,
+                        latestFavoriteContext, litePlaylistWriteScopeTargetKey(candidate.source),
+                        membershipRefreshing = playlistMembershipRefreshing(),
+                    )
+                    ui.acknowledgedScope?.let(latestPlaylistMembershipObserved)
                 },
                 onPlaylistClick = { result ->
                     if (result.playlist.id.startsWith("lite-public-search-specialid:")) {

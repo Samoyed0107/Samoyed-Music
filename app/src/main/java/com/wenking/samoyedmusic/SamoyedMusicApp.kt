@@ -108,6 +108,7 @@ import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.account.session.toAccountSessionState
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteStateOwner
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
+import com.wenking.samoyedmusic.feature.account.write.blocksLitePlaylistSave
 import com.wenking.samoyedmusic.feature.account.write.AccountWritePublishedResult
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteOutcome
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteWriteAction
@@ -1605,10 +1606,7 @@ fun SamoyedMusicApp(
                     onAccountSaveLitePlaylist = { canonicalPlaylist, name, source ->
                         val current = authenticatedRequestContext
                         val persisted = accountWriteStateOwner.litePlaylistWriteState(current, source)
-                        val unresolved = persisted is AccountWriteState.Pending ||
-                            persisted is AccountWriteState.Ambiguous ||
-                            persisted is AccountWriteState.Partial ||
-                            persisted is AccountWriteState.Succeeded
+                        val unresolved = persisted.blocksLitePlaylistSave()
                         val action = if (current != null && selectedBackend == KugouBackend.LITE) {
                             accountLiteRemotePlaylistWriteAction(
                                 presentation = currentAccountLibraryPresentation(),

@@ -1285,7 +1285,10 @@ class AccountWriteStateOwnerTest {
             owner.unsaveLitePlaylist(auth, source)
             assertEquals(litePlaylistWriteScopeTargetKey(source), owner.state.operationScopeOrNull?.targetKey)
             requestScope.advanceUntilIdle()
-            owner.savePlaylist(auth, command)
+            // Exercise the same admission used by App and GID-only Search, not only the owner.
+            if (!owner.litePlaylistWriteState(auth, source).blocksLitePlaylistSave()) {
+                owner.savePlaylist(auth, command)
+            }
             requestScope.advanceUntilIdle()
             assertEquals(2, saves)
         }

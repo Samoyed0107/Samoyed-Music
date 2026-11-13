@@ -79,6 +79,8 @@ internal fun SearchScreen(
     canSaveLiteGidOnlyPlaylist: ((com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate) -> Boolean)? = null,
     liteGidOnlyPlaylistSaveState: ((com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate) -> com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState)? = null,
     onSaveLiteGidOnlyPlaylist: ((com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate) -> Unit)? = null,
+    onVerifyLiteGidOnlyPlaylist: (() -> Unit)? = null,
+    onLiteGidOnlyPlaylistMembershipObserved: ((com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate) -> Unit)? = null,
     backendPreferenceState: KugouBackendPreferenceState = KugouBackendPreferenceState(),
     modifier: Modifier = Modifier,
     onCanonicalVideoClick: ((SearchVideoResult) -> Unit)? = null,
@@ -525,6 +527,11 @@ internal fun SearchScreen(
                                             com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Unavailable
                                         }
                                 }
+                                androidx.compose.runtime.SideEffect {
+                                    gidOnlySaveCandidates.values.forEach { candidate ->
+                                        onLiteGidOnlyPlaylistMembershipObserved?.invoke(candidate)
+                                    }
+                                }
                                 SearchResultsPlaylists(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results.playlists,
@@ -546,6 +553,7 @@ internal fun SearchScreen(
                                         else -> null
                                     },
                                     gidOnlySaveStates = gidOnlySaveStates,
+                                    onGidOnlyVerify = onVerifyLiteGidOnlyPlaylist,
                                     onGidOnlySave = if (onSaveLiteGidOnlyPlaylist != null) { result ->
                                         val candidate = gidOnlySaveCandidates[result.playlist.id]
                                         val saveState = gidOnlySaveStates[result.playlist.id]

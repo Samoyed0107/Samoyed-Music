@@ -71,7 +71,9 @@ class PlaylistFavoriteButtonTest {
             val saved = if (isLite) liteAction is AccountLiteRemotePlaylistWriteAction.Unsave else
                 standardAction is AccountRemotePlaylistWriteAction.Unsave
             val state = if (isLite) owner.litePlaylistWriteState(auth, source) ?: owner.state else owner.state
-            val ui = playlistFavoritePresentation(available, saved, owner.state is AccountWriteState.Pending, state, auth, key)
+            val ui = playlistFavoritePresentation(available, saved, owner.state is AccountWriteState.Pending, state, auth, key,
+                // The harness models success-triggered Root refresh; Ambiguous rechecks are idle until tapped.
+                membershipRefreshing = state is AccountWriteState.Succeeded)
             SideEffect { ui.acknowledgedScope?.let(owner::acknowledgePlaylistMembership) }
             KugouConceptTheme {
                 PlaylistHeader(FakePlaylistDetailData.allDetails.first(), {}, {}, {}, {},

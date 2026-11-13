@@ -55,6 +55,7 @@ internal fun SearchResultsPlaylists(
     qualifiedRowKeys: Map<String, String> = emptyMap(),
     gidOnlySaveStates: Map<String, LiteGidOnlyPlaylistSaveUiState> = emptyMap(),
     onGidOnlySave: ((SearchPlaylistResult) -> Unit)? = null,
+    onGidOnlyVerify: (() -> Unit)? = null,
     pagination: SearchPaginationState? = null,
     onLoadMore: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -107,6 +108,7 @@ internal fun SearchResultsPlaylists(
                         ?.takeIf { result.detailActionEnabled }
                         ?.let { callback -> { callback(result) } },
                     gidOnlySaveState = gidOnlySaveStates[result.playlist.id],
+                    onGidOnlyVerify = onGidOnlyVerify,
                     onGidOnlySave = onGidOnlySave
                         ?.takeIf {
                             !result.detailActionEnabled &&
@@ -153,6 +155,7 @@ private fun SearchPlaylistCard(
     onClick: (() -> Unit)?,
     gidOnlySaveState: LiteGidOnlyPlaylistSaveUiState? = null,
     onGidOnlySave: (() -> Unit)? = null,
+    onGidOnlyVerify: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
 
@@ -276,7 +279,10 @@ private fun SearchPlaylistCard(
                         color = KcpTheme.colors.accent,
                     )
                     LiteGidOnlyPlaylistSaveUiState.Ambiguous -> Text(
-                        text = "收藏结果待核对",
+                        text = "收藏结果待核对 · 点击核对",
+                        modifier = if (onGidOnlyVerify != null) {
+                            Modifier.clickable(role = Role.Button) { onGidOnlyVerify() }
+                        } else Modifier,
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFF73859E),
                     )

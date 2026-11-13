@@ -69,6 +69,11 @@ val AccountWriteState.operationScopeOrNull: AccountWriteOperationScope?
         is AccountWriteState.Ambiguous -> operationScope
     }
 
+internal fun AccountWriteState?.blocksLitePlaylistSave(): Boolean =
+    this is AccountWriteState.Pending || this is AccountWriteState.Ambiguous ||
+        this is AccountWriteState.Partial ||
+        (this is AccountWriteState.Succeeded && operationScope?.operationKind != "lite_playlist_unsave")
+
 @Stable
 class AccountWriteStateOwner(
     private val repository: AccountWriteRepository = KugouAccountWriteRepository(),
