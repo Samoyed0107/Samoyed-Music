@@ -581,10 +581,13 @@ internal class KugouAccountWriteRepository(
 
         val write = execute(
             context, requestFactory.savePlaylist(command), requireProviderListId = true,
+            responseParserOverride = responseParser::parsePlaylistSave,
             mutationAdmission = mutationAdmission,
         )
+        FavoriteLatencyLog.emit { "playlist_save_ack_result backend=standard class=${write.javaClass.simpleName}" }
         val post = readLibrary(context)
         val rows = post.value?.savedRows(command.canonicalPlaylist) ?: return AccountWriteOutcome.Ambiguous
+        tracePlaylistSaveReadback("standard", "post", post.value, rows, (write as? WriteAttempt.Accepted)?.providerListId)
         return when {
             rows.size > 1 -> AccountWriteOutcome.Ambiguous
             rows.size == 1 -> {
@@ -1012,6 +1015,7 @@ internal class KugouAccountWriteRepository(
             traceLiteSave("post_root", "unavailable_reconcile_bounded")
         } else {
             val after = post.savedRows(source)
+            tracePlaylistSaveReadback("lite", "post", post, after, (write as? WriteAttempt.Accepted)?.providerListId)
             traceLiteSave("post_relation", when {
                 after.size > 1 -> "duplicate_conflict"
                 after.size == 1 && post.totalVersion > pre.totalVersion -> "present_version_increased"
@@ -1021,7 +1025,6 @@ internal class KugouAccountWriteRepository(
             })
             if (
                 write is WriteAttempt.Accepted &&
-                post.totalVersion > pre.totalVersion &&
                 after.size == 1 &&
                 write.providerListId != null &&
                 after.single().providerListId == write.providerListId
@@ -1043,6 +1046,7 @@ internal class KugouAccountWriteRepository(
             delay(delayMs)
             val retry = readLibrary(context).value ?: continue
             val retryRows = retry.savedRows(source)
+            tracePlaylistSaveReadback("lite", "retry", retry, retryRows, acceptedProviderListId)
             traceLiteSave(
                 "readback_recovery",
                 when {
@@ -1056,7 +1060,6 @@ internal class KugouAccountWriteRepository(
             )
             if (
                 acceptedProviderListId != null &&
-                retry.totalVersion > pre.totalVersion &&
                 retryRows.size == 1 &&
                 retryRows.single().providerListId == acceptedProviderListId
             ) {
@@ -1351,6 +1354,22 @@ internal class KugouAccountWriteRepository(
             ),
             providerGate = liteProviderGate,
         ) != null
+
+    /** Debug evidence only: distinguish absent ACK ID from source/classification mismatch. */
+    private fun tracePlaylistSaveReadback(
+        backend: String,
+        stage: String,
+        snapshot: AccountLibrarySnapshot?,
+        sourceMatches: List<AccountPlaylistMembership>,
+        assignedId: String?,
+    ) = FavoriteLatencyLog.emit {
+        val assignedRows = snapshot?.playlists.orEmpty().filter { assignedId != null && it.providerListId == assignedId }
+        "playlist_save_root backend=$backend stage=$stage version=${snapshot?.totalVersion} " +
+            "sourceMatches=${sourceMatches.size} ackIdPresent=${assignedId != null} ackRows=${assignedRows.size} " +
+            "ackSourceMatch=${sourceMatches.any { it.providerListId == assignedId }} " +
+            "ackSaved=${assignedRows.count { it.relationship == AccountPlaylistRelationship.Saved }} " +
+            "ackPlaylist=${assignedRows.count { it.providerSource == 1 && it.savedResourceKind == AccountSavedResourceKind.Playlist }}"
+    }
 
     private fun AccountLibrarySnapshot.savedRows(source: LitePlaylistSourceIdentity): List<AccountPlaylistMembership> =
         playlists.filter { row ->

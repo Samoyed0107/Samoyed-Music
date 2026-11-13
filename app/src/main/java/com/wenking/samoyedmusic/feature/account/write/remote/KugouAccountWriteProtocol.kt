@@ -17,6 +17,8 @@ import com.wenking.samoyedmusic.feature.account.write.CreatePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.CollectAlbumCommand
 import com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectV5Candidate
 import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
+import com.wenking.samoyedmusic.feature.account.write.verifiedLitePlaylistSourceIdentity
+import com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog
 import java.util.Locale
 
 internal val ACCOUNT_WRITE_ADD_LIST_PURPOSE = AuthenticatedRequestPurpose("account-write-cloudlist-add-list")
@@ -105,7 +107,15 @@ internal class KugouAccountWriteRequestFactory(
             type = 1,
             providerPrivateFlag = command.providerPrivateFlag,
             sourceGid = command.canonicalPlaylist.nativeId,
-        )),
+        ).apply {
+            // A structured collection GID carries the original owner/list identity.
+            // Keep it distinct from the account membership allocated by this Save.
+            val gid = command.canonicalPlaylist.nativeId
+            verifiedLitePlaylistSourceIdentity(gid.split('_').getOrNull(2), null, gid)?.let { source ->
+                addProperty("list_create_userid", source.creatorUserId.toLong())
+                addProperty("list_create_listid", source.sourceListId.toLong())
+            }
+        }),
     )
 
     fun collectAlbum(command: CollectAlbumCommand): AuthenticatedRequest = AuthenticatedRequest(
@@ -287,6 +297,36 @@ internal sealed interface KugouWriteResponseResult {
 }
 
 internal class KugouAccountWriteResponseParser {
+    /** Save obtains its membership ID from exact Root readback; Create still requires an ACK ID. */
+    fun parsePlaylistSave(response: AuthenticatedResponse): KugouWriteResponseResult {
+        if (response.statusCode !in 200..299) return parse(response, requireProviderListId = true)
+        val root = runCatching {
+            JsonParser.parseString(response.body).takeIf(JsonElement::isJsonObject)?.asJsonObject
+        }.getOrNull() ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        val data = root.objectOrNull("data")
+        val info = data?.objectOrNull("info")
+        FavoriteLatencyLog.emit {
+            "playlist_save_ack backend=standard status=${root.strictAckIntOrNull("status")} " +
+                "code=${root.firstStrictAckInt("code", "error_code")} " +
+                "topId=${root.has("listid") || root.has("list_id")} " +
+                "dataId=${data?.has("listid") == true || data?.has("list_id") == true} " +
+                "infoPresent=${info != null} infoCode=${info?.strictAckIntOrNull("code")} " +
+                "infoId=${info?.has("listid") == true}"
+        }
+        val status = root.strictAckIntOrNull("status") ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        if (status != 1) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        val code = root.firstStrictAckInt("code", "error_code")
+            ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        if (code != 0) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        val parsed = parse(response, requireProviderListId = true)
+        if (parsed != KugouWriteResponseResult.UnknownAcknowledgement) return parsed
+        // Do not reinterpret invalid IDs or an unproven nested ACK layout as success.
+        if (root.has("listid") || root.has("list_id") ||
+            data?.has("listid") == true || data?.has("list_id") == true || info != null
+        ) return KugouWriteResponseResult.UnknownAcknowledgement
+        return KugouWriteResponseResult.Accepted()
+    }
+
     fun parseCreate(response: AuthenticatedResponse): KugouWriteResponseResult {
         if (response.statusCode == AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS) {
             return KugouWriteResponseResult.Rejected(AccountWriteFailure.StaleSession)

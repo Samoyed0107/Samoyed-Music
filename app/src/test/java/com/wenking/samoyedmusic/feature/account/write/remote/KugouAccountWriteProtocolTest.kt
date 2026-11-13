@@ -17,6 +17,35 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouAccountWriteProtocolTest {
+    @Test fun playlistSaveAckCanOmitAssignedIdButCannotInventOneOrAcceptMalformedSuccess() {
+        val parser = KugouAccountWriteResponseParser()
+        assertEquals(KugouWriteResponseResult.Accepted(),
+            parser.parsePlaylistSave(AuthenticatedResponse(200, """{"status":1,"code":0}""")))
+        assertEquals(KugouWriteResponseResult.Accepted("9001"),
+            parser.parsePlaylistSave(AuthenticatedResponse(200, """{"status":1,"code":0,"data":{"listid":9001}}""")))
+        assertEquals(KugouWriteResponseResult.UnknownAcknowledgement,
+            parser.parsePlaylistSave(AuthenticatedResponse(200, """{"status":1,"code":0,"listid":0}""")))
+        assertTrue(parser.parsePlaylistSave(AuthenticatedResponse(200,
+            """{"status":0,"code":42}""")) is KugouWriteResponseResult.Rejected)
+        assertTrue(parser.parsePlaylistSave(AuthenticatedResponse(200,
+            """{"status":1}""")) !is KugouWriteResponseResult.Accepted)
+        assertTrue(parser.parsePlaylistSave(AuthenticatedResponse(200,
+            """{"status":1.5,"code":0}""")) !is KugouWriteResponseResult.Accepted)
+        assertEquals(KugouWriteResponseResult.UnknownAcknowledgement,
+            parser.parsePlaylistSave(AuthenticatedResponse(200,
+                """{"status":1,"code":0,"data":{"info":{"code":0,"listid":9001}}}""")))
+    }
+
+    @Test fun standardPlaylistSaveCarriesStructuredSourceOwnerAndListId() {
+        val request = KugouAccountWriteRequestFactory().savePlaylist(SavePlaylistCommand(
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist,
+                "collection_3_99_1234_0"), "Public", 0))
+        val payload = JsonParser.parseString(request.body).asJsonObject
+        assertEquals(99L, payload["list_create_userid"].asLong)
+        assertEquals(1234L, payload["list_create_listid"].asLong)
+        assertEquals("collection_3_99_1234_0", payload["list_create_gid"].asString)
+    }
+
     @Test
     fun logicalRequests_useFourNarrowPurposesExactStandardEndpointsAndNoCredentials() {
         val factory = KugouAccountWriteRequestFactory()

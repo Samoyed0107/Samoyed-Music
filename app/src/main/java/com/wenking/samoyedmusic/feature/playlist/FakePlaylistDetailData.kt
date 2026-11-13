@@ -52,11 +52,11 @@ data class PlaylistDetail(
         providerRawRowsLoaded > 0 && tracks.isEmpty() ->
             "Provider 已返回${providerRawRowsLoaded}条歌曲记录 · 暂无可验证播放身份"
         !providerPagesComplete ->
-            "${tracks.size}首已加载 · 共${providerReportedSongCount ?: searchReportedSongCount ?: sourceTrackCount}首"
+            "已加载${tracks.size}首 · 共${providerReportedSongCount ?: searchReportedSongCount ?: sourceTrackCount}条"
         providerReportedSongCount != null && sourceTrackCount != providerReportedSongCount ->
-            "${sourceTrackCount}首已验证 · Provider 报告${providerReportedSongCount}首"
-        searchReportedSongCount != null ->
-            "${sourceTrackCount}首已验证 · 搜索报告${searchReportedSongCount}首"
+            "${tracks.size}首可用 · 来源共${providerReportedSongCount}条"
+        searchReportedSongCount != null && tracks.size != searchReportedSongCount ->
+            "${tracks.size}首可用 · 搜索共${searchReportedSongCount}条"
         else -> "${sourceTrackCount}首歌曲"
     }
 

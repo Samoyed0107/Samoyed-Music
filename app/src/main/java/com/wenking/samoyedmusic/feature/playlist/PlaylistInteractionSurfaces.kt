@@ -85,7 +85,7 @@ internal fun PlaylistDownloadQualitySurface(
         PanelHeader("选择下载音质", onDismiss)
         Text(
             text = when (request.scope) {
-                PlaylistDownloadScope.WholePlaylist -> "为当前歌单的 ${request.trackIds.size} 首歌曲选择统一音质"
+                PlaylistDownloadScope.WholePlaylist -> "为当前歌单已识别的 ${request.trackIds.size} 首歌曲选择统一音质"
                 PlaylistDownloadScope.Selection -> "为已选 ${request.trackIds.size} 首歌曲选择统一音质"
             },
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
@@ -251,7 +251,7 @@ internal fun PlaylistDownloadQualitySurface(
         }
         Spacer(Modifier.height(16.dp))
         PanelActions(
-            confirmLabel = if (request.scope == PlaylistDownloadScope.WholePlaylist) "下载歌单" else "下载已选歌曲",
+            confirmLabel = if (request.scope == PlaylistDownloadScope.WholePlaylist) "下载这些歌曲" else "下载已选歌曲",
             confirmEnabled = selectedQuality != null && options.any {
                 it.quality == selectedQuality && it.enabled
             },

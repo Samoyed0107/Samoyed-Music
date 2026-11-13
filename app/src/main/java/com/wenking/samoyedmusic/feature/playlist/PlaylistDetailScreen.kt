@@ -82,6 +82,7 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongCollectionAccess
 import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
+import com.wenking.samoyedmusic.feature.songaction.isDownloadStructurallyRequestable
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemoval
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemovalKind
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
@@ -251,11 +252,14 @@ fun PlaylistDetailScreen(
                     detail = detail,
                     onBack = onBack,
                     onPlayAll = {
-                        if (detail.tracksComplete && displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
+                        if (detail.providerPagesComplete && displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
                     },
                     onDownload = {
-                        if (detail.tracksComplete) {
-                            openDownload(PlaylistDownloadScope.WholePlaylist, displayedTracks)
+                        if (detail.providerPagesComplete) {
+                            openDownload(
+                                PlaylistDownloadScope.WholePlaylist,
+                                displayedTracks.filter { isDownloadStructurallyRequestable(it) },
+                            )
                         } else {
                             interactionState = interactionState.complete("歌曲仍在加载，完整后可下载全部")
                         }
@@ -280,7 +284,10 @@ fun PlaylistDetailScreen(
                         Text("查看原始公开歌单歌曲（当前收藏副本仍为 0 首）")
                     }
                 }
-                if (!detail.tracksComplete || detail.searchReportedSongCount != null) {
+                if (!detail.providerPagesComplete ||
+                    detail.providerReportedSongCount?.let { it != detail.tracks.size } == true ||
+                    detail.searchReportedSongCount?.let { it != detail.tracks.size } == true
+                ) {
                     Text(
                         text = detail.songCountLabel,
                         style = MaterialTheme.typography.bodySmall,
@@ -322,9 +329,9 @@ fun PlaylistDetailScreen(
 
                         else -> LibraryListToolbar(
                             songCount = displayedTracks.size,
-                            playAllEnabled = catalogActionsEnabled && detail.tracksComplete && displayedTracks.isNotEmpty(),
+                            playAllEnabled = catalogActionsEnabled && detail.providerPagesComplete && displayedTracks.isNotEmpty(),
                             onPlayAll = {
-                                if (detail.tracksComplete && displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
+                                if (detail.providerPagesComplete && displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
                             },
                             actions = buildList {
                                 if (canBrowseSearch) {
