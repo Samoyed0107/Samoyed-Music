@@ -1,7 +1,24 @@
 package com.wenking.samoyedmusic.feature.account.write
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistMembershipPresentationState
+
+@Composable
+internal fun rememberAccountFavoriteActionEnabled(
+    actionForSong: (Song) -> AccountFavoriteWriteAction,
+    canStartPreflight: (Song) -> Boolean,
+): (Song) -> Boolean {
+    // Local function references compare equal even when their captured values change.
+    val latestEnabled by rememberUpdatedState { song: Song ->
+        actionForSong(song) !is AccountFavoriteWriteAction.Unavailable || canStartPreflight(song)
+    }
+    return remember { { song -> latestEnabled(song) } }
+}
 
 /** The existing account/session-scoped visual intent, shared with click admission. */
 internal fun accountSongFavoriteMembership(

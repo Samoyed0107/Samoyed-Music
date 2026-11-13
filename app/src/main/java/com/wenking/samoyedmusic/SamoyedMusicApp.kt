@@ -112,6 +112,7 @@ import com.wenking.samoyedmusic.feature.account.write.AccountWritePublishedResul
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteOutcome
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountSongFavoriteMembership
+import com.wenking.samoyedmusic.feature.account.write.rememberAccountFavoriteActionEnabled
 import com.wenking.samoyedmusic.feature.account.write.accountWriteSuccessMessage
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.account.write.AccountRemotePlaylistWriteAction
@@ -1051,9 +1052,10 @@ fun SamoyedMusicApp(
                 authenticatedRequestContext != null,
                 accountWritePending,
             )
-    fun isAccountFavoriteActionEnabled(song: Song): Boolean =
-        accountFavoriteAction(song) !is AccountFavoriteWriteAction.Unavailable ||
-            canStartFavoriteSourcePreflight(song)
+    val isAccountFavoriteActionEnabled = rememberAccountFavoriteActionEnabled(
+        actionForSong = { accountFavoriteAction(it) },
+        canStartPreflight = { canStartFavoriteSourcePreflight(it) },
+    )
     fun accountPlaylistSongEvidence(
         content: AccountLibraryPresentationState.Content,
         song: Song,
@@ -1249,9 +1251,9 @@ fun SamoyedMusicApp(
             }
         }
     }
-    val latestFavoriteMembershipForSong by rememberUpdatedState<(Song) -> AccountFavoriteMembership>(::accountFavoriteMembershipForSong)
-    val latestFavoriteActionEnabled by rememberUpdatedState<(Song) -> Boolean>(::isAccountFavoriteActionEnabled)
-    val latestToggleAccountFavorite by rememberUpdatedState<(Song) -> Unit>(::toggleAccountFavorite)
+    val latestFavoriteMembershipForSong by rememberUpdatedState { song: Song -> accountFavoriteMembershipForSong(song) }
+    val latestFavoriteActionEnabled = isAccountFavoriteActionEnabled
+    val latestToggleAccountFavorite by rememberUpdatedState { song: Song -> toggleAccountFavorite(song) }
 
     fun openAccountPlaylistAddWithPreferred(request: PlaylistAddRequest, preferredProviderListId: String?) {
         val content = accountLibraryContent
