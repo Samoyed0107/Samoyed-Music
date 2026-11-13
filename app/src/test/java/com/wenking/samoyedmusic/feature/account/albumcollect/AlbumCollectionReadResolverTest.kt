@@ -128,6 +128,22 @@ class AlbumCollectionReadResolverTest {
     }
 
     @Test
+    fun explicitSourceThreeDoesNotPoisonStandardAlbumPresenceOrAbsence() = runBlocking {
+        val unrelated = row("993", "789").copy(
+            providerSource = 3,
+            savedResourceKind = AccountSavedResourceKind.Unknown,
+        )
+        assertEquals(
+            AlbumCollectionRelation.Collected("991"),
+            reconcileAlbumSource2Relations(listOf(row("991", "123"), unrelated), ref("123"), 19) { _, _ -> true },
+        )
+        assertEquals(
+            AlbumCollectionRelation.NotCollected(19),
+            reconcileAlbumSource2Relations(listOf(unrelated), ref("456"), 19) { _, _ -> false },
+        )
+    }
+
+    @Test
     fun invalidOrDuplicatedSourceIdsNeverBecomeCollectedOrNotCollected() = runBlocking {
         val candidate = listOf(row("991", "123"), row("992", "123"))
         val duplicate = reconcileAlbumSource2Relations(candidate, ref("123"), 19) { _, _ -> true }

@@ -90,7 +90,12 @@ fun AlbumDetailScreen(
                     textSharePayload(detail.title, detail.artist, "分享专辑"),
                 )
             }),
-            SharedAlbumAction(favoriteStatusLabel ?: if (isFavorite) "已收藏" else "收藏", LibraryIconGraphic.EmptyCollection, onFavoriteToggle),
+            SharedAlbumAction(
+                favoriteStatusLabel ?: if (isFavorite) "已收藏" else "收藏",
+                LibraryIconGraphic.EmptyCollection,
+                onFavoriteToggle,
+                emphasized = isFavorite,
+            ),
         ),
         headerNotice = notice,
         songCount = detail.songs.size,

@@ -38,6 +38,12 @@ internal fun validateAlbumRelationshipTruth(
     for (row in regularSaved) {
         when {
             row.savedResourceKind == AccountSavedResourceKind.Playlist && row.providerSource == 1 -> Unit
+            // Captured Root profiles expose this explicit non-Album namespace as
+            // Unknown. It cannot represent a source=2 Album relationship; do not
+            // let that unrelated row invalidate every Album. Other Unknown rows
+            // still require classification before absence can be authoritative.
+            row.savedResourceKind == AccountSavedResourceKind.Unknown &&
+                row.providerSource == 3 && row.providerType == 1 -> Unit
             row.savedResourceKind == AccountSavedResourceKind.Album &&
                 row.providerSource == 2 &&
                 row.providerType == 1 -> {

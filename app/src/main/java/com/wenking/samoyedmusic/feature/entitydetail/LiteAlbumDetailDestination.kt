@@ -24,6 +24,8 @@ import com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumCollection
 import com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteOutcome
+import com.wenking.samoyedmusic.feature.account.write.operationScopeOrNull
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -119,6 +121,7 @@ internal fun LiteAlbumDetailDestination(
     val collectionScope = rememberCoroutineScope()
     val latestAccountContext by rememberUpdatedState(accountContext)
     val latestSource by rememberUpdatedState(source)
+    val latestAccountWriteState by rememberUpdatedState(accountWriteState)
     var relationRefreshPending by remember(
         albumId,
         accountContext?.accountIdentity,
@@ -131,54 +134,93 @@ internal fun LiteAlbumDetailDestination(
     // this relation to Unknown or trigger a full Root read.
     var optimisticDesired by remember(albumId, accountContext?.accountIdentity,
         accountContext?.sessionGeneration) { mutableStateOf<Boolean?>(null) }
-    var ownWriteEntered by remember(albumId, accountContext?.accountIdentity,
-        accountContext?.sessionGeneration) { mutableStateOf(false) }
+    var writeAfterGeneration by remember(albumId, accountContext?.accountIdentity,
+        accountContext?.sessionGeneration) { mutableStateOf(-1L) }
+    var collectionOutcome by remember(albumId, accountContext?.accountIdentity,
+        accountContext?.sessionGeneration) { mutableStateOf<AccountWriteOutcome?>(null) }
     var reconcileRevision by remember(albumId, accountContext?.accountIdentity,
         accountContext?.sessionGeneration) { mutableStateOf(0) }
+    val catalogAlbum = source?.let {
+        RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, it.nativeAlbumId.toString())
+    }
+    fun beginCollectionIntent(desired: Boolean) {
+        writeAfterGeneration = latestAccountWriteState.operationScopeOrNull?.operationGeneration ?: -1L
+        collectionOutcome = null
+        optimisticDesired = desired
+    }
     LaunchedEffect(accountWriteState, optimisticDesired) {
-        if (optimisticDesired != null) {
-            if (accountWriteState is AccountWriteState.Pending) ownWriteEntered = true
-            else if (ownWriteEntered) {
-                ownWriteEntered = false
-                if (accountWriteState is AccountWriteState.Failed ||
-                    accountWriteState is AccountWriteState.Ambiguous ||
-                    accountWriteState is AccountWriteState.Partial
-                ) optimisticDesired = null
+        val desired = optimisticDesired ?: return@LaunchedEffect
+        val outcome = albumCollectionWriteOutcome(
+            accountWriteState, accountContext, catalogAlbum, writeAfterGeneration, desired,
+        ) ?: return@LaunchedEffect
+        if (outcome == collectionOutcome) return@LaunchedEffect
+        collectionOutcome = outcome
+        when {
+            outcome is AccountWriteOutcome.Succeeded && !desired -> {
+                collection = LiteAlbumCollectionRelation.NotCollected
+                optimisticDesired = null
+            }
+            outcome is AccountWriteOutcome.Succeeded &&
+                outcome.providerListId?.toLongOrNull()?.let { it > 0L } == true -> {
+                // Succeeded already includes the repository's exact Root readback.
+                collection = LiteAlbumCollectionRelation.Collected(requireNotNull(outcome.providerListId))
+                optimisticDesired = null
+            }
+            outcome is AccountWriteOutcome.Failed -> {
+                optimisticDesired = null
                 reconcileRevision++
             }
+            else -> reconcileRevision++
         }
     }
-    LaunchedEffect(source, accountContext, reconcileRevision) {
+    LaunchedEffect(source, accountContext, reconcileRevision, optimisticDesired, collectionOutcome) {
+        if (collectionOutcome != null && collectionOutcome !is AccountWriteOutcome.Failed &&
+            optimisticDesired == null) return@LaunchedEffect
+        if (optimisticDesired != null && collectionOutcome == null) return@LaunchedEffect
         if (source != null && accountContext != null) {
-            collection = resolver.resolve(accountContext, source)
-        }
-        if (reconcileRevision > 0 && accountWriteState !is AccountWriteState.Pending) {
-            optimisticDesired = null
+            relationRefreshPending = reconcileRevision > 0
+            try {
+                val resolved = resolver.resolve(accountContext, source)
+                collection = resolved
+                val confirmed = when (resolved) {
+                    is LiteAlbumCollectionRelation.Collected -> true
+                    LiteAlbumCollectionRelation.NotCollected -> false
+                    LiteAlbumCollectionRelation.Unknown -> null
+                }
+                if (optimisticDesired != null && confirmed == optimisticDesired) {
+                    optimisticDesired = null
+                }
+            } finally {
+                relationRefreshPending = false
+            }
         }
     }
     val permitted = !accountWritePending &&
         accountContext?.sessionNamespace == KugouSessionNamespace.LITE &&
         accountContext.sessionGeneration.namespace == KugouSessionNamespace.LITE
-    val collectionLabel = when {
-        relationRefreshPending -> "正在核对收藏状态…"
-        optimisticDesired == true -> "收藏中 · 待确认"
-        optimisticDesired == false -> "取消收藏中 · 待确认"
-        else -> when (collection) {
-            LiteAlbumCollectionRelation.Unknown -> "收藏状态待核对 · 点此收藏"
-            LiteAlbumCollectionRelation.NotCollected -> "收藏"
-            is LiteAlbumCollectionRelation.Collected -> "取消收藏"
-        }
-    }
+    val collectionVisuals = albumCollectionVisuals(
+        confirmedCollected = when (collection) {
+            is LiteAlbumCollectionRelation.Collected -> true
+            LiteAlbumCollectionRelation.NotCollected -> false
+            LiteAlbumCollectionRelation.Unknown -> null
+        },
+        desired = optimisticDesired,
+        outcome = collectionOutcome,
+        refreshing = relationRefreshPending,
+    )
+    val collectionLabel = collectionVisuals.label
     val collectionAction: (() -> Unit)? = if (
-        permitted && source != null && optimisticDesired == null && !relationRefreshPending
+        permitted && source != null && !relationRefreshPending
     ) {
-        when (val truth = collection) {
+        if (collectionVisuals.refreshOnly) ({ reconcileRevision++ })
+        else if (!collectionVisuals.canSubmit) null
+        else when (val truth = collection) {
             LiteAlbumCollectionRelation.NotCollected -> ({
-                optimisticDesired = true
+                beginCollectionIntent(true)
                 onCollectAlbum(source)
             })
             is LiteAlbumCollectionRelation.Collected -> ({
-                optimisticDesired = false
+                beginCollectionIntent(false)
                 onUncollectAlbum(
                     RemoteCatalogRef(
                         RemoteCatalogProvider.Kugou,
@@ -203,11 +245,11 @@ internal fun LiteAlbumDetailDestination(
                         currentContext?.accountIdentity == capturedContext.accountIdentity &&
                             currentContext?.sessionGeneration == capturedContext.sessionGeneration &&
                             currentContext?.sessionNamespace == capturedContext.sessionNamespace &&
-                            currentSource == capturedSource
+                            currentSource == capturedSource && latestAccountWriteState !is AccountWriteState.Pending
                     if (stillCurrent) {
                         collection = resolved
                         if (resolved == LiteAlbumCollectionRelation.NotCollected) {
-                            optimisticDesired = true
+                            beginCollectionIntent(true)
                             onCollectAlbum(capturedSource)
                         }
                     }
@@ -241,6 +283,7 @@ internal fun LiteAlbumDetailDestination(
             completedDownloads = completedDownloads,
             onActiveDownloadAction = onActiveDownloadAction,
             collectionLabel = collectionLabel,
+            collectionSelected = collectionVisuals.selected,
             collectionAction = collectionAction,
         )
 
@@ -264,6 +307,7 @@ internal fun LiteAlbumDetailDestination(
             completedDownloads = completedDownloads,
             onActiveDownloadAction = onActiveDownloadAction,
             collectionLabel = collectionLabel,
+            collectionSelected = collectionVisuals.selected,
             collectionAction = collectionAction,
         )
 
@@ -313,6 +357,7 @@ private fun LiteAlbumReadOnlyPresentation(
     completedDownloads: List<DownloadedKugouTrack>,
     onActiveDownloadAction: (String, ManagedDownloadActiveAction) -> Boolean,
     collectionLabel: String,
+    collectionSelected: Boolean,
     collectionAction: (() -> Unit)?,
 ) {
     val queue = remember(detail, members) { liteAlbumPlaybackQueue(detail, members) }
@@ -450,6 +495,7 @@ private fun LiteAlbumReadOnlyPresentation(
         headerActions = liteAlbumHeaderActions(
             onCollectionAction = collectionAction,
             collectionLabel = collectionLabel,
+            collectionSelected = collectionSelected,
             onShare = {
                 context.launchSystemShare(textSharePayload(title, artist, "分享专辑"))
             },
@@ -628,12 +674,14 @@ internal fun liteAlbumHeaderActions(
     onDownload: (() -> Unit)? = null,
     onCollectionAction: (() -> Unit)? = null,
     collectionLabel: String = "收藏",
+    collectionSelected: Boolean = false,
     onShare: () -> Unit,
 ): List<SharedAlbumAction> =
     listOf(
         SharedAlbumAction("下载", LibraryIconGraphic.Download, onClick = onDownload),
         SharedAlbumAction("分享", LibraryIconGraphic.Share, onClick = onShare),
-        SharedAlbumAction(collectionLabel, LibraryIconGraphic.EmptyCollection, onClick = onCollectionAction),
+        SharedAlbumAction(collectionLabel, LibraryIconGraphic.EmptyCollection,
+            onClick = onCollectionAction, emphasized = collectionSelected),
     )
 
 @Composable

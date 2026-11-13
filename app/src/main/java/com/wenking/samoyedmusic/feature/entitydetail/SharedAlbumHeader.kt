@@ -216,8 +216,8 @@ private fun AlbumPillAction(
         LibraryIcon(
             graphic = graphic,
             tint = when {
-                !isEnabled -> Color(0xFF94A3B8)
                 emphasized -> Color(0xFF00A8FF)
+                !isEnabled -> Color(0xFF94A3B8)
                 else -> Color(0xFF64748B)
             },
             modifier = Modifier.size(13.dp),
@@ -230,8 +230,8 @@ private fun AlbumPillAction(
                 fontWeight = FontWeight.Bold,
             ),
             color = when {
-                !isEnabled -> Color(0xFF94A3B8)
                 emphasized -> Color(0xFF00A8FF)
+                !isEnabled -> Color(0xFF94A3B8)
                 else -> Color(0xFF0F172A)
             },
         )

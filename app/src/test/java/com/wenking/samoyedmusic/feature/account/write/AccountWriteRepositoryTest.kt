@@ -41,6 +41,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AccountWriteRepositoryTest {
+    private fun nonAlbumSourceThree() = playlistRow("9888", AccountPlaylistRelationship.Saved, null).copy(
+        providerSource = 3,
+        providerType = 1,
+        savedResourceKind = AccountSavedResourceKind.Unknown,
+        creator = AccountPlaylistCreatorIdentity("3520", "Creator", "888", null),
+    )
+
     @Test
     fun liteCreate_requiresStrictAckAndExactAssignedOwnedReadback() = runBlocking {
         val created = playlistRow("43", AccountPlaylistRelationship.Owned, null).copy(
@@ -113,8 +120,8 @@ class AccountWriteRepositoryTest {
             ),
         )
         val read = FakeReadRepository(playlistReads = ArrayDeque(listOf(
-            liteSuccessLibrary(emptyList(), null, totalVersion = 8),
-            liteSuccessLibrary(listOf(saved), null, totalVersion = 9),
+            liteSuccessLibrary(listOf(nonAlbumSourceThree()), null, totalVersion = 8),
+            liteSuccessLibrary(listOf(saved, nonAlbumSourceThree()), null, totalVersion = 9),
         )))
         val requests = mutableListOf<AuthenticatedRequest>()
         val result = KugouAccountWriteRepository(readRepository = read, liteProviderGate = gate)
@@ -133,8 +140,8 @@ class AccountWriteRepositoryTest {
         val uncertainRequests = mutableListOf<AuthenticatedRequest>()
         val uncertain = KugouAccountWriteRepository(
             readRepository = FakeReadRepository(playlistReads = ArrayDeque(listOf(
-                liteSuccessLibrary(emptyList(), null, totalVersion = 8),
-                liteSuccessLibrary(listOf(saved), null, totalVersion = 9),
+                liteSuccessLibrary(listOf(nonAlbumSourceThree()), null, totalVersion = 8),
+                liteSuccessLibrary(listOf(saved, nonAlbumSourceThree()), null, totalVersion = 9),
             ))), liteProviderGate = gate,
         ).collectLiteAlbum(
             liteContext(uncertainRequests, ArrayDeque(listOf(AuthenticatedResponse(200, "{}")))),
@@ -223,8 +230,8 @@ class AccountWriteRepositoryTest {
         val requests = mutableListOf<AuthenticatedRequest>()
         val result = KugouAccountWriteRepository(
             readRepository = FakeReadRepository(playlistReads = ArrayDeque(listOf(
-                liteSuccessLibrary(listOf(saved), null, totalVersion = 9),
-                liteSuccessLibrary(emptyList(), null, totalVersion = 10),
+                liteSuccessLibrary(listOf(saved, nonAlbumSourceThree()), null, totalVersion = 9),
+                liteSuccessLibrary(listOf(nonAlbumSourceThree()), null, totalVersion = 10),
             ))), liteProviderGate = gate,
         ).uncollectAlbum(
             liteContext(requests, ArrayDeque(listOf(AuthenticatedResponse(
@@ -241,7 +248,7 @@ class AccountWriteRepositoryTest {
         val wrongRequests = mutableListOf<AuthenticatedRequest>()
         val wrong = KugouAccountWriteRepository(
             readRepository = FakeReadRepository(playlistReads = ArrayDeque(listOf(
-                liteSuccessLibrary(listOf(saved), null, totalVersion = 9),
+                liteSuccessLibrary(listOf(saved, nonAlbumSourceThree()), null, totalVersion = 9),
             ))), liteProviderGate = gate,
         ).uncollectAlbum(liteContext(wrongRequests), album, "789", MutationAdmission.Always)
         assertEquals(AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState), wrong)
@@ -466,8 +473,8 @@ class AccountWriteRepositoryTest {
             creator = AccountPlaylistCreatorIdentity("1574", null, "456", null),
         )
         val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
-            successLibrary(emptyList(), null, totalVersion = 18L),
-            successLibrary(listOf(collected), null, totalVersion = 19L),
+            successLibrary(listOf(nonAlbumSourceThree()), null, totalVersion = 18L),
+            successLibrary(listOf(collected, nonAlbumSourceThree()), null, totalVersion = 19L),
         )))
         val requests = mutableListOf<AuthenticatedRequest>()
         val command = CollectAlbumCommand(
@@ -524,8 +531,8 @@ class AccountWriteRepositoryTest {
         )
         val album = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "456")
         val reads = FakeReadRepository(playlistReads = ArrayDeque(listOf(
-            successLibrary(listOf(anchor, saved), null, totalVersion = 18L),
-            successLibrary(listOf(anchor), null, totalVersion = 19L),
+            successLibrary(listOf(anchor, saved, nonAlbumSourceThree()), null, totalVersion = 18L),
+            successLibrary(listOf(anchor, nonAlbumSourceThree()), null, totalVersion = 19L),
         )))
         val writes = mutableListOf<AuthenticatedRequest>()
         val outcome = KugouAccountWriteRepository(reads).uncollectAlbum(
@@ -659,7 +666,7 @@ class AccountWriteRepositoryTest {
         )
         val requests = mutableListOf<AuthenticatedRequest>()
         val reads = FakeReadRepository(
-            playlistReads = ArrayDeque(listOf(successLibrary(listOf(anchor, existing), null, totalVersion = 18L))),
+            playlistReads = ArrayDeque(listOf(successLibrary(listOf(anchor, existing, nonAlbumSourceThree()), null, totalVersion = 18L))),
         )
         assertEquals(
             AccountWriteOutcome.NoOpAlreadySatisfied,
