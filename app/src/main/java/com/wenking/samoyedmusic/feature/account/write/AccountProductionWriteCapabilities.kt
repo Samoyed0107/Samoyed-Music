@@ -210,10 +210,11 @@ fun accountFavoriteWriteAction(
     favoritesMembership: AccountPlaylistMembershipPresentationState?,
     canonicalSong: RemoteCatalogRef,
     writeSongEvidence: AccountWriteSong?,
+    favoriteMembership: AccountFavoriteMembership = accountFavoriteMembership(favoritesMembership, canonicalSong),
 ): AccountFavoriteWriteAction = accountFavoriteWriteAction(
     authenticated = authenticated,
     writePending = writePending,
-    favoritesMembership = favoritesMembership,
+    membership = favoriteMembership,
     canonicalSong = canonicalSong,
     writeSongEvidence = writeSongEvidence,
     currentPlaybackAuthority = AccountFavoriteAddPlaybackAuthority.NoApplicableCurrentPlaybackAuthority,
@@ -234,10 +235,11 @@ fun accountFavoriteWriteAction(
     canonicalSong: RemoteCatalogRef,
     writeSongEvidence: AccountWriteSong?,
     currentPlaybackWriteSongEvidence: AccountWriteSong?,
+    favoriteMembership: AccountFavoriteMembership = accountFavoriteMembership(favoritesMembership, canonicalSong),
 ): AccountFavoriteWriteAction = accountFavoriteWriteAction(
     authenticated = authenticated,
     writePending = writePending,
-    favoritesMembership = favoritesMembership,
+    membership = favoriteMembership,
     canonicalSong = canonicalSong,
     writeSongEvidence = writeSongEvidence,
     currentPlaybackAuthority = currentPlaybackWriteSongEvidence
@@ -253,29 +255,19 @@ fun accountFavoriteWriteAction(
 private fun accountFavoriteWriteAction(
     authenticated: Boolean,
     writePending: Boolean,
-    favoritesMembership: AccountPlaylistMembershipPresentationState?,
+    membership: AccountFavoriteMembership,
     canonicalSong: RemoteCatalogRef,
     writeSongEvidence: AccountWriteSong?,
     currentPlaybackAuthority: AccountFavoriteAddPlaybackAuthority,
 ): AccountFavoriteWriteAction {
     if (!authenticated || writePending) return AccountFavoriteWriteAction.Unavailable
-    return when (favoritesMembership) {
-        AccountPlaylistMembershipPresentationState.Empty ->
+    return when (membership) {
+        AccountFavoriteMembership.NotFavorite ->
             favoriteAddAction(canonicalSong, writeSongEvidence, currentPlaybackAuthority)
-        is AccountPlaylistMembershipPresentationState.Content -> {
-            val snapshot = favoritesMembership.snapshot
-            if (!snapshot.hasCompleteMembershipTruth()) return AccountFavoriteWriteAction.Unavailable
-            val matches = snapshot.items.filter { it.canonicalSong == canonicalSong }
-            when (matches.size) {
-                0 -> favoriteAddAction(canonicalSong, writeSongEvidence, currentPlaybackAuthority)
-                1 -> AccountFavoriteWriteAction.Unfavorite(canonicalSong)
-                else -> AccountFavoriteWriteAction.Unavailable
-            }
-        }
-        AccountPlaylistMembershipPresentationState.Loading,
-        AccountPlaylistMembershipPresentationState.NotLoaded,
-        is AccountPlaylistMembershipPresentationState.Error,
-        null,
+        AccountFavoriteMembership.Favorite -> AccountFavoriteWriteAction.Unfavorite(canonicalSong)
+        AccountFavoriteMembership.PendingFavorite,
+        AccountFavoriteMembership.PendingUnfavorite,
+        AccountFavoriteMembership.Unknown,
         -> AccountFavoriteWriteAction.Unavailable
     }
 }

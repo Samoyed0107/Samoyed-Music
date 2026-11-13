@@ -56,6 +56,39 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountWriteStateOwnerTest {
     @Test
+    fun publishedNoOpReconcilesWithoutClaimingANewWriteAndFailuresDoNotClaimSuccess() {
+        val scope = TestScope(StandardTestDispatcher())
+        val current = context("user", 60)
+        val outcomes = ArrayDeque(listOf(
+            AccountWriteOutcome.NoOpAlreadySatisfied,
+            AccountWriteOutcome.Succeeded(),
+            AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure),
+            AccountWriteOutcome.Ambiguous,
+        ))
+        var reconciliations = 0
+        val owner = AccountWriteStateOwner(
+            repository = FakeWriteRepository(favorite = { _, _ -> outcomes.removeFirst() }),
+            currentContext = { current }, requestScope = scope,
+            onReconciledSuccess = { reconciliations++ },
+        )
+        owner.favoriteSong(current, song())
+        scope.advanceUntilIdle()
+        assertTrue(owner.state is AccountWriteState.Succeeded)
+        assertEquals("账号状态已一致，无需重复操作", accountWriteSuccessMessage(owner.state))
+        owner.favoriteSong(current, song())
+        scope.advanceUntilIdle()
+        assertEquals("账号操作已完成，正在同步最新状态", accountWriteSuccessMessage(owner.state))
+        assertEquals(2, reconciliations)
+        repeat(2) {
+            owner.favoriteSong(current, song())
+            scope.advanceUntilIdle()
+            assertNull(accountWriteSuccessMessage(owner.state))
+        }
+        assertTrue(owner.state is AccountWriteState.Ambiguous)
+        assertEquals(2, reconciliations)
+    }
+
+    @Test
     fun defaultLitePreparationPassesCapturedAuthorityAndFailedWriteCanBeClickedAgain() {
         val scope = TestScope(StandardTestDispatcher())
         val captured = context("lite-user", 40, KugouSessionNamespace.LITE, dfid = null)

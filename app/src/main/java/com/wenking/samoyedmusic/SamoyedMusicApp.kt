@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
@@ -110,6 +111,8 @@ import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
 import com.wenking.samoyedmusic.feature.account.write.AccountWritePublishedResult
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteOutcome
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteWriteAction
+import com.wenking.samoyedmusic.feature.account.write.accountSongFavoriteMembership
+import com.wenking.samoyedmusic.feature.account.write.accountWriteSuccessMessage
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.account.write.AccountRemotePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.AccountLiteRemotePlaylistWriteAction
@@ -960,22 +963,37 @@ fun SamoyedMusicApp(
             accountLibraryStateOwner.loadMembership(favorites.routeRef.providerListId)
         }
     }
+    fun currentAccountFavoriteContent(): AccountLibraryPresentationState.Content? =
+        AccountLibraryPresentationState.from(
+            accountLibraryStateForCurrentContext(accountLibraryStateOwner.state, authenticatedRequestContext),
+        ) as? AccountLibraryPresentationState.Content
+
+    fun accountFavoriteMembershipForSong(song: Song): AccountFavoriteMembership {
+        val content = currentAccountFavoriteContent() ?: return AccountFavoriteMembership.Unknown
+        val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id) ?: return AccountFavoriteMembership.Unknown
+        val membership = content.favorites?.let { content.membership(it.routeRef.providerListId) }
+        return accountSongFavoriteMembership(membership, canonicalSong, optimisticSongFavorite, accountWriteStateOwner.state)
+    }
     fun accountFavoriteAction(song: Song): AccountFavoriteWriteAction {
-        val content = accountLibraryContent ?: return AccountFavoriteWriteAction.Unavailable
+        val content = currentAccountFavoriteContent() ?: return AccountFavoriteWriteAction.Unavailable
         val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id)
             ?: return AccountFavoriteWriteAction.Unavailable
-        val currentPlaybackSong = playerState.currentSong
+        val favoritesMembership = content.favorites?.let { content.membership(it.routeRef.providerListId) }
+        val projectedMembership = accountFavoriteMembershipForSong(song)
+        val currentPlayerState = playerController.state
+        val currentPlaybackSong = currentPlayerState.currentSong
         val currentPlaybackCanonicalSong = currentPlaybackSong
             ?.let { RemoteCatalogRef.parseCanonicalId(it.id) }
         val currentResolvedPlaybackSong = currentPlaybackSong?.takeIf {
             currentPlaybackCanonicalSong == canonicalSong &&
-                playerState.hasCurrentResolvedRemoteSourceAuthority
+                currentPlayerState.hasCurrentResolvedRemoteSourceAuthority
         }
         val commonArgs = {
             accountFavoriteWriteAction(
                 authenticated = authenticatedRequestContext != null,
-                writePending = accountWritePending,
-                favoritesMembership = accountFavoritesMembership,
+                writePending = accountWriteStateOwner.state is AccountWriteState.Pending,
+                favoritesMembership = favoritesMembership,
+                favoriteMembership = projectedMembership,
                 canonicalSong = canonicalSong,
                 writeSongEvidence = accountWriteSongEvidence(content, song.id)
                     ?: if (selectedBackend == KugouBackend.LITE) {
@@ -990,8 +1008,9 @@ fun SamoyedMusicApp(
         }
         return accountFavoriteWriteAction(
             authenticated = authenticatedRequestContext != null,
-            writePending = accountWritePending,
-            favoritesMembership = accountFavoritesMembership,
+            writePending = accountWriteStateOwner.state is AccountWriteState.Pending,
+            favoritesMembership = favoritesMembership,
+            favoriteMembership = projectedMembership,
             canonicalSong = canonicalSong,
             writeSongEvidence = accountWriteSongEvidence(content, song.id)
                 ?: if (selectedBackend == KugouBackend.LITE) {
@@ -1001,31 +1020,13 @@ fun SamoyedMusicApp(
                 },
             currentPlaybackWriteSongEvidence = accountResolvedPlaybackWriteSongEvidence(
                 song = currentResolvedPlaybackSong,
-                metadata = playerState.currentFavoriteWriteMetadata,
+                metadata = currentPlayerState.currentFavoriteWriteMetadata,
             ) ?: if (selectedBackend == KugouBackend.LITE) {
                 accountLiteWriteSongEvidence(currentResolvedPlaybackSong)
             } else {
                 null
             },
         )
-    }
-    fun accountFavoriteMembershipForSong(song: Song): AccountFavoriteMembership {
-        if (accountLibraryContent == null) return AccountFavoriteMembership.Unknown
-        val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id) ?: return AccountFavoriteMembership.Unknown
-        val serverTruth = accountFavoriteMembership(accountFavoritesMembership, canonicalSong)
-        val intent = optimisticSongFavorite
-        return if (intent?.first == canonicalSong &&
-            accountWriteStateOwner.state is AccountWriteState.Pending
-        ) {
-            // Red heart responds synchronously, while Provider truth stays unchanged.
-            if (intent.second) AccountFavoriteMembership.PendingFavorite else AccountFavoriteMembership.PendingUnfavorite
-        } else if (intent?.first == canonicalSong &&
-            accountWriteStateOwner.state is AccountWriteState.Succeeded
-        ) {
-            // The repository has already confirmed membership. The library's
-            // independent post-mutation refresh may still be in flight.
-            if (intent.second) AccountFavoriteMembership.Favorite else AccountFavoriteMembership.NotFavorite
-        } else serverTruth
     }
     LaunchedEffect(accountWriteStateOwner.state, accountFavoritesMembership, optimisticSongFavorite) {
         val intent = optimisticSongFavorite ?: return@LaunchedEffect
@@ -1168,9 +1169,7 @@ fun SamoyedMusicApp(
         val current = authenticatedRequestContext ?: return
         if (accountWriteStateOwner.state is AccountWriteState.Pending) return
         // Use the same Lite/Standard metadata + membership admission as the displayed menu.
-        val currentContent = AccountLibraryPresentationState.from(
-            accountLibraryStateForCurrentContext(accountLibraryStateOwner.state, current),
-        ) as? AccountLibraryPresentationState.Content ?: return
+        currentAccountFavoriteContent() ?: return
         val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id) ?: return
         val action = accountFavoriteAction(song)
         when (action) {
@@ -1218,7 +1217,10 @@ fun SamoyedMusicApp(
                     val latestFavorites = latestContent.favorites?.let { favorites ->
                         latestContent.membership(favorites.routeRef.providerListId)
                     }
-                    if (accountFavoriteMembership(latestFavorites, canonicalSong) !=
+                    val latestFavoriteMembership = accountSongFavoriteMembership(
+                        latestFavorites, canonicalSong, optimisticSongFavorite, accountWriteStateOwner.state,
+                    )
+                    if (latestFavoriteMembership !=
                         AccountFavoriteMembership.NotFavorite
                     ) return@launch
                     val verified = evidence?.takeIf { it.canonicalSong == canonicalSong }
@@ -1230,6 +1232,7 @@ fun SamoyedMusicApp(
                         authenticated = true,
                         writePending = false,
                         favoritesMembership = latestFavorites,
+                        favoriteMembership = latestFavoriteMembership,
                         canonicalSong = canonicalSong,
                         writeSongEvidence = verified,
                     )
@@ -1246,6 +1249,10 @@ fun SamoyedMusicApp(
             }
         }
     }
+    val latestFavoriteMembershipForSong by rememberUpdatedState<(Song) -> AccountFavoriteMembership>(::accountFavoriteMembershipForSong)
+    val latestFavoriteActionEnabled by rememberUpdatedState<(Song) -> Boolean>(::isAccountFavoriteActionEnabled)
+    val latestToggleAccountFavorite by rememberUpdatedState<(Song) -> Unit>(::toggleAccountFavorite)
+
     fun openAccountPlaylistAddWithPreferred(request: PlaylistAddRequest, preferredProviderListId: String?) {
         val content = accountLibraryContent
         val captured = authenticatedRequestContext
@@ -1426,7 +1433,7 @@ fun SamoyedMusicApp(
     }
     LaunchedEffect(accountWriteStateOwner.state) {
         val message = when (accountWriteStateOwner.state) {
-            is AccountWriteState.Succeeded -> "账号操作已完成，正在同步最新状态"
+            is AccountWriteState.Succeeded -> accountWriteSuccessMessage(accountWriteStateOwner.state)
             is AccountWriteState.Partial -> "账号操作部分完成，已同步权威状态"
             is AccountWriteState.Failed -> {
                 val failureState = accountWriteStateOwner.state as AccountWriteState.Failed
@@ -1547,8 +1554,8 @@ fun SamoyedMusicApp(
                             source,
                         )
                     },
-                    favoriteMembershipForSong = ::accountFavoriteMembershipForSong,
-                    favoriteActionEnabledForSong = ::isAccountFavoriteActionEnabled,
+                    favoriteMembershipForSong = { latestFavoriteMembershipForSong(it) },
+                    favoriteActionEnabledForSong = { latestFavoriteActionEnabled(it) },
                     accountMembershipInvalidationRevision = accountLibraryStateOwner::membershipInvalidationRevision,
                     onAccountMembershipLoad = accountLibraryStateOwner::loadMembership,
                     onAccountMembershipRetry = accountLibraryStateOwner::retryMembership,
@@ -1702,7 +1709,7 @@ fun SamoyedMusicApp(
                             accountWriteStateOwner.unsaveLitePlaylist(current, source)
                         }
                     },
-                    onAccountFavorite = ::toggleAccountFavorite,
+                    onAccountFavorite = { latestToggleAccountFavorite(it) },
                     onAccountRemoveFromOwned = { providerListId, songs ->
                         val current = authenticatedRequestContext
                         val content = currentAccountLibraryPresentation() as? AccountLibraryPresentationState.Content
