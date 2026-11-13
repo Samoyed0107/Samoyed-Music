@@ -1550,6 +1550,7 @@ fun SamoyedMusicApp(
                     accountLibraryState = presentedAccountLibraryState,
                     accountWritePending = accountWritePending,
                     accountWriteState = accountWriteStateOwner.state,
+                    onPlaylistMembershipObserved = accountWriteStateOwner::acknowledgePlaylistMembership,
                     liteGidPlaylistWriteState = { source ->
                         accountWriteStateOwner.litePlaylistWriteState(
                             authenticatedRequestContext,

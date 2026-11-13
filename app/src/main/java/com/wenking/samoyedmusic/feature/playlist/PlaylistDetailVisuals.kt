@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +63,8 @@ internal fun PlaylistHeader(
     showDeleteAction: Boolean,
     onDeletePlaylist: () -> Unit,
     catalogActionsEnabled: Boolean = true,
+    saveActionEnabled: Boolean = true,
+    saveActionLabel: String? = null,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val compact = maxWidth < 920.dp
@@ -165,7 +168,9 @@ internal fun PlaylistHeader(
                             ) {
                                 if (showSaveAction) {
                                     PlaylistAction(
-                                        label = if (isSaved) "已收藏" else "收藏",
+                                        label = saveActionLabel ?: if (isSaved) "已收藏" else "收藏",
+                                        enabled = saveActionEnabled,
+                                        selection = isSaved,
                                         graphic = LibraryIconGraphic.EmptyCollection,
                                         emphasized = isSaved,
                                         onClick = onToggleSaved,
@@ -341,6 +346,8 @@ private fun PlaylistAction(
     graphic: LibraryIconGraphic,
     emphasized: Boolean,
     onClick: () -> Unit,
+    enabled: Boolean = true,
+    selection: Boolean? = null,
 ) {
     Row(
         modifier = Modifier
@@ -352,8 +359,9 @@ private fun PlaylistAction(
                 color = if (emphasized) Color(0xFF00A8FF).copy(alpha = 0.40f) else Color(0xFFE0EDFA),
                 shape = RoundedCornerShape(KcpRadii.pill),
             )
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
+                selection?.let { selected = it }
                 role = Role.Button
                 contentDescription = label
             }

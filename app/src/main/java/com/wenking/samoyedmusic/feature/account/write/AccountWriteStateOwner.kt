@@ -114,6 +114,23 @@ class AccountWriteStateOwner(
             ?.value
     }
 
+    /** Release only the terminal operation whose desired relation is now visible in Root. */
+    fun acknowledgePlaylistMembership(scope: AccountWriteOperationScope) {
+        val current = currentContext() ?: return
+        if (scope.accountIdentity != current.accountIdentity ||
+            scope.sessionGeneration != current.sessionGeneration || scope.namespace != current.sessionNamespace
+        ) return
+        val terminal = state.takeIf { it.operationScopeOrNull == scope }
+            ?: litePlaylistWriteStates.values.firstOrNull { it.operationScopeOrNull == scope } ?: return
+        if (terminal !is AccountWriteState.Succeeded && terminal !is AccountWriteState.Ambiguous) return
+        litePlaylistWriteStates.keys.filter {
+            it.accountIdentity == scope.accountIdentity && it.sessionGeneration == scope.sessionGeneration &&
+                it.namespace == scope.namespace && it.targetKey == scope.targetKey &&
+                it.operationGeneration <= scope.operationGeneration
+        }.forEach(litePlaylistWriteStates::remove)
+        if (state.operationScopeOrNull == scope) state = AccountWriteState.Idle
+    }
+
     fun refreshAuthBinding() {
         val context = currentContext()
         val backendAuthorityRevision = currentBackendAuthorityRevision()
@@ -181,14 +198,20 @@ class AccountWriteStateOwner(
         }
 
     fun collectAlbum(context: AuthenticatedRequestContext, command: CollectAlbumCommand) =
-        launchSingle(context, metricOperation = "album_collect") { operationContext, admission ->
+        launchSingle(context, metricOperation = "album_collect", targetKey = command.canonicalAlbum.canonicalId()) { operationContext, admission ->
             repository.collectAlbum(operationContext, command, admission)
         }
 
     fun collectLiteAlbum(
         context: AuthenticatedRequestContext,
         candidate: com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate,
-    ) = launchSingle(context, metricOperation = "lite_album_collect", prepareLiteCollection = true) { operationContext, admission ->
+    ) = launchSingle(context, metricOperation = "lite_album_collect", prepareLiteCollection = true,
+        targetKey = RemoteCatalogRef(
+            com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou,
+            com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Album,
+            candidate.nativeAlbumId.toString(),
+        ).canonicalId(),
+    ) { operationContext, admission ->
         repository.collectLiteAlbum(operationContext, candidate, admission)
     }
 
@@ -196,7 +219,7 @@ class AccountWriteStateOwner(
         context: AuthenticatedRequestContext,
         canonicalAlbum: RemoteCatalogRef,
         membershipListId: String,
-    ) = launchSingle(context, metricOperation = "album_uncollect") { operationContext, admission ->
+    ) = launchSingle(context, metricOperation = "album_uncollect", targetKey = canonicalAlbum.canonicalId()) { operationContext, admission ->
         repository.uncollectAlbum(operationContext, canonicalAlbum, membershipListId, admission)
     }
 
@@ -239,12 +262,13 @@ class AccountWriteStateOwner(
     fun savePlaylist(context: AuthenticatedRequestContext, command: SavePlaylistCommand) {
         val liteSource = command.liteSourceIdentity
         if (liteSource != null) {
-            when (litePlaylistWriteState(context, liteSource)) {
+            when (val previous = litePlaylistWriteState(context, liteSource)) {
                 is AccountWriteState.Pending,
                 is AccountWriteState.Ambiguous,
                 is AccountWriteState.Partial,
-                is AccountWriteState.Succeeded,
                 -> return
+                is AccountWriteState.Succeeded ->
+                    if (previous.operationScope?.operationKind == "playlist_save") return
                 AccountWriteState.Idle,
                 is AccountWriteState.Failed,
                 null,
@@ -263,7 +287,7 @@ class AccountWriteStateOwner(
     }
 
     fun unsavePlaylist(context: AuthenticatedRequestContext, canonicalPlaylist: RemoteCatalogRef) =
-        launchSingle(context, metricOperation = "playlist_unsave") { operationContext, admission ->
+        launchSingle(context, metricOperation = "playlist_unsave", targetKey = "playlist:" + canonicalPlaylist.nativeId) { operationContext, admission ->
             repository.unsavePlaylist(operationContext, canonicalPlaylist, admission)
         }
 
@@ -271,14 +295,14 @@ class AccountWriteStateOwner(
         context: AuthenticatedRequestContext,
         canonicalPlaylist: RemoteCatalogRef,
         liteSourceIdentity: LitePlaylistSourceIdentity,
-    ) = launchSingle(context, metricOperation = "lite_playlist_unsave") { operationContext, admission ->
+    ) = launchSingle(context, metricOperation = "lite_playlist_unsave", targetKey = litePlaylistWriteScopeTargetKey(liteSourceIdentity)) { operationContext, admission ->
         repository.unsavePlaylist(operationContext, canonicalPlaylist, liteSourceIdentity, admission)
     }
 
     fun unsaveLitePlaylist(
         context: AuthenticatedRequestContext,
         liteSourceIdentity: LitePlaylistSourceIdentity,
-    ) = launchSingle(context, metricOperation = "lite_playlist_unsave") { operationContext, admission ->
+    ) = launchSingle(context, metricOperation = "lite_playlist_unsave", targetKey = litePlaylistWriteScopeTargetKey(liteSourceIdentity)) { operationContext, admission ->
         repository.unsaveLitePlaylist(operationContext, liteSourceIdentity, admission)
     }
 
@@ -548,8 +572,8 @@ class AccountWriteStateOwner(
     )
 
     private fun AccountWriteOperationScope.litePlaylistKeyOrNull(): LitePlaylistWriteOperationKey? {
-        val target = targetKey?.takeIf { it.startsWith("lite-gid:") } ?: return null
-        if (operationKind != "playlist_save" || namespace != KugouSessionNamespace.LITE) return null
+        val target = targetKey?.takeIf { it.startsWith("lite-gid:") || it.startsWith("lite-list:") } ?: return null
+        if (operationKind !in setOf("playlist_save", "lite_playlist_unsave") || namespace != KugouSessionNamespace.LITE) return null
         return LitePlaylistWriteOperationKey(
             accountIdentity = accountIdentity,
             sessionGeneration = sessionGeneration,

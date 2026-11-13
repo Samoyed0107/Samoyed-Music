@@ -1264,6 +1264,38 @@ class AccountWriteStateOwnerTest {
         providerBitrate = 320_000,
     )
 
+    @Test
+    fun playlistUnsaveCarriesExactTargetAndLiteCanSaveAgainAfterConfirmedUnsave() {
+        for (gid in listOf<String?>(null, "collection_3_99_1234_0")) {
+            val requestScope = TestScope(StandardTestDispatcher())
+            val auth = context("lite-user", 81, KugouSessionNamespace.LITE)
+            val source = LitePlaylistSourceIdentity("99", "1234", gid)
+            val canonical = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, "1234")
+            var saves = 0
+            val owner = AccountWriteStateOwner(
+                repository = FakeWriteRepository(favorite = { _, _ -> error("unexpected") },
+                    save = { _, _ -> saves++; AccountWriteOutcome.Succeeded("9001") },
+                    unsaveLite = { _, _ -> AccountWriteOutcome.Succeeded() }),
+                currentContext = { auth }, requestScope = requestScope,
+            )
+            val command = SavePlaylistCommand(canonical, "Playlist", 0, source)
+            owner.savePlaylist(auth, command)
+            requestScope.advanceUntilIdle()
+            assertTrue(owner.state is AccountWriteState.Succeeded)
+            owner.unsaveLitePlaylist(auth, source)
+            assertEquals(litePlaylistWriteScopeTargetKey(source), owner.state.operationScopeOrNull?.targetKey)
+            requestScope.advanceUntilIdle()
+            owner.savePlaylist(auth, command)
+            requestScope.advanceUntilIdle()
+            assertEquals(2, saves)
+        }
+        val auth = context("user", 82)
+        val owner = AccountWriteStateOwner(repository = FakeWriteRepository(favorite = { _, _ -> error("unexpected") }),
+            currentContext = { auth }, requestScope = TestScope(StandardTestDispatcher()))
+        val canonical = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, "1234")
+        owner.unsavePlaylist(auth, canonical)
+        assertEquals("playlist:1234", owner.state.operationScopeOrNull?.targetKey)
+    }
     private fun context(
         user: String,
         generation: Long,
@@ -1283,6 +1315,7 @@ class AccountWriteStateOwnerTest {
         private val create: suspend (AuthenticatedRequestContext, CreatePlaylistCommand) -> AccountWriteOutcome = { _, _ -> error("unexpected") },
         private val rename: suspend (AuthenticatedRequestContext, RenameOwnedPlaylistCommand) -> AccountWriteOutcome = { _, _ -> error("unexpected") },
         private val save: suspend (AuthenticatedRequestContext, SavePlaylistCommand) -> AccountWriteOutcome = { _, _ -> error("unexpected") },
+        private val unsaveLite: suspend (AuthenticatedRequestContext, LitePlaylistSourceIdentity) -> AccountWriteOutcome = { _, _ -> error("unexpected") },
         private val remove: suspend (AuthenticatedRequestContext, List<String>, List<RemoteCatalogRef>) -> AccountWriteMultiTargetResult = { _, _, _ -> error("unexpected") },
         private val favoriteWithAdmission: (suspend (AuthenticatedRequestContext, AccountWriteSong, MutationAdmission) -> AccountWriteOutcome)? = null,
         private val createWithAdmission: (suspend (AuthenticatedRequestContext, CreatePlaylistCommand, MutationAdmission) -> AccountWriteOutcome)? = null,
@@ -1305,6 +1338,7 @@ class AccountWriteStateOwnerTest {
         override suspend fun deletePlaylist(context: AuthenticatedRequestContext, providerListId: String) = unexpected()
         override suspend fun savePlaylist(context: AuthenticatedRequestContext, command: SavePlaylistCommand) = save(context, command)
         override suspend fun unsavePlaylist(context: AuthenticatedRequestContext, canonicalPlaylist: RemoteCatalogRef) = unexpected()
+        override suspend fun unsaveLitePlaylist(context: AuthenticatedRequestContext, liteSourceIdentity: LitePlaylistSourceIdentity, mutationAdmission: MutationAdmission) = unsaveLite(context, liteSourceIdentity)
         override suspend fun addTracksToOwnedPlaylists(context: AuthenticatedRequestContext, destinationProviderListIds: List<String>, songs: List<AccountWriteSong>) = unexpectedTargets()
         override suspend fun removeTracksFromOwnedPlaylists(context: AuthenticatedRequestContext, destinationProviderListIds: List<String>, songs: List<RemoteCatalogRef>) = remove(context, destinationProviderListIds, songs)
         override suspend fun removeTracksFromOwnedPlaylists(

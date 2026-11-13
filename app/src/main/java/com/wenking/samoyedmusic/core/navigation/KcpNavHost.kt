@@ -15,6 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
@@ -49,6 +50,9 @@ import androidx.core.content.ContextCompat
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.playlist.playlistFavoritePresentation
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteOperationScope
+import com.wenking.samoyedmusic.feature.account.write.litePlaylistWriteScopeTargetKey
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceOwner
 import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
@@ -322,6 +326,7 @@ fun KcpNavHost(
     accountWritePending: Boolean = false,
     accountWriteState: AccountWriteState = AccountWriteState.Idle,
     liteGidPlaylistWriteState: (LitePlaylistSourceIdentity) -> AccountWriteState? = { null },
+    onPlaylistMembershipObserved: (AccountWriteOperationScope) -> Unit = {},
     // The App Owner projects authority-scoped pending intent for Player and Lyrics.
     favoriteMembershipForSong: (Song) -> AccountFavoriteMembership = { AccountFavoriteMembership.Unknown },
     favoriteActionEnabledForSong: (Song) -> Boolean = { false },
@@ -587,6 +592,25 @@ fun KcpNavHost(
         accountLibraryState,
     )
     val accountLibraryContent = accountLibraryPresentation as? AccountLibraryPresentationState.Content
+    val latestPlaylistLibrary by rememberUpdatedState(accountLibraryPresentation)
+    val latestFavoriteContext by rememberUpdatedState(artistFollowContext)
+    val latestFavoritePending by rememberUpdatedState(accountWritePending)
+    val latestFavoriteWrite by rememberUpdatedState(accountWriteState)
+    val latestLitePlaylistWrite by rememberUpdatedState(liteGidPlaylistWriteState)
+    val latestPlaylistMembershipObserved by rememberUpdatedState(onPlaylistMembershipObserved)
+    val latestPlaylistRefresh by rememberUpdatedState(onAccountPlaylistsRefresh)
+    val latestSavePlaylist by rememberUpdatedState(onAccountSavePlaylist)
+    val latestUnsavePlaylist by rememberUpdatedState(onAccountUnsavePlaylist)
+    val latestSaveLitePlaylist by rememberUpdatedState(onAccountSaveLitePlaylist)
+    val latestUnsaveLitePlaylist by rememberUpdatedState(onAccountUnsaveLitePlaylist)
+    val latestFavoriteBackend by rememberUpdatedState(selectedAccountBackend)
+    fun playlistMembershipRefreshing(): Boolean = latestPlaylistLibrary == AccountLibraryPresentationState.Loading ||
+        (latestPlaylistLibrary as? AccountLibraryPresentationState.Content)?.isRefreshing == true
+    val latestCollectAlbum by rememberUpdatedState(onAccountCollectAlbum)
+    val latestCollectLiteAlbum by rememberUpdatedState(onAccountCollectLiteAlbum)
+    val latestUncollectAlbum by rememberUpdatedState(onAccountUncollectAlbum)
+
+
     val externalLocalLibrary = localLibraryProjectionOwner.externalLibrary
     val coordinatorFactory = remember(context.applicationContext, localLibraryProjectionOwner) {
         LocalImportCoordinator.productionFactory(
@@ -2208,13 +2232,23 @@ fun KcpNavHost(
                     }
                     val liteWriteAction = liteCanonicalPlaylist?.let { canonical ->
                         accountLiteRemotePlaylistWriteAction(
-                            presentation = accountLibraryPresentation,
+                            presentation = latestPlaylistLibrary,
                             canonicalPlaylist = canonical,
                             source = liteSourceIdentity,
-                            authenticated = litePlaylistWritesSelected && authenticatedAccountIdentity != null,
-                            writePending = accountWritePending,
+                            authenticated = latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.LITE,
+                            writePending = false,
                         )
                     } ?: AccountLiteRemotePlaylistWriteAction.Unavailable
+                    val liteFavoriteUi = playlistFavoritePresentation(
+                        available = liteWriteAction !is AccountLiteRemotePlaylistWriteAction.Unavailable,
+                        saved = liteWriteAction is AccountLiteRemotePlaylistWriteAction.Unsave,
+                        writePending = latestFavoritePending,
+                        writeState = liteSourceIdentity?.let { latestLitePlaylistWrite(it) } ?: latestFavoriteWrite,
+                        context = latestFavoriteContext,
+                        targetKey = liteSourceIdentity?.let(::litePlaylistWriteScopeTargetKey).orEmpty(),
+                        membershipRefreshing = playlistMembershipRefreshing(),
+                    )
+                    SideEffect { liteFavoriteUi.acknowledgedScope?.let(latestPlaylistMembershipObserved) }
                     val canAddLiteTracks = litePlaylistWritesSelected &&
                         authenticatedAccountIdentity != null &&
                         accountLibraryContent?.let { content ->
@@ -2255,14 +2289,30 @@ fun KcpNavHost(
                                 onAddToPlaylist = onAddToPlaylist,
                                 canAddToPlaylist = canAddLiteTracks,
                                 canRemoveFromSource = false,
-                                showSaveAction = liteWriteAction !is AccountLiteRemotePlaylistWriteAction.Unavailable,
-                                isSaved = liteWriteAction is AccountLiteRemotePlaylistWriteAction.Unsave,
+                                showSaveAction = liteFavoriteUi.visible,
+                                isSaved = liteFavoriteUi.selected,
+                                saveActionEnabled = liteFavoriteUi.enabled,
+                                saveActionLabel = liteFavoriteUi.label,
                                 onToggleSaved = {
-                                    when (val action = liteWriteAction) {
+                                    val action = liteCanonicalPlaylist?.let {
+                                        accountLiteRemotePlaylistWriteAction(latestPlaylistLibrary, it, liteSourceIdentity,
+                                            latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.LITE, false)
+                                    } ?: AccountLiteRemotePlaylistWriteAction.Unavailable
+                                    val currentUi = playlistFavoritePresentation(
+                                        action !is AccountLiteRemotePlaylistWriteAction.Unavailable,
+                                        action is AccountLiteRemotePlaylistWriteAction.Unsave,
+                                        latestFavoritePending,
+                                        liteSourceIdentity?.let { latestLitePlaylistWrite(it) } ?: latestFavoriteWrite,
+                                        latestFavoriteContext,
+                                        liteSourceIdentity?.let(::litePlaylistWriteScopeTargetKey).orEmpty(),
+                                        membershipRefreshing = playlistMembershipRefreshing(),
+                                    )
+                                    if (currentUi.refreshOnly) latestPlaylistRefresh()
+                                    else if (currentUi.enabled) when (action) {
                                         is AccountLiteRemotePlaylistWriteAction.Save ->
-                                            onAccountSaveLitePlaylist(action.canonicalPlaylist, detail.playlist.title, action.source)
+                                            latestSaveLitePlaylist(action.canonicalPlaylist, detail.playlist.title, action.source)
                                         is AccountLiteRemotePlaylistWriteAction.Unsave ->
-                                            onAccountUnsaveLitePlaylist(action.source)
+                                            latestUnsaveLitePlaylist(action.source)
                                         AccountLiteRemotePlaylistWriteAction.Unavailable -> Unit
                                     }
                                 },
@@ -2280,11 +2330,19 @@ fun KcpNavHost(
                 }
                 is PlaylistRouteAuthority.CanonicalRemote -> {
                     val remoteWriteAction = accountRemotePlaylistWriteAction(
-                        presentation = accountLibraryPresentation,
+                        presentation = latestPlaylistLibrary,
                         canonicalPlaylist = authority.ref,
-                        authenticated = standardPrivateAuthoritySelected && authenticatedAccountIdentity != null,
-                        writePending = accountWritePending,
+                        authenticated = latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.STANDARD,
+                        writePending = false,
                     )
+                    val remoteFavoriteUi = playlistFavoritePresentation(
+                        available = remoteWriteAction !is AccountRemotePlaylistWriteAction.Unavailable,
+                        saved = remoteWriteAction is AccountRemotePlaylistWriteAction.Unsave,
+                        writePending = latestFavoritePending, writeState = latestFavoriteWrite,
+                        context = latestFavoriteContext, targetKey = "playlist:" + authority.ref.nativeId,
+                        membershipRefreshing = playlistMembershipRefreshing(),
+                    )
+                    SideEffect { remoteFavoriteUi.acknowledgedScope?.let(latestPlaylistMembershipObserved) }
                     RemotePlaylistDetailDestination(
                         canonicalPlaylistId = authority.ref.canonicalId(),
                         onBack = navController::navigateUp,
@@ -2322,14 +2380,26 @@ fun KcpNavHost(
                                     !accountWritePending,
                                 canRemoveFromSource = false,
                                 canRemoveTrack = { false },
-                                showSaveAction = remoteWriteAction !is AccountRemotePlaylistWriteAction.Unavailable,
-                                isSaved = remoteWriteAction is AccountRemotePlaylistWriteAction.Unsave,
+                                showSaveAction = remoteFavoriteUi.visible,
+                                isSaved = remoteFavoriteUi.selected,
+                                saveActionEnabled = remoteFavoriteUi.enabled,
+                                saveActionLabel = remoteFavoriteUi.label,
                                 onToggleSaved = {
-                                    when (remoteWriteAction) {
+                                    val action = accountRemotePlaylistWriteAction(latestPlaylistLibrary, authority.ref,
+                                        latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.STANDARD, false)
+                                    val currentUi = playlistFavoritePresentation(
+                                        action !is AccountRemotePlaylistWriteAction.Unavailable,
+                                        action is AccountRemotePlaylistWriteAction.Unsave,
+                                        latestFavoritePending, latestFavoriteWrite, latestFavoriteContext,
+                                        "playlist:" + authority.ref.nativeId,
+                                        membershipRefreshing = playlistMembershipRefreshing(),
+                                    )
+                                    if (currentUi.refreshOnly) latestPlaylistRefresh()
+                                    else if (currentUi.enabled) when (action) {
                                         is AccountRemotePlaylistWriteAction.Save ->
-                                            onAccountSavePlaylist(authority.ref, detail.title)
+                                            latestSavePlaylist(authority.ref, detail.title)
                                         is AccountRemotePlaylistWriteAction.Unsave ->
-                                            onAccountUnsavePlaylist(authority.ref)
+                                            latestUnsavePlaylist(authority.ref)
                                         AccountRemotePlaylistWriteAction.Unavailable -> Unit
                                     }
                                 },
@@ -2422,12 +2492,12 @@ fun KcpNavHost(
             when (val source = resolveAlbumDetailRouteSource(albumId)) {
                 is AlbumDetailRouteSource.Lite -> LiteAlbumDetailDestination(
                     albumId = source.albumId,
-                    accountContext = artistFollowContext,
-                    accountWritePending = accountWritePending,
-                    accountWriteState = accountWriteState,
-                    onCollectAlbum = onAccountCollectLiteAlbum,
+                    accountContext = latestFavoriteContext,
+                    accountWritePending = latestFavoritePending,
+                    accountWriteState = latestFavoriteWrite,
+                    onCollectAlbum = latestCollectLiteAlbum,
                     onUncollectAlbum = { canonical, membership ->
-                        if (selectedAccountBackend == KugouBackend.LITE) onAccountUncollectAlbum(canonical, membership)
+                        if (latestFavoriteBackend == KugouBackend.LITE) latestUncollectAlbum(canonical, membership)
                     },
                     onDownloadsAdmitted = { candidates -> downloadLibrary.admitLiteAlbumDownloads(candidates) },
                     downloadCapabilities = downloadLibrary.liteDownloadCapabilities,
@@ -2493,13 +2563,13 @@ fun KcpNavHost(
                                         ref.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Artist
                                 }?.nativeId?.toLongOrNull()?.takeIf { it > 0L }
                         }.distinct()
-                        if (selectedAccountBackend == KugouBackend.STANDARD &&
-                            standardPrivateAuthoritySelected && !accountWritePending &&
+                        if (latestFavoriteBackend == KugouBackend.STANDARD &&
+                            latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.STANDARD && !latestFavoritePending &&
                             albumRef?.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
                             albumRef.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Album &&
                             artistIds.size == 1
                         ) {
-                            onAccountCollectAlbum(CollectAlbumCommand(
+                            latestCollectAlbum(CollectAlbumCommand(
                                 canonicalAlbum = albumRef,
                                 albumName = detail.title,
                                 artistProviderId = artistIds.single(),
@@ -2508,17 +2578,17 @@ fun KcpNavHost(
                     },
                     onUncollectAlbum = { detail, relation ->
                         val exact = RemoteCatalogRef.parseCanonicalId(detail.id)
-                        if (selectedAccountBackend == KugouBackend.STANDARD &&
-                            standardPrivateAuthoritySelected && !accountWritePending &&
+                        if (latestFavoriteBackend == KugouBackend.STANDARD &&
+                            latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.STANDARD && !latestFavoritePending &&
                             exact?.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
                             exact.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Album &&
                             relation.providerMembershipListId.toLongOrNull()?.let { it > 0L } == true
-                        ) onAccountUncollectAlbum(exact, relation.providerMembershipListId)
+                        ) latestUncollectAlbum(exact, relation.providerMembershipListId)
                     },
-                    accountWritePending = accountWritePending,
-                    accountWriteState = accountWriteState,
-                    accountContext = artistFollowContext,
-                    accountBackend = selectedAccountBackend,
+                    accountWritePending = latestFavoritePending,
+                    accountWriteState = latestFavoriteWrite,
+                    accountContext = latestFavoriteContext,
+                    accountBackend = latestFavoriteBackend,
                     onArtistClick = { artistRef ->
                         navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
                     },

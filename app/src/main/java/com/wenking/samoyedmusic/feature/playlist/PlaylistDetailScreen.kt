@@ -107,6 +107,8 @@ fun PlaylistDetailScreen(
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     onRemoveFromPlaylist: (Collection<String>) -> Int = { 0 },
     showSaveAction: Boolean? = null,
+    saveActionEnabled: Boolean = true,
+    saveActionLabel: String? = null,
     showDeleteAction: Boolean = false,
     deleteConfirmEnabled: Boolean = showDeleteAction,
     onDeletePlaylistConfirmed: () -> Unit = {},
@@ -261,6 +263,8 @@ fun PlaylistDetailScreen(
                     onShare = { interactionState = interactionState.openShare() },
                     showSaveAction = showSaveAction ?: (capabilities.access == CollectionAccess.READ_ONLY),
                     isSaved = isSaved,
+                    saveActionEnabled = saveActionEnabled,
+                    saveActionLabel = saveActionLabel,
                     onToggleSaved = onToggleSaved,
                     showDeleteAction = showDeleteAction,
                     onDeletePlaylist = {
