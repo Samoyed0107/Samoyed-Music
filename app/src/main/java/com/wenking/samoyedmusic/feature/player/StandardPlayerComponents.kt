@@ -14,6 +14,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +62,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import android.view.MotionEvent
+import androidx.compose.ui.input.pointer.motionEventSpy
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
@@ -81,6 +87,11 @@ import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkIdentity
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
+import com.wenking.samoyedmusic.feature.player.motion.LocalPlayerMotion
+import com.wenking.samoyedmusic.feature.player.motion.LocalPlayerMotionTarget
+import com.wenking.samoyedmusic.feature.player.motion.playerMotionArtwork
+import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkRequest
+import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkObserver
 import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.PlaybackMode
@@ -195,6 +206,7 @@ internal fun StandardPlayerArtwork(
     Box(
         modifier = modifier
             .size(size)
+            .playerMotionArtwork(artworkIdentity, cornerRadius, needsImage = artworkModel != null)
             .shadow(
                 elevation = 14.dp,
                 shape = shape,
@@ -263,7 +275,8 @@ internal fun StandardPlayerArtwork(
         if (artworkModel != null) {
             key(artworkIdentity) {
                 AsyncImage(
-                    model = artworkModel,
+                    model = rememberPlayerArtworkRequest(artworkModel, artworkIdentity),
+                    onState = rememberPlayerArtworkObserver(artworkIdentity),
                     contentDescription = "${metadataTitleLabel(song.title)}封面",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
@@ -279,21 +292,29 @@ internal fun StandardPlayerProgress(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val seekDraft = rememberPlayerSeekDraft(state)
+    val displayPositionMs = seekDraft.displayedPositionMs(state)
+    val seekInteraction = remember { MutableInteractionSource() }
+    LaunchedEffect(seekInteraction) {
+        seekInteraction.interactions.collect { if (it is DragInteraction.Cancel) seekDraft.cancel() }
+    }
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
     ) {
         Text(
-            text = formatPlayerTime(state.currentPositionMs),
+            text = formatPlayerTime(displayPositionMs),
             style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
             color = KcpTheme.colors.textSecondary,
         )
         Slider(
-            value = state.progress,
+            interactionSource = seekInteraction,
+            value = if (state.durationMs > 0L) displayPositionMs.toFloat() / state.durationMs else 0f,
             onValueChange = { progress ->
-                onSeek((state.durationMs * progress.coerceIn(0f, 1f)).toLong())
+                seekDraft.preview(state, progress)
             },
+            onValueChangeFinished = { seekDraft.finish(state)?.let(onSeek) },
             enabled = state.durationMs > 0L,
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,
@@ -586,14 +607,41 @@ internal fun SafePlayerDismissHandle(
     }
 }
 
+private class PlayerDismissPointerSession { var releasedNormally = false }
+
 /** Two-anchor Player drag. Scroll children consume first; only their remaining downward delta reaches this state. */
 @Composable
 internal fun Modifier.broadPlayerDismissGesture(onDismiss: () -> Unit): Modifier {
     val currentDismiss by rememberUpdatedState(onDismiss)
+    val motion = LocalPlayerMotion.current.takeIf { LocalPlayerMotionTarget.current }
+    val useExternalMotion = motion?.state?.ready == true
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val dismissState = remember { PlayerDismissDragState() }
     var settleJob by remember { mutableStateOf<Job?>(null) }
+    val dragInteractions = remember { MutableInteractionSource() }
+    val pointerSession = remember { PlayerDismissPointerSession() }
+    val observeMotionEvent = remember(pointerSession) {
+        { event: MotionEvent ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL -> pointerSession.releasedNormally = false
+                MotionEvent.ACTION_UP -> pointerSession.releasedNormally = true
+                else -> Unit
+            }
+        }
+    }
+    LaunchedEffect(dragInteractions, motion) {
+        dragInteractions.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Cancel) {
+                settleJob?.cancel()
+                motion?.state?.cancelDrag()
+                dismissState.snapTo(PlayerDismissAnchor.Expanded)
+            }
+        }
+    }
+    DisposableEffect(motion) {
+        onDispose { settleJob?.cancel(); motion?.state?.cancelDrag() }
+    }
     val minimumVelocityPx = with(density) {
         PlayerDismissGestureContract.minimumDownwardVelocityDpPerSecond.dp.toPx()
     }
@@ -603,11 +651,24 @@ internal fun Modifier.broadPlayerDismissGesture(onDismiss: () -> Unit): Modifier
 
     fun settle(velocityYPxPerSecond: Float) {
         settleJob?.cancel()
+        if (!pointerSession.releasedNormally) {
+            motion?.state?.cancelDrag()
+            dismissState.snapTo(PlayerDismissAnchor.Expanded)
+            return
+        }
+        if (useExternalMotion) {
+            if (motion!!.state.release(velocityYPxPerSecond, minimumVelocityPx, minimumFlingTravelPx)) currentDismiss()
+            return
+        }
         val target = dismissState.targetAnchor(
             velocityYPxPerSecond = velocityYPxPerSecond,
             minimumVelocityPxPerSecond = minimumVelocityPx,
             minimumFlingTravelPx = minimumFlingTravelPx,
         )
+        if (target == PlayerDismissAnchor.Dismissed) {
+            currentDismiss()
+            return
+        }
         val targetOffset = when (target) {
             PlayerDismissAnchor.Expanded -> 0f
             PlayerDismissAnchor.Dismissed -> dismissState.dismissedOffsetPx
@@ -629,9 +690,12 @@ internal fun Modifier.broadPlayerDismissGesture(onDismiss: () -> Unit): Modifier
 
     val directDragState = rememberDraggableState { deltaPx ->
         settleJob?.cancel()
-        dismissState.dragBy(deltaPx)
+        if (useExternalMotion) {
+            if (!motion!!.state.dragging) motion.captureFullFrame()
+            motion.state.dragBy(deltaPx)
+        } else dismissState.dragBy(deltaPx)
     }
-    val childFirstConnection = remember(dismissState, minimumVelocityPx, minimumFlingTravelPx) {
+    val childFirstConnection = remember(dismissState, motion, useExternalMotion, minimumVelocityPx, minimumFlingTravelPx) {
         object : NestedScrollConnection {
             override fun onPostScroll(
                 consumed: Offset,
@@ -640,12 +704,19 @@ internal fun Modifier.broadPlayerDismissGesture(onDismiss: () -> Unit): Modifier
             ): Offset {
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
                 settleJob?.cancel()
-                val consumedY = dismissState.consumeRemainingDownwardDelta(available.y)
+                val consumedY = if (useExternalMotion) {
+                    if (available.y > 0f || motion!!.state.dragging) {
+                        if (!motion!!.state.dragging) motion.captureFullFrame()
+                        motion.state.dragBy(available.y)
+                    } else 0f
+                } else dismissState.consumeRemainingDownwardDelta(available.y)
                 return Offset(x = 0f, y = consumedY)
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (dismissState.offsetPx <= 0f) return Velocity.Zero
+                if (useExternalMotion) {
+                    if (!motion!!.state.dragging) return Velocity.Zero
+                } else if (dismissState.offsetPx <= 0f) return Velocity.Zero
                 settle(available.y)
                 return if (available.y > 0f) Velocity(0f, available.y) else Velocity.Zero
             }
@@ -654,12 +725,18 @@ internal fun Modifier.broadPlayerDismissGesture(onDismiss: () -> Unit): Modifier
 
     return this
         .onSizeChanged { dismissState.updateDismissedOffset(it.height) }
-        .offset { IntOffset(0, dismissState.offsetPx.roundToInt()) }
+        .offset { IntOffset(0, if (useExternalMotion) 0 else dismissState.offsetPx.roundToInt()) }
+        // Observe real Android UP without consuming it. Scrollable also calls post-fling after CANCEL.
+        .motionEventSpy(observeMotionEvent)
         .nestedScroll(childFirstConnection)
         .draggable(
             state = directDragState,
             orientation = Orientation.Vertical,
-            onDragStarted = { settleJob?.cancel() },
+            interactionSource = dragInteractions,
+            onDragStarted = {
+                settleJob?.cancel()
+                if (useExternalMotion) { motion!!.captureFullFrame(); motion.state.startDrag() }
+            },
             onDragStopped = { velocityYPxPerSecond -> settle(velocityYPxPerSecond) },
         )
 }

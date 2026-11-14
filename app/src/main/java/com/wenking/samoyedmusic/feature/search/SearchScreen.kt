@@ -1,4 +1,8 @@
 package com.wenking.samoyedmusic.feature.search
+import com.wenking.samoyedmusic.core.design.tabContentMotion
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +67,7 @@ import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun SearchScreen(
@@ -103,6 +109,27 @@ internal fun SearchScreen(
         operation = submittedOperation,
         selectedCategory = state.selectedResultCategory,
     )
+    val pagerState = rememberPagerState(
+        initialPage = visibleSearchResultCategories.indexOf(effectiveResultCategory).coerceAtLeast(0),
+        pageCount = { visibleSearchResultCategories.size },
+    )
+    val pagerScope = rememberCoroutineScope()
+    val selectCategory: (SearchResultCategory) -> Unit = { category ->
+        if (state.selectResultCategory(category, enabledCategoriesForOperation)) {
+            pagerScope.launch { pagerState.animateScrollToPage(visibleSearchResultCategories.indexOf(category)) }
+        }
+    }
+    LaunchedEffect(submittedOperation, isShowingResults) {
+        val expectedPage = visibleSearchResultCategories.indexOf(state.selectedResultCategory).coerceAtLeast(0)
+        if (pagerState.currentPage != expectedPage) pagerState.scrollToPage(expectedPage)
+    }
+    LaunchedEffect(isShowingResults, pagerState.settledPage) {
+        if (isShowingResults) {
+            state.selectResultCategory(visibleSearchResultCategories[pagerState.settledPage], enabledCategoriesForOperation)
+        }
+    }
+    val resultContentMotion = if (isShowingResults) Modifier
+        else Modifier.tabContentMotion(visibleSearchResultCategories.indexOf(effectiveResultCategory))
     LaunchedEffect(backendPreferenceState.backend, backendPreferenceState.preferenceRevision) {
         videoStateOwner.updateLiteVideo1Authority(backendPreferenceState)
     }
@@ -110,12 +137,10 @@ internal fun SearchScreen(
         submittedOperation?.let(songStateOwner::ensureSubmittedOperation)
     }
     LaunchedEffect(submittedOperation, effectiveResultCategory) {
-        val albumOperation = submittedOperation.takeIf { effectiveResultCategory == SearchResultCategory.Albums }
-        val playlistOperation = submittedOperation.takeIf { effectiveResultCategory == SearchResultCategory.Playlists }
-        val videoOperation = submittedOperation.takeIf { effectiveResultCategory == SearchResultCategory.Videos }
-        albumStateOwner.acceptSubmittedOperation(albumOperation)
-        playlistStateOwner.acceptSubmittedOperation(playlistOperation)
-        videoStateOwner.acceptSubmittedOperation(videoOperation)
+        // Keep inactive categories' completed results for the same request identity.
+        albumStateOwner.acceptSubmittedOperation(submittedOperation)
+        playlistStateOwner.acceptSubmittedOperation(submittedOperation)
+        videoStateOwner.acceptSubmittedOperation(submittedOperation)
         submittedOperation?.let { operation ->
             when (effectiveResultCategory) {
                 SearchResultCategory.Albums -> albumStateOwner.ensureSubmittedOperation(operation)
@@ -155,50 +180,6 @@ internal fun SearchScreen(
         }
     }
 
-    val songResultState = songStateOwner.state
-    val songResultsOwnScrollHeader = isShowingResults &&
-        effectiveResultCategory == SearchResultCategory.Songs &&
-        submittedOperation != null &&
-        songResultState.requestIdentity?.matches(submittedOperation) == true &&
-        (songResultState is SearchSongRemoteState.Content || songResultState is SearchSongRemoteState.Empty)
-    val albumResultState = albumStateOwner.state
-    val playlistResultState = playlistStateOwner.state
-    val videoResultState = videoStateOwner.state
-    val albumsOwnScrollHeader = isShowingResults &&
-        effectiveResultCategory == SearchResultCategory.Albums &&
-        submittedOperation != null &&
-        albumResultState.requestIdentity?.matches(submittedOperation, SearchResultCategory.Albums) == true &&
-        albumResultState is SearchAlbumRemoteState.Content
-    val playlistsOwnScrollHeader = isShowingResults &&
-        effectiveResultCategory == SearchResultCategory.Playlists &&
-        submittedOperation != null &&
-        playlistResultState.requestIdentity?.matches(submittedOperation, SearchResultCategory.Playlists) == true &&
-        playlistResultState is SearchPlaylistRemoteState.Content
-    val videosOwnScrollHeader = isShowingResults &&
-        effectiveResultCategory == SearchResultCategory.Videos &&
-        submittedOperation != null &&
-        videoResultState.requestIdentity?.matches(submittedOperation, SearchResultCategory.Videos) == true &&
-        videoResultState is SearchVideoRemoteState.Content
-    val resultsOwnScrollHeader = songResultsOwnScrollHeader || albumsOwnScrollHeader ||
-        playlistsOwnScrollHeader || videosOwnScrollHeader
-    val scrollableSearchHeader: @Composable () -> Unit = {
-        SearchHeader(
-            query = state.query,
-            onQueryChange = updateQuery,
-            onClearQuery = clearQuery,
-            onBack = onBack,
-            onCancel = onCancel,
-            onSubmit = submitSelectedText,
-        )
-        SearchResultTabs(
-            selectedCategory = effectiveResultCategory,
-            enabledCategories = enabledCategoriesForOperation,
-            onCategorySelected = { category ->
-                state.selectResultCategory(category, enabledCategoriesForOperation)
-            },
-        )
-    }
-
     SearchScaffold(
         query = state.query,
         onQueryChange = updateQuery,
@@ -206,15 +187,14 @@ internal fun SearchScreen(
         onBack = onBack,
         onCancel = onCancel,
         onSubmit = submitSelectedText,
-        headerInContent = resultsOwnScrollHeader,
-        resultTabs = if (isShowingResults && !resultsOwnScrollHeader) {
+        // A single stable header stays outside the four horizontally moving result pages.
+        headerInContent = false,
+        resultTabs = if (isShowingResults) {
             {
                 SearchResultTabs(
-                    selectedCategory = effectiveResultCategory,
+                    selectedCategory = visibleSearchResultCategories[pagerState.currentPage],
                     enabledCategories = enabledCategoriesForOperation,
-                    onCategorySelected = { category ->
-                        state.selectResultCategory(category, enabledCategoriesForOperation)
-                    },
+                    onCategorySelected = selectCategory,
                 )
             }
         } else {
@@ -227,7 +207,7 @@ internal fun SearchScreen(
                 recentSearches = searchHistoryStateOwner.recentSearches,
                 onClearHistory = searchHistoryStateOwner::clear,
                 onRecentSearchClick = submitSelectedText,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).then(resultContentMotion),
             )
 
             SearchContentState.Suggestions -> {
@@ -245,12 +225,18 @@ internal fun SearchScreen(
                     identityNotReady = remoteState is SearchSuggestionRemoteState.IdentityNotReady,
                     onRetry = suggestionStateOwner::retryCurrentQuery,
                     onSuggestionClick = { suggestion -> submitSelectedText(suggestion.text) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).then(resultContentMotion),
                 )
 
             }
 
-            SearchContentState.Results -> when (effectiveResultCategory) {
+            SearchContentState.Results -> HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                key = { visibleSearchResultCategories[it].name },
+            ) { page ->
+                Column(Modifier.fillMaxSize()) {
+            when (visibleSearchResultCategories[page]) {
                 SearchResultCategory.Songs -> {
                     val remoteState = songStateOwner.state
                     val activeOperation = state.submittedOperation
@@ -259,18 +245,18 @@ internal fun SearchScreen(
                     if (!matchesActiveRequest) {
                         SearchRemoteSongStatus(
                             message = "正在搜索…",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).then(resultContentMotion),
                         )
                     } else {
                         when (remoteState) {
                             SearchSongRemoteState.Idle -> SearchRemoteSongStatus(
                                 message = "正在搜索…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
 
                             is SearchSongRemoteState.Loading -> SearchRemoteSongStatus(
                                 message = "正在搜索…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
 
                             is SearchSongRemoteState.Empty -> SearchResultsSongs(
@@ -281,8 +267,8 @@ internal fun SearchScreen(
                                 onPlayResult = {},
                                 onSongActionRequest = onSongActionRequest,
                                 onArtistClick = onArtistClick,
-                                scrollHeader = if (songResultsOwnScrollHeader) scrollableSearchHeader else null,
-                                modifier = Modifier.weight(1f),
+                                scrollHeader = null,
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
 
                             is SearchSongRemoteState.Error -> SearchRemoteSongStatus(
@@ -290,12 +276,12 @@ internal fun SearchScreen(
                                 onRetry = {
                                     activeOperation?.let(songStateOwner::retrySubmittedOperation)
                                 },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
 
                             is SearchSongRemoteState.Unavailable -> SearchRemoteSongStatus(
                                 message = "当前默认音乐服务暂不支持歌曲搜索",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
 
                             is SearchSongRemoteState.Content -> {
@@ -386,11 +372,11 @@ internal fun SearchScreen(
                                         }
                                     },
                                     pagination = remoteState.pagination,
-                                    scrollHeader = if (songResultsOwnScrollHeader) scrollableSearchHeader else null,
+                                    scrollHeader = null,
                                     onLoadMore = {
                                         songStateOwner.loadMoreSubmittedOperation(activeOperation)
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).then(resultContentMotion),
                                 )
                             }
                         }
@@ -405,39 +391,39 @@ internal fun SearchScreen(
                     if (!matchesActiveRequest) {
                         SearchRemoteAlbumStatus(
                             message = "正在搜索专辑…",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).then(resultContentMotion),
                         )
                     } else {
                         when (remoteState) {
                             SearchAlbumRemoteState.Idle -> SearchRemoteAlbumStatus(
                                 message = "正在搜索专辑…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchAlbumRemoteState.Loading -> SearchRemoteAlbumStatus(
                                 message = "正在搜索专辑…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchAlbumRemoteState.Empty -> SearchResultsAlbums(
                                 submittedQuery = activeOperation.query,
                                 results = SearchAlbumResults.Empty,
                                 onAlbumClick = null,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchAlbumRemoteState.Error -> SearchRemoteAlbumStatus(
                                 message = "专辑搜索失败，请稍后重试",
                                 onRetry = { albumStateOwner.retrySubmittedOperation(activeOperation) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchAlbumRemoteState.Unavailable -> SearchRemoteAlbumStatus(
                                 message = "当前默认音乐服务暂不支持专辑搜索",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchAlbumRemoteState.Content -> {
                                 val routed = remoteState.routedResults
                                 SearchResultsAlbums(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results,
-                                    scrollHeader = if (albumsOwnScrollHeader) scrollableSearchHeader else null,
+                                    scrollHeader = null,
                                     onAlbumClick = routed?.let { routedResults ->
                                         { album ->
                                             val row = routedResults.albums.singleOrNull {
@@ -455,7 +441,7 @@ internal fun SearchScreen(
                                     onLoadMore = {
                                         albumStateOwner.loadMoreSubmittedOperation(activeOperation)
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).then(resultContentMotion),
                                 )
                             }
                         }
@@ -470,32 +456,32 @@ internal fun SearchScreen(
                     if (!matchesActiveRequest) {
                         SearchRemotePlaylistStatus(
                             message = "正在搜索歌单…",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).then(resultContentMotion),
                         )
                     } else {
                         when (remoteState) {
                             SearchPlaylistRemoteState.Idle -> SearchRemotePlaylistStatus(
                                 message = "正在搜索歌单…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchPlaylistRemoteState.Loading -> SearchRemotePlaylistStatus(
                                 message = "正在搜索歌单…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchPlaylistRemoteState.Empty -> SearchResultsPlaylists(
                                 submittedQuery = activeOperation.query,
                                 results = emptyList(),
                                 onPlaylistClick = null,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchPlaylistRemoteState.Error -> SearchRemotePlaylistStatus(
                                 message = "歌单搜索失败，请稍后重试",
                                 onRetry = { playlistStateOwner.retrySubmittedOperation(activeOperation) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchPlaylistRemoteState.Unavailable -> SearchRemotePlaylistStatus(
                                 message = "当前默认音乐服务暂不支持公开歌单搜索",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchPlaylistRemoteState.Content -> {
                                 val routed = remoteState.routedResults
@@ -535,7 +521,7 @@ internal fun SearchScreen(
                                 SearchResultsPlaylists(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results.playlists,
-                                    scrollHeader = if (playlistsOwnScrollHeader) scrollableSearchHeader else null,
+                                    scrollHeader = null,
                                     onPlaylistClick = when {
                                         standardActions -> onPlaylistClick
                                         liteDetail -> { result ->
@@ -574,7 +560,7 @@ internal fun SearchScreen(
                                     onLoadMore = {
                                         playlistStateOwner.loadMoreSubmittedOperation(activeOperation)
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).then(resultContentMotion),
                                 )
                             }
                         }
@@ -589,32 +575,32 @@ internal fun SearchScreen(
                     if (!matchesActiveRequest) {
                         SearchRemoteVideoStatus(
                             message = "正在搜索视频…",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).then(resultContentMotion),
                         )
                     } else {
                         when (remoteState) {
                             SearchVideoRemoteState.Idle -> SearchRemoteVideoStatus(
                                 message = "正在搜索视频…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchVideoRemoteState.Loading -> SearchRemoteVideoStatus(
                                 message = "正在搜索视频…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchVideoRemoteState.Empty -> SearchResultsVideos(
                                 submittedQuery = activeOperation.query,
                                 results = SearchVideoResults.Empty,
                                 onCanonicalVideoClick = null,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchVideoRemoteState.Error -> SearchRemoteVideoStatus(
                                 message = "视频搜索失败，请稍后重试",
                                 onRetry = { videoStateOwner.retrySubmittedOperation(activeOperation) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchVideoRemoteState.Unavailable -> SearchRemoteVideoStatus(
                                 message = "当前默认音乐服务暂不支持视频搜索",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchVideoRemoteState.Content -> {
                                 val routed = remoteState.routedResults
@@ -638,7 +624,7 @@ internal fun SearchScreen(
                                 SearchResultsVideos(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results,
-                                    scrollHeader = if (videosOwnScrollHeader) scrollableSearchHeader else null,
+                                    scrollHeader = null,
                                     onCanonicalVideoClick = routedClick,
                                     qualifiedRowKeys = routed?.videos
                                         ?.associate { row -> row.result.video.id to row.qualifiedRowKey }
@@ -647,11 +633,13 @@ internal fun SearchScreen(
                                     onLoadMore = {
                                         videoStateOwner.loadMoreSubmittedOperation(activeOperation)
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).then(resultContentMotion),
                                 )
                             }
                         }
                     }
+                }
+            }
                 }
             }
         }

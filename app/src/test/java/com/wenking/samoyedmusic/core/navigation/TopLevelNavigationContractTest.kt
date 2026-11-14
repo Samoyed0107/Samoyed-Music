@@ -7,6 +7,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TopLevelNavigationContractTest {
+    @Test fun primaryContentDirectionUsesDisplayedOrderAndExcludesSecondaryRoutes() {
+        assertEquals(1, primaryTabDirection(AppDestination.Discover.route, AppDestination.Library.route))
+        assertEquals(-1, primaryTabDirection(AppDestination.Library.route, AppDestination.Discover.route))
+        assertEquals(0, primaryTabDirection(AppDestination.Discover.route, AppDestination.Discover.route))
+        assertEquals(0, primaryTabDirection(AppDestination.FullPlayer.route, AppDestination.Library.route))
+        assertEquals(0, primaryTabDirection(null, AppDestination.Discover.route))
+    }
     @Test
     fun discoverExposesFrozenSearchAndRecognitionPair() {
         assertEquals(

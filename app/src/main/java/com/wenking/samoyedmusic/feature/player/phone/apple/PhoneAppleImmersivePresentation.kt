@@ -314,8 +314,7 @@ fun PhoneAppleImmersivePresentation(
             ) {
                 // Progress Scrubber
                 PhoneAppleProgressSection(
-                    currentPositionMs = playerState.currentPositionMs,
-                    durationMs = playerState.durationMs,
+                    state = playerState,
                     onSeek = onSeek,
                 )
 

@@ -1,5 +1,9 @@
 package com.wenking.samoyedmusic.feature.player.phone.apple
 
+import com.wenking.samoyedmusic.feature.player.motion.playerMotionArtwork
+import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkRequest
+import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkObserver
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -7,6 +11,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -33,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +54,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -79,6 +86,7 @@ import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
 import com.wenking.samoyedmusic.feature.player.SafePlayerDismissHandle
 import com.wenking.samoyedmusic.feature.player.apple.ApplePalette
 import com.wenking.samoyedmusic.feature.player.formatPlayerTime
+import com.wenking.samoyedmusic.feature.player.rememberPlayerSeekDraft
 import com.wenking.samoyedmusic.feature.player.presentationMessage
 import com.wenking.samoyedmusic.feature.player.standardPreview
 import com.wenking.samoyedmusic.feature.player.withPageLyricsTypography
@@ -290,6 +298,7 @@ fun PhoneAppleArtworkCover(
     Box(
         modifier = modifier
             .size(size)
+            .playerMotionArtwork(artworkKey, cornerRadius, needsImage = artworkModel != null)
             .shadow(
                 elevation = 24.dp,
                 shape = RoundedCornerShape(cornerRadius),
@@ -300,7 +309,8 @@ fun PhoneAppleArtworkCover(
         contentAlignment = Alignment.Center,
     ) {
         AsyncImage(
-            model = artworkModel,
+            model = rememberPlayerArtworkRequest(artworkModel, artworkKey),
+            onState = rememberPlayerArtworkObserver(artworkKey),
             contentDescription = metadataTitleLabel(song?.title),
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -602,15 +612,16 @@ fun PhoneAppleLyricsPreview(
  */
 @Composable
 fun PhoneAppleProgressSection(
-    currentPositionMs: Long,
-    durationMs: Long,
+    state: PlayerUiState,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val duration = max(1L, durationMs)
-    var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(0f) }
-    val effectiveFraction = if (isDragging) dragFraction else (currentPositionMs.toFloat() / duration).coerceIn(0f, 1f)
+    val duration = state.durationMs
+    val seekDraft = rememberPlayerSeekDraft(state)
+    val latestState = rememberUpdatedState(state)
+    val latestOnSeek = rememberUpdatedState(onSeek)
+    val displayPosMs = seekDraft.displayedPositionMs(state)
+    val effectiveFraction = if (duration > 0L) (displayPosMs.toFloat() / duration).coerceIn(0f, 1f) else 0f
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -621,47 +632,27 @@ fun PhoneAppleProgressSection(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(24.dp)
-                .draggable(
-                    orientation = Orientation.Horizontal,
-                    state = rememberDraggableState { delta ->
-                        // dragging
-                    },
-                    onDragStarted = { offset ->
-                        isDragging = true
-                    },
-                    onDragStopped = {
-                        isDragging = false
-                        onSeek((dragFraction * duration).toLong())
-                    },
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) { /* click handled via pointer */ },
+                .pointerInput(state.currentOccurrence?.occurrenceId, duration) {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            seekDraft.start(latestState.value, offset.x / size.width.coerceAtLeast(1))
+                        },
+                        onDragEnd = {
+                            seekDraft.finish(latestState.value)?.let(latestOnSeek.value)
+                        },
+                        onDragCancel = { seekDraft.cancel() },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            seekDraft.dragBy(latestState.value, amount.x / size.width.coerceAtLeast(1))
+                        },
+                    )
+                },
             contentAlignment = Alignment.CenterStart,
         ) {
-            val trackWidthPx = constraints.maxWidth.toFloat()
-
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
-                    .draggable(
-                        orientation = Orientation.Horizontal,
-                        state = rememberDraggableState { delta ->
-                            val currentWidth = if (trackWidthPx > 0) trackWidthPx else 1f
-                            dragFraction = (dragFraction + delta / currentWidth).coerceIn(0f, 1f)
-                        },
-                        onDragStarted = { offset ->
-                            isDragging = true
-                            val currentWidth = if (trackWidthPx > 0) trackWidthPx else 1f
-                            dragFraction = (offset.x / currentWidth).coerceIn(0f, 1f)
-                        },
-                        onDragStopped = {
-                            isDragging = false
-                            onSeek((dragFraction * duration).toLong())
-                        },
-                    ),
+                    .height(6.dp),
             ) {
                 val h = size.height
                 val w = size.width
@@ -690,7 +681,6 @@ fun PhoneAppleProgressSection(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val displayPosMs = if (isDragging) (dragFraction * duration).toLong() else currentPositionMs
             val elapsedText = formatPlayerTime(displayPosMs)
             val remainingMs = max(0L, duration - displayPosMs)
             val remainingText = "-${formatPlayerTime(remainingMs)}"

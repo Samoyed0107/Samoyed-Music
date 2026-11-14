@@ -1,6 +1,13 @@
 package com.wenking.samoyedmusic.feature.video
 
 import android.view.SurfaceView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,9 +44,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -57,6 +66,24 @@ import kotlinx.coroutines.delay
 
 internal const val VIDEO_PLAYBACK_CONTROLS_AUTO_HIDE_MS = 2_800L
 internal const val VIDEO_PLAYBACK_DEFAULT_ASPECT_RATIO = 16f / 9f
+
+/** Animate route chrome without transforming a live SurfaceView between navigation hosts. */
+@Composable
+internal fun Modifier.videoRouteChromeEntrance(): Modifier {
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val reveal by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "videoRouteChrome",
+    )
+    val offset = with(LocalDensity.current) { 10.dp.toPx() }
+    return graphicsLayer {
+        alpha = .86f + .14f * reveal
+        translationY = (1f - reveal) * offset
+    }
+}
+
 
 internal fun shouldAutoHideVideoControls(
     phase: VideoPlaybackPhase,
@@ -198,36 +225,44 @@ internal fun VideoPlaybackFramePresentation(
             surface = surface,
         )
         overlay()
-        if (showTransport && (visibility.controlsVisible || forceControlsVisible)) {
-            Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(104.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f)))),
-            )
-            VideoPlaybackFrameControls(
-                positionMs = positionMs,
-                durationMs = durationMs,
-                userPlayIntent = userPlayIntent,
-                transportEnabled = transportEnabled,
-                onPlay = {
-                    visibility.restartInactivity()
-                    onPlay()
-                },
-                onPause = {
-                    visibility.restartInactivity()
-                    onPause()
-                },
-                onSeek = { target ->
-                    visibility.restartInactivity()
-                    onSeek(target)
-                },
-                onFullscreen = {
-                    visibility.restartInactivity()
-                    onFullscreen()
-                },
-                onTimelineInteractionActiveChanged = visibility::onTimelineInteractionActiveChanged,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.md),
-            )
+        AnimatedVisibility(
+            visible = showTransport && (visibility.controlsVisible || forceControlsVisible),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 7 },
+            exit = fadeOut(tween(115)),
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+        ) {
+            Box(Modifier.fillMaxWidth().height(104.dp)) {
+                Box(
+                    Modifier.matchParentSize().background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f))),
+                    ),
+                )
+                VideoPlaybackFrameControls(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    userPlayIntent = userPlayIntent,
+                    transportEnabled = transportEnabled,
+                    onPlay = {
+                        visibility.restartInactivity()
+                        onPlay()
+                    },
+                    onPause = {
+                        visibility.restartInactivity()
+                        onPause()
+                    },
+                    onSeek = { target ->
+                        visibility.restartInactivity()
+                        onSeek(target)
+                    },
+                    onFullscreen = {
+                        visibility.restartInactivity()
+                        onFullscreen()
+                    },
+                    onTimelineInteractionActiveChanged = visibility::onTimelineInteractionActiveChanged,
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.md),
+                )
+            }
         }
     }
 }
@@ -264,7 +299,12 @@ internal fun VideoPlaybackFullscreenPresentation(
             modifier = Modifier.matchParentSize(),
             surface = surface,
         )
-        if (visibility.controlsVisible || forceControlsVisible) {
+        AnimatedVisibility(
+            visible = visibility.controlsVisible || forceControlsVisible,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 35 },
+            exit = fadeOut(tween(115)),
+            modifier = Modifier.matchParentSize(),
+        ) {
             VideoPlaybackFullscreenChrome(
                 title = title,
                 subtitle = subtitle,

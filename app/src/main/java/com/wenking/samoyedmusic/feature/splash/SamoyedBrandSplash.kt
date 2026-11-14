@@ -37,16 +37,15 @@ fun SamoyedBrandSplash() {
     var visible by remember { mutableStateOf(true) }
     val entrance = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        // Implementation proposal: a restrained 520ms logo reveal, brief hold, then fade.
-        // No playback/session/navigation authority and no replay after Activity recreation.
-        entrance.animateTo(1f, animationSpec = tween(520, easing = FastOutSlowInEasing))
-        delay(430L)
+        // Frozen 380ms reveal + 240ms hold + 220ms exit; lifecycle replay is gated by MainActivity.
+        entrance.animateTo(1f, animationSpec = tween(380, easing = FastOutSlowInEasing))
+        delay(240L)
         visible = false
     }
     AnimatedVisibility(
         visible = visible,
         enter = EnterTransition.None,
-        exit = fadeOut(animationSpec = tween(durationMillis = 320)),
+        exit = fadeOut(animationSpec = tween(durationMillis = 220)),
     ) {
         Box(
             modifier = Modifier.fillMaxSize().background(Color.White),
@@ -60,8 +59,8 @@ fun SamoyedBrandSplash() {
                     .widthIn(max = 560.dp)
                     .graphicsLayer {
                         alpha = entrance.value
-                        scaleX = 0.90f + 0.10f * entrance.value
-                        scaleY = 0.90f + 0.10f * entrance.value
+                        scaleX = 0.92f + 0.08f * entrance.value
+                        scaleY = 0.92f + 0.08f * entrance.value
                     },
                 contentScale = ContentScale.Fit,
             )

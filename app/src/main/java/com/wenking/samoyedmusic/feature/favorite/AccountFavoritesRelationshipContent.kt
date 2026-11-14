@@ -34,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -179,47 +180,14 @@ internal fun AccountPurchasedCategoryTabs(
     selected: AccountPurchasedCategory,
     onSelected: (AccountPurchasedCategory) -> Unit,
     modifier: Modifier = Modifier,
-) {
-    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(LibraryDensity.categoryTabsHeight)
-            .padding(horizontal = if (isPhone) 24.dp else 120.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AccountPurchasedCategory.entries.forEachIndexed { index, category ->
-            if (index > 0) Spacer(Modifier.width(if (isPhone) 24.dp else 56.dp))
-            val active = category == selected
-            Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onSelected(category) }
-                    .padding(horizontal = if (isPhone) 12.dp else 16.dp, vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = category.title,
-                    fontSize = 15.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    color = if (active) Color(0xFF00A8FF) else Color(0xFF64748B),
-                )
-                Box(
-                    modifier = Modifier
-                        .width(28.dp)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(
-                            if (active) Color(0xFF00A8FF)
-                            else Color.Transparent,
-                        ),
-                )
-            }
-        }
-    }
-}
+) = PadLibraryCategoryTabs(
+    items = AccountPurchasedCategory.entries,
+    selected = selected,
+    label = AccountPurchasedCategory::title,
+    onSelected = onSelected,
+    modifier = modifier,
+    centered = true,
+)
 
 /**
  * Card for F01 Playlist Grid (Figma 1354:8907)
@@ -522,12 +490,24 @@ internal fun MvGridCard(
     }
 }
 
+/** Holds verified relationship results across lazy pager page disposal; scoped by account/session. */
+internal class AccountFavoritesRelationshipCache {
+    val artistResult = mutableStateOf<ArtistFollowSnapshotResult?>(null)
+    val mvResult = mutableStateOf<MvCollectSnapshotResult?>(null)
+    val artistDetails = mutableStateOf<Map<Long, KugouArtistDetailEvidence>>(emptyMap())
+    val artistDetailsReady = mutableStateOf(false)
+    val mvDetails = mutableStateOf<Map<Long, SearchVideoResult>>(emptyMap())
+    val mvDetailsReady = mutableStateOf(false)
+    val reload = mutableIntStateOf(0)
+}
+
 /** Read-only, source-backed personal collections. No fake favorites or cold MV playback links. */
 @Composable
 internal fun AccountFavoritesRelationshipContent(
     selected: AccountFavoriteCategory,
     backend: KugouBackend,
     context: AuthenticatedRequestContext?,
+    cache: AccountFavoritesRelationshipCache,
     savedPlaylists: List<AccountPlaylistPresentation>,
     onArtistClick: (RemoteCatalogRef) -> Unit,
     onAlbumClick: (String) -> Unit = {},
@@ -539,12 +519,13 @@ internal fun AccountFavoritesRelationshipContent(
     val authorityKey = context?.let {
         "${it.accountIdentity}:${it.sessionGeneration}:${it.sessionNamespace}"
     } ?: "none"
-    var artistResult by remember(authorityKey) { mutableStateOf<ArtistFollowSnapshotResult?>(null) }
-    var mvResult by remember(authorityKey) { mutableStateOf<MvCollectSnapshotResult?>(null) }
-    var artistDetails by remember(authorityKey) { mutableStateOf<Map<Long, KugouArtistDetailEvidence>>(emptyMap()) }
-    var artistDetailsReady by remember(authorityKey) { mutableStateOf(false) }
-    var mvDetails by remember(authorityKey) { mutableStateOf<Map<Long, SearchVideoResult>>(emptyMap()) }
-    var reload by remember(authorityKey) { mutableStateOf(0) }
+    var artistResult by cache.artistResult
+    var mvResult by cache.mvResult
+    var artistDetails by cache.artistDetails
+    var artistDetailsReady by cache.artistDetailsReady
+    var mvDetails by cache.mvDetails
+    var mvDetailsReady by cache.mvDetailsReady
+    var reload by cache.reload
     LaunchedEffect(selected, backend, authorityKey, reload) {
         val captured = context ?: return@LaunchedEffect
         // Lite has a separate authenticated Artist/MV read profile.
@@ -585,7 +566,7 @@ internal fun AccountFavoritesRelationshipContent(
     val completedArtists = artistResult as? ArtistFollowSnapshotResult.Complete
     val completedMvs = mvResult as? MvCollectSnapshotResult.Complete
     LaunchedEffect(authorityKey, selected, completedArtists, reload) {
-        if (selected != AccountFavoriteCategory.Artists || completedArtists == null) return@LaunchedEffect
+        if (selected != AccountFavoriteCategory.Artists || completedArtists == null || artistDetailsReady) return@LaunchedEffect
         val captured = context ?: return@LaunchedEffect
         val source = KugouArtistDetailRemoteDataSource(
             KugouHttpClient(), KugouArtistDetailRequestFactory(KugouAnonymousContext()),
@@ -617,7 +598,7 @@ internal fun AccountFavoritesRelationshipContent(
         }
     }
     LaunchedEffect(authorityKey, selected, completedMvs, reload) {
-        if (selected != AccountFavoriteCategory.Mvs || completedMvs == null) return@LaunchedEffect
+        if (selected != AccountFavoriteCategory.Mvs || completedMvs == null || mvDetailsReady) return@LaunchedEffect
         val captured = context ?: return@LaunchedEffect
         val repository = defaultSearchVideoRepository()
         val verified = linkedMapOf<Long, SearchVideoResult>()
@@ -636,7 +617,10 @@ internal fun AccountFavoritesRelationshipContent(
         if (latest != null && captured.accountIdentity == latest.accountIdentity &&
             captured.sessionGeneration == latest.sessionGeneration &&
             captured.sessionNamespace == latest.sessionNamespace
-        ) mvDetails = verified.toMap()
+        ) {
+            mvDetails = verified.toMap()
+            mvDetailsReady = true
+        }
     }
 
     val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
@@ -765,6 +749,7 @@ internal fun AccountFavoritesRelationshipContent(
                         RetryNotice("MV 收藏列表未能完成验证，不能当作空列表。") {
                             mvResult = null
                             mvDetails = emptyMap()
+                            mvDetailsReady = false
                             reload++
                         }
                     }

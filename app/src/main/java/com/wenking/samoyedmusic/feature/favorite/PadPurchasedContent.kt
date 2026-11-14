@@ -36,6 +36,28 @@ import com.wenking.samoyedmusic.feature.playlist.PlaylistAddRequest
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.playback.PlayerUiState
 
+internal class AccountPurchasedCatalogState {
+    var result by mutableStateOf<PurchasedReadResult<PurchasedCatalogSnapshot>?>(null)
+}
+
+/** One provider read per account session, shared by both lazy purchased pages. */
+@Composable
+internal fun rememberPurchasedCatalogState(
+    context: AuthenticatedRequestContext?,
+    active: Boolean,
+): AccountPurchasedCatalogState {
+    val authorityKey = context?.let {
+        "${it.accountIdentity}:${it.sessionGeneration}:${it.sessionNamespace}"
+    }
+    val cache = remember(authorityKey) { AccountPurchasedCatalogState() }
+    LaunchedEffect(authorityKey, active) {
+        if (active && context != null && cache.result == null) {
+            cache.result = KugouPurchasedReadRepository().readCatalog(context)
+        }
+    }
+    return cache
+}
+
 /**
  * Stage C — F05 (已购数字专辑 1354:7740) & F06 (已购付费单曲 1354:8039)
  *
@@ -49,6 +71,7 @@ import com.wenking.samoyedmusic.playback.PlayerUiState
 internal fun PadPurchasedContent(
     selectedCategory: AccountPurchasedCategory,
     context: AuthenticatedRequestContext?,
+    catalogState: AccountPurchasedCatalogState,
     playerState: PlayerUiState,
     onPlayQueue: (List<Song>, Int) -> Unit,
     onQueueNext: (List<Song>) -> Unit,
@@ -69,17 +92,7 @@ internal fun PadPurchasedContent(
         return
     }
 
-    val authorityKey = "${context.accountIdentity}:${context.sessionGeneration}:${context.sessionNamespace}"
-    var purchasedResult by remember(authorityKey) {
-        mutableStateOf<PurchasedReadResult<PurchasedCatalogSnapshot>?>(null)
-    }
-
-    LaunchedEffect(authorityKey) {
-        val repository = KugouPurchasedReadRepository()
-        purchasedResult = repository.readCatalog(context)
-    }
-
-    when (val result = purchasedResult) {
+    when (val result = catalogState.result) {
         null -> {
             Box(
                 modifier = modifier.fillMaxSize(),

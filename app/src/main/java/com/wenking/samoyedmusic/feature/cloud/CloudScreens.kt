@@ -1,4 +1,11 @@
 package com.wenking.samoyedmusic.feature.cloud
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import com.wenking.samoyedmusic.core.design.MeasuredSelection
+import com.wenking.samoyedmusic.core.design.selectionLabelColor
+import com.wenking.samoyedmusic.core.design.tabContentMotion
+
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -710,60 +717,43 @@ private enum class CloudUploadFilterTab(val label: String) {
 
 @Composable
 private fun CloudUploadFilterBar(
-    selectedTab: CloudUploadFilterTab,
-    onTabSelected: (CloudUploadFilterTab) -> Unit,
-    counts: Map<CloudUploadFilterTab, Int>,
-    modifier: Modifier = Modifier,
+    selectedTab: CloudUploadFilterTab, onTabSelected: (CloudUploadFilterTab) -> Unit,
+    counts: Map<CloudUploadFilterTab, Int>, modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CloudUploadFilterTab.values().forEach { tab ->
-            val isSelected = tab == selectedTab
-            val count = counts[tab] ?: 0
-            val chipShape = CircleShape
-            val containerColor = when {
-                isSelected && tab == CloudUploadFilterTab.Failed -> Color(0xFFEF4444)
-                isSelected && tab == CloudUploadFilterTab.Completed -> Color(0xFF10B981)
-                isSelected -> Color(0xFF00A8FF)
-                tab == CloudUploadFilterTab.Failed -> Color(0x14EF4444)
-                tab == CloudUploadFilterTab.Completed -> Color(0x1410B981)
-                else -> Color(0xD9FFFFFF)
-            }
-            val contentColor = when {
-                isSelected -> Color.White
-                tab == CloudUploadFilterTab.Failed -> Color(0xFFDB2626)
-                tab == CloudUploadFilterTab.Completed -> Color(0xFF059669)
-                tab == CloudUploadFilterTab.Confirming -> Color(0xFF0284C7)
-                else -> Color(0xFF334155)
-            }
-            val borderStroke = when {
-                isSelected -> null
-                tab == CloudUploadFilterTab.Failed -> BorderStroke(1.dp, Color(0x40EF4444))
-                tab == CloudUploadFilterTab.Completed -> BorderStroke(1.dp, Color(0x4010B981))
-                else -> BorderStroke(1.dp, Color(0xFFDBEBFA))
-            }
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 6.dp)
-                    .clip(chipShape)
-                    .then(if (borderStroke != null) Modifier.border(borderStroke, chipShape) else Modifier)
-                    .background(containerColor, chipShape)
-                    .clickable(role = Role.Tab) { onTabSelected(tab) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "${tab.label} ($count)",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = contentColor,
-                    ),
-                )
+    val selectedColor = when (selectedTab) {
+        CloudUploadFilterTab.Failed -> Color(0xFFEF4444)
+        CloudUploadFilterTab.Completed -> Color(0xFF10B981)
+        else -> Color(0xFF00A8FF)
+    }
+    MeasuredSelection(selectedTab, modifier.fillMaxWidth().padding(vertical = 8.dp),
+        indicatorColor = selectedColor, indicatorShape = CircleShape, indicatorHeight = null,
+        itemBackground = { tab -> when (tab) {
+            CloudUploadFilterTab.Failed -> Color(0x14EF4444)
+            CloudUploadFilterTab.Completed -> Color(0x1410B981)
+            else -> Color(0xD9FFFFFF)
+        } },
+        itemBorder = { tab -> BorderStroke(1.dp, when (tab) {
+            CloudUploadFilterTab.Failed -> Color(0x40EF4444)
+            CloudUploadFilterTab.Completed -> Color(0x4010B981)
+            else -> Color(0xFFDBEBFA)
+        }) }) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            CloudUploadFilterTab.entries.forEach { tab ->
+                val selected = tab == selectedTab
+                val inactive = when (tab) {
+                    CloudUploadFilterTab.Failed -> Color(0xFFDB2626)
+                    CloudUploadFilterTab.Completed -> Color(0xFF059669)
+                    CloudUploadFilterTab.Confirming -> Color(0xFF0284C7)
+                    else -> Color(0xFF334155)
+                }
+                Box(Modifier.padding(horizontal = 6.dp).selectionTarget(tab).clip(CircleShape)
+                    .selectable(selected, role = Role.Tab) { onTabSelected(tab) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+                    Text("${tab.label} (${counts[tab] ?: 0})", style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.Medium,
+                        color = selectionLabelColor(selected, Color.White, inactive)))
+                }
             }
         }
     }
@@ -780,6 +770,7 @@ fun CloudUploadManagerScreen(
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(CloudUploadFilterTab.All) }
+    val contentMotion = Modifier.tabContentMotion(CloudUploadFilterTab.entries.indexOf(selectedTab))
 
     val active = tasks.count {
         it.phase != com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded &&
@@ -848,10 +839,10 @@ fun CloudUploadManagerScreen(
                     CloudUploadFilterTab.Failed -> "太好了，没有失败的上传任务！"
                     CloudUploadFilterTab.Completed -> "当前没有已完成的上传记录。"
                 }
-                CloudCenteredMessage("暂无上传任务", emptyMessage, Modifier.weight(1f))
+                CloudCenteredMessage("暂无上传任务", emptyMessage, Modifier.weight(1f).then(contentMotion))
             } else {
                 LazyColumn(
-                    Modifier.fillMaxWidth().weight(1f),
+                    Modifier.fillMaxWidth().weight(1f).then(contentMotion),
                     verticalArrangement = Arrangement.spacedBy(KcpSpacing.md),
                     contentPadding = PaddingValues(bottom = 80.dp),
                 ) {

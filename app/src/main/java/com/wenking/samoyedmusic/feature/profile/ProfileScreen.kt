@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -27,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -68,6 +71,7 @@ import com.wenking.samoyedmusic.feature.profile.provider.ProfileState
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankEntry
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankPeriod
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState
+import kotlinx.coroutines.launch
 
 @Composable
 fun ProfileScreen(
@@ -87,7 +91,8 @@ fun ProfileScreen(
     modifier: Modifier = Modifier,
     showProfileBackground: Boolean = true,
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(ProfileTab.Music) }
+    val pagerState = rememberPagerState(pageCount = { ProfileTab.entries.size })
+    val pagerScope = rememberCoroutineScope()
     val effectiveAccess = capabilityAccess ?: when (val legacy = resolveProfileAccess(sessionState)) {
         ProfileAccess.Available -> MyCapabilityAccess.Available
         ProfileAccess.Unavailable -> MyCapabilityAccess.ValidationPending
@@ -111,13 +116,20 @@ fun ProfileScreen(
                     Spacer(modifier = Modifier.height(KcpSpacing.md))
                     PadLibrarySegmentedControl(
                         items = ProfileTab.entries,
-                        selected = selectedTab,
+                        selected = ProfileTab.entries[pagerState.currentPage],
                         label = ProfileTab::label,
-                        onSelected = { selectedTab = it },
+                        onSelected = { tab ->
+                            pagerScope.launch { pagerState.animateScrollToPage(tab.ordinal) }
+                        },
                         modifier = Modifier.align(Alignment.CenterHorizontally),
                     )
                     Spacer(modifier = Modifier.height(KcpSpacing.md))
-                    when (selectedTab) {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        key = { ProfileTab.entries[it].name },
+                    ) { page ->
+                    when (ProfileTab.entries[page]) {
                         ProfileTab.Music -> ProfileMusicContent(
                             rankPreview = listeningRankState.entriesFor(ListeningRankPeriod.RecentWeek).take(3),
                             publicPlaylists = publicPlaylists,
@@ -126,13 +138,14 @@ fun ProfileScreen(
                             favoriteCount = favoriteCount,
                             favoriteArtworkUrls = favoriteArtworkUrls,
                             onFavoriteSongsClick = onFavoriteSongsClick,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxSize(),
                         )
 
                         ProfileTab.Information -> ProfileInformationContent(
                             fields = profileInformationProjection(verifiedIdentity, profileState),
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxSize(),
                         )
+                    }
                     }
                 }
 

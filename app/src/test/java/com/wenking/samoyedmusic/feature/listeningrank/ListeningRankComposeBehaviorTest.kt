@@ -190,12 +190,14 @@ class ListeningRankComposeBehaviorTest {
     }
 
     private fun artworkPixels(): IntArray {
-        // Production's shared row places the 40dp artwork immediately before the
-        // title with KcpSpacing.sm (12dp). mdpi fixes dp-to-pixel conversion.
-        // Sample inside the rounded boundary; no production semantics/tag seam.
+        // The shared compact row centers its title-and-artist column beside the
+        // 40dp cover with a 10dp gap. The title alone sits above the cover center.
+        // mdpi fixes dp-to-pixel conversion; sample inside the rounded boundary.
         val title = composeRule.onNodeWithText(TITLE, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        val left = (title.left - 12 - 40).toInt()
-        val top = (title.center.y - 20).toInt()
+        val artist = composeRule.onNodeWithText(ARTIST, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val columnCenterY = (minOf(title.top, artist.top) + maxOf(title.bottom, artist.bottom)) / 2f
+        val left = (title.left - 10 - 40).toInt()
+        val top = (columnCenterY - 20).toInt()
         return composeRule.runOnIdle {
             val view = requireNotNull(findComposeView(composeRule.activity.window.decorView))
             val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)

@@ -1,5 +1,9 @@
 package com.wenking.samoyedmusic.feature.player.phone.nativeui
 
+import com.wenking.samoyedmusic.feature.player.motion.playerMotionArtwork
+import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkRequest
+import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkObserver
+
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -11,6 +15,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -32,6 +37,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +96,7 @@ import com.wenking.samoyedmusic.feature.player.PlayerDismissDragState
 import com.wenking.samoyedmusic.feature.player.PlayerDismissGestureContract
 import com.wenking.samoyedmusic.feature.player.formatPlayerDurationTime
 import com.wenking.samoyedmusic.feature.player.formatPlayerTime
+import com.wenking.samoyedmusic.feature.player.rememberPlayerSeekDraft
 import com.wenking.samoyedmusic.feature.player.playerPaletteFor
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.playback.PlaybackMode
@@ -348,6 +355,7 @@ fun PhoneNativeArtwork(
     Box(
         modifier = modifier
             .size(size)
+            .playerMotionArtwork(artworkIdentity.orEmpty(), cornerRadius, needsImage = artworkModel != null)
             .shadow(
                 elevation = 14.dp,
                 shape = shape,
@@ -377,7 +385,8 @@ fun PhoneNativeArtwork(
         if (artworkModel != null) {
             key(artworkIdentity) {
                 AsyncImage(
-                    model = artworkModel,
+                    model = rememberPlayerArtworkRequest(artworkModel, artworkIdentity.orEmpty()),
+                    onState = rememberPlayerArtworkObserver(artworkIdentity.orEmpty()),
                     contentDescription = "${metadataTitleLabel(song?.title ?: "")} 封面",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
@@ -554,6 +563,12 @@ fun PhoneNativeProgressBar(
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val seekDraft = rememberPlayerSeekDraft(state)
+    val displayPositionMs = seekDraft.displayedPositionMs(state)
+    val seekInteraction = remember { MutableInteractionSource() }
+    LaunchedEffect(seekInteraction) {
+        seekInteraction.interactions.collect { if (it is DragInteraction.Cancel) seekDraft.cancel() }
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -563,7 +578,7 @@ fun PhoneNativeProgressBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = formatPlayerTime(state.currentPositionMs),
+            text = formatPlayerTime(displayPositionMs),
             style = androidx.compose.ui.text.TextStyle(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
@@ -571,10 +586,12 @@ fun PhoneNativeProgressBar(
             ),
         )
         Slider(
-            value = state.progress,
+            interactionSource = seekInteraction,
+            value = if (state.durationMs > 0L) displayPositionMs.toFloat() / state.durationMs else 0f,
             onValueChange = { progress ->
-                onSeek((state.durationMs * progress.coerceIn(0f, 1f)).toLong())
+                seekDraft.preview(state, progress)
             },
+            onValueChangeFinished = { seekDraft.finish(state)?.let(onSeek) },
             enabled = state.durationMs > 0L,
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,

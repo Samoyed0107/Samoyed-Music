@@ -1,5 +1,9 @@
 package com.wenking.samoyedmusic.feature.player.apple
 
+import com.wenking.samoyedmusic.feature.player.motion.playerMotionArtwork
+import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkRequest
+import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkObserver
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -212,6 +216,7 @@ fun AppleArtworkCover(
     Box(
         modifier = modifier
             .size(size)
+            .playerMotionArtwork(artworkIdentity, cornerRadius, needsImage = artworkModel != null)
             .shadow(
                 elevation = 24.dp,
                 shape = shape,
@@ -231,7 +236,8 @@ fun AppleArtworkCover(
         if (artworkModel != null) {
             key(artworkIdentity) {
                 AsyncImage(
-                    model = artworkModel,
+                    model = rememberPlayerArtworkRequest(artworkModel, artworkIdentity),
+                    onState = rememberPlayerArtworkObserver(artworkIdentity),
                     contentDescription = "${metadataTitleLabel(song?.title)}封面",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,

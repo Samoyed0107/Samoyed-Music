@@ -1,4 +1,11 @@
 package com.wenking.samoyedmusic.feature.listeningrank
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import com.wenking.samoyedmusic.core.design.MeasuredSelection
+import com.wenking.samoyedmusic.core.design.selectionLabelColor
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -128,9 +135,14 @@ fun ListeningRankScreen(
     onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    var selectedPeriod by rememberSaveable { mutableStateOf(ListeningRankPeriod.Recent7Days) }
-    LaunchedEffect(sessionState, state is ListeningRankState.Idle) {
-        if (sessionState == AccountSessionState.LoggedIn && state is ListeningRankState.Idle) {
+    val pagerState = rememberPagerState(pageCount = { ListeningRankPeriod.entries.size })
+    val selectedPeriod = ListeningRankPeriod.entries[pagerState.settledPage]
+    val pagerScope = rememberCoroutineScope()
+    val onSelectPeriod: (ListeningRankPeriod) -> Unit = { period ->
+        pagerScope.launch { pagerState.animateScrollToPage(period.ordinal) }
+    }
+    LaunchedEffect(sessionState, selectedPeriod) {
+        if (sessionState == AccountSessionState.LoggedIn) {
             onLoadPeriod(selectedPeriod.toProviderPeriod())
         }
     }
@@ -144,23 +156,22 @@ fun ListeningRankScreen(
                 .padding(top = KcpSpacing.sm),
         ) {
             ListeningRankHeader(
-                selectedPeriod = selectedPeriod,
-                onPeriodSelected = { period ->
-                    selectedPeriod = period
-                    onLoadPeriod(period.toProviderPeriod())
-                },
+                selectedPeriod = ListeningRankPeriod.entries[pagerState.currentPage],
+                onPeriodSelected = onSelectPeriod,
                 onBack = onBack,
             )
             Spacer(modifier = Modifier.height(KcpSpacing.sm))
 
             when (val access = resolveListeningRankAccess(sessionState)) {
-                ListeningRankAccess.Available -> ListeningRankContent(
+                ListeningRankAccess.Available -> HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    key = { ListeningRankPeriod.entries[it].name },
+                ) { page ->
+                    ListeningRankContent(
                     state = state,
-                    selectedPeriod = selectedPeriod,
-                    onPeriodSelected = { period ->
-                        selectedPeriod = period
-                        onLoadPeriod(period.toProviderPeriod())
-                    },
+                    selectedPeriod = ListeningRankPeriod.entries[page],
+                    onPeriodSelected = onSelectPeriod,
                     playerState = playerState,
                     onPlayQueue = onPlayQueue,
                     onPlayPause = onPlayPause,
@@ -171,8 +182,9 @@ fun ListeningRankScreen(
                     onProviderNativeSongInformation = onProviderNativeSongInformation,
                     onVideoClick = onVideoClick,
                     onRemoteVideoClick = onRemoteVideoClick,
-                    modifier = Modifier.weight(1f),
-                )
+                    modifier = Modifier.fillMaxSize(),
+                    )
+                }
 
                 is ListeningRankAccess.LoginRequired -> Box(
                     modifier = Modifier
@@ -235,45 +247,23 @@ private fun ListeningRankHeader(
 
 @Composable
 private fun ListeningRankSegmentedPill(
-    selectedPeriod: ListeningRankPeriod,
-    onPeriodSelected: (ListeningRankPeriod) -> Unit,
+    selectedPeriod: ListeningRankPeriod, onPeriodSelected: (ListeningRankPeriod) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(Color(0xCCF8FCFF))
-            .border(1.dp, Color(0x3300A8FF), CircleShape)
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ListeningRankPeriod.entries.forEach { period ->
-            val isSelected = period == selectedPeriod
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .then(
-                        if (isSelected) {
-                            Modifier
-                                .background(Color(0xF5FFFFFF))
-                                .border(1.dp, Color(0x4200A8FF), CircleShape)
-                        } else {
-                            Modifier.background(Color.Transparent)
-                        }
-                    )
-                    .clickable { onPeriodSelected(period) }
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = period.label,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 13.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    ),
-                    color = if (isSelected) Color(0xFF00A8FF) else Color(0xFF64748B),
-                )
+    MeasuredSelection(selectedPeriod, modifier.clip(CircleShape).background(Color(0xCCF8FCFF))
+        .border(1.dp, Color(0x3300A8FF), CircleShape).padding(3.dp),
+        indicatorColor = Color(0xF5FFFFFF), indicatorShape = CircleShape, indicatorHeight = null,
+        indicatorBorder = androidx.compose.foundation.BorderStroke(1.dp, Color(0x4200A8FF))) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            ListeningRankPeriod.entries.forEach { period ->
+                val selected = period == selectedPeriod
+                Box(Modifier.selectionTarget(period).clip(CircleShape)
+                    .selectable(selected, role = Role.Tab) { onPeriodSelected(period) }
+                    .padding(horizontal = 20.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                    Text(period.label, style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                        color = selectionLabelColor(selected, Color(0xFF00A8FF), Color(0xFF64748B)))
+                }
             }
         }
     }

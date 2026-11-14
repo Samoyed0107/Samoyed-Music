@@ -1,4 +1,7 @@
 package com.wenking.samoyedmusic.feature.library.components
+import com.wenking.samoyedmusic.core.design.MeasuredSelection
+import com.wenking.samoyedmusic.core.design.selectionLabelColor
+
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -54,44 +57,27 @@ data class LibraryToolbarAction(
 
 @Composable
 fun <T> LibrarySegmentedControl(
-    items: List<T>,
-    selectedItem: T,
-    label: (T) -> String,
-    onItemSelected: (T) -> Unit,
+    items: List<T>, selectedItem: T, label: (T) -> String, onItemSelected: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    KcpGlassSurface(
-        level = GlassLevel.Level1,
-        shape = RoundedCornerShape(KcpRadii.pill),
-        modifier = modifier.height(LibraryDensity.segmentedControlHeight),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(3.dp),
-        ) {
-            items.forEach { item ->
-                val selected = item == selectedItem
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
+    KcpGlassSurface(level = GlassLevel.Level1, shape = RoundedCornerShape(KcpRadii.pill),
+        modifier = modifier.height(LibraryDensity.segmentedControlHeight)) {
+        MeasuredSelection(selectedItem, Modifier.fillMaxSize().padding(3.dp),
+            indicatorHeight = null,
+            indicatorBrush = Brush.horizontalGradient(listOf(Color.White.copy(alpha = .94f),
+                KcpTheme.colors.accentSoft.copy(alpha = .88f)))) {
+            Row(Modifier.fillMaxSize()) {
+                items.forEach { item ->
+                    val selected = item == selectedItem
+                    Box(Modifier.weight(1f).fillMaxHeight().selectionTarget(item)
                         .clip(RoundedCornerShape(KcpRadii.pill))
-                        .background(
-                            if (selected) Brush.horizontalGradient(
-                                listOf(Color.White.copy(alpha = .94f), KcpTheme.colors.accentSoft.copy(alpha = .88f)),
-                            ) else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent)),
-                        )
-                        .selectable(selected = selected, role = Role.Tab) { onItemSelected(item) }
+                        .selectable(selected, role = Role.Tab) { onItemSelected(item) }
                         .semantics { stateDescription = if (selected) "已选择" else "未选择" },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label(item),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (selected) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    )
+                        contentAlignment = Alignment.Center) {
+                        Text(label(item), style = MaterialTheme.typography.titleMedium,
+                            color = selectionLabelColor(selected, KcpTheme.colors.textPrimary, KcpTheme.colors.textSecondary),
+                            fontWeight = FontWeight.Medium)
+                    }
                 }
             }
         }
@@ -100,51 +86,25 @@ fun <T> LibrarySegmentedControl(
 
 @Composable
 fun <T> LibraryCategoryTabs(
-    items: List<T>,
-    selectedItem: T,
-    label: (T) -> String,
-    onItemSelected: (T) -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: (T) -> Boolean = { true },
+    items: List<T>, selectedItem: T, label: (T) -> String, onItemSelected: (T) -> Unit,
+    modifier: Modifier = Modifier, enabled: (T) -> Boolean = { true },
 ) {
-    Row(
-        modifier = modifier.height(LibraryDensity.categoryTabsHeight),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        items.forEach { item ->
-            val selected = item == selectedItem
-            val itemEnabled = enabled(item)
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .selectable(
-                        selected = selected,
-                        enabled = itemEnabled,
-                        role = Role.Tab,
-                        onClick = { onItemSelected(item) },
-                    )
+    MeasuredSelection(selectedItem, modifier.height(LibraryDensity.categoryTabsHeight),
+        indicatorColor = KcpTheme.colors.accent, indicatorHeight = 2.dp, bottomInset = (-10).dp) {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.Bottom) {
+            items.forEach { item ->
+                val selected = item == selectedItem
+                Column(Modifier.weight(1f).fillMaxHeight()
+                    .selectable(selected, enabled = enabled(item), role = Role.Tab) { onItemSelected(item) }
                     .semantics { stateDescription = if (selected) "已选择" else "未选择" },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Bottom,
-            ) {
-                Text(
-                    text = label(item),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (selected) KcpTheme.colors.accent else KcpTheme.colors.textSecondary,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Box(
-                    modifier = Modifier
-                        .width(38.dp)
-                        .height(2.dp)
-                        .background(
-                            if (selected) KcpTheme.colors.accent else Color.Transparent,
-                            RoundedCornerShape(KcpRadii.pill),
-                        ),
-                )
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                    Text(label(item), modifier = Modifier.selectionTarget(item), style = MaterialTheme.typography.titleMedium,
+                        color = selectionLabelColor(selected, KcpTheme.colors.accent, KcpTheme.colors.textSecondary),
+                        fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.width(38.dp).height(2.dp))
+                }
             }
         }
     }

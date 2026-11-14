@@ -1,4 +1,5 @@
 package com.wenking.samoyedmusic.feature.favorite
+import com.wenking.samoyedmusic.core.design.tabContentMotion
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -142,6 +143,7 @@ fun FavoritesScreen(
         )
     }
 
+    val contentMotion = Modifier.tabContentMotion(FavoriteContentCategory.entries.indexOf(state.selectedCategory))
     Box(modifier = modifier.fillMaxSize()) {
         FavoritesBackground(Modifier.fillMaxSize())
         KcpPage(contentLane = KcpContentLane.Library) {
@@ -175,7 +177,7 @@ fun FavoritesScreen(
                         category = state.selectedCategory,
                         header = header,
                         categoryTabs = categoryTabs,
-                        modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs),
+                        modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs).then(contentMotion),
                     )
                 }
 
@@ -198,7 +200,7 @@ fun FavoritesScreen(
                             onAddToPlaylist = onAddToPlaylist,
                         header = header,
                         categoryTabs = categoryTabs,
-                        modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs),
+                        modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs).then(contentMotion),
                     )
                 }
 
@@ -218,7 +220,7 @@ fun FavoritesScreen(
                     },
                     header = header,
                     categoryTabs = categoryTabs,
-                    modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs),
+                    modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs).then(contentMotion),
                 )
             }
         }

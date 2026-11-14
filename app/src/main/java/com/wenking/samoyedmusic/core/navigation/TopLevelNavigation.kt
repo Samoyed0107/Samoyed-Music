@@ -1,4 +1,8 @@
 package com.wenking.samoyedmusic.core.navigation
+import androidx.compose.foundation.selection.selectable
+import com.wenking.samoyedmusic.core.design.MeasuredSelection
+import com.wenking.samoyedmusic.core.design.selectionLabelColor
+
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -90,51 +94,8 @@ fun TopLevelNavigation(
             if (isPhone) {
                 // PHONE A/B Symmetrical Top Header (Figma 1210:6050)
                 // Center tabs: 发现 & 我的
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AppDestination.topLevelDestinations.forEach { destination ->
-                        val isSelected = destination == currentDestination
-                        Column(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(KcpRadii.md))
-                                .clickable(role = Role.Tab) { onDestinationSelected(destination) }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                .semantics {
-                                    selected = isSelected
-                                    role = Role.Tab
-                                },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = destination.label,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontSize = if (isSelected) 18.sp else 16.sp,
-                                lineHeight = 22.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) {
-                                    Color(0xFF111827)
-                                } else {
-                                    Color(0xFF86909C)
-                                },
-                            )
-                            if (isSelected) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(20.dp)
-                                        .height(3.dp)
-                                        .clip(RoundedCornerShape(1.5.dp))
-                                        .background(Color(0xFF00A8FF)),
-                                )
-                            } else {
-                                Spacer(modifier = Modifier.height(3.dp))
-                            }
-                        }
-                    }
-                }
+                PrimaryNavigationTabs(currentDestination, onDestinationSelected, true,
+                    Modifier.align(Alignment.Center))
 
                 // Right actions: Search + Settings / Search + Recognition (Figma 1210:6052)
                 Row(
@@ -185,46 +146,8 @@ fun TopLevelNavigation(
                     }
                 }
             } else {
-                Row(modifier = Modifier.align(Alignment.Center)) {
-                    AppDestination.topLevelDestinations.forEach { destination ->
-                        val isSelected = destination == currentDestination
-                        Box(
-                            modifier = Modifier
-                                .width(88.dp)
-                                .height(KcpDimensions.minimumTouchTarget)
-                                .clip(RoundedCornerShape(KcpRadii.md))
-                                .clickable(role = Role.Tab) { onDestinationSelected(destination) }
-                                .semantics {
-                                    selected = isSelected
-                                    role = Role.Tab
-                                },
-                        ) {
-                            Text(
-                                text = destination.label,
-                                modifier = Modifier.align(Alignment.Center),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontSize = 15.sp,
-                                lineHeight = 18.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isSelected) {
-                                    KcpTheme.colors.textPrimary
-                                } else {
-                                    KcpTheme.colors.textSecondary
-                                },
-                            )
-                            if (isSelected) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .width(18.dp)
-                                        .height(3.dp)
-                                        .clip(RoundedCornerShape(KcpRadii.pill))
-                                        .background(KcpTheme.colors.accent),
-                                )
-                            }
-                        }
-                    }
-                }
+                PrimaryNavigationTabs(currentDestination, onDestinationSelected, false,
+                    Modifier.align(Alignment.Center))
 
                 Row(
                     modifier = Modifier
@@ -266,6 +189,38 @@ fun TopLevelNavigation(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrimaryNavigationTabs(
+    selectedDestination: AppDestination?, onSelected: (AppDestination) -> Unit,
+    isPhone: Boolean, modifier: Modifier,
+) {
+    MeasuredSelection(selectedDestination, modifier,
+        indicatorColor = if (isPhone) Color(0xFF00A8FF) else KcpTheme.colors.accent,
+        bottomInset = if (isPhone) (-9).dp else (-15).dp) {
+        Row(horizontalArrangement = Arrangement.spacedBy(if (isPhone) 20.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            AppDestination.topLevelDestinations.forEach { destination ->
+                val selected = destination == selectedDestination
+                Box(Modifier
+                    .then(if (isPhone) Modifier else Modifier.width(88.dp))
+                    .height(KcpDimensions.minimumTouchTarget)
+                    .clip(RoundedCornerShape(KcpRadii.md))
+                    .selectable(selected, role = Role.Tab) { onSelected(destination) }
+                    .padding(horizontal = if (isPhone) 8.dp else 0.dp),
+                    contentAlignment = Alignment.Center) {
+                    Text(destination.label, modifier = Modifier.selectionTarget(destination), style = MaterialTheme.typography.titleLarge,
+                        fontSize = if (isPhone) 18.sp else 15.sp,
+                        lineHeight = if (isPhone) 22.sp else 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = selectionLabelColor(selected,
+                            if (isPhone) Color(0xFF111827) else KcpTheme.colors.textPrimary,
+                            if (isPhone) Color(0xFF86909C) else KcpTheme.colors.textSecondary))
                 }
             }
         }

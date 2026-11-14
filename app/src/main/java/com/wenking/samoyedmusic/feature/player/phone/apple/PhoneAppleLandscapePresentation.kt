@@ -283,8 +283,7 @@ fun PhoneAppleLandscapePresentation(
 
                     // Progress Section (Figma 1295:6453: 32dp height)
                     PhoneAppleProgressSection(
-                        currentPositionMs = playerState.currentPositionMs,
-                        durationMs = playerState.durationMs,
+                        state = playerState,
                         onSeek = onSeek,
                     )
 

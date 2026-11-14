@@ -47,6 +47,7 @@ class ListeningRankStateOwner(
     private var boundAuthority: PrivateDataAuthority? = null
     private var requestedPeriod: ListeningRankPeriod? = null
     private var inFlightRequest: RankRequest? = null
+    private val completedByPeriod = mutableMapOf<ListeningRankPeriod, ListeningRankState>()
 
     var state: ListeningRankState by mutableStateOf(ListeningRankState.Idle)
         private set
@@ -66,12 +67,13 @@ class ListeningRankStateOwner(
         if (authority == boundAuthority) return
         requestGeneration++
         boundAuthority = authority
+        completedByPeriod.clear()
         requestedPeriod = null
         inFlightRequest = null
         state = if (authority == null) ListeningRankState.LoginRequired else ListeningRankState.Idle
     }
 
-    fun load(period: ListeningRankPeriod) {
+    fun load(period: ListeningRankPeriod, reuseCompleted: Boolean = false) {
         val context = currentContext()
         if (context == null) {
             refreshAuthBinding()
@@ -83,6 +85,17 @@ class ListeningRankStateOwner(
             refreshAuthBinding()
             return
         }
+        if (boundAuthority != authority) completedByPeriod.clear()
+        if (reuseCompleted && boundAuthority == authority) {
+            completedByPeriod[period]?.let { cached ->
+                requestGeneration++
+                requestedPeriod = period
+                inFlightRequest = null
+                state = cached
+                return
+            }
+        }
+        if (!reuseCompleted) completedByPeriod.remove(period)
         if (inFlightRequest?.let { it.authority == authority && it.period == period } == true) return
         val previousContent = (state as? ListeningRankState.Content)?.takeIf {
             boundAuthority == authority &&
@@ -149,6 +162,12 @@ class ListeningRankStateOwner(
                     }
                 }
                 state = nextState
+                if (nextState is ListeningRankState.Error &&
+                    nextState.failure in setOf(RemoteDataError.AuthRequired, RemoteDataError.AccessDenied)
+                ) completedByPeriod.clear()
+                if (nextState is ListeningRankState.Content || nextState is ListeningRankState.Empty) {
+                    completedByPeriod[period] = nextState
+                }
                 FourIssuePadDiagnostics.rankStateResult(
                     diagnosticAttemptId,
                     context.sessionNamespace.backend,

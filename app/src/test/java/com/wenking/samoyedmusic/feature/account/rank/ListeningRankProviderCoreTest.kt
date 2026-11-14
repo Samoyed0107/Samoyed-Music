@@ -319,6 +319,40 @@ class ListeningRankProviderCoreTest {
         }
     }
 
+    @Test fun pagerReusesCompletedPeriodsButExplicitRefreshAndAccountChangeStillFetch() = runBlocking {
+        var current = context
+        var calls = 0
+        val owner = ListeningRankStateOwner(
+            ListeningRankRepository { ctx, period ->
+                calls++
+                ListeningRankLoadResult.Success(nonEmptySnapshot(ctx, period, "attempt-$calls"))
+            },
+            { current },
+            this,
+        )
+        owner.load(ListeningRankPeriod.RecentWeek, reuseCompleted = true)
+        yield()
+        owner.load(ListeningRankPeriod.Cumulative, reuseCompleted = true)
+        yield()
+        assertEquals(2, calls)
+        owner.load(ListeningRankPeriod.RecentWeek, reuseCompleted = true)
+        yield()
+        assertEquals(2, calls)
+        assertEquals("attempt-1", (owner.state as ListeningRankState.Content).snapshot.entries.single().title)
+
+        // A normal explicit load still refreshes and remains able to surface auth rejection.
+        owner.load(ListeningRankPeriod.RecentWeek)
+        yield()
+        assertEquals(3, calls)
+
+        current = context("8", 2)
+        owner.refreshAuthBinding()
+        owner.load(ListeningRankPeriod.RecentWeek, reuseCompleted = true)
+        yield()
+        assertEquals(4, calls)
+        assertEquals(current.accountIdentity, (owner.state as ListeningRankState.Content).snapshot.accountIdentity)
+    }
+
     @Test fun bF03_cumulativeContentSurvivesRecreationAndLateRecentWeekResult() = runBlocking {
         val pendingRecent = CompletableDeferred<ListeningRankLoadResult>()
         var calls = 0
@@ -351,7 +385,8 @@ class ListeningRankProviderCoreTest {
         val root = java.io.File("src/main/java/com/wenking/samoyedmusic/SamoyedMusicApp.kt").readText()
         val screen = java.io.File("src/main/java/com/wenking/samoyedmusic/feature/listeningrank/ListeningRankScreen.kt").readText()
         assertFalse(root.contains("listeningRankStateOwner.load(ProviderListeningRankPeriod.RecentWeek)"))
-        assertTrue(screen.contains("LaunchedEffect(sessionState, state is ListeningRankState.Idle)"))
+        assertTrue(screen.contains("LaunchedEffect(sessionState, selectedPeriod)"))
+        assertTrue(screen.contains("val selectedPeriod = ListeningRankPeriod.entries[pagerState.settledPage]"))
         assertTrue(screen.contains("onLoadPeriod(selectedPeriod.toProviderPeriod())"))
     }
 

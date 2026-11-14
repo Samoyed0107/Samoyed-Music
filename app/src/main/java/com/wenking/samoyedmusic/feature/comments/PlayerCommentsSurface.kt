@@ -1,8 +1,11 @@
 package com.wenking.samoyedmusic.feature.comments
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -135,8 +138,8 @@ fun PlayerCommentsOverlay(
 ) {
     AnimatedVisibility(
         visible = isOpen,
-        enter = fadeIn(),
-        exit = fadeOut(),
+        enter = fadeIn(animationSpec = tween(165)),
+        exit = fadeOut(animationSpec = tween(145)),
         modifier = modifier,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -175,6 +178,10 @@ fun PlayerCommentsOverlay(
             )
             val panelModifier = Modifier
                 .align(Alignment.CenterEnd)
+                .animateEnterExit(
+                    enter = slideInHorizontally(animationSpec = tween(210)) { it },
+                    exit = slideOutHorizontally(animationSpec = tween(170)) { it },
+                )
                 .width(paneWidth)
                 .fillMaxHeight()
                 .safeDrawingPadding()

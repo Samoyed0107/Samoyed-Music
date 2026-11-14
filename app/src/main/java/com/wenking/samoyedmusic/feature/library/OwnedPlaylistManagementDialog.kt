@@ -42,6 +42,7 @@ import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKin
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistPresentation
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** Strictly account-owned, regular, numeric provider membership identities. */
@@ -70,7 +71,7 @@ internal fun moveOwnedId(ids: List<String>, from: String, to: String): List<Stri
 
 /**
  * Keep the finger's visual offset continuous when the dragged row changes slots.
- * Consume one row's distance per swap; residual drag remains relative to the
+ * Consume one complete item slot (row height plus item spacing) per swap; residual remains relative to the
  * new slot. The >half-row threshold prevents immediate reverse-jitter.
  */
 internal data class OwnedDragPlacement(val order: List<String>, val residualPx: Float)
@@ -79,21 +80,21 @@ internal fun reorderOwnedDrag(
     ids: List<String>,
     draggedId: String,
     displacementPx: Float,
-    rowHeightPx: Float,
+    slotStepPx: Float,
 ): OwnedDragPlacement {
     if (draggedId !in ids || !displacementPx.isFinite() ||
-        !rowHeightPx.isFinite() || rowHeightPx <= 0f
+        !slotStepPx.isFinite() || slotStepPx <= 0f
     ) return OwnedDragPlacement(ids, 0f)
     var ordered = ids
     var residual = displacementPx
-    val threshold = rowHeightPx * 0.55f
+    val threshold = slotStepPx * 0.55f
     while (kotlin.math.abs(residual) >= threshold) {
         val index = ordered.indexOf(draggedId)
         val direction = if (residual > 0f) 1 else -1
         val next = index + direction
         if (next !in ordered.indices) break
         ordered = moveOwnedId(ordered, draggedId, ordered[next])
-        residual -= direction * rowHeightPx
+        residual -= direction * slotStepPx
     }
     return OwnedDragPlacement(ordered, residual)
 }
@@ -110,11 +111,13 @@ internal fun OwnedPlaylistDragHandle(
     onStart: () -> Unit,
     onDelta: (Float) -> Unit,
     onEnd: () -> Unit,
+    onCancel: () -> Unit = onEnd,
 ) {
     val enabledNow = rememberUpdatedState(enabled)
     val startNow = rememberUpdatedState(onStart)
     val deltaNow = rememberUpdatedState(onDelta)
     val endNow = rememberUpdatedState(onEnd)
+    val cancelNow = rememberUpdatedState(onCancel)
     Box(
         modifier = Modifier
             .size(36.dp)
@@ -123,7 +126,7 @@ internal fun OwnedPlaylistDragHandle(
                 detectDragGestures(
                     onDragStart = { if (enabledNow.value) startNow.value() },
                     onDragEnd = { endNow.value() },
-                    onDragCancel = { endNow.value() },
+                    onDragCancel = { cancelNow.value() },
                     onDrag = { change, amount ->
                         if (enabledNow.value) {
                             change.consume()
@@ -180,8 +183,11 @@ internal fun OwnedPlaylistManagementDialog(
     var submittedRename by remember(authority) { mutableStateOf(false) }
     var dragId by remember(authority) { mutableStateOf<String?>(null) }
     var dragOffsetY by remember(authority) { mutableFloatStateOf(0f) }
+    var dragStartOrder by remember(authority) { mutableStateOf<List<String>?>(null) }
     val listState = rememberLazyListState()
     val dragScope = rememberCoroutineScope()
+    var autoScrollJob by remember { mutableStateOf<Job?>(null) }
+    val itemSlotPx = with(density) { 76.dp.toPx() } // 68dp row + 8dp LazyColumn spacing
     var submitted by remember(authority) { mutableStateOf(false) }
     var lastAvailable by remember(authority) { mutableStateOf(available) }
     val current = remember(order, available) { orderedOwnedIds(available, order) }
@@ -510,8 +516,25 @@ internal fun OwnedPlaylistManagementDialog(
                                 id = id,
                                 authority = authority,
                                 enabled = !writePending && !submitted,
-                                onStart = { dragId = id; dragOffsetY = 0f },
-                                onEnd = { dragId = null; dragOffsetY = 0f },
+                                onStart = {
+                                    autoScrollJob?.cancel()
+                                    dragStartOrder = currentOrderState.value
+                                    dragId = id
+                                    dragOffsetY = 0f
+                                },
+                                onEnd = {
+                                    autoScrollJob?.cancel()
+                                    dragId = null
+                                    dragOffsetY = 0f
+                                    dragStartOrder = null
+                                },
+                                onCancel = {
+                                    autoScrollJob?.cancel()
+                                    dragStartOrder?.let { order = it }
+                                    dragId = null
+                                    dragOffsetY = 0f
+                                    dragStartOrder = null
+                                },
                                 onDelta = { amountY ->
                                     if (dragId == id) {
                                         val liveOrder = currentOrderState.value
@@ -519,21 +542,35 @@ internal fun OwnedPlaylistManagementDialog(
                                             liveOrder,
                                             id,
                                             dragOffsetY + amountY,
-                                            with(density) { 68.dp.toPx() },
+                                            itemSlotPx,
                                         )
                                         order = placement.order
                                         dragOffsetY = placement.residualPx
-                                        val visible = listState.layoutInfo.visibleItemsInfo
-                                        if (visible.isNotEmpty()) {
-                                            val index = liveOrder.indexOf(id)
-                                            val first = visible.first().index
-                                            val last = visible.last().index
+                                        val layout = listState.layoutInfo
+                                        val item = layout.visibleItemsInfo.firstOrNull { it.key == id }
+                                        if (item != null && autoScrollJob?.isActive != true) {
+                                            val fingerY = item.offset + dragOffsetY + item.size / 2f
+                                            val edgePx = with(density) { 36.dp.toPx() }
                                             val scrollPx = with(density) { 24.dp.toPx() }
-                                            when {
-                                                amountY < 0f && index >= 0 && index <= first + 1 ->
-                                                    dragScope.launch { listState.scrollBy(-scrollPx) }
-                                                amountY > 0f && index >= 0 && index >= last - 1 ->
-                                                    dragScope.launch { listState.scrollBy(scrollPx) }
+                                            val scroll = when {
+                                                amountY < 0f && fingerY < layout.viewportStartOffset + edgePx -> -scrollPx
+                                                amountY > 0f && fingerY > layout.viewportEndOffset - edgePx -> scrollPx
+                                                else -> 0f
+                                            }
+                                            if (scroll != 0f) {
+                                                autoScrollJob = dragScope.launch {
+                                                    val consumed = listState.scrollBy(scroll)
+                                                    // Scrolling moves the item in the opposite screen direction:
+                                                    // compensate with the *actual* consumed pixels, not the request.
+                                                    if (dragId == id && consumed != 0f) {
+                                                        val shifted = reorderOwnedDrag(
+                                                            currentOrderState.value, id,
+                                                            dragOffsetY + consumed, itemSlotPx,
+                                                        )
+                                                        order = shifted.order
+                                                        dragOffsetY = shifted.residualPx
+                                                    }
+                                                }
                                             }
                                         }
                                     }

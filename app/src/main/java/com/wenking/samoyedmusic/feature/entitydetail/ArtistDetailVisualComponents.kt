@@ -1,4 +1,7 @@
 package com.wenking.samoyedmusic.feature.entitydetail
+import androidx.compose.foundation.selection.selectable
+import com.wenking.samoyedmusic.core.design.MeasuredSelection
+
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -171,54 +175,25 @@ internal fun ArtistHeroIdentityHeader(
  */
 @Composable
 internal fun ArtistDetailTabsBar(
-    selectedTab: ArtistDetailTab,
-    onTabSelected: (ArtistDetailTab) -> Unit,
-    modifier: Modifier = Modifier,
+    selectedTab: ArtistDetailTab, onTabSelected: (ArtistDetailTab) -> Unit, modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ArtistDetailTab.entries.forEach { currentTab ->
-            val isSelected = currentTab == selectedTab
-            val contentColor by animateColorAsState(
-                targetValue = if (isSelected) Color(0xFF00A8FF) else Color(0xFF64748B),
-                animationSpec = tween(180, easing = FastOutSlowInEasing),
-                label = "TabColor",
-            )
-            Column(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onTabSelected(currentTab) }
+    MeasuredSelection(selectedTab, modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
+        indicatorHeight = 4.dp, bottomInset = (-8).dp) {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically) {
+            ArtistDetailTab.entries.forEach { currentTab ->
+                val isSelected = currentTab == selectedTab
+                val contentColor by animateColorAsState(
+                    if (isSelected) Color(0xFF00A8FF) else Color(0xFF64748B),
+                    tween(180, easing = FastOutSlowInEasing), label = "TabColor")
+                Column(Modifier.clip(RoundedCornerShape(8.dp))
+                    .selectable(isSelected, role = Role.Tab) { onTabSelected(currentTab) }
                     .padding(horizontal = 24.dp, vertical = 6.dp)
-                    .semantics {
-                        role = Role.Tab
-                        this.selected = isSelected
-                        contentDescription = "标签：${currentTab.label}"
-                    },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = currentTab.label,
-                    fontSize = 16.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = contentColor,
-                )
-                if (isSelected) {
-                    Box(
-                        modifier = Modifier
-                            .width(28.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color(0xFF00A8FF)),
-                    )
-                } else {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    .semantics { contentDescription = "标签：${currentTab.label}" },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(currentTab.label, modifier = Modifier.selectionTarget(currentTab), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = contentColor)
+                    Spacer(Modifier.width(28.dp).height(4.dp))
                 }
             }
         }

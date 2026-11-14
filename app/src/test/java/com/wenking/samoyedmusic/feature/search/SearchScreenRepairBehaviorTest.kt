@@ -134,7 +134,8 @@ class SearchScreenRepairBehaviorTest {
         compose.runOnIdle { old.complete(success("late-standard")) }
         compose.waitForIdle()
         compose.onNodeWithText("late-standard").assertDoesNotExist()
-        compose.onNodeWithText("仅支持查看").assertExists()
+        // Lite now supports qualified audio playback; a late Standard response must not replace it.
+        compose.onNodeWithText("播放全部").assertExists()
         assertEquals(KugouBackend.LITE, songOwner.state.requestIdentity!!.requestedBackend)
     }
 
@@ -240,29 +241,27 @@ class SearchScreenRepairBehaviorTest {
         compose.onNodeWithText("restored-lite").assertExists()
         assertEquals(1, calls.size)
         assertEquals(before, songOwner.state.requestIdentity)
-        compose.onNodeWithText("仅支持查看").assertExists()
+        compose.onNodeWithText("播放全部").assertExists()
     }
 
-    @Test fun freeHashBearingLiteRow_hasNoPlaybackMutationDetailOrVideoControls() {
+    @Test fun freeHashBearingLiteRow_preservesQualifiedPlaybackAndBackendOnCategoryChanges() {
         render { _, _ -> success("free-lite") }
         submit("Q")
         compose.runOnIdle { preference.value = KugouBackendPreferenceState(KugouBackend.STANDARD, 8L) }
         compose.waitForIdle()
-        compose.onNodeWithText("仅支持查看").assertExists()
+        compose.onNodeWithText("播放全部").assertExists()
+        compose.onNodeWithContentDescription("播放free-lite").assertIsEnabled()
         compose.onNodeWithText("free-lite").performClick()
-        compose.onNodeWithText("播放全部").assertDoesNotExist()
-        compose.onAllNodes(hasContentDescription("更多操作", substring = true)).assertCountEquals(0)
-        compose.onNodeWithContentDescription("free-lite 不可播放").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("free-lite 不可播放")
-            .performSemanticsAction(SemanticsActions.OnClick) { it.invoke() }
-        compose.onAllNodes(hasContentDescription("打开歌手", substring = true)).assertCountEquals(0)
+        assertEquals(listOf("queue:LITE:0"), rootEvents.toList())
+        compose.onAllNodes(hasContentDescription("更多操作", substring = true)).assertCountEquals(1)
+        compose.onAllNodes(hasContentDescription("打开歌手", substring = true)).assertCountEquals(1)
         listOf("专辑", "歌单", "视频").forEach {
             compose.onAllNodesWithText(it)[0].performClick()
         }
         compose.onNodeWithText("free-lite").assertDoesNotExist()
         assertEquals(1, calls.size)
         assertEquals(listOf("albums:Q", "playlists:Q", "videos:Q"), categoryCalls.toList())
-        assertTrue(rootEvents.isEmpty())
+        assertEquals(listOf("queue:LITE:0"), rootEvents.toList())
     }
 
     @Test fun standardFourCategories_stillDispatchActualOwners() {

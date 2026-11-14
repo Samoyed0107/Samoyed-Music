@@ -1,6 +1,9 @@
 package com.wenking.samoyedmusic.feature.library.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,10 +22,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -234,31 +239,44 @@ internal fun LibrarySelectionMark(
     selected: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val selectedColor = Color(0xFF00A8FF)
-    val unselectedBg = Color(0xE6FFFFFF)
-    val unselectedBorder = Color(0xE6C7D9EB)
+    val progress by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = tween(135),
+        label = "selectionCheck",
+    )
+    val fill by animateColorAsState(
+        targetValue = if (selected) Color(0xFF00A8FF) else Color(0xE6FFFFFF),
+        animationSpec = tween(135),
+        label = "selectionFill",
+    )
+    val border by animateColorAsState(
+        targetValue = if (selected) Color.Transparent else Color(0xE6C7D9EB),
+        animationSpec = tween(135),
+        label = "selectionBorder",
+    )
 
-    Canvas(modifier.size(24.dp)) {
-        if (selected) {
-            drawCircle(selectedColor)
-            // Crisp white checkmark
+    Canvas(modifier.size(24.dp).graphicsLayer {
+        scaleX = .96f + .04f * progress
+        scaleY = .96f + .04f * progress
+    }) {
+        drawCircle(fill)
+        if (border.alpha > 0f) drawCircle(border, style = Stroke(width = 1.5.dp.toPx()))
+        if (progress > 0f) {
+            // Drawing follows the immediate selected state; only the visual opacity animates.
             drawLine(
-                color = Color.White,
+                color = Color.White.copy(alpha = progress),
                 start = Offset(size.width * .27f, size.height * .52f),
                 end = Offset(size.width * .44f, size.height * .68f),
                 strokeWidth = 2.dp.toPx(),
                 cap = StrokeCap.Round,
             )
             drawLine(
-                color = Color.White,
+                color = Color.White.copy(alpha = progress),
                 start = Offset(size.width * .44f, size.height * .68f),
                 end = Offset(size.width * .75f, size.height * .34f),
                 strokeWidth = 2.dp.toPx(),
                 cap = StrokeCap.Round,
             )
-        } else {
-            drawCircle(unselectedBg)
-            drawCircle(unselectedBorder, style = Stroke(width = 1.5.dp.toPx()))
         }
     }
 }

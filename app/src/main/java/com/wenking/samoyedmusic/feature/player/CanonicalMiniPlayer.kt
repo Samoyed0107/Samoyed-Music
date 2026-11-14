@@ -55,6 +55,9 @@ import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkIdentity
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
+import com.wenking.samoyedmusic.feature.player.motion.miniMotionCard
+import com.wenking.samoyedmusic.feature.player.motion.playerMotionArtwork
+import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkRequest
 import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.PlaybackMode
@@ -151,6 +154,7 @@ fun CanonicalMiniPlayer(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = outerPadding, vertical = 6.dp)
+                .miniMotionCard()
                 .shadow(12.dp, shape)
                 .clip(shape)
                 .then(playerSurfaceAction),
@@ -359,6 +363,7 @@ private fun MiniPlayerArtwork(song: PlaybackPresentation, size: Dp) {
     Box(
         modifier = Modifier
             .size(size)
+            .playerMotionArtwork(artworkIdentity, KcpRadii.sm, mini = true)
             .clip(RoundedCornerShape(KcpRadii.sm))
             .background(Brush.linearGradient(colors)),
         contentAlignment = Alignment.Center,
@@ -372,7 +377,7 @@ private fun MiniPlayerArtwork(song: PlaybackPresentation, size: Dp) {
         if (artworkModel != null) {
             key(artworkIdentity) {
                 AsyncImage(
-                    model = artworkModel,
+                    model = rememberPlayerArtworkRequest(artworkModel, artworkIdentity),
                     contentDescription = null,
                     modifier = Modifier.size(size),
                     contentScale = ContentScale.Crop,

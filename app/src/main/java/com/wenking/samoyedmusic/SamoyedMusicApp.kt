@@ -3,6 +3,12 @@ package com.wenking.samoyedmusic
 import android.app.Application
 import android.app.Activity
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,6 +46,10 @@ import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.feature.player.PlayerAppearance
+import com.wenking.samoyedmusic.feature.player.motion.PlayerMotionScene
+import com.wenking.samoyedmusic.feature.player.motion.PlayerMorphOverlay
+import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerMotion
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkIdentity
 import com.wenking.samoyedmusic.feature.player.PlayerAppearancePreferenceStore
 import com.wenking.samoyedmusic.core.navigation.AppDestination
 import com.wenking.samoyedmusic.core.navigation.KcpNavHost
@@ -1493,12 +1503,35 @@ fun SamoyedMusicApp(
         isImeVisible = isImeVisible,
         isCollectionSearchActive = collectionSearchPresentation.isActiveFor(currentRoute),
     )
+    val fullPlayerRoute = currentRoute == AppDestination.FullPlayer.route
+    val immersivePlayerRoute = currentRoute == AppDestination.ImmersiveLyrics.route
+    val playerMotion = rememberPlayerMotion(fullPlayerRoute, immersivePlayerRoute, showMiniPlayer)
+    val inVideoRoute = currentDestination in setOf(
+        AppDestination.VideoPlayback,
+        AppDestination.FullscreenVideoPlayback,
+        AppDestination.RemoteVideoPlayback,
+        AppDestination.RemoteFullscreenVideoPlayback,
+        AppDestination.DownloadedVideoPlayback,
+        AppDestination.DownloadedFullscreenVideoPlayback,
+    )
+    // Keep the MV-only enter transition briefly on return; audio Mini↔Full uses None.
+    var returningFromVideo by remember { mutableStateOf(false) }
+    LaunchedEffect(inVideoRoute) {
+        if (inVideoRoute) {
+            returningFromVideo = true
+        } else if (returningFromVideo) {
+            kotlinx.coroutines.delay(250L)
+            returningFromVideo = false
+        }
+    }
+    val miniVideoMotion = inVideoRoute || returningFromVideo
 
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = if (applePlayerChrome) Color(0xFF21363D) else KcpTheme.colors.background,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
+            PlayerMotionScene(playerMotion, fullPlayerRoute, immersivePlayerRoute) {
             Scaffold(
                 // Player artwork/ambient background must draw behind the transparent
                 // system status bar. Each player presentation protects its own
@@ -1521,10 +1554,19 @@ fun SamoyedMusicApp(
                     }
                 },
                 bottomBar = {
-                    if (showMiniPlayer) {
+                    AnimatedVisibility(
+                        visible = showMiniPlayer,
+                        enter = if (miniVideoMotion) slideInVertically(animationSpec = tween(200)) { it }
+                            else EnterTransition.None,
+                        exit = if (miniVideoMotion) slideOutVertically(animationSpec = tween(180)) { it }
+                            else ExitTransition.None,
+                    ) {
                         CanonicalMiniPlayer(
                             state = playerState,
-                            onOpenFullPlayer = navController::navigateToFullPlayer,
+                            onOpenFullPlayer = {
+                                playerMotion.open()
+                                navController.navigateToFullPlayer()
+                            },
                             onPlayPause = playerController::togglePlayPause,
                             onPrevious = {
                                 playbackSelectionGate.accept()
@@ -1753,7 +1795,9 @@ fun SamoyedMusicApp(
                     profileState = profileStateOwner.state,
                     listeningRankState = listeningRankStateOwner.stateFor(listeningRankAuthenticatedRequestContext),
                     onListeningRankLoad = { period ->
-                        if (listeningRankAuthenticatedRequestContext != null) listeningRankStateOwner.load(period)
+                        if (listeningRankAuthenticatedRequestContext != null) {
+                            listeningRankStateOwner.load(period, reuseCompleted = true)
+                        }
                     },
                     cloudReadState = cloudReadStateOwner.state,
                     cloudCapacityState = cloudCapacityStateOwner.state,
@@ -1932,6 +1976,17 @@ fun SamoyedMusicApp(
                         .padding(contentPadding),
                 )
             }
+
+            }
+            PlayerMorphOverlay(
+                motion = playerMotion,
+                fullRoute = fullPlayerRoute,
+                artworkIdentity = metadataArtworkIdentity(
+                    playerState.currentPresentation?.artworkSeed.orEmpty(),
+                    playerState.currentPresentation?.artworkUrl,
+                ),
+                apple = applePlayerChrome,
+            )
 
             PlaybackQueueOverlay(
                 isOpen = playerSidePane == PlayerSidePane.Queue,

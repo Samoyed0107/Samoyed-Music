@@ -1,4 +1,7 @@
 package com.wenking.samoyedmusic.feature.localmusic
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+
 
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 
@@ -228,7 +231,9 @@ fun LocalDownloadScreen(
     onConfirmLocalImports: (Set<MediaStoreAssetKey>) -> Unit = {},
 ) {
     var selectedSection by rememberSaveable { mutableStateOf(LocalDownloadSection.Local) }
-    var selectedCategory by rememberSaveable { mutableStateOf(LocalMediaCategory.Songs) }
+    val localPager = rememberPagerState(pageCount = { localMediaCategories(LocalDownloadSection.Local).size })
+    val downloadedPager = rememberPagerState(pageCount = { localMediaCategories(LocalDownloadSection.Downloaded).size })
+    val pagerState = if (selectedSection == LocalDownloadSection.Local) localPager else downloadedPager
     var searchState by remember { mutableStateOf(CollectionSearchState()) }
     var sortState by remember {
         mutableStateOf(CollectionSortState.create(localTrackSortOptions(LocalDownloadSection.Local)))
@@ -244,7 +249,13 @@ fun LocalDownloadScreen(
     }
 
     val availableCategories = localMediaCategories(selectedSection)
-    val activeCategory = normalizeLocalMediaCategory(selectedSection, selectedCategory)
+    val activeCategory = availableCategories[pagerState.settledPage]
+
+    LaunchedEffect(selectedSection, pagerState.settledPage) {
+        searchState = searchState.cancel()
+        selectionState = selectionState.exit()
+        sortExpanded = false
+    }
 
     LaunchedEffect(activeCategory) {
         if (activeCategory == LocalMediaCategory.Videos) {
@@ -336,7 +347,6 @@ fun LocalDownloadScreen(
                     selectedSection = selectedSection,
                     onSectionSelected = { section ->
                         selectedSection = section
-                        selectedCategory = normalizeLocalMediaCategory(section, selectedCategory)
                         resetSongModes()
                         sortState = CollectionSortState.create(localTrackSortOptions(section))
                     },
@@ -362,10 +372,10 @@ fun LocalDownloadScreen(
             val categoryTabs: @Composable () -> Unit = {
                 PadLibraryCategoryTabs(
                     items = availableCategories,
-                    selected = activeCategory,
+                    selected = availableCategories[pagerState.currentPage],
                     label = LocalMediaCategory::label,
                     onSelected = { category ->
-                        selectedCategory = category
+                        operationScope.launch { pagerState.animateScrollToPage(availableCategories.indexOf(category)) }
                         resetSongModes()
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -381,7 +391,18 @@ fun LocalDownloadScreen(
             } else {
                 null
             }
-            when (activeCategory) {
+            Column(Modifier.fillMaxSize()) {
+                header()
+                categoryTabs()
+                // Local has 3 pages; Downloaded has 2. Do not reuse the
+                // previous section's LazyLayoutPager key/index map.
+                key(selectedSection) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    key = { availableCategories[it].name },
+                ) { page ->
+            when (availableCategories[page]) {
                 LocalMediaCategory.Songs -> LocalSongsContent(
                         tracks = visibleTracks,
                         activeDownloads = activeDownloads,
@@ -440,8 +461,8 @@ fun LocalDownloadScreen(
                         },
                     onVideoClick = onVideoClick,
                     onActiveDownloadAction = downloadLibrary::performActiveDownloadAction,
-                    header = header,
-                    categoryTabs = categoryTabs,
+                    header = {},
+                    categoryTabs = {},
                     footer = footer,
                     columnPolicy = songColumnPolicy,
                     modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
@@ -449,16 +470,16 @@ fun LocalDownloadScreen(
                 LocalMediaCategory.Artists -> LocalArtistsBrowse(
                     artists = groupLocalArtists(localTracks),
                     onArtistSelected = onLocalArtistSongs,
-                    header = header,
-                    categoryTabs = categoryTabs,
+                    header = {},
+                    categoryTabs = {},
                     footer = footer,
                     modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
                 )
                 LocalMediaCategory.Albums -> LocalAlbumsBrowse(
                     albums = groupLocalAlbums(localTracks),
                     onAlbumSelected = onLocalAlbumSongs,
-                    header = header,
-                    categoryTabs = categoryTabs,
+                    header = {},
+                    categoryTabs = {},
                     footer = footer,
                     modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
                 )
@@ -468,10 +489,13 @@ fun LocalDownloadScreen(
                     onPause = onVideoDownloadPause,
                     onResume = onVideoDownloadResume,
                     onCancel = onVideoDownloadCancel,
-                    header = header,
-                    categoryTabs = categoryTabs,
+                    header = {},
+                    categoryTabs = {},
                     modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
                 )
+            }
+                }
+                }
             }
         }
         LocalPageMoreSurface(

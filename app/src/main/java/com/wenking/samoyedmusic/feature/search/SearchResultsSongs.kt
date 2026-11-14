@@ -1,4 +1,8 @@
 package com.wenking.samoyedmusic.feature.search
+import androidx.compose.foundation.selection.selectable
+import com.wenking.samoyedmusic.core.design.MeasuredSelection
+import com.wenking.samoyedmusic.core.design.selectionLabelColor
+
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -81,28 +85,16 @@ internal fun SearchResultTabs(
     onCategorySelected: (SearchResultCategory) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp)
-            .height(36.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        Row(
-            modifier = Modifier
-                .widthIn(max = 480.dp)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            visibleSearchResultCategories.forEach { category ->
-                ResultTabLabel(
-                    category = category,
-                    selected = category == selectedCategory,
-                    enabled = category in enabledCategories,
-                    onClick = { onCategorySelected(category) },
-                )
+    Row(modifier.fillMaxWidth().padding(top = 8.dp).height(36.dp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.Bottom) {
+        MeasuredSelection(selectedCategory, Modifier.widthIn(max = 480.dp).fillMaxWidth(),
+            indicatorHeight = 2.dp, bottomInset = (-6).dp) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.Bottom) {
+                visibleSearchResultCategories.forEach { category ->
+                    ResultTabLabel(category, category == selectedCategory, category in enabledCategories,
+                        { onCategorySelected(category) }, Modifier.selectionTarget(category))
+                }
             }
         }
     }
@@ -110,44 +102,17 @@ internal fun SearchResultTabs(
 
 @Composable
 private fun ResultTabLabel(
-    category: SearchResultCategory,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
+    category: SearchResultCategory, selected: Boolean, enabled: Boolean, onClick: () -> Unit,
+    modifier: Modifier,
 ) {
-    Column(
-        modifier = Modifier
-            .width(64.dp)
-            .fillMaxHeight()
-            .then(
-                if (enabled) {
-                    Modifier.clickable(role = Role.Tab, onClick = onClick)
-                } else {
-                    Modifier
-                },
-            ),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Bottom,
-    ) {
-        Text(
-            text = category.label,
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontSize = 13.sp,
-                lineHeight = 17.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            ),
-            color = if (selected) Color(0xFF00A8FF) else Color(0xFF64748B),
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Box(
-            modifier = Modifier
-                .width(14.dp)
-                .height(2.dp)
-                .clip(RoundedCornerShape(1.dp))
-                .background(
-                    if (selected) Color(0xFF00A8FF) else Color.Transparent,
-                ),
-        )
+    Column(Modifier.width(64.dp).fillMaxHeight()
+        .selectable(selected, enabled = enabled, role = Role.Tab, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+        Text(category.label, modifier = modifier, style = MaterialTheme.typography.titleMedium.copy(
+            fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium),
+            color = selectionLabelColor(selected, Color(0xFF00A8FF), Color(0xFF64748B)))
+        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.width(14.dp).height(2.dp))
     }
 }
 

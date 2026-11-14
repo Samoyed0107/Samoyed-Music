@@ -1,4 +1,7 @@
 package com.wenking.samoyedmusic.feature.recent
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -116,7 +119,9 @@ fun RecentPlaybackScreen(
         }
     }
     val productionByKey = remember(projection.songs) { projection.songs.associateBy(ProductionRecentSongEntry::key) }
-    var selectedCategory by rememberSaveable { mutableStateOf(RecentPlaybackCategory.Songs) }
+    val pagerState = rememberPagerState(pageCount = { RecentPlaybackCategory.entries.size })
+    val selectedCategory = RecentPlaybackCategory.entries[pagerState.settledPage]
+    val pagerScope = rememberCoroutineScope()
     var songsState by remember { mutableStateOf(RecentSongsCollectionState()) }
     var sortExpanded by remember { mutableStateOf(false) }
     val songsVisible = selectedCategory == RecentPlaybackCategory.Songs
@@ -151,6 +156,10 @@ fun RecentPlaybackScreen(
         )
     }
 
+    LaunchedEffect(pagerState.settledPage) {
+        sortExpanded = false
+        songsState = songsState.cancelSearch().exitSelection()
+    }
     Box(modifier.fillMaxSize().background(KcpTheme.colors.background)) {
         RecentBackground(Modifier.fillMaxSize())
         KcpPage(contentLane = KcpContentLane.Library) {
@@ -158,17 +167,25 @@ fun RecentPlaybackScreen(
             val categoryTabs: @Composable () -> Unit = {
                 PadLibraryCategoryTabs(
                     items = RecentPlaybackCategory.entries,
-                    selected = selectedCategory,
+                    selected = RecentPlaybackCategory.entries[pagerState.currentPage],
                     label = RecentPlaybackCategory::label,
-                    onSelected = {
+                    onSelected = { category ->
                         sortExpanded = false
                         songsState = songsState.cancelSearch().exitSelection()
-                        selectedCategory = it
+                        pagerScope.launch { pagerState.animateScrollToPage(category.ordinal) }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (selectedCategory == RecentPlaybackCategory.Songs) {
+            Column(Modifier.fillMaxSize()) {
+                header()
+                categoryTabs()
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    key = { RecentPlaybackCategory.entries[it].name },
+                ) { page ->
+            if (RecentPlaybackCategory.entries[page] == RecentPlaybackCategory.Songs) {
                 RecentSongsContent(
                         state = songsState,
                         entries = entries,
@@ -184,21 +201,23 @@ fun RecentPlaybackScreen(
                         downloadLibrary = downloadLibrary,
                         onAddToPlaylist = onAddToPlaylist,
                         onVideoSelected = onVideoSelected,
-                    header = header,
-                    categoryTabs = categoryTabs,
+                    header = {},
+                    categoryTabs = {},
                     modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
                 )
             } else {
                 RecentBrowseContent(
-                    category = selectedCategory,
+                    category = RecentPlaybackCategory.entries[page],
                     projection = projection,
                     onPlaylistSelected = onPlaylistSelected,
                     onAlbumSelected = onAlbumSelected,
                     onVideoSelected = onVideoSelected,
-                    header = header,
-                    categoryTabs = categoryTabs,
+                    header = {},
+                    categoryTabs = {},
                     modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
                 )
+            }
+                }
             }
         }
     }

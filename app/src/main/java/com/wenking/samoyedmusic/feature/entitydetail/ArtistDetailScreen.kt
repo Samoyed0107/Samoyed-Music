@@ -1,4 +1,7 @@
 package com.wenking.samoyedmusic.feature.entitydetail
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -41,6 +44,7 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
+import kotlinx.coroutines.launch
 
 enum class ArtistDetailTab(val label: String) { Songs("歌曲"), Albums("专辑"), Videos("视频"), Details("详情") }
 
@@ -86,7 +90,9 @@ fun ArtistDetailScreen(
     onLoadMoreSongs: (() -> Unit)? = null,
     onLoadMoreAlbums: (() -> Unit)? = null,
 ) {
-    var tab by rememberSaveable(detail.id) { mutableStateOf(ArtistDetailTab.Songs) }
+    val pagerState = rememberPagerState(pageCount = { ArtistDetailTab.entries.size })
+    val tab = ArtistDetailTab.entries[pagerState.settledPage]
+    val pagerScope = rememberCoroutineScope()
     var introductionExpanded by rememberSaveable(detail.id) { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     val providerTruthState = rememberProviderSongTruthForSongs(detail.songs)
@@ -168,8 +174,7 @@ fun ArtistDetailScreen(
     }
     KcpPage(modifier, KcpContentLane.Library) {
         DetailAtmosphere(Modifier.matchParentSize())
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = KcpSpacing.xs, bottom = 96.dp)) {
-            item("artist-header") {
+        Column(Modifier.fillMaxSize()) {
                 ArtistHeroIdentityHeader(
                     detail = detail,
                     isFavorite = isFavorite,
@@ -179,10 +184,13 @@ fun ArtistDetailScreen(
                     onMoreClick = { notice = "暂无更多可用操作" },
                 )
                 DetailNotice(notice)
-            }
-            stickyHeader("artist-tabs") {
                 Column(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {
-                    ArtistDetailTabsBar(selectedTab = tab, onTabSelected = { tab = it })
+                    ArtistDetailTabsBar(
+                        selectedTab = ArtistDetailTab.entries[pagerState.currentPage],
+                        onTabSelected = { target ->
+                            pagerScope.launch { pagerState.animateScrollToPage(target.ordinal) }
+                        },
+                    )
                     if (tab == ArtistDetailTab.Songs) {
                         val playAllPreparing = playAllStatus is ArtistPlayAllStatus.Preparing
                         val playAllFailed = playAllStatus is ArtistPlayAllStatus.Error
@@ -217,8 +225,16 @@ fun ArtistDetailScreen(
                         DetailSongTableHeader()
                     }
                 }
-            }
-            when (tab) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                key = { ArtistDetailTab.entries[it].name },
+            ) { page ->
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = KcpSpacing.xs, bottom = 96.dp),
+                ) {
+            when (ArtistDetailTab.entries[page]) {
                 ArtistDetailTab.Songs -> {
                     // Base songs stay visible during optional row enrichment.
                     itemsIndexed(detail.songs, key = { index, song -> "${song.id}#$index" }) { index, song ->
@@ -404,6 +420,8 @@ fun ArtistDetailScreen(
                                 .isExpanded
                         },
                     )
+                }
+            }
                 }
             }
         }

@@ -1,6 +1,13 @@
 package com.wenking.samoyedmusic.feature.settings
 
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import com.wenking.samoyedmusic.core.design.selectionDirection
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -42,6 +49,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val categoryScrollStates = rememberSaveableStateHolder()
     var activeChoiceName by rememberSaveable { mutableStateOf<String?>(null) }
     val activeChoice = activeChoiceName?.let { name ->
         SettingsControl.entries.firstOrNull { it.name == name }
@@ -71,22 +79,26 @@ fun SettingsScreen(
                         },
                         modifier = Modifier.width(240.dp),
                     )
-                    Crossfade(
+                    AnimatedContent(
                         targetState = state.selectedCategory,
-                        animationSpec = tween(
-                            durationMillis = 180, // Figma 180ms Smart Animate Ease Out
-                            easing = FastOutSlowInEasing,
-                        ),
+                        transitionSpec = {
+                            val direction = selectionDirection(SettingsCategory.frozenOrder, initialState, targetState)
+                            (slideInVertically(tween(180, easing = FastOutSlowInEasing)) { direction * it / 12 } +
+                                fadeIn(tween(180))).togetherWith(
+                                slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { -direction * it / 12 } +
+                                    fadeOut(tween(120)))
+                        },
                         label = "SettingsCategoryContentTransition",
                         modifier = Modifier
                             .weight(1f)
                             .padding(start = KcpSpacing.lg),
                     ) { targetCategory ->
+                        categoryScrollStates.SaveableStateProvider(targetCategory) {
                         SettingsContentPanel(
                             state = state.copy(selectedCategory = targetCategory),
                             activeChoice = activeChoice,
                             onControlActivated = { control ->
-                                when (control.interaction) {
+                                if (targetCategory == state.selectedCategory) when (control.interaction) {
                                     SettingsControlInteraction.Toggle -> onAction(SettingsAction.Toggle(control))
                                     SettingsControlInteraction.Choice -> activeChoiceName = control.name
                                     SettingsControlInteraction.Navigation -> onNavigate(control)
@@ -96,12 +108,13 @@ fun SettingsScreen(
                                 }
                             },
                             onChoiceSelected = { control, optionId ->
-                                onAction(SettingsAction.SelectChoice(control, optionId))
+                                if (targetCategory == state.selectedCategory) onAction(SettingsAction.SelectChoice(control, optionId))
                                 activeChoiceName = null
                             },
                             onChoiceDismissed = { activeChoiceName = null },
                             modifier = Modifier.fillMaxSize(),
                         )
+                        }
                     }
                 }
             }

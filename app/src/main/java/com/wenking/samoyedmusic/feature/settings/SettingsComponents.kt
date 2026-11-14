@@ -1,4 +1,28 @@
 package com.wenking.samoyedmusic.feature.settings
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -76,41 +100,88 @@ internal fun SettingsAmbientBackground(modifier: Modifier = Modifier) {
 
 @Composable
 internal fun SettingsCategoryNavigation(
-    categories: List<SettingsCategory>,
-    selectedCategory: SettingsCategory,
-    onCategorySelected: (SettingsCategory) -> Unit,
-    modifier: Modifier = Modifier,
+    categories: List<SettingsCategory>, selectedCategory: SettingsCategory,
+    onCategorySelected: (SettingsCategory) -> Unit, modifier: Modifier = Modifier,
 ) {
-    val containerShape = RoundedCornerShape(24.dp) // Figma 48px at 2.25x density
-    Surface(
-        shape = containerShape,
-        color = Color(0x9EFFFFFF), // Figma #FFFFFF9E (Milky Glass 0.62 alpha)
-        border = BorderStroke(1.dp, Color(0x8CFFFFFF)), // Figma #FFFFFF8C (subtle ice-white stroke)
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
-        modifier = modifier
-            .fillMaxHeight()
-            .shadow(
-                elevation = 1.dp,
-                shape = containerShape,
-                clip = false,
-                spotColor = Color(0x060D1729),
-                ambientColor = Color(0x060D1729),
-            ),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 16.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            categories.forEach { category ->
-                SettingsCategoryItem(
-                    category = category,
-                    selected = category == selectedCategory,
-                    onClick = { onCategorySelected(category) },
-                )
+    val containerShape = RoundedCornerShape(24.dp)
+    val scroll = rememberScrollState()
+    val measured = remember { mutableStateMapOf<SettingsCategory, Rect>() }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var preview by remember { mutableStateOf<SettingsDragPreview?>(null) }
+    val currentSelection by rememberUpdatedState(selectedCategory)
+    val currentCommit by rememberUpdatedState(onCategorySelected)
+    val bounds = measured.mapValues { it.value.translate(-origin) }
+    val currentBounds by rememberUpdatedState(bounds)
+    LaunchedEffect(selectedCategory, categories) { preview = null }
+    Surface(shape = containerShape, color = Color(0x9EFFFFFF),
+        border = BorderStroke(1.dp, Color(0x8CFFFFFF)), shadowElevation = 0.dp, tonalElevation = 0.dp,
+        modifier = modifier.fillMaxHeight().shadow(1.dp, containerShape, clip = false,
+            spotColor = Color(0x060D1729), ambientColor = Color(0x060D1729))) {
+        Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }
+            .pointerInput(categories) {
+                // Dragging the selected pill selects; the rest of the rail still scrolls normally.
+                // Initial-pass consumption after vertical slop prevents verticalScroll stealing this drag.
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val selectedBounds = currentBounds[currentSelection]
+                    if (selectedBounds == null || !selectedBounds.contains(down.position)) return@awaitEachGesture
+                    val pending = beginSettingsDrag(currentSelection, down.position.y, currentBounds)
+                        ?: return@awaitEachGesture
+                    var dragging = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed) break
+                            if (!change.pressed) {
+                                if (dragging) {
+                                    val released = moveSettingsDrag(preview ?: pending, change.position.y, currentBounds)
+                                    finishSettingsDrag(released, cancelled = false)?.let { target ->
+                                        if (target != currentSelection) currentCommit(target)
+                                    }
+                                    change.consume()
+                                }
+                                break
+                            }
+                            val delta = change.position - down.position
+                            if (!dragging && abs(delta.x) > viewConfiguration.touchSlop && abs(delta.x) > abs(delta.y)) break
+                            if (dragging || (abs(delta.y) > viewConfiguration.touchSlop && abs(delta.y) >= abs(delta.x))) {
+                                dragging = true
+                                preview = moveSettingsDrag(preview ?: pending, change.position.y, currentBounds)
+                                change.consume()
+                            }
+                        }
+                    } finally {
+                        // CANCEL, lost pointer, disposal and normal release all return the decoration to truth.
+                        preview = null
+                    }
+                }
+            }) {
+            val highlighted = preview?.hovered ?: selectedCategory
+            val item = bounds[highlighted]
+            if (item != null) {
+                val shape = RoundedCornerShape(16.dp)
+                val targetTop = preview?.let { it.centerY - item.height / 2f } ?: item.top
+                val top by animateFloatAsState(targetTop,
+                    if (preview != null) snap() else spring(dampingRatio = .86f, stiffness = 420f), label = "settingsHighlightY")
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                Box(Modifier.offset { IntOffset(item.left.roundToInt(), top.roundToInt()) }
+                    .size(with(density) { item.width.toDp() }, with(density) { item.height.toDp() })
+                    .shadow(2.dp, shape, clip = false, spotColor = Color(0x1400A8F5), ambientColor = Color(0x1400A8F5))
+                    .background(Color.White, shape).border(1.dp, Color(0x4240BFFA), shape))
+            }
+            Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 16.dp)
+                .verticalScroll(scroll, enabled = preview == null), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                categories.forEach { category ->
+                    SettingsCategoryItem(category, category == selectedCategory,
+                        focused = preview?.hovered == category,
+                        onClick = { currentCommit(category) },
+                        modifier = Modifier.onGloballyPositioned {
+                            val position = it.positionInRoot()
+                            measured[category] = Rect(position.x, position.y,
+                                position.x + it.size.width, position.y + it.size.height)
+                        })
+                }
             }
         }
     }
@@ -118,69 +189,23 @@ internal fun SettingsCategoryNavigation(
 
 @Composable
 private fun SettingsCategoryItem(
-    category: SettingsCategory,
-    selected: Boolean,
-    onClick: () -> Unit,
+    category: SettingsCategory, selected: Boolean, focused: Boolean,
+    onClick: () -> Unit, modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(16.dp) // Figma 36px at 2.25x
-    val transitionDuration = 180 // Figma 180ms Smart Animate transition
-
-    val backgroundColor by animateColorAsState(
-        targetValue = if (selected) Color(0xBDFFFFFF) else Color.Transparent,
-        animationSpec = tween(durationMillis = transitionDuration, easing = FastOutSlowInEasing),
-        label = "TabBgColor",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (selected) Color(0x4240BFFA) else Color.Transparent,
-        animationSpec = tween(durationMillis = transitionDuration, easing = FastOutSlowInEasing),
-        label = "TabBorderColor",
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) Color(0xFF00A8F5) else Color(0xFF64748B),
-        animationSpec = tween(durationMillis = transitionDuration, easing = FastOutSlowInEasing),
-        label = "TabContentColor",
-    )
-
-    val shadowModifier = if (selected) {
-        Modifier.shadow(
-            elevation = 2.dp,
-            shape = shape,
-            spotColor = Color(0x1400A8F5),
-            ambientColor = Color(0x1400A8F5),
-        )
-    } else {
-        Modifier
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .clip(shape)
-            .then(shadowModifier)
-            .background(backgroundColor, shape)
-            .border(1.dp, borderColor, shape)
-            .clickable(role = Role.Tab, onClick = onClick)
-            .semantics {
-                role = Role.Tab
-                this.selected = selected
-                contentDescription = "设置分类：${category.label}"
-            }
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        SettingsCategoryIcon(
-            category = category,
-            tint = contentColor,
-            modifier = Modifier.size(22.dp),
-        )
-        Text(
-            text = category.label,
-            fontSize = 17.sp,
-            color = contentColor,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-        )
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) .96f else if (focused) 1.03f else 1f,
+        spring(dampingRatio = .78f, stiffness = 420f), label = "settingsCategoryScale")
+    val contentColor by animateColorAsState(if (selected || focused) Color(0xFF00A8F5) else Color(0xFF64748B),
+        tween(180, easing = FastOutSlowInEasing), label = "TabContentColor")
+    Row(modifier.fillMaxWidth().height(52.dp).graphicsLayer { scaleX = scale; scaleY = scale }
+        .clip(RoundedCornerShape(16.dp))
+        .clickable(interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick)
+        .semantics { role = Role.Tab; this.selected = selected; contentDescription = "设置分类：${category.label}" }
+        .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        SettingsCategoryIcon(category, contentColor, Modifier.size(22.dp))
+        Text(category.label, fontSize = 17.sp, color = contentColor, fontWeight = FontWeight.Medium)
     }
 }
 

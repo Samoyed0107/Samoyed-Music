@@ -6,6 +6,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -62,6 +64,29 @@ class DownloadedVideoComposeBehaviorTest {
     private val playerState = FakePlayerController(emptyList()).state
     private val externalLibrary = Stage1ExternalLocalLibraryState()
     private val downloadLibrary = emptyDownloadLibrary()
+
+    @Test
+    fun changingFromThreeLocalPagesToTwoDownloadPagesDoesNotReuseStalePagerKeyIndex() {
+        composeRule.setContent {
+            screen(VideoDownloadLibraryState.Empty, onVideoClick = {})
+        }
+
+        // Regression for the real Pad crash: a cached 3-page local pager
+        // previously requested index 2 against Downloaded's 2-page key list.
+        composeRule.onNodeWithText("下载").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("视频").assertExists()
+        composeRule.onNodeWithText("本地").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("专辑").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("下载").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("视频").assertExists()
+        composeRule.onNodeWithText("本地").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("专辑").assertExists()
+    }
 
     @Test
     fun activeOnlyManagerIsNotEmptyAndDispatchesExactPauseResumeCancelO1() {
@@ -129,7 +154,10 @@ class DownloadedVideoComposeBehaviorTest {
 
         openDownloadedVideos()
         rows.forEach { row ->
-            composeRule.onNode(hasScrollAction())
+            // The screen now has a horizontal pager and a vertical video list.
+            composeRule.onNode(
+                hasScrollAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange),
+            )
                 .performScrollToNode(hasText(row.operationId.value, substring = true))
             composeRule.onNodeWithText(row.operationId.value, substring = true)
                 .performTouchInput { click() }

@@ -207,7 +207,9 @@ class DownloadedVideoGraphBehaviorTest {
 
         composeRule.mainClock.advanceTimeBy(2_900L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
 
         tapBarePlaybackArea()
         settleComposeFrame()
@@ -217,7 +219,9 @@ class DownloadedVideoGraphBehaviorTest {
         composeRule.onNodeWithContentDescription("暂停视频").assertExists()
         composeRule.mainClock.advanceTimeBy(200L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
     }
 
     @Test
@@ -276,7 +280,9 @@ class DownloadedVideoGraphBehaviorTest {
 
         composeRule.mainClock.advanceTimeBy(2_900L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("视频播放区域").performClick()
         settleComposeFrame()
         composeRule.onNodeWithContentDescription("暂停视频").assertExists()

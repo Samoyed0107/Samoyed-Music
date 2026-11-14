@@ -186,7 +186,7 @@ fun RemoteSingleVideoPlaybackScreen(
             verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().videoRouteChromeEntrance(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -263,7 +263,7 @@ fun RemoteSingleVideoPlaybackScreen(
                                 }
                             },
                             onShare = onShare,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().videoRouteChromeEntrance(),
                         )
                         if (downloadOwner?.state?.phase == VideoDownloadProductPhase.ChoosingRendition) {
                             VideoDownloadRenditionChooser(

@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.library.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -363,11 +365,24 @@ fun LibrarySongRow(
         else -> "播放$title"
     }
     val rowShape = RoundedCornerShape(8.dp)
-    val rowBackground = when {
-        selection?.selected == true -> KcpTheme.colors.accentSoft.copy(alpha = 0.38f)
-        selection == null && isCurrentSong -> Color(0xFFF0F9FF).copy(alpha = 0.95f)
-        else -> Color.Transparent
-    }
+    val rowBackground by animateColorAsState(
+        targetValue = when {
+            selection?.selected == true -> KcpTheme.colors.accentSoft.copy(alpha = 0.38f)
+            selection == null && isCurrentSong -> Color(0xFFF0F9FF).copy(alpha = 0.95f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(150),
+        label = "songRowBackground",
+    )
+    val currentTitleColor by animateColorAsState(
+        targetValue = when {
+            selection?.selected == true -> Color(0xFF164E69)
+            isCurrentSong -> Color(0xFF1B4057)
+            else -> KcpTheme.colors.textPrimary
+        },
+        animationSpec = tween(150),
+        label = "songRowTitle",
+    )
     val paddedIndex = rowNumber.toString().padStart(2, '0')
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -462,7 +477,7 @@ fun LibrarySongRow(
                                     modifier = Modifier.weight(1f, fill = false),
                                     color = if (!playbackEnabled && dimTitleWhenPlaybackUnavailable) {
                                         KcpTheme.colors.textSecondary
-                                    } else KcpTheme.colors.textPrimary,
+                                    } else currentTitleColor,
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         fontSize = 13.sp,
                                         lineHeight = 17.sp,
@@ -513,7 +528,7 @@ fun LibrarySongRow(
                                     color = when {
                                         !playbackEnabled && dimTitleWhenPlaybackUnavailable -> KcpTheme.colors.textSecondary
                                         librarySongTitleUsesAccent(isCurrentSong) -> KcpTheme.colors.accent
-                                        else -> KcpTheme.colors.textPrimary
+                                        else -> currentTitleColor
                                     },
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         fontSize = 13.sp,

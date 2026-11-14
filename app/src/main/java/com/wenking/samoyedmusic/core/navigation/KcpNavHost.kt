@@ -3,6 +3,8 @@ package com.wenking.samoyedmusic.core.navigation
 import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 
 import android.app.Activity
 import android.content.pm.PackageManager
@@ -15,6 +17,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import com.wenking.samoyedmusic.feature.player.motion.PlayerMotionDestination
+import com.wenking.samoyedmusic.feature.player.motion.playerSpaceEnter
+import com.wenking.samoyedmusic.feature.player.motion.playerSpaceExit
+import com.wenking.samoyedmusic.core.design.tabContentMotion
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -105,12 +111,14 @@ import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.feature.favorite.AccountFavoriteCategory
 import com.wenking.samoyedmusic.feature.favorite.AccountFavoriteCategoryTabs
 import com.wenking.samoyedmusic.feature.favorite.AccountFavoritesRelationshipContent
+import com.wenking.samoyedmusic.feature.favorite.AccountFavoritesRelationshipCache
 import com.wenking.samoyedmusic.feature.favorite.AccountPurchasedCategory
 import com.wenking.samoyedmusic.feature.favorite.AccountPurchasedCategoryTabs
 import com.wenking.samoyedmusic.feature.favorite.FavoriteCollectionSegment
 import com.wenking.samoyedmusic.feature.favorite.PadFavoritesHeader
 import com.wenking.samoyedmusic.feature.favorite.PadFavoritesSongsView
 import com.wenking.samoyedmusic.feature.favorite.PadPurchasedContent
+import com.wenking.samoyedmusic.feature.favorite.rememberPurchasedCatalogState
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginScreen
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginStateOwner
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState
@@ -810,8 +818,24 @@ fun KcpNavHost(
         navController = navController,
         startDestination = AppDestination.Discover.route,
         modifier = modifier,
+        enterTransition = { rootMediaEnter(initialState.destination.route, targetState.destination.route) },
+        exitTransition = { rootMediaExit(initialState.destination.route, targetState.destination.route) },
+        popEnterTransition = { rootSideSwipePopEnter(initialState.destination.route, targetState.destination.route) },
+        popExitTransition = {
+            rootSideSwipePopExit(
+                initialState.destination.route,
+                targetState.destination.route,
+                isPad = playerConfiguration.smallestScreenWidthDp >= 600,
+            )
+        },
     ) {
-        composable(AppDestination.Discover.route) {
+        composable(
+            AppDestination.Discover.route,
+            enterTransition = { primaryTabEnter(initialState.destination.route, targetState.destination.route) },
+            exitTransition = { primaryTabExit(initialState.destination.route, targetState.destination.route) },
+            popEnterTransition = { primaryTabEnter(initialState.destination.route, targetState.destination.route) },
+            popExitTransition = { primaryTabExit(initialState.destination.route, targetState.destination.route) },
+        ) {
             val landingOwner: DiscoverLandingProviderStateOwner = viewModel()
             val playlistOwner: DiscoverPlaylistRecommendationStateOwner = viewModel()
             LaunchedEffect(landingOwner) { landingOwner.ensureLoaded() }
@@ -960,7 +984,13 @@ fun KcpNavHost(
                 },
             )
         }
-        composable(AppDestination.Library.route) {
+        composable(
+            AppDestination.Library.route,
+            enterTransition = { primaryTabEnter(initialState.destination.route, targetState.destination.route) },
+            exitTransition = { primaryTabExit(initialState.destination.route, targetState.destination.route) },
+            popEnterTransition = { primaryTabEnter(initialState.destination.route, targetState.destination.route) },
+            popExitTransition = { primaryTabExit(initialState.destination.route, targetState.destination.route) },
+        ) {
             LibraryScreen(
                 sessionState = selectedAccountSessionState,
                 accountIdentity = authenticatedAccountIdentity,
@@ -1113,11 +1143,12 @@ fun KcpNavHost(
         }
         composable(
             route = AppDestination.FullPlayer.route,
-            enterTransition = { EnterTransition.None },
-            exitTransition = { ExitTransition.None },
-            popEnterTransition = { EnterTransition.None },
-            popExitTransition = { ExitTransition.None },
+            enterTransition = { playerSpaceEnter(initialState.destination.route, targetState.destination.route) },
+            exitTransition = { playerSpaceExit(initialState.destination.route, targetState.destination.route) },
+            popEnterTransition = { playerSpaceEnter(initialState.destination.route, targetState.destination.route) },
+            popExitTransition = { playerSpaceExit(initialState.destination.route, targetState.destination.route) },
         ) {
+            PlayerMotionDestination {
             if (playerAppearanceForRenderer == PlayerAppearance.AppleMusic) {
             ApplePadPlayerScreen(
                 surface = PlayerSurface.Standard,
@@ -1176,13 +1207,14 @@ fun KcpNavHost(
                 onQueue = onPlayerQueue,
             )
             }
+            }
         }
         composable(
             route = AppDestination.ImmersiveLyrics.route,
-            enterTransition = { EnterTransition.None },
-            exitTransition = { ExitTransition.None },
-            popEnterTransition = { EnterTransition.None },
-            popExitTransition = { ExitTransition.None },
+            enterTransition = { playerSpaceEnter(initialState.destination.route, targetState.destination.route) },
+            exitTransition = { playerSpaceExit(initialState.destination.route, targetState.destination.route) },
+            popEnterTransition = { playerSpaceEnter(initialState.destination.route, targetState.destination.route) },
+            popExitTransition = { playerSpaceExit(initialState.destination.route, targetState.destination.route) },
         ) {
             if (playerAppearanceForRenderer == PlayerAppearance.AppleMusic) {
             ApplePadPlayerScreen(
@@ -1302,12 +1334,22 @@ fun KcpNavHost(
                 var selectedCollection by rememberSaveable {
                     mutableStateOf(FavoriteCollectionSegment.Favorites)
                 }
-                var favoriteCategory by remember(favoritesPresentationScope) {
-                    mutableStateOf(AccountFavoriteCategory.Songs)
-                }
-                var purchasedCategory by remember(favoritesPresentationScope) {
-                    mutableStateOf(AccountPurchasedCategory.Albums)
-                }
+                val favoritePagerState = rememberPagerState(
+                    pageCount = { AccountFavoriteCategory.entries.size },
+                )
+                val favoritePagerScope = rememberCoroutineScope()
+                val favoriteRelationshipCache = remember(
+                    favoritesPresentationScope,
+                    artistFollowContext?.sessionGeneration,
+                    artistFollowContext?.sessionNamespace,
+                ) { AccountFavoritesRelationshipCache() }
+                val purchasedPagerState = rememberPagerState(
+                    pageCount = { AccountPurchasedCategory.entries.size },
+                )
+                val purchasedCatalog = rememberPurchasedCatalogState(
+                    artistFollowContext,
+                    selectedCollection == FavoriteCollectionSegment.Purchased,
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1321,22 +1363,36 @@ fun KcpNavHost(
                     when (selectedCollection) {
                         FavoriteCollectionSegment.Favorites -> {
                             AccountFavoriteCategoryTabs(
-                                selected = favoriteCategory,
-                                onSelected = { favoriteCategory = it },
+                                selected = AccountFavoriteCategory.entries[favoritePagerState.currentPage],
+                                onSelected = { category ->
+                                    favoritePagerScope.launch {
+                                        favoritePagerState.animateScrollToPage(category.ordinal)
+                                    }
+                                },
                             )
                         }
                         FavoriteCollectionSegment.Purchased -> {
                             AccountPurchasedCategoryTabs(
-                                selected = purchasedCategory,
-                                onSelected = { purchasedCategory = it },
+                                selected = AccountPurchasedCategory.entries[purchasedPagerState.currentPage],
+                                onSelected = { category ->
+                                    favoritePagerScope.launch {
+                                        purchasedPagerState.animateScrollToPage(category.ordinal)
+                                    }
+                                },
                             )
                         }
                     }
                     Box(Modifier.weight(1f)) {
                         if (selectedCollection == FavoriteCollectionSegment.Purchased) {
+                            HorizontalPager(
+                                state = purchasedPagerState,
+                                modifier = Modifier.fillMaxSize(),
+                                key = { AccountPurchasedCategory.entries[it].name },
+                            ) { page ->
                             PadPurchasedContent(
-                                selectedCategory = purchasedCategory,
+                                selectedCategory = AccountPurchasedCategory.entries[page],
                                 context = artistFollowContext,
+                                catalogState = purchasedCatalog,
                                 playerState = playerState,
                                 onPlayQueue = { songs, index ->
                                     val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
@@ -1371,11 +1427,20 @@ fun KcpNavHost(
                                 },
                                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                             )
-                        } else if (favoriteCategory != AccountFavoriteCategory.Songs) {
+                            }
+                        } else {
+                            HorizontalPager(
+                                state = favoritePagerState,
+                                modifier = Modifier.fillMaxSize(),
+                                key = { AccountFavoriteCategory.entries[it].name },
+                            ) { page ->
+                            val favoriteCategory = AccountFavoriteCategory.entries[page]
+                            if (favoriteCategory != AccountFavoriteCategory.Songs) {
                             AccountFavoritesRelationshipContent(
                                 selected = favoriteCategory,
                                 backend = selectedAccountBackend,
                                 context = artistFollowContext,
+                                cache = favoriteRelationshipCache,
                                 savedPlaylists = accountLibraryContent?.saved.orEmpty(),
                                 rootReady = accountLibraryContent != null,
                                 onArtistClick = { ref ->
@@ -1409,7 +1474,7 @@ fun KcpNavHost(
                                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlistId))
                                 },
                             )
-                        } else {
+                            } else {
                             val favorites = accountLibraryContent?.favorites
                             if (favorites == null) {
                                 MySecondaryPlaceholderScreen(
@@ -1485,6 +1550,8 @@ fun KcpNavHost(
                                     )
                                 }
                             }
+                        }
+                        }
                         }
                     }
                 }

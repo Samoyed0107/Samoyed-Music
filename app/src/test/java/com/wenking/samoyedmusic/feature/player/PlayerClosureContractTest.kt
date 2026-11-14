@@ -1,6 +1,11 @@
 package com.wenking.samoyedmusic.feature.player
 
 import android.content.Context
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import com.wenking.samoyedmusic.core.navigation.AppDestination
+import com.wenking.samoyedmusic.feature.player.motion.playerSpaceEnter
+import com.wenking.samoyedmusic.feature.player.motion.playerSpaceExit
 import com.wenking.samoyedmusic.core.model.FakeMusicData
 import com.wenking.samoyedmusic.feature.settings.LyricFontChoice
 import com.wenking.samoyedmusic.feature.settings.LyricSizeLevel
@@ -253,15 +258,18 @@ class PlayerClosureContractTest {
     }
 
     @Test
-    fun playerDestinationsDisableTheirOwnSecondNavigationTransition() {
-        val nav = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
-
-        assertEquals(2, Regex("enterTransition = \\{ EnterTransition\\.None \\}").findAll(nav).count())
-        assertEquals(2, Regex("exitTransition = \\{ ExitTransition\\.None \\}").findAll(nav).count())
-        assertEquals(2, Regex("popEnterTransition = \\{ EnterTransition\\.None \\}").findAll(nav).count())
-        assertEquals(2, Regex("popExitTransition = \\{ ExitTransition\\.None \\}").findAll(nav).count())
-        assertTrue(nav.contains("route = AppDestination.FullPlayer.route"))
-        assertTrue(nav.contains("route = AppDestination.ImmersiveLyrics.route"))
+    fun miniUsesOnlyMorphWhileLyricsHasAnIndependentSpaceTransition() {
+        val full = AppDestination.FullPlayer.route
+        val lyrics = AppDestination.ImmersiveLyrics.route
+        val library = AppDestination.Library.route
+        assertEquals(EnterTransition.None, playerSpaceEnter(library, full))
+        assertEquals(ExitTransition.None, playerSpaceExit(full, library))
+        assertEquals(EnterTransition.None, playerSpaceEnter(null, full))
+        assertEquals(ExitTransition.None, playerSpaceExit(lyrics, library))
+        assertFalse(EnterTransition.None == playerSpaceEnter(full, lyrics))
+        assertFalse(ExitTransition.None == playerSpaceExit(full, lyrics))
+        assertFalse(EnterTransition.None == playerSpaceEnter(lyrics, full))
+        assertFalse(ExitTransition.None == playerSpaceExit(lyrics, full))
     }
 
     @Test
