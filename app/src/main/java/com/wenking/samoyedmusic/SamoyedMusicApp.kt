@@ -954,7 +954,12 @@ fun SamoyedMusicApp(
     ) {
         if (currentRoute == AppDestination.Library.route &&
             collectionAuthenticatedRequestContext != null
-        ) accountLibraryStateOwner.refreshIfStale()
+        ) accountLibraryStateOwner.refreshIfStale(
+            // Standard Root reads also invalidate in-flight owned-playlist membership.
+            // Returning from a detail route should not re-read the Root every minute.
+            // Explicit refresh, verified mutations, and authority changes still bypass this.
+            maxAgeMillis = if (selectedBackend == KugouBackend.STANDARD) 300_000L else 60_000L,
+        )
     }
     val currentDestination = AppDestination.fromRoute(currentRoute)
     val collectionSearchPresentation = remember { CollectionSearchPresentationState() }

@@ -29,6 +29,36 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountLibraryStateOwnerTest {
     @Test
+    fun standardNavigationReusesFiveMinuteRootButMutationStillRefreshesImmediately() {
+        val scope = TestScope(StandardTestDispatcher())
+        val auth = context("standard-user", generation = 71)
+        var now = 1_000L
+        var reads = 0
+        val owner = AccountLibraryStateOwner(
+            FakeRepository(readPlaylists = {
+                reads++
+                AccountReadResult.Success(snapshot(auth, "list-1"))
+            }),
+            currentContext = { auth },
+            requestScope = scope,
+            nowMillis = { now },
+        )
+        owner.refresh()
+        scope.advanceUntilIdle()
+        now += 299_999L
+        owner.refreshIfStale(maxAgeMillis = 300_000L)
+        scope.advanceUntilIdle()
+        assertEquals(1, reads)
+        now++
+        owner.refreshIfStale(maxAgeMillis = 300_000L)
+        scope.advanceUntilIdle()
+        assertEquals(2, reads)
+        owner.refreshAfterMutation()
+        scope.advanceUntilIdle()
+        assertEquals(3, reads)
+    }
+
+    @Test
     fun navigationRefresh_reusesFreshRootWhileExplicitAndMutationRefreshStillReload() {
         val scope = TestScope(StandardTestDispatcher())
         val auth = context("lite-user", generation = 51)

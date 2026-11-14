@@ -205,10 +205,12 @@ private fun PrimaryNavigationTabs(
 ) {
     MeasuredSelection(selectedDestination, modifier,
         indicatorColor = if (isPhone) Color(0xFF00A8FF) else KcpTheme.colors.accent,
+        indicatorHeight = 4.dp,
         indicatorFollow = indicatorFollowFraction?.let {
             Triple(AppDestination.Discover, AppDestination.Library, it)
         },
-        bottomInset = if (isPhone) (-9).dp else (-15).dp) {
+        // Keep the underline inside the clipped measured row on both form factors.
+        bottomInset = if (isPhone) (-5).dp else (-6).dp) {
         Row(horizontalArrangement = Arrangement.spacedBy(if (isPhone) 20.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically) {
             AppDestination.topLevelDestinations.forEach { destination ->

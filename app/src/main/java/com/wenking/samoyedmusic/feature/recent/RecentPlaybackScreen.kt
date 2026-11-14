@@ -282,10 +282,8 @@ private fun RecentSongsContent(
         val columnPolicy = canonicalResponsiveSongColumnPolicy(maxWidth.value)
         Column(Modifier.fillMaxSize()) {
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                item("recent-header") { header() }
-                stickyHeader("recent-song-controls") {
+                item("recent-song-controls") {
                     Column(Modifier.fillMaxWidth()) {
-                        categoryTabs()
                         when {
                             state.search.isActive -> LibraryScopedSearchBar(
                     state = state.search,
@@ -332,8 +330,12 @@ private fun RecentSongsContent(
                     },
                             )
                         }
-                        PadSongTableHeader()
                     }
+                }
+                stickyHeader("recent-table-header") {
+                    PadSongTableHeader(
+                        modifier = Modifier.fillMaxWidth().background(KcpTheme.colors.background),
+                    )
                 }
                 when {
                     entries.isEmpty() -> item("recent-empty") {

@@ -18,11 +18,11 @@ internal fun primaryTabDirection(from: String?, to: String?): Int {
 internal fun primaryTabEnter(from: String?, to: String?): EnterTransition? {
     val direction = primaryTabDirection(from, to)
     return if (direction == 0) null else
-        fadeIn(tween(180)) + slideInHorizontally(tween(180)) { direction * it / 24 }
+        fadeIn(tween(240)) + slideInHorizontally(tween(260)) { direction * it / 9 }
 }
 
 internal fun primaryTabExit(from: String?, to: String?): ExitTransition? {
     val direction = primaryTabDirection(from, to)
     return if (direction == 0) null else
-        fadeOut(tween(120)) + slideOutHorizontally(tween(180)) { -direction * it / 24 }
+        fadeOut(tween(180)) + slideOutHorizontally(tween(240)) { -direction * it / 12 }
 }

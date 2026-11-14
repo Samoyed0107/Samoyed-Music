@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -33,9 +35,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +59,8 @@ import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.design.MeasuredSelection
+import kotlinx.coroutines.launch
 
 data class PlayerCommentsSurfaceModel(
     val totalCount: Int?,
@@ -135,6 +141,7 @@ fun PlayerCommentsOverlay(
     onRetryReplies: () -> Unit,
     onAppendReplies: () -> Unit,
     modifier: Modifier = Modifier,
+    stateForSort: (CommentSortMode) -> PlayerCommentsState = { state },
 ) {
     AnimatedVisibility(
         visible = isOpen,
@@ -188,15 +195,16 @@ fun PlayerCommentsOverlay(
                 .padding(start = KcpSpacing.xs, top = KcpSpacing.xs, bottom = KcpSpacing.xs)
             val panelContent: @Composable () -> Unit = {
                 if (repliesState is PlayerRepliesState.Closed) {
-                    CommentsPaneContent(
+                    androidx.compose.runtime.key(state.target) { CommentsPaneContent(
                         title = title,
                         state = state,
+                        stateForSort = stateForSort,
                         onDismiss = onDismiss,
                         onRetry = onRetry,
                         onSort = onSort,
                         onAppend = onAppend,
                         onOpenReplies = onOpenReplies,
-                    )
+                    ) }
                 } else {
                     RepliesPaneContent(
                         title = title,
@@ -233,6 +241,7 @@ fun PlayerCommentsOverlay(
 private fun CommentsPaneContent(
     title: String,
     state: PlayerCommentsState,
+    stateForSort: (CommentSortMode) -> PlayerCommentsState,
     onDismiss: () -> Unit,
     onRetry: () -> Unit,
     onSort: (CommentSortMode) -> Unit,
@@ -249,6 +258,17 @@ private fun CommentsPaneContent(
         is PlayerCommentsState.AppendError -> state.sort
         PlayerCommentsState.Unavailable -> CommentSortMode.Hot
     }
+    val sorts = remember { listOf(CommentSortMode.Hot, CommentSortMode.Latest) }
+    val pagerState = rememberPagerState(
+        initialPage = sorts.indexOf(selectedSort).coerceAtLeast(0),
+        pageCount = { sorts.size },
+    )
+    val pagerScope = rememberCoroutineScope()
+    // Start a provider read only when the gesture or tab animation has settled.
+    LaunchedEffect(pagerState.settledPage) {
+        val settledSort = sorts[pagerState.settledPage]
+        if (settledSort != selectedSort) onSort(settledSort)
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         PaneHeader(
             title = "评论",
@@ -258,39 +278,71 @@ private fun CommentsPaneContent(
             },
             onDismiss = onDismiss,
         )
-        Row(
+        MeasuredSelection(
+            selected = sorts[pagerState.currentPage],
             modifier = Modifier.padding(horizontal = KcpSpacing.lg),
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+            indicatorColor = KcpTheme.colors.accentSoft,
+            indicatorHeight = null,
         ) {
-            SortButton("热门", selectedSort == CommentSortMode.Hot) { onSort(CommentSortMode.Hot) }
-            SortButton("最新", selectedSort == CommentSortMode.Latest) { onSort(CommentSortMode.Latest) }
-        }
-        when (state) {
-            PlayerCommentsState.Unavailable -> CenterMessage("当前歌曲暂不支持评论")
-            is PlayerCommentsState.Loading -> CenterMessage("正在加载评论…")
-            is PlayerCommentsState.Empty -> CenterMessage("暂无评论")
-            is PlayerCommentsState.Error -> RetryMessage("评论加载失败", onRetry)
-            else -> {
-                val comments = model.comments
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = KcpSpacing.lg, vertical = KcpSpacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
-                ) {
-                    items(comments, key = { it.key.providerCommentId }) { comment ->
-                        CommentRow(comment = comment, onOpenReplies = onOpenReplies)
+            Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
+                sorts.forEach { sort ->
+                    SortButton(
+                        label = if (sort == CommentSortMode.Hot) "热门" else "最新",
+                        selected = sorts[pagerState.currentPage] == sort,
+                        modifier = Modifier.selectionTarget(sort),
+                    ) {
+                        pagerScope.launch { pagerState.animateScrollToPage(sorts.indexOf(sort)) }
                     }
-                    item {
-                        when (state) {
-                            is PlayerCommentsState.Appending -> CenterMessage("正在加载更多…")
-                            is PlayerCommentsState.AppendError -> RetryMessage("加载更多失败", onRetry)
-                            is PlayerCommentsState.Content -> if (!state.page.endReached) {
-                                TextButton(onClick = onAppend, modifier = Modifier.fillMaxWidth()) { Text("加载更多") }
-                            } else {
-                                CenterMessage("已经到底了")
-                            }
-                            else -> Unit
+                }
+            }
+        }
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            key = { sorts[it].name },
+        ) { page ->
+            CommentsSortPage(
+                state = stateForSort(sorts[page]),
+                onRetry = onRetry,
+                onAppend = onAppend,
+                onOpenReplies = onOpenReplies,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CommentsSortPage(
+    state: PlayerCommentsState,
+    onRetry: () -> Unit,
+    onAppend: () -> Unit,
+    onOpenReplies: (PlayerComment) -> Unit,
+) {
+    val model = PlayerCommentsSurfaceModel.from(state)
+    when (state) {
+        PlayerCommentsState.Unavailable -> CenterMessage("当前歌曲暂不支持评论")
+        is PlayerCommentsState.Loading -> CenterMessage("正在加载评论…")
+        is PlayerCommentsState.Empty -> CenterMessage("暂无评论")
+        is PlayerCommentsState.Error -> RetryMessage("评论加载失败", onRetry)
+        else -> {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = KcpSpacing.lg, vertical = KcpSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+            ) {
+                items(model.comments, key = { it.key.providerCommentId }) { comment ->
+                    CommentRow(comment = comment, onOpenReplies = onOpenReplies)
+                }
+                item {
+                    when (state) {
+                        is PlayerCommentsState.Appending -> CenterMessage("正在加载更多…")
+                        is PlayerCommentsState.AppendError -> RetryMessage("加载更多失败", onRetry)
+                        is PlayerCommentsState.Content -> if (!state.page.endReached) {
+                            TextButton(onClick = onAppend, modifier = Modifier.fillMaxWidth()) { Text("加载更多") }
+                        } else {
+                            CenterMessage("已经到底了")
                         }
+                        else -> Unit
                     }
                 }
             }
@@ -376,12 +428,15 @@ private fun PaneHeader(
 }
 
 @Composable
-private fun SortButton(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun SortButton(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     TextButton(
         onClick = onClick,
-        modifier = Modifier
-            .clip(RoundedCornerShape(KcpRadii.pill))
-            .background(if (selected) KcpTheme.colors.accentSoft else Color.Transparent),
+        modifier = modifier.clip(RoundedCornerShape(KcpRadii.pill)),
     ) {
         Text(label)
     }

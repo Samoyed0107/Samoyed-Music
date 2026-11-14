@@ -3128,6 +3128,14 @@ fun KcpNavHost(
         applePlayerAppearance = playerAppearanceForRenderer == PlayerAppearance.AppleMusic,
         title = playerState.currentPresentation?.title ?: "当前歌曲",
         state = playerCommentsPresentedState,
+        stateForSort = { sort ->
+            when {
+                !playerCommentsEnabled -> PlayerCommentsState.Unavailable
+                playerCommentsOwner.stateForSort(sort).target == playerCommentsTarget ->
+                    playerCommentsOwner.stateForSort(sort)
+                else -> PlayerCommentsState.Loading(checkNotNull(playerCommentsTarget), sort)
+            }
+        },
         repliesState = playerCommentsOwner.repliesState,
         onDismiss = {
             playerCommentsOwner.closeReplies()
