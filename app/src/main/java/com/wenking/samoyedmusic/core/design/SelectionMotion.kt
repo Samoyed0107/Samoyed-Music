@@ -50,6 +50,16 @@ internal fun selectionIndicatorBounds(
         item.center.x + w / 2f, item.bottom - bottomInset)
 }
 
+internal fun selectionIndicatorInterpolate(from: Rect, to: Rect, fraction: Float): Rect {
+    val progress = fraction.coerceIn(0f, 1f)
+    return Rect(
+        from.left + (to.left - from.left) * progress,
+        from.top + (to.top - from.top) * progress,
+        from.right + (to.right - from.right) * progress,
+        from.bottom + (to.bottom - from.bottom) * progress,
+    )
+}
+
 internal fun <T> selectionDirection(displayOrder: List<T>, previous: T, target: T): Int {
     val from = displayOrder.indexOf(previous)
     val to = displayOrder.indexOf(target)
@@ -80,6 +90,7 @@ internal fun <T> MeasuredSelection(
     indicatorBrush: Brush? = null,
     itemBackground: ((T) -> Color)? = null,
     itemBorder: ((T) -> BorderStroke?)? = null,
+    indicatorFollow: Triple<T, T, Float>? = null,
     content: @Composable MeasuredSelectionScope<T>.() -> Unit,
 ) {
     val bounds = remember { mutableStateMapOf<T, Rect>() }
@@ -88,7 +99,18 @@ internal fun <T> MeasuredSelection(
     val density = LocalDensity.current
     val measured = bounds[selected]?.translate(-origin)
     val target = with(density) {
-        selectionIndicatorBounds(measured, indicatorWidth?.toPx(), indicatorHeight?.toPx(), bottomInset.toPx())
+        val w = indicatorWidth?.toPx()
+        val h = indicatorHeight?.toPx()
+        val inset = bottomInset.toPx()
+        val fallback = selectionIndicatorBounds(measured, w, h, inset)
+        val follow = indicatorFollow
+        if (follow == null) fallback else {
+            val first = selectionIndicatorBounds(bounds[follow.first]?.translate(-origin), w, h, inset)
+            val second = selectionIndicatorBounds(bounds[follow.second]?.translate(-origin), w, h, inset)
+            if (first == null || second == null) fallback else {
+                selectionIndicatorInterpolate(first, second, follow.third)
+            }
+        }
     }
     val color by animateColorAsState(indicatorColor, tween(180), label = "selectionDecorationColor")
     Box(modifier.clipToBounds().onGloballyPositioned { origin = it.positionInRoot() }) {
@@ -106,10 +128,14 @@ internal fun <T> MeasuredSelection(
         }
         if (target != null) {
             // animate*AsState retargets from the current frame, so rapid taps never queue old destinations.
-            val left by animateFloatAsState(target.left, tween(180, easing = FastOutSlowInEasing), label = "selectionX")
-            val top by animateFloatAsState(target.top, tween(180, easing = FastOutSlowInEasing), label = "selectionY")
-            val width by animateFloatAsState(target.width, tween(180, easing = FastOutSlowInEasing), label = "selectionWidth")
-            val height by animateFloatAsState(target.height, tween(180, easing = FastOutSlowInEasing), label = "selectionHeight")
+            val animatedLeft by animateFloatAsState(target.left, tween(180, easing = FastOutSlowInEasing), label = "selectionX")
+            val animatedTop by animateFloatAsState(target.top, tween(180, easing = FastOutSlowInEasing), label = "selectionY")
+            val animatedWidth by animateFloatAsState(target.width, tween(180, easing = FastOutSlowInEasing), label = "selectionWidth")
+            val animatedHeight by animateFloatAsState(target.height, tween(180, easing = FastOutSlowInEasing), label = "selectionHeight")
+            val left = if (indicatorFollow == null) animatedLeft else target.left
+            val top = if (indicatorFollow == null) animatedTop else target.top
+            val width = if (indicatorFollow == null) animatedWidth else target.width
+            val height = if (indicatorFollow == null) animatedHeight else target.height
             Box(Modifier.offset { IntOffset(left.roundToInt(), top.roundToInt()) }
                 .size(with(density) { width.toDp() }, with(density) { height.toDp() })
                 .then(if (indicatorBrush == null) Modifier.background(color, indicatorShape)

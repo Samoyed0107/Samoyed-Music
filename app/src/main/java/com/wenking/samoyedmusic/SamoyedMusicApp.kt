@@ -52,6 +52,7 @@ import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerMotion
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkIdentity
 import com.wenking.samoyedmusic.feature.player.PlayerAppearancePreferenceStore
 import com.wenking.samoyedmusic.core.navigation.AppDestination
+import androidx.compose.foundation.pager.rememberPagerState
 import com.wenking.samoyedmusic.core.navigation.KcpNavHost
 import com.wenking.samoyedmusic.core.navigation.TopLevelNavigation
 import com.wenking.samoyedmusic.core.navigation.navigateToFullPlayer
@@ -555,6 +556,7 @@ fun SamoyedMusicApp(
     val playbackSelectionGate = remember { PlaybackSelectionGate() }
     val snackbarHostState = remember { SnackbarHostState() }
     val navController = rememberNavController()
+    val topLevelPagerState = rememberPagerState(pageCount = { AppDestination.topLevelDestinations.size })
     val accountSessionController = rememberSaveable(saver = AccountSessionControllerSaver) {
         AccountSessionController()
     }
@@ -1546,6 +1548,9 @@ fun SamoyedMusicApp(
                     if (showTopLevelNavigation) {
                         TopLevelNavigation(
                             currentDestination = currentDestination,
+                            indicatorFollowFraction = (
+                                topLevelPagerState.currentPage + topLevelPagerState.currentPageOffsetFraction
+                            ).coerceIn(0f, (AppDestination.topLevelDestinations.size - 1).toFloat()),
                             onDestinationSelected = navController::navigateToTopLevel,
                             onSearch = navController::navigateToSearch,
                             onRecognition = navController::navigateToRecognition,
@@ -1584,6 +1589,7 @@ fun SamoyedMusicApp(
             ) { contentPadding ->
                 KcpNavHost(
                     navController = navController,
+                    topLevelPagerState = topLevelPagerState,
                     searchHistoryStateOwner = searchHistoryStateOwner,
                     selectedAccountBackend = selectedBackend,
                     cloudUploadCurrentContext = cloudUploadCurrentContext,

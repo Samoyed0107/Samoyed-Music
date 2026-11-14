@@ -72,6 +72,7 @@ internal fun topLevelActionsFor(destination: AppDestination?): List<TopLevelActi
 @Composable
 fun TopLevelNavigation(
     currentDestination: AppDestination?,
+    indicatorFollowFraction: Float? = null,
     onDestinationSelected: (AppDestination) -> Unit,
     onSearch: () -> Unit,
     onRecognition: () -> Unit,
@@ -95,6 +96,7 @@ fun TopLevelNavigation(
                 // PHONE A/B Symmetrical Top Header (Figma 1210:6050)
                 // Center tabs: 发现 & 我的
                 PrimaryNavigationTabs(currentDestination, onDestinationSelected, true,
+                    indicatorFollowFraction,
                     Modifier.align(Alignment.Center))
 
                 // Right actions: Search + Settings / Search + Recognition (Figma 1210:6052)
@@ -147,6 +149,7 @@ fun TopLevelNavigation(
                 }
             } else {
                 PrimaryNavigationTabs(currentDestination, onDestinationSelected, false,
+                    indicatorFollowFraction,
                     Modifier.align(Alignment.Center))
 
                 Row(
@@ -198,10 +201,13 @@ fun TopLevelNavigation(
 @Composable
 private fun PrimaryNavigationTabs(
     selectedDestination: AppDestination?, onSelected: (AppDestination) -> Unit,
-    isPhone: Boolean, modifier: Modifier,
+    isPhone: Boolean, indicatorFollowFraction: Float?, modifier: Modifier,
 ) {
     MeasuredSelection(selectedDestination, modifier,
         indicatorColor = if (isPhone) Color(0xFF00A8FF) else KcpTheme.colors.accent,
+        indicatorFollow = indicatorFollowFraction?.let {
+            Triple(AppDestination.Discover, AppDestination.Library, it)
+        },
         bottomInset = if (isPhone) (-9).dp else (-15).dp) {
         Row(horizontalArrangement = Arrangement.spacedBy(if (isPhone) 20.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically) {

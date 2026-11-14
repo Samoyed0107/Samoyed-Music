@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SelectionMotionTest {
+    @Test fun indicatorTracksPagerFractionWithoutDelayedTween() {
+        val from = Rect(10f, 40f, 35f, 44f)
+        val to = Rect(90f, 40f, 125f, 44f)
+        assertEquals(from, selectionIndicatorInterpolate(from, to, 0f))
+        assertEquals(to, selectionIndicatorInterpolate(from, to, 1f))
+        assertEquals(Rect(30f, 40f, 57.5f, 44f), selectionIndicatorInterpolate(from, to, .25f))
+        assertEquals(from, selectionIndicatorInterpolate(from, to, -1f))
+        assertEquals(to, selectionIndicatorInterpolate(from, to, 5f))
+    }
     @Test fun indicatorUsesMeasuredTargetAndKeepsRequestedUnderlineShape() {
         assertEquals(Rect(102f, 55f, 130f, 58f), selectionIndicatorBounds(Rect(80f, 12f, 152f, 64f), 28f, 3f, 6f))
     }

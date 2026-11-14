@@ -4,7 +4,9 @@ import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.lazy.rememberLazyListState
 
 import android.app.Activity
 import android.content.pm.PackageManager
@@ -49,6 +51,7 @@ import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.navigation
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.app.ActivityCompat
@@ -322,9 +325,20 @@ internal fun AccountMembershipAutoLoadEffect(
         }
     }
 }
+internal fun topLevelPagerIndex(route: String?): Int? =
+    AppDestination.topLevelDestinations.indexOfFirst { it.route == route }
+        .takeIf { it >= 0 }
+
+internal fun topLevelSettledDestination(route: String?, page: Int): AppDestination? {
+    if (topLevelPagerIndex(route) == null) return null
+    val requested = AppDestination.topLevelDestinations.getOrNull(page) ?: return null
+    return requested.takeIf { it.route != route }
+}
+
 @Composable
 fun KcpNavHost(
     navController: NavHostController,
+    topLevelPagerState: PagerState = rememberPagerState(pageCount = { AppDestination.topLevelDestinations.size }),
     searchHistoryStateOwner: SearchHistoryStateOwner,
     selectedAccountBackend: KugouBackend,
     cloudUploadCurrentContext: () -> AuthenticatedRequestContext? = { null },
@@ -820,34 +834,45 @@ fun KcpNavHost(
     val resolvedPlayerMore: (SongOverflowAnchor) -> Unit = { anchor ->
         onPlayerMore(anchor, removeImportedExternal, removalInProgress)
     }
-    NavHost(
-        navController = navController,
-        startDestination = AppDestination.Discover.route,
-        modifier = modifier,
-        enterTransition = { rootMediaEnter(initialState.destination.route, targetState.destination.route) },
-        exitTransition = { rootMediaExit(initialState.destination.route, targetState.destination.route) },
-        popEnterTransition = { rootSideSwipePopEnter(initialState.destination.route, targetState.destination.route) },
-        popExitTransition = {
-            rootSideSwipePopExit(
-                initialState.destination.route,
-                targetState.destination.route,
-                isPad = playerConfiguration.smallestScreenWidthDp >= 600,
-            )
-        },
-    ) {
-        composable(
-            AppDestination.Discover.route,
-            enterTransition = { primaryTabEnter(initialState.destination.route, targetState.destination.route) },
-            exitTransition = { primaryTabExit(initialState.destination.route, targetState.destination.route) },
-            popEnterTransition = { primaryTabEnter(initialState.destination.route, targetState.destination.route) },
-            popExitTransition = { primaryTabExit(initialState.destination.route, targetState.destination.route) },
+    // One page/scroll state across both NavHost top-level destinations.
+    // The actual NavController remains authoritative only after a settled swipe.
+    val discoverListState = rememberLazyListState()
+    val libraryListState = rememberLazyListState()
+    val landingOwner: DiscoverLandingProviderStateOwner = viewModel()
+    val playlistOwner: DiscoverPlaylistRecommendationStateOwner = viewModel()
+    val topLevelEntry by navController.currentBackStackEntryAsState()
+    val topLevelRoute = topLevelEntry?.destination?.route
+    var previousPagerRoute by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(topLevelRoute) {
+        val page = topLevelPagerIndex(topLevelRoute)
+        if (page != null && topLevelPagerState.settledPage != page) {
+            if (AppDestination.topLevelDestinations.any { it.route == previousPagerRoute }) {
+                topLevelPagerState.animateScrollToPage(page)
+            } else {
+                topLevelPagerState.scrollToPage(page)
+            }
+        }
+        previousPagerRoute = topLevelRoute
+    }
+    LaunchedEffect(topLevelPagerState.settledPage) {
+        topLevelSettledDestination(topLevelRoute, topLevelPagerState.settledPage)
+            ?.let(navController::navigateToTopLevel)
+    }
+    LaunchedEffect(topLevelRoute, topLevelPagerState.settledPage) {
+        // No Discover requests merely because its neighbor is precomposed.
+        if (topLevelRoute == AppDestination.Discover.route &&
+            topLevelPagerState.settledPage == 0
         ) {
-            val landingOwner: DiscoverLandingProviderStateOwner = viewModel()
-            val playlistOwner: DiscoverPlaylistRecommendationStateOwner = viewModel()
-            LaunchedEffect(landingOwner) { landingOwner.ensureLoaded() }
-            LaunchedEffect(playlistOwner) { playlistOwner.ensureLoaded() }
+            landingOwner.ensureLoaded()
+            playlistOwner.ensureLoaded()
+        }
+    }
+
+    val discoverPage: @Composable () -> Unit = {
             val presentationState = discoverLandingPresentation(landingOwner.state, playlistOwner.state)
             DiscoverScreen(
+                listState = discoverListState,
                 presentationState = presentationState,
                 onRetry = {
                     if (landingOwner.state is DiscoverLandingProviderState.Empty) {
@@ -894,6 +919,76 @@ fun KcpNavHost(
                 },
                 onSeeMore = { navController.navigate(AppDestination.DiscoverPlaylistRecommendations.route) },
             )
+    }
+    val libraryPage: @Composable () -> Unit = {
+            LibraryScreen(
+                listState = libraryListState,
+                sessionState = selectedAccountSessionState,
+                accountIdentity = authenticatedAccountIdentity,
+                profileSnapshot = (privateProfileState as? ProfileState.Content)?.snapshot,
+                musicSummary = myMusicSummary,
+                capabilityAccess = ::myCapabilityAccess,
+                accountStatusMessage = accountStatusMessage,
+                showProfileBackground = showProfileBackground,
+                onProfileClick = { navController.navigate(AppDestination.Profile.route) },
+                onMusicEntryClick = { destination -> navController.navigate(destination.route) },
+                onListeningRankClick = { navController.navigate(AppDestination.ListeningRank.route) },
+                onPlaylistClick = { playlist ->
+                    navController.navigate(
+                        AppDestination.PlaylistDetail.routeFor(
+                            preferredMyPlaylistDetailId(playlist.id, selectedAccountBackend, accountLibraryContent?.snapshot),
+                        ),
+                    )
+                },
+                ownedPlaylists = accountLibraryContent?.owned?.map { it.summary }.orEmpty(),
+                savedPlaylists = accountLibraryContent?.saved?.map { it.summary }.orEmpty(),
+                accountLibraryPresentation = accountLibraryPresentation,
+                allowOwnedPlaylistCreate =
+                    (standardPrivateAuthoritySelected || liteAuthoritySelected) &&
+                        authenticatedAccountIdentity != null,
+                allowOwnedPlaylistSort = true,
+                selectedAccountBackend = selectedAccountBackend,
+                accountWritePending = accountWritePending,
+                accountWriteState = accountWriteState,
+                onDeleteOwnedPlaylists = onAccountDeleteOwnedPlaylists,
+                onRenameOwnedPlaylist = onAccountRenameOwnedPlaylist,
+                onCreatePlaylist = onCreatePlaylist,
+                onRefreshPlaylists = onAccountPlaylistsRefresh,
+                onLoginRequested = onLoginRequested,
+            )
+    }
+    val topLevelSwipeContent: @Composable () -> Unit = {
+        HorizontalPager(
+            state = topLevelPagerState,
+            modifier = Modifier.fillMaxSize(),
+            key = { AppDestination.topLevelDestinations[it].route },
+        ) { page ->
+            if (page == 0) discoverPage() else libraryPage()
+        }
+    }
+    NavHost(
+        navController = navController,
+        startDestination = AppDestination.Discover.route,
+        modifier = modifier,
+        enterTransition = { rootMediaEnter(initialState.destination.route, targetState.destination.route) },
+        exitTransition = { rootMediaExit(initialState.destination.route, targetState.destination.route) },
+        popEnterTransition = { rootSideSwipePopEnter(initialState.destination.route, targetState.destination.route) },
+        popExitTransition = {
+            rootSideSwipePopExit(
+                initialState.destination.route,
+                targetState.destination.route,
+                isPad = playerConfiguration.smallestScreenWidthDp >= 600,
+            )
+        },
+    ) {
+        composable(
+            AppDestination.Discover.route,
+            enterTransition = { if (initialState.destination.route == AppDestination.Library.route) EnterTransition.None else primaryTabEnter(initialState.destination.route, targetState.destination.route) },
+            exitTransition = { if (targetState.destination.route == AppDestination.Library.route) ExitTransition.None else primaryTabExit(initialState.destination.route, targetState.destination.route) },
+            popEnterTransition = { if (initialState.destination.route == AppDestination.Library.route) EnterTransition.None else primaryTabEnter(initialState.destination.route, targetState.destination.route) },
+            popExitTransition = { if (targetState.destination.route == AppDestination.Library.route) ExitTransition.None else primaryTabExit(initialState.destination.route, targetState.destination.route) },
+        ) {
+            topLevelSwipeContent()
         }
         composable(AppDestination.DiscoverMore.route) {
             MoreRecommendationsScreen(
@@ -992,45 +1087,12 @@ fun KcpNavHost(
         }
         composable(
             AppDestination.Library.route,
-            enterTransition = { primaryTabEnter(initialState.destination.route, targetState.destination.route) },
-            exitTransition = { primaryTabExit(initialState.destination.route, targetState.destination.route) },
-            popEnterTransition = { primaryTabEnter(initialState.destination.route, targetState.destination.route) },
-            popExitTransition = { primaryTabExit(initialState.destination.route, targetState.destination.route) },
+            enterTransition = { if (initialState.destination.route == AppDestination.Discover.route) EnterTransition.None else primaryTabEnter(initialState.destination.route, targetState.destination.route) },
+            exitTransition = { if (targetState.destination.route == AppDestination.Discover.route) ExitTransition.None else primaryTabExit(initialState.destination.route, targetState.destination.route) },
+            popEnterTransition = { if (initialState.destination.route == AppDestination.Discover.route) EnterTransition.None else primaryTabEnter(initialState.destination.route, targetState.destination.route) },
+            popExitTransition = { if (targetState.destination.route == AppDestination.Discover.route) ExitTransition.None else primaryTabExit(initialState.destination.route, targetState.destination.route) },
         ) {
-            LibraryScreen(
-                sessionState = selectedAccountSessionState,
-                accountIdentity = authenticatedAccountIdentity,
-                profileSnapshot = (privateProfileState as? ProfileState.Content)?.snapshot,
-                musicSummary = myMusicSummary,
-                capabilityAccess = ::myCapabilityAccess,
-                accountStatusMessage = accountStatusMessage,
-                showProfileBackground = showProfileBackground,
-                onProfileClick = { navController.navigate(AppDestination.Profile.route) },
-                onMusicEntryClick = { destination -> navController.navigate(destination.route) },
-                onListeningRankClick = { navController.navigate(AppDestination.ListeningRank.route) },
-                onPlaylistClick = { playlist ->
-                    navController.navigate(
-                        AppDestination.PlaylistDetail.routeFor(
-                            preferredMyPlaylistDetailId(playlist.id, selectedAccountBackend, accountLibraryContent?.snapshot),
-                        ),
-                    )
-                },
-                ownedPlaylists = accountLibraryContent?.owned?.map { it.summary }.orEmpty(),
-                savedPlaylists = accountLibraryContent?.saved?.map { it.summary }.orEmpty(),
-                accountLibraryPresentation = accountLibraryPresentation,
-                allowOwnedPlaylistCreate =
-                    (standardPrivateAuthoritySelected || liteAuthoritySelected) &&
-                        authenticatedAccountIdentity != null,
-                allowOwnedPlaylistSort = true,
-                selectedAccountBackend = selectedAccountBackend,
-                accountWritePending = accountWritePending,
-                accountWriteState = accountWriteState,
-                onDeleteOwnedPlaylists = onAccountDeleteOwnedPlaylists,
-                onRenameOwnedPlaylist = onAccountRenameOwnedPlaylist,
-                onCreatePlaylist = onCreatePlaylist,
-                onRefreshPlaylists = onAccountPlaylistsRefresh,
-                onLoginRequested = onLoginRequested,
-            )
+            topLevelSwipeContent()
         }
         composable(AppDestination.Search.route) {
             SearchScreen(

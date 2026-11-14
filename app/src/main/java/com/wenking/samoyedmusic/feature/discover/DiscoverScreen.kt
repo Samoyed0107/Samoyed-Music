@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -191,6 +193,7 @@ fun discoverLandingTodayQueue(
 @Composable
 fun DiscoverScreen(
     modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState(),
     presentationState: DiscoverLandingPresentationState,
     onRetry: () -> Unit = {},
     onHeroClick: (DiscoverTarget) -> Unit = {},
@@ -208,6 +211,7 @@ fun DiscoverScreen(
             val screenWidth = LocalConfiguration.current.screenWidthDp.dp
             val isPhone = screenWidth < 600.dp
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = DiscoverDensity.PageTopPadding,
