@@ -869,7 +869,7 @@ class AccountWriteRepositoryTest {
     }
 
     @Test
-    fun albumCollectIncompleteFreshRoot_failsClosedBeforeProviderDispatch() = runBlocking {
+    fun unrelatedIncompleteOrDuplicateAlbumRowsDoNotBlockTargetPost() = runBlocking {
         val anchor = playlistRow("991", AccountPlaylistRelationship.Saved, null).copy(
             providerSource = 2,
             savedResourceKind = AccountSavedResourceKind.Album,
@@ -897,10 +897,10 @@ class AccountWriteRepositoryTest {
                 playlistReads = ArrayDeque(listOf(successLibrary(rows, null, totalVersion = 18L))),
             )
             assertEquals(
-                AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState),
-                KugouAccountWriteRepository(reads).collectAlbum(context(requests), command),
+                AccountWriteOutcome.Succeeded("9001"),
+                KugouAccountWriteRepository(reads).collectAlbum(context(requests, ArrayDeque(listOf(AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"info":{"code":1,"listid":9001}}}""")))), command),
             )
-            assertTrue("incomplete Album relationship truth must not dispatch", requests.isEmpty())
+            assertEquals("unrelated Root rows cannot veto this Album", 1, requests.size)
         }
     }
 

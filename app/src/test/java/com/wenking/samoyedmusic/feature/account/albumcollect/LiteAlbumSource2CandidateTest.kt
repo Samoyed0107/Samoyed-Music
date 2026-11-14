@@ -45,19 +45,30 @@ class LiteAlbumSource2CandidateTest {
     }
 
     @Test
-    fun missingOrAmbiguousNativeAuthorNeverGetsConvertedFromDisplayName() {
+    fun collaborationAndMissingCreatorUseUpstreamOmissionInsteadOfGuessingAnAuthor() {
         val baseline = detail()
-        val rejected = listOf(
-            baseline.copy(albumId = LiteAlbumId.of(790)),
-            baseline.copy(name = " "),
-            baseline.copy(authors = null),
-            baseline.copy(authors = emptyList()),
-            baseline.copy(authors = listOf(LiteAlbumAuthor(null, "原作者"))),
-            baseline.copy(authors = listOf(LiteAlbumAuthor("0", "原作者"))),
-            baseline.copy(authors = listOf(LiteAlbumAuthor("not-id", "原作者"))),
-            baseline.copy(authors = listOf(LiteAlbumAuthor("3520", "一"), LiteAlbumAuthor("3521", "二"))),
-            baseline.copy(authors = listOf(LiteAlbumAuthor("3520", "一"), LiteAlbumAuthor("3520", "一"))),
-        )
-        assertTrue(rejected.all { LiteAlbumSource2Candidate.fromQualifiedDetail(albumId, it) == null })
+        for (authors in listOf(null, emptyList(),
+            listOf(LiteAlbumAuthor(null, "作者")),
+            listOf(LiteAlbumAuthor("0", "作者")),
+            listOf(LiteAlbumAuthor("not-id", "作者")),
+            listOf(LiteAlbumAuthor("3520", "一"), LiteAlbumAuthor("3521", "二")))) {
+            val proposal = requireNotNull(LiteAlbumSource2Candidate.fromQualifiedDetail(albumId,
+                baseline.copy(authors = authors)))
+            val body = JsonParser.parseString(proposal.proposalBody(7)).asJsonObject
+            assertNull(proposal.creatorAuthorId)
+            assertFalse(body.has("list_create_userid"))
+            assertEquals(789L, body["list_create_listid"].asLong)
+            assertEquals(2, body["source"].asInt)
+        }
+    }
+
+    @Test
+    fun repeatedSameNativeAuthorIsNotASecondCreatorAndWrongAlbumStillFails() {
+        val baseline = detail()
+        val proposal = requireNotNull(LiteAlbumSource2Candidate.fromQualifiedDetail(albumId,
+            baseline.copy(authors = listOf(LiteAlbumAuthor("3520", "一"), LiteAlbumAuthor("3520", "一")))))
+        assertEquals(3520L, proposal.creatorAuthorId)
+        assertNull(LiteAlbumSource2Candidate.fromQualifiedDetail(albumId, baseline.copy(albumId = LiteAlbumId.of(790))))
+        assertNull(LiteAlbumSource2Candidate.fromQualifiedDetail(albumId, baseline.copy(name = " ")))
     }
 }

@@ -3,7 +3,6 @@ package com.wenking.samoyedmusic.feature.video
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
@@ -24,12 +23,12 @@ internal data class RealMvCollectUi(
 @Composable
 internal fun rememberRealMvCollectUi(
     video: Video?,
-    relationSongRef: RemoteCatalogRef?,
+    entryKey: Any?,
     owner: MvCollectOwner,
     context: AuthenticatedRequestContext?,
     selectedBackend: KugouBackend?,
 ): RealMvCollectUi {
-    val ref = video?.remoteRef
+    val sharedEntryKey = remember(entryKey) { entryKey ?: Any() }
     val selectedNamespace = when (selectedBackend) {
         KugouBackend.STANDARD -> KugouSessionNamespace.STANDARD
         KugouBackend.LITE -> KugouSessionNamespace.LITE
@@ -47,13 +46,14 @@ internal fun rememberRealMvCollectUi(
     }
     LaunchedEffect(
         target,
+        sharedEntryKey,
         context?.accountIdentity,
         context?.sessionGeneration,
         context?.sessionNamespace,
     ) {
         owner.refreshAuthBinding()
-        if (readAuthorized && target != null && owner.projectedState(target) !is MvCollectOwnerState.Relation) {
-            owner.refresh(target)
+        if (readAuthorized && target != null) {
+            owner.refreshForEntry(target, sharedEntryKey)
         }
     }
     return realMvCollectUi(target, owner, readAuthorized, writesEnabled)
@@ -110,7 +110,10 @@ internal fun realMvCollectUi(
                 // A callback can outlive its composition frame. Re-read Pending and
                 // the confirmed relation before deciding whether or which write to send.
                 when (val latest = owner.projectedState(exact)) {
-                    is MvCollectOwnerState.Pending -> if (latest.desired == null) owner.collect(exact)
+                    is MvCollectOwnerState.Pending -> if (latest.desired == null) {
+                        if (owner.lastConfirmedState(exact) == MvCollectState.Collected) owner.cancel(exact)
+                        else owner.collect(exact)
+                    }
                     is MvCollectOwnerState.Ambiguous -> owner.refresh(exact)
                     else -> {
                         val latestKnown = when (latest) {

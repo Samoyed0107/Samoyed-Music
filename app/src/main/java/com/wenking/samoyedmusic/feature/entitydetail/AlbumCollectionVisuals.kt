@@ -70,7 +70,7 @@ internal fun albumCollectionVisuals(
             confirmedCollected == false -> "收藏"
             else -> "收藏状态待核对 · 点此收藏"
         },
-        canSubmit = visibleDesired == null && !refreshing,
-        refreshOnly = awaitingReadback && !refreshing,
+        canSubmit = (visibleDesired == null || outcome is AccountWriteOutcome.Succeeded) && !refreshing,
+        refreshOnly = awaitingReadback && outcome !is AccountWriteOutcome.Succeeded && !refreshing,
     )
 }

@@ -102,14 +102,14 @@ data class CreatePlaylistCommand(
 data class CollectAlbumCommand(
     val canonicalAlbum: RemoteCatalogRef,
     val albumName: String,
-    val artistProviderId: Long,
+    val artistProviderId: Long? = null,
 ) {
     init {
         require(canonicalAlbum.provider == RemoteCatalogProvider.Kugou)
         require(canonicalAlbum.entityKind == RemoteCatalogEntityKind.Album)
         require(canonicalAlbum.nativeId.toLongOrNull()?.let { it > 0L } == true)
         require(albumName.isNotBlank())
-        require(artistProviderId > 0)
+        require(artistProviderId == null || artistProviderId > 0)
     }
 }
 

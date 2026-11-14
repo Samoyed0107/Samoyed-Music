@@ -129,6 +129,18 @@ class KugouAccountWriteProtocolTest {
     }
 
     @Test
+    fun standardCooperationAlbumV5OmitsUnknownCreatorWithoutChangingSourceIdentity() {
+        val album = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "220042")
+        val request = KugouAccountWriteRequestFactory().collectAlbum(CollectAlbumCommand(album, "合作专辑", null))
+        val body = json(request.body)
+        assertEquals("/cloudlist.service/v5/add_list", request.endpoint)
+        assertEquals(2, body["source"].asInt)
+        assertEquals(1, body["type"].asInt)
+        assertEquals(220042L, body["list_create_listid"].asLong)
+        assertFalse(body.has("list_create_userid"))
+    }
+
+    @Test
     fun albumCollectIsSeparateSourceTwoV5RequestNotPlaylistSave() {
         val albumRef = RemoteCatalogRef(
             RemoteCatalogProvider.Kugou,

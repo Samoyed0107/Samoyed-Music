@@ -13,6 +13,18 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class RealMvCollectUiTest {
     @Test
+    fun newPageReadKeepsKnownRelationForImmediateOppositeIntent() = forEachRoute { fixture ->
+        fixture.toggle()
+        fixture.scope.advanceUntilIdle()
+        fixture.owner.refresh(fixture.target)
+        assertEquals(fixture.desired == MvCollectState.Collected, ui(fixture).collected)
+        ui(fixture).onToggle()
+        assertEquals(fixture.before, (fixture.owner.state as MvCollectOwnerState.Pending).desired)
+        fixture.scope.advanceUntilIdle()
+        assertEquals(2, fixture.posts)
+    }
+
+    @Test
     fun initialReadDoesNotBlockImmediateCollectIntent() = forEachRoute { fixture ->
         fixture.owner.refresh(fixture.target)
         val button = ui(fixture)

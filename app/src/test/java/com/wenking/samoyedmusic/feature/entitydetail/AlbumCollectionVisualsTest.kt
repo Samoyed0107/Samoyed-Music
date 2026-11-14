@@ -26,6 +26,14 @@ class AlbumCollectionVisualsTest {
         }
     }
 
+    @Test fun acceptedAckWithoutMembershipDoesNotRemainPendingOrRequireRefreshClick() {
+        val visuals = albumCollectionVisuals(false, true, AccountWriteOutcome.Succeeded())
+        assertTrue(visuals.selected)
+        assertEquals("已收藏", visuals.label)
+        assertTrue(visuals.canSubmit)
+        assertFalse(visuals.refreshOnly)
+    }
+
     @Test fun definiteFailureReturnsToConfirmedRelationAndAllowsRetry() {
         for (desired in listOf(true, false)) {
             val visuals = albumCollectionVisuals(!desired, desired,

@@ -2553,23 +2553,23 @@ fun KcpNavHost(
                     onFavoriteToggle = null,
                     onCollectAlbum = { detail ->
                         val albumRef = RemoteCatalogRef.parseCanonicalId(detail.id)
-                        val artistIds = detail.artistRefs.mapNotNull { artist ->
+                        val artistIds = detail.artistRefs.map { artist ->
                             RemoteCatalogRef.parseCanonicalId(artist.id)
                                 ?.takeIf { ref ->
                                     ref.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
                                         ref.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Artist
                                 }?.nativeId?.toLongOrNull()?.takeIf { it > 0L }
-                        }.distinct()
+                        }
                         if (latestFavoriteBackend == KugouBackend.STANDARD &&
                             latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.STANDARD && !latestFavoritePending &&
                             albumRef?.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
-                            albumRef.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Album &&
-                            artistIds.size == 1
+                            albumRef.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Album
                         ) {
                             latestCollectAlbum(CollectAlbumCommand(
                                 canonicalAlbum = albumRef,
                                 albumName = detail.title,
-                                artistProviderId = artistIds.single(),
+                                artistProviderId = artistIds.takeIf { ids -> ids.all { it != null } }
+                                    ?.distinct()?.singleOrNull(),
                             ))
                         }
                     },
@@ -2728,7 +2728,7 @@ fun KcpNavHost(
                 val mvCollectUi = mvCollectOwner?.let {
                     com.wenking.samoyedmusic.feature.video.rememberRealMvCollectUi(
                         video = remoteVideo,
-                        relationSongRef = request?.relationSongRef,
+                        entryKey = parentEntry.id,
                         owner = it,
                         context = selectedAuthContext,
                         selectedBackend = when {
@@ -2794,7 +2794,7 @@ fun KcpNavHost(
                 val mvCollectUi = mvCollectOwner?.let {
                     com.wenking.samoyedmusic.feature.video.rememberRealMvCollectUi(
                         video = remoteVideo,
-                        relationSongRef = request?.relationSongRef,
+                        entryKey = parentEntry.id,
                         owner = it,
                         context = selectedAuthContext,
                         selectedBackend = when {

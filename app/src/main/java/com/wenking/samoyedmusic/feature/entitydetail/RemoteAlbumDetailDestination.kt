@@ -60,6 +60,7 @@ internal fun RemoteAlbumDetailDestination(
     onAddToPlaylist: (PlaylistAddRequest) -> Unit,
     modifier: Modifier = Modifier,
     stateOwner: RemoteAlbumStateOwner = viewModel(),
+    collectionReadRepository: com.wenking.samoyedmusic.feature.account.library.AccountReadRepository? = null,
 ) {
     LaunchedEffect(canonicalAlbumId) {
         stateOwner.ensureAlbum(canonicalAlbumId)
@@ -72,16 +73,6 @@ internal fun RemoteAlbumDetailDestination(
     }
     val loadedAlbum = (stateOwner.state as? RemoteAlbumState.Content)
         ?.takeIf { it.canonicalAlbumId == canonicalAlbumId }?.album
-    val isSingleVerifiedAlbumArtist = loadedAlbum?.artistRefs?.let { refs ->
-        refs.size == 1 && refs.single().id.let { raw ->
-            com.wenking.samoyedmusic.core.model.RemoteCatalogRef.parseCanonicalId(raw)
-                ?.let { ref ->
-                    ref.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
-                        ref.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Artist &&
-                        ref.nativeId.toLongOrNull()?.let { it > 0L } == true
-                } == true
-        }
-    } == true
     // Keep the last confirmed Album relation through unrelated account writes.
     var optimisticAlbumDesired by remember(catalogAlbum, albumAuthorityKey, loadedAlbum?.id) {
         mutableStateOf<Boolean?>(null)
@@ -98,10 +89,14 @@ internal fun RemoteAlbumDetailDestination(
     var albumReconcileRevision by remember(catalogAlbum, albumAuthorityKey, loadedAlbum?.id) {
         mutableStateOf(0)
     }
+    var uncollectAfterRefresh by remember(catalogAlbum, albumAuthorityKey, loadedAlbum?.id) {
+        mutableStateOf(false)
+    }
     fun beginCollectionIntent(desired: Boolean) {
         writeAfterGeneration = accountWriteState.operationScopeOrNull?.operationGeneration ?: -1L
         collectionOutcome = null
         optimisticAlbumDesired = desired
+        albumReconcileRevision++
     }
     var relation by remember(catalogAlbum, albumAuthorityKey, loadedAlbum?.id) {
         mutableStateOf<com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionRelation>(
@@ -135,29 +130,35 @@ internal fun RemoteAlbumDetailDestination(
             else -> albumReconcileRevision++
         }
     }
+    val relationReadOutcome = collectionOutcome
     LaunchedEffect(catalogAlbum, albumAuthorityKey, loadedAlbum?.id, albumReconcileRevision,
-        optimisticAlbumDesired, collectionOutcome) {
+        relationReadOutcome) {
+        // A fast terminal ACK may arrive before this older effect is dispatched.
+        if (collectionOutcome != relationReadOutcome) return@LaunchedEffect
         if (collectionOutcome != null &&
             optimisticAlbumDesired == null) return@LaunchedEffect
-        if (optimisticAlbumDesired != null && collectionOutcome == null) return@LaunchedEffect
+        if (optimisticAlbumDesired != null && collectionOutcome == null && !uncollectAfterRefresh) return@LaunchedEffect
         if (accountBackend == KugouBackend.STANDARD &&
             accountContext != null && catalogAlbum != null && loadedAlbum?.id == canonicalAlbumId
         ) {
             relationRefreshPending = albumReconcileRevision > 0
             try {
-                val independentAlbumRepository = defaultRemoteAlbumRepository()
                 val resolved = com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectionReadResolver(
-                    com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountReadRepository(),
-                    verifyCatalogSource = { candidateRef, expectedTitle ->
-                        val independentlyLoaded = if (candidateRef == catalogAlbum) loadedAlbum else {
-                            val candidate = independentAlbumRepository.loadAlbum(candidateRef.canonicalId())
-                            ((candidate as? RemoteDataResult.Success)?.value as? RemoteAlbumLoad.Content)?.album
-                        }
-                        independentlyLoaded?.id == candidateRef.canonicalId() &&
-                            independentlyLoaded.title.trim().equals(expectedTitle.trim(), ignoreCase = true)
-                    },
+                    collectionReadRepository ?: com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountReadRepository(),
                 ).resolve(accountContext, catalogAlbum)
-                relation = resolved
+                // A lagging Root cannot erase this target's accepted collect ACK.
+                if (collectionOutcome !is AccountWriteOutcome.Succeeded || optimisticAlbumDesired != true ||
+                    resolved is AlbumCollectionRelation.Collected) relation = resolved
+                if (uncollectAfterRefresh) {
+                    uncollectAfterRefresh = false
+                    if (resolved is AlbumCollectionRelation.Collected && onUncollectAlbum != null) {
+                        collectionOutcome = null
+                        onUncollectAlbum.invoke(loadedAlbum, resolved)
+                    } else {
+                        // No real membership: do not substitute the Catalog ID or replay collect.
+                        optimisticAlbumDesired = true
+                    }
+                }
                 val confirmed = when (resolved) {
                     is AlbumCollectionRelation.Collected -> true
                     is AlbumCollectionRelation.NotCollected -> false
@@ -222,6 +223,13 @@ internal fun RemoteAlbumDetailDestination(
                     accountWritePending || relationRefreshPending || loadedAlbum?.id != canonicalAlbumId -> null
                 collectionVisuals.refreshOnly -> ({ collectionOutcome = AccountWriteOutcome.Ambiguous; albumReconcileRevision++ })
                 !collectionVisuals.canSubmit -> null
+                optimisticAlbumDesired == true && collectionOutcome is AccountWriteOutcome.Succeeded &&
+                    onUncollectAlbum != null -> ({
+                    writeAfterGeneration = accountWriteState.operationScopeOrNull?.operationGeneration ?: -1L
+                    optimisticAlbumDesired = false
+                    uncollectAfterRefresh = true
+                    albumReconcileRevision++
+                })
                 relation is AlbumCollectionRelation.Collected && onUncollectAlbum != null -> ({
                     if (optimisticAlbumDesired == null) {
                         beginCollectionIntent(false)
@@ -229,7 +237,7 @@ internal fun RemoteAlbumDetailDestination(
                     }
                 })
                 (relation is AlbumCollectionRelation.NotCollected || relation is AlbumCollectionRelation.Unknown) &&
-                    onCollectAlbum != null && isSingleVerifiedAlbumArtist -> ({
+                    onCollectAlbum != null -> ({
                     // Unknown is not a two-click refresh gate. The write repository pre-reads
                     // the relationship and becomes a no-op when it is already satisfied.
                     if (optimisticAlbumDesired == null) {

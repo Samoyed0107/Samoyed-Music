@@ -48,6 +48,7 @@ class MvCollectOwner(
     private var boundNamespace: KugouSessionNamespace? = null
     private var boundBackendAuthorityRevision: Long? = null
     private var lastConfirmed: ConfirmedRelation? = null
+    private var refreshedEntry: Pair<Any, MvCollectIdentity>? = null
 
     var state: MvCollectOwnerState by mutableStateOf(MvCollectOwnerState.Idle)
         private set
@@ -63,8 +64,17 @@ class MvCollectOwner(
         mutationAuthority.advance()
         operationGeneration.incrementAndGet()
         lastConfirmed = null
+        refreshedEntry = null
         bind(current, backendAuthorityRevision)
         state = MvCollectOwnerState.Idle
+    }
+
+    /** One natural read per video graph entry, shared by Single and Fullscreen. */
+    internal fun refreshForEntry(target: MvCollectIdentity, entryKey: Any) {
+        val entry = entryKey to target
+        if (refreshedEntry == entry) return
+        refreshedEntry = entry
+        refresh(target)
     }
 
     fun refresh(target: MvCollectIdentity) {
@@ -219,15 +229,20 @@ class MvCollectOwner(
             } catch (_: Exception) {
                 MvCollectOwnerState.Failed(target, MvCollectWriteFailure.UnknownPreRead)
             }
-            if (mayPublish(generation, captured)) state = result
+            if (mayPublish(generation, captured)) {
+                state = result
+                traceMvCollect(writer.profile.backendToken, "final", when (result) {
+                    is MvCollectOwnerState.Relation -> "relation_${result.state.name}"
+                    is MvCollectOwnerState.Failed -> "failed_${result.failure.name}"
+                    is MvCollectOwnerState.Ambiguous -> "ambiguous"
+                    else -> "pending_or_idle"
+                })
+            }
         }
     }
 
     companion object {
-        /**
-         * Release: no unaccepted MV relation writes or reads. Debug: an explicit
-         * per-operation candidate gate; the UI must additionally confirm target and intent.
-         */
+        /** Creates the existing profile-scoped Owner with real session authority and semantic ACKs. */
         fun productionDebugGatedFactory(
             currentContext: () -> AuthenticatedRequestContext?,
         ): ViewModelProvider.Factory =

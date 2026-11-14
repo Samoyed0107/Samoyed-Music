@@ -27,6 +27,28 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class KugouMvCollectAuthenticatedPoliciesTest {
+    @Test
+    fun allMvMutationPoliciesDecodePlaintextAndEncryptedAcksWithoutChangingBusinessSemantics() {
+        val policies = listOf(
+            Triple(KugouMvCollectStandardCollectPolicy(seedProvider = { "abcdef" }), standardCredential, MV_COLLECT_ENDPOINT),
+            Triple(KugouMvCollectStandardCancelPolicy(seedProvider = { "abcdef" }), standardCredential, MV_CANCEL_ENDPOINT),
+            Triple(KugouMvCollectLiteCollectPolicy(seedProvider = { "abcdef" }), liteCredential, MV_COLLECT_ENDPOINT),
+            Triple(KugouMvCollectLiteCancelPolicy(seedProvider = { "abcdef" }), liteCredential, MV_CANCEL_ENDPOINT),
+        )
+        for ((policy, credential, endpoint) in policies) {
+            val backend = if (credential === liteCredential) KugouBackend.LITE else KugouBackend.STANDARD
+            val purpose = if (endpoint == MV_COLLECT_ENDPOINT) MV_COLLECT_MUTATE_PURPOSE else MV_CANCEL_MUTATE_PURPOSE
+            val prepared = policy.prepare(mutationRequest(purpose, endpoint, backend), credential, device)
+            for (ack in listOf("""{"status":1,"error_code":0}""", """{"status":0,"error_code":9}""", "{}")) {
+                val plaintext = " \n$ack"
+                assertEquals(plaintext, prepared.responseBodyTransformer(KugouAuthHttpResponse(200, plaintext, plaintext.toByteArray())))
+                val encrypted = standardCloudAesEncrypt(ack.toByteArray(), "abcdef")
+                assertEquals(ack, prepared.responseBodyTransformer(KugouAuthHttpResponse(200, "", encrypted)))
+            }
+            assertNull(prepared.responseBodyTransformer(KugouAuthHttpResponse(200, "", byteArrayOf(1, 2, 3))))
+        }
+    }
+
     private val standardCredential = AccountCredentialEnvelope(
         accountIdentity = AccountIdentity(AccountProvider.KUGOU, "42"),
         token = "standard-token",

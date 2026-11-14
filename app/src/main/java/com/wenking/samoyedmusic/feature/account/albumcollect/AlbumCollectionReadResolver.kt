@@ -9,10 +9,7 @@ import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistMembershi
 import com.wenking.samoyedmusic.feature.account.library.AccountReadRepository
 import com.wenking.samoyedmusic.feature.account.library.AccountReadResult
 
-/**
- * Source=2 distinguishes Album from Playlist, but current evidence does not yet prove
- * which Account Root field is the canonical source Catalog Album ID. No title/GID guesses.
- */
+/** source=2/list_create_listid identifies the Catalog Album; listid is its Saved membership. */
 internal enum class AlbumRelationUnknownReason {
     InvalidCatalogAlbum,
     AccountReadUnavailable,
@@ -28,7 +25,7 @@ internal sealed interface AlbumCollectionRelation {
     /** Matched a unique source=2 row using an independent Catalog Album detail. */
     data class Collected(val providerMembershipListId: String) : AlbumCollectionRelation
 
-    /** Complete account Root proves the target source=2 Album relation is absent. */
+    /** Account Root has no exact target source=2 Album relationship. */
     data class NotCollected(
         val accountTotalVersion: Long,
     ) : AlbumCollectionRelation
@@ -36,7 +33,6 @@ internal sealed interface AlbumCollectionRelation {
 
 internal class AlbumCollectionReadResolver(
     private val accountReadRepository: AccountReadRepository,
-    private val verifyCatalogSource: suspend (RemoteCatalogRef, String) -> Boolean = { _, _ -> false },
 ) {
     suspend fun resolve(
         context: AuthenticatedRequestContext,
@@ -58,7 +54,7 @@ internal class AlbumCollectionReadResolver(
             snapshot.sessionGeneration != context.sessionGeneration
         ) return AlbumCollectionRelation.Unknown(AlbumRelationUnknownReason.AccountAuthorityChanged)
         return reconcileAlbumSource2Relations(
-            snapshot.playlists, catalogAlbum, snapshot.totalVersion, verifyCatalogSource,
+            snapshot.playlists, catalogAlbum, snapshot.totalVersion,
         )
     }
 }
@@ -68,9 +64,8 @@ internal suspend fun reconcileAlbumSource2Relations(
     playlists: List<AccountPlaylistMembership>,
     catalogAlbum: RemoteCatalogRef,
     accountTotalVersion: Long,
-    verifyCatalogSource: suspend (RemoteCatalogRef, String) -> Boolean,
 ): AlbumCollectionRelation {
-    val truth = validateAlbumRelationshipTruth(playlists)
+    val truth = validateAlbumRelationshipTruth(playlists, catalogAlbum.nativeId)
     val source2 = (truth as? AlbumRelationshipTruthValidation.Complete)?.albums
         ?: return AlbumCollectionRelation.Unknown(
             AlbumRelationUnknownReason.SourceIdentityUnverified,
@@ -84,11 +79,8 @@ internal suspend fun reconcileAlbumSource2Relations(
     if (matchingIndices.size > 1) return unknown()
     if (matchingIndices.size == 1) {
         val row = source2[matchingIndices.single()].membership
-        return if (verifyCatalogSource(catalogAlbum, row.title)) {
-            AlbumCollectionRelation.Collected(row.providerListId)
-        } else unknown()
+        return AlbumCollectionRelation.Collected(row.providerListId)
     }
-    // A complete classified Root is authoritative for target absence. Do not require
-    // an unrelated saved Album as an anchor; that would make first collection impossible.
+    // Unrelated Saved records cannot veto the exact target relationship.
     return AlbumCollectionRelation.NotCollected(accountTotalVersion)
 }

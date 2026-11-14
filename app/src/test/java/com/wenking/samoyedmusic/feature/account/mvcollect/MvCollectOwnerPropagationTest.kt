@@ -13,6 +13,30 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class MvCollectOwnerPropagationTest {
     @Test
+    fun singleAndFullscreenShareEntryReadAndNewEntryRefreshesAfterAcceptedWrite() {
+        forEachRoute { fixture ->
+            fixture.owner.refreshForEntry(fixture.target, "first-video-entry")
+            fixture.scope.advanceUntilIdle()
+            assertEquals(1, fixture.reads)
+            fixture.owner.refreshForEntry(fixture.target, "first-video-entry")
+            fixture.scope.advanceUntilIdle()
+            assertEquals(1, fixture.reads)
+            fixture.toggle()
+            fixture.scope.advanceUntilIdle()
+            assertEquals(fixture.desired, fixture.owner.lastConfirmedState(fixture.target))
+            fixture.owner.refreshForEntry(fixture.target, "first-video-entry")
+            fixture.scope.advanceUntilIdle()
+            assertEquals(1, fixture.reads)
+            assertEquals(fixture.desired, fixture.owner.lastConfirmedState(fixture.target))
+            fixture.owner.refreshForEntry(fixture.target, "new-video-entry")
+            fixture.scope.advanceUntilIdle()
+            assertEquals(2, fixture.reads)
+            assertEquals(fixture.before, fixture.owner.lastConfirmedState(fixture.target))
+            assertEquals(1, fixture.posts)
+        }
+    }
+
+    @Test
     fun acceptedWritesFinishWithoutWaitingForListOnBothBackendsAndDirections() {
         forEachRoute { fixture ->
             fixture.availableAt = 3_000L

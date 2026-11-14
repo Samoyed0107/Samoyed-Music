@@ -219,7 +219,7 @@ internal class KugouAccountWriteRepository(
 
         val pre = readLibrary(context)
         val root = pre.value ?: return AccountWriteOutcome.Failed(requireNotNull(pre.failure))
-        val preTruth = validateAlbumRelationshipTruth(root.playlists)
+        val preTruth = validateAlbumRelationshipTruth(root.playlists, command.canonicalAlbum.nativeId)
         val source2 = (preTruth as? AlbumRelationshipTruthValidation.Complete)?.albums
             ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val before = source2.filter { it.catalogAlbum == command.canonicalAlbum }
@@ -269,7 +269,7 @@ internal class KugouAccountWriteRepository(
         uncollectAcknowledgedAlbum(context, canonicalAlbum, membershipListId, mutationAdmission)?.let { return it }
         val beforeRead = readLibrary(context)
         val root = beforeRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(beforeRead.failure))
-        val before = (validateAlbumRelationshipTruth(root.playlists) as? AlbumRelationshipTruthValidation.Complete)
+        val before = (validateAlbumRelationshipTruth(root.playlists, canonicalAlbum.nativeId, membershipListId) as? AlbumRelationshipTruthValidation.Complete)
             ?.albums ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val relations = before.filter { it.catalogAlbum == canonicalAlbum }
         if (relations.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied
@@ -310,7 +310,7 @@ internal class KugouAccountWriteRepository(
         }
         val rootRead = readLibrary(context)
         val root = rootRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(rootRead.failure))
-        val preTruth = validateAlbumRelationshipTruth(root.playlists) as? AlbumRelationshipTruthValidation.Complete
+        val preTruth = validateAlbumRelationshipTruth(root.playlists, candidate.nativeAlbumId.toString()) as? AlbumRelationshipTruthValidation.Complete
             ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val matching = preTruth.albums.filter { it.catalogAlbum.nativeId == candidate.nativeAlbumId.toString() }
         if (matching.size > 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
@@ -348,7 +348,7 @@ internal class KugouAccountWriteRepository(
         uncollectAcknowledgedAlbum(context, canonicalAlbum, membershipListId, mutationAdmission)?.let { return it }
         val rootRead = readLibrary(context)
         val root = rootRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(rootRead.failure))
-        val pre = validateAlbumRelationshipTruth(root.playlists) as? AlbumRelationshipTruthValidation.Complete
+        val pre = validateAlbumRelationshipTruth(root.playlists, canonicalAlbum.nativeId, membershipListId) as? AlbumRelationshipTruthValidation.Complete
             ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val matches = pre.albums.filter { it.catalogAlbum == canonicalAlbum }
         if (matches.isEmpty()) return AccountWriteOutcome.NoOpAlreadySatisfied

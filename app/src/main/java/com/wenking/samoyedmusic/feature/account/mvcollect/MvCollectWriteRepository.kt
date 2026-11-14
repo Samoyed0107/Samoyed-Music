@@ -167,6 +167,10 @@ class KugouMvCollectWriteRepository(
             null
         }
         val ack = response.toAck()
+        traceMvCollect(
+            profile.backendToken, "ack",
+            "http=${response?.statusCode?.div(100) ?: 0}xx/$ack/${response?.failureCategory?.name ?: "none"}",
+        )
 
         if (!isContextCurrent(context)) return MvCollectWriteOutcome.Ambiguous()
         return when (ack) {

@@ -103,6 +103,7 @@ internal fun LiteAlbumDetailDestination(
     onUncollectAlbum: (RemoteCatalogRef, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     stateOwner: LiteAlbumStateOwner = viewModel(),
+    collectionReadRepository: com.wenking.samoyedmusic.feature.account.library.AccountReadRepository? = null,
 ) {
     LaunchedEffect(albumId) {
         onReconcileDownloads()
@@ -117,7 +118,9 @@ internal fun LiteAlbumDetailDestination(
     val source = remember(albumId, activeDetail) {
         activeDetail?.let { LiteAlbumSource2Candidate.fromQualifiedDetail(albumId, it) }
     }
-    val resolver = remember { LiteAlbumCollectionReadResolver() }
+    val resolver = remember(collectionReadRepository) { LiteAlbumCollectionReadResolver(
+        collectionReadRepository ?: com.wenking.samoyedmusic.feature.account.library.remote.KugouAccountReadRepository(),
+    ) }
     val latestAccountWriteState by rememberUpdatedState(accountWriteState)
     var relationRefreshPending by remember(
         albumId,
@@ -137,6 +140,8 @@ internal fun LiteAlbumDetailDestination(
         accountContext?.sessionGeneration) { mutableStateOf<AccountWriteOutcome?>(null) }
     var reconcileRevision by remember(albumId, accountContext?.accountIdentity,
         accountContext?.sessionGeneration) { mutableStateOf(0) }
+    var uncollectAfterRefresh by remember(albumId, accountContext?.accountIdentity,
+        accountContext?.sessionGeneration) { mutableStateOf(false) }
     val catalogAlbum = source?.let {
         RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, it.nativeAlbumId.toString())
     }
@@ -144,6 +149,7 @@ internal fun LiteAlbumDetailDestination(
         writeAfterGeneration = latestAccountWriteState.operationScopeOrNull?.operationGeneration ?: -1L
         collectionOutcome = null
         optimisticDesired = desired
+        reconcileRevision++
     }
     LaunchedEffect(accountWriteState, optimisticDesired) {
         val desired = optimisticDesired ?: return@LaunchedEffect
@@ -170,15 +176,28 @@ internal fun LiteAlbumDetailDestination(
             else -> reconcileRevision++
         }
     }
-    LaunchedEffect(source, accountContext, reconcileRevision, optimisticDesired, collectionOutcome) {
+    val relationReadOutcome = collectionOutcome
+    LaunchedEffect(source, accountContext, reconcileRevision, relationReadOutcome) {
+        if (collectionOutcome != relationReadOutcome) return@LaunchedEffect
         if (collectionOutcome != null &&
             optimisticDesired == null) return@LaunchedEffect
-        if (optimisticDesired != null && collectionOutcome == null) return@LaunchedEffect
+        if (optimisticDesired != null && collectionOutcome == null && !uncollectAfterRefresh) return@LaunchedEffect
         if (source != null && accountContext != null) {
             relationRefreshPending = reconcileRevision > 0
             try {
                 val resolved = resolver.resolve(accountContext, source)
-                collection = resolved
+                // Accepted target ACK survives a lagging Root until its real membership arrives.
+                if (collectionOutcome !is AccountWriteOutcome.Succeeded || optimisticDesired != true ||
+                    resolved is LiteAlbumCollectionRelation.Collected) collection = resolved
+                if (uncollectAfterRefresh) {
+                    uncollectAfterRefresh = false
+                    if (resolved is LiteAlbumCollectionRelation.Collected) {
+                        collectionOutcome = null
+                        onUncollectAlbum(requireNotNull(catalogAlbum), resolved.membershipListId)
+                    } else {
+                        optimisticDesired = true
+                    }
+                }
                 val confirmed = when (resolved) {
                     is LiteAlbumCollectionRelation.Collected -> true
                     LiteAlbumCollectionRelation.NotCollected -> false
@@ -211,6 +230,12 @@ internal fun LiteAlbumDetailDestination(
     ) {
         if (collectionVisuals.refreshOnly) ({ collectionOutcome = AccountWriteOutcome.Ambiguous; reconcileRevision++ })
         else if (!collectionVisuals.canSubmit) null
+        else if (optimisticDesired == true && collectionOutcome is AccountWriteOutcome.Succeeded) ({
+            writeAfterGeneration = latestAccountWriteState.operationScopeOrNull?.operationGeneration ?: -1L
+            optimisticDesired = false
+            uncollectAfterRefresh = true
+            reconcileRevision++
+        })
         else when (val truth = collection) {
             LiteAlbumCollectionRelation.NotCollected -> ({
                 if (optimisticDesired == null) {

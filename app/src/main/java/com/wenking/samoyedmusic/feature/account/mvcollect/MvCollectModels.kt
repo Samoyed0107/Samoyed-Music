@@ -31,6 +31,13 @@ const val MV_COLLECT_LIST_ENDPOINT = "/collectservice/v2/collect_list_mixvideo"
 const val MV_COLLECT_ENDPOINT = "/v1/collect"
 const val MV_CANCEL_ENDPOINT = "/v1/cancel_collect"
 
+/** DEBUG categories only: no identity, resource ID, credentials or wire bodies. */
+internal fun traceMvCollect(backend: String, stage: String, category: String) {
+    if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
+        runCatching { android.util.Log.d("SamoyedMvCollect", "backend=$backend stage=$stage class=$category") }
+    }
+}
+
 enum class MvCollectProvenanceSource {
     StandardMvSearch,
     LiteMvSearch,

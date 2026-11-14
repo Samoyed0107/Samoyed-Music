@@ -28,7 +28,7 @@ internal class LiteAlbumCollectionReadResolver(
         if (snapshot.accountIdentity != context.accountIdentity ||
             snapshot.sessionGeneration != context.sessionGeneration
         ) return LiteAlbumCollectionRelation.Unknown
-        val truth = validateAlbumRelationshipTruth(snapshot.playlists) as? AlbumRelationshipTruthValidation.Complete
+        val truth = validateAlbumRelationshipTruth(snapshot.playlists, source.nativeAlbumId.toString()) as? AlbumRelationshipTruthValidation.Complete
             ?: return LiteAlbumCollectionRelation.Unknown
         val matching = truth.albums.filter { it.catalogAlbum.nativeId == source.nativeAlbumId.toString() }
         if (matching.isEmpty()) return LiteAlbumCollectionRelation.NotCollected
@@ -36,7 +36,8 @@ internal class LiteAlbumCollectionReadResolver(
         // Some Root profiles omit creator userid. Native Album ID + unique Saved
         // membership still identifies the relation; reject an explicit contradiction.
         val observedSinger = row.creator?.providerUserId
-        if ((observedSinger != null && observedSinger.toLongOrNull() != source.creatorAuthorId) ||
+        if ((source.creatorAuthorId != null && observedSinger != null &&
+                observedSinger.toLongOrNull() != source.creatorAuthorId) ||
             row.providerSource != 2 || row.providerType != 1
         ) return LiteAlbumCollectionRelation.Unknown
         return LiteAlbumCollectionRelation.Collected(row.providerListId)

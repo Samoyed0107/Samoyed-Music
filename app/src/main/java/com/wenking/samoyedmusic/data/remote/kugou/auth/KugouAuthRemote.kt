@@ -177,6 +177,11 @@ internal class OkHttpKugouAuthTransport private constructor(
         val playbackDiagnosticAttempt = coroutineContext[PlaybackDiagnosticAttempt]
         val mvObservation = coroutineContext[com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvWireObservation]
         val mvBehavior = request.tag(com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior::class.java)
+        val collectBackend = if (com.wenking.samoyedmusic.BuildConfig.DEBUG &&
+            request.url.host == "collectservice.kugou.com" &&
+            request.url.encodedPath in setOf("/v1/collect", "/v1/cancel_collect")
+        ) when (request.url.queryParameter("appid")) { "1005" -> "standard"; "3116" -> "lite"; else -> "unknown" }
+        else null
         return suspendCancellableCoroutine { continuation ->
             val effectiveClient = if (request.tag(KugouNoAutomaticReplay::class.java) != null) {
                 noAutomaticReplayClient
@@ -265,6 +270,7 @@ internal class OkHttpKugouAuthTransport private constructor(
                 playbackDiagnosticAttempt?.markActiveTrackerNetworkStarted()
                 mvBehavior?.let { mvObservation?.enqueued(it) }
                 call.enqueue(callback)
+                collectBackend?.let { com.wenking.samoyedmusic.feature.account.mvcollect.traceMvCollect(it, "dispatch", "enqueued") }
             } else {
                 val state = requireNotNull(authenticatedCall)
                 dispatchProbe(AuthenticatedDispatchStage.CALL_PREPARED)
@@ -278,6 +284,7 @@ internal class OkHttpKugouAuthTransport private constructor(
                         playbackDiagnosticAttempt?.markActiveTrackerNetworkStarted()
                         mvBehavior?.let { mvObservation?.enqueued(it) }
                         call.enqueue(callback)
+                        collectBackend?.let { com.wenking.samoyedmusic.feature.account.mvcollect.traceMvCollect(it, "dispatch", "enqueued") }
                     }
                     if (lease == null) {
                         if (!state.isCancelled()) {

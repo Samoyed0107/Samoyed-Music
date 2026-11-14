@@ -291,9 +291,10 @@ private fun prepareMutationPolicy(
             .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
             .build(),
         responseBodyTransformer = { response ->
-            response.bodyBytes
-                ?.let { standardCloudAesDecrypt(it, seed) }
-                ?.let { String(it, StandardCharsets.UTF_8) }
+            val bytes = response.bodyBytes ?: response.body.toByteArray(StandardCharsets.UTF_8)
+            val plaintext = String(bytes, StandardCharsets.UTF_8)
+            if (parseObject(plaintext) != null) plaintext
+            else standardCloudAesDecrypt(bytes, seed)?.let { String(it, StandardCharsets.UTF_8) }
         },
     )
 }

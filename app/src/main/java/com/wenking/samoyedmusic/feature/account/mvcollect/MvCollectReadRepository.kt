@@ -27,6 +27,13 @@ class KugouMvCollectReadRepository(
     override suspend fun readState(
         context: AuthenticatedRequestContext,
         target: MvCollectIdentity,
+    ): MvCollectState = readTargetState(context, target).also {
+        traceMvCollect(profile.backendToken, "target_read", it.name)
+    }
+
+    private suspend fun readTargetState(
+        context: AuthenticatedRequestContext,
+        target: MvCollectIdentity,
     ): MvCollectState {
         if (profile !in gate.readAccepted ||
             pageSize !in 1..100 ||
