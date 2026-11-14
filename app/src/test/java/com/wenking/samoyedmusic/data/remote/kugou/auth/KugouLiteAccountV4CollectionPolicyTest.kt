@@ -98,9 +98,21 @@ class KugouLiteAccountV4CollectionPolicyTest {
         assertEquals(1, body["type"].asInt)
         assertEquals(3520, body["list_create_userid"].asInt)
         assertEquals(789, body["list_create_listid"].asInt)
-        assertFalse(body.has("list_create_gid"))
-        assertFalse(body.has("is_pri"))
-        assertFalse(body.has("from_shupinmv"))
+        assertEquals("", body["list_create_gid"].asString)
+        assertEquals(0, body["is_pri"].asInt)
+        assertEquals(0, body["from_shupinmv"].asInt)
+
+        // R6 allowed absent creator in the source candidate but rejected it at
+        // the authenticated adapter. V4 must serialize absence without a fake ID.
+        val collaboration = factory.collectAlbum(LiteAlbumSource2Candidate(790L, null, "Duet"), 0)
+        val collaborationSent = KugouLiteAccountCollectionMutationAuthenticatedPolicy(
+            LITE_V4_COLLECT_ALBUM_CONTRACT, productionGate,
+            clockSeconds = { 1_700_000_000L },
+        ).prepare(collaboration, credential, device).request
+        val collaborationBody = JsonParser.parseString(collaborationSent.bodyText()).asJsonObject
+        assertFalse(collaborationBody.has("list_create_userid"))
+        assertEquals(790L, collaborationBody["list_create_listid"].asLong)
+        assertEquals(0, collaborationBody["total_ver"].asInt)
 
         val delete = factory.deleteList(LiteV3DeleteListCommand(
             "9001", 9, 1, LITE_V3_UNCOLLECT_ALBUM_CONTRACT,

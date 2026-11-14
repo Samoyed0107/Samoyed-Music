@@ -247,7 +247,8 @@ sealed interface MvCollectPageResult {
 object MvCollectPageParser {
     fun parse(body: String): MvCollectPageResult {
         val root = strictObject(body) ?: return MvCollectPageResult.Rejected
-        if (root.strictLong("status") != 1L || root.strictLong("error_code") != 0L) {
+        if (root.strictLong("status") != 1L ||
+            (root.strictLong("error_code") ?: if (root.has("error_code")) -1L else 0L) != 0L) {
             return MvCollectPageResult.Rejected
         }
         val data = root.get("data")?.takeIf(JsonElement::isJsonObject)?.asJsonObject
@@ -278,7 +279,7 @@ object MvCollectPageParser {
                 1L -> MvCollectRowSubtype.Short
                 else -> null
             }
-            if (videoId == null || subtype == null || provider == null || videoName == null) {
+            if (videoId == null || subtype == null) {
                 unresolved += 1
                 continue
             }
@@ -286,8 +287,8 @@ object MvCollectPageParser {
                 providerMvId = videoId,
                 subtype = subtype,
                 collectTime = row.strictLong("collect_time")?.takeIf { it >= 0L },
-                provider = provider,
-                videoName = videoName,
+                provider = provider.orEmpty(),
+                videoName = videoName.orEmpty(),
             )
         }
         return MvCollectPageResult.Accepted(

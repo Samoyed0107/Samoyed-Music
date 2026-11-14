@@ -149,13 +149,22 @@ class MvCollectIdentityAndParserTest {
             """{"status":1,"error_code":0,"data":{"ver":8,"ctotal":1,"info":[{"video_id":"3520","is_short":0,"provider":"A","video_name":"MV"}]}}""",
             """{"status":1,"error_code":0,"data":{"ver":8,"ctotal":1,"info":[{"video_id":3520,"provider":"A","video_name":"MV"}]}}""",
             """{"status":1,"error_code":0,"data":{"ver":8,"ctotal":1,"info":[{"video_id":3520,"is_short":2,"provider":"A","video_name":"MV"}]}}""",
-            """{"status":1,"error_code":0,"data":{"ver":8,"ctotal":1,"info":[{"video_id":3520,"is_short":0,"provider":"","video_name":"MV"}]}}""",
         ).forEach { json ->
             val result = MvCollectPageParser.parse(json) as MvCollectPageResult.Accepted
             assertEquals(1, result.page.rawRowCount)
             assertEquals(1, result.page.unresolvedRowCount)
             assertTrue(result.page.rows.isEmpty())
         }
+    }
+
+    @Test
+    fun exactMvIdentityDoesNotRequireOptionalDisplayMetadata() {
+        val result = MvCollectPageParser.parse(
+            """{"status":1,"data":{"ver":8,"ctotal":1,"info":[{"video_id":3520,"is_short":0}]}}"""
+        ) as MvCollectPageResult.Accepted
+        assertEquals(0, result.page.unresolvedRowCount)
+        assertEquals(3520L, result.page.rows.single().providerMvId)
+        assertEquals(MvCollectRowSubtype.Mv, result.page.rows.single().subtype)
     }
 
     @Test

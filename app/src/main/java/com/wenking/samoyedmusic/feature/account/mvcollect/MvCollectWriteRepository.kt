@@ -106,18 +106,6 @@ class KugouMvCollectWriteRepository(
             if (!isContextCurrent(context)) {
                 MvCollectWriteOutcome.Failed(MvCollectWriteFailure.StaleAuthority)
             } else {
-                val unresolvedDesired = operationToken.pendingRemoteDesired()
-                if (unresolvedDesired != null) {
-                    val observed = reader.readState(context, target)
-                    if (!isContextCurrent(context)) {
-                        return@resolve MvCollectWriteOutcome.Ambiguous()
-                    }
-                    if (observed != unresolvedDesired) {
-                        return@resolve MvCollectWriteOutcome.Ambiguous(observed)
-                    }
-                    operationToken.clearPendingIfObserved(observed)
-                }
-
                 if (!operationToken.tryClaimMutationAdmission {
                         hasAuthority(context, backend) && isContextCurrent(context)
                     }
@@ -125,7 +113,7 @@ class KugouMvCollectWriteRepository(
                     MvCollectWriteOutcome.Ambiguous()
                 } else {
                     operationToken.runAdmitted {
-                        resolveMutation(context, target, collect, operationToken)
+                        resolveMutation(context, target, collect)
                     } ?: MvCollectWriteOutcome.Ambiguous()
                 }
             }
@@ -136,14 +124,12 @@ class KugouMvCollectWriteRepository(
         context: AuthenticatedRequestContext,
         target: MvCollectIdentity,
         collect: Boolean,
-        operationToken: MvCollectOperationToken,
     ): MvCollectWriteOutcome {
         val desired = if (collect) MvCollectState.Collected else MvCollectState.NotCollected
 
         if (!isContextCurrent(context)) {
             return MvCollectWriteOutcome.Failed(MvCollectWriteFailure.StaleAuthority)
         }
-        if (!operationToken.markNetworkSendStarted(desired)) return MvCollectWriteOutcome.Ambiguous()
         val purpose = if (collect) MV_COLLECT_MUTATE_PURPOSE else MV_CANCEL_MUTATE_PURPOSE
         val endpoint = if (collect) MV_COLLECT_ENDPOINT else MV_CANCEL_ENDPOINT
         val response = try {
@@ -175,11 +161,9 @@ class KugouMvCollectWriteRepository(
         if (!isContextCurrent(context)) return MvCollectWriteOutcome.Ambiguous()
         return when (ack) {
             MvCollectAck.Accepted -> {
-                operationToken.markRemoteResolved(desired)
                 MvCollectWriteOutcome.Succeeded(desired)
             }
             MvCollectAck.Rejected -> {
-                operationToken.markRemoteResolved(desired)
                 MvCollectWriteOutcome.Failed(MvCollectWriteFailure.ExplicitProviderReject)
             }
             MvCollectAck.Unknown -> MvCollectWriteOutcome.Ambiguous()
@@ -274,7 +258,6 @@ internal class MvCollectOperationCoordinator(
     private val admissionLock = Any()
     private var latestIntent = 0L
     private var admittedVersion: Long? = null
-    private var pendingRemote: MvCollectPendingRemoteMutation? = null
     private var activeTokens = 0
     private var activeResolutionScope: Any? = null
     private val resolutionMutex = Mutex()
@@ -302,7 +285,7 @@ internal class MvCollectOperationCoordinator(
     fun canEvict(): Boolean = synchronized(admissionLock) { isIdleLocked() }
 
     private fun isIdleLocked(): Boolean =
-        activeTokens == 0 && admittedVersion == null && pendingRemote == null
+        activeTokens == 0 && admittedVersion == null
 
     fun invalidate() {
         synchronized(admissionLock) {
@@ -327,46 +310,11 @@ internal class MvCollectOperationCoordinator(
         version: Long,
         authorityCurrent: () -> Boolean,
     ): Boolean = synchronized(admissionLock) {
-        if (latestIntent != version || admittedVersion != null || pendingRemote != null || !authorityCurrent()) {
+        if (latestIntent != version || admittedVersion != null || !authorityCurrent()) {
             false
         } else {
             admittedVersion = version
             true
-        }
-    }
-
-    fun pendingRemoteDesired(): MvCollectState? =
-        synchronized(admissionLock) { pendingRemote?.desired }
-
-    fun clearPendingIfObserved(observed: MvCollectState): Boolean =
-        synchronized(admissionLock) {
-            val pending = pendingRemote ?: return@synchronized false
-            if (pending.desired != observed) return@synchronized false
-            pendingRemote = null
-            true
-        }
-
-    fun markNetworkSendStarted(
-        version: Long,
-        desired: MvCollectState,
-    ): Boolean = synchronized(admissionLock) {
-        if (admittedVersion != version) {
-            false
-        } else {
-            pendingRemote = MvCollectPendingRemoteMutation(version, desired)
-            true
-        }
-    }
-
-    fun markRemoteResolved(
-        version: Long,
-        desired: MvCollectState,
-    ) {
-        synchronized(admissionLock) {
-            val pending = pendingRemote
-            if (pending?.version == version && pending.desired == desired) {
-                pendingRemote = null
-            }
         }
     }
 
@@ -428,17 +376,6 @@ internal class MvCollectOperationToken internal constructor(
             coordinator.tryClaimMutationAdmission(version, authorityCurrent)
         }
 
-    fun pendingRemoteDesired(): MvCollectState? = coordinator.pendingRemoteDesired()
-
-    fun clearPendingIfObserved(observed: MvCollectState): Boolean =
-        coordinator.clearPendingIfObserved(observed)
-
-    fun markNetworkSendStarted(desired: MvCollectState): Boolean =
-        coordinator.markNetworkSendStarted(version, desired)
-
-    fun markRemoteResolved(desired: MvCollectState) =
-        coordinator.markRemoteResolved(version, desired)
-
     suspend fun <T> runAdmitted(block: suspend () -> T): T? =
         coordinator.runAdmitted(version, block)
 
@@ -448,11 +385,6 @@ internal class MvCollectOperationToken internal constructor(
         }
     }
 }
-
-private data class MvCollectPendingRemoteMutation(
-    val version: Long,
-    val desired: MvCollectState,
-)
 
 private const val MV_MUTATION_RECONCILIATION_TIMEOUT_MS = 30_000L
 

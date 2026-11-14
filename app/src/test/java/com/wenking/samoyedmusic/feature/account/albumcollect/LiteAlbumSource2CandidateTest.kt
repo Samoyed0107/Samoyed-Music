@@ -37,9 +37,9 @@ class LiteAlbumSource2CandidateTest {
         assertEquals(1, body["type"].asInt)
         assertEquals(789L, body["list_create_listid"].asLong)
         assertEquals(3520L, body["list_create_userid"].asLong)
-        assertFalse(body.has("list_create_gid"))
-        assertFalse(body.has("is_pri"))
-        assertFalse(body.has("from_shupinmv"))
+        assertEquals("", body["list_create_gid"].asString)
+        assertEquals(0, body["is_pri"].asInt)
+        assertEquals(0, body["from_shupinmv"].asInt)
         assertEquals(7L, body["total_ver"].asLong)
         assertFalse(body.has("listid"))
     }

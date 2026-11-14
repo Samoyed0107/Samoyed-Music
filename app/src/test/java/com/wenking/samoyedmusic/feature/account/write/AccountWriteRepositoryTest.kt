@@ -84,7 +84,7 @@ class AccountWriteRepositoryTest {
             assertEquals(AccountWriteOutcome.Succeeded(), repo.uncollectAlbum(ctx, album, "9001"))
             assertEquals(2, requests.size)
             assertEquals(9001, body(requests.last())["listid"].asInt)
-            assertEquals(1, reads.playlistReadCount)
+            assertEquals(if (lite) 0 else 1, reads.playlistReadCount)
         }
     }
 
@@ -115,7 +115,7 @@ class AccountWriteRepositoryTest {
             liteContext(liteRequests, ArrayDeque(listOf(AuthenticatedResponse(200, nativeAck)))),
             com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate(789, 3520, "Album"),
             MutationAdmission.Always))
-        assertEquals(1, liteReads.playlistReadCount)
+        assertEquals(0, liteReads.playlistReadCount)
         assertEquals(1, liteRequests.size)
     }
 
@@ -386,9 +386,10 @@ class AccountWriteRepositoryTest {
                 """{"status":1,"data":{"userid":42,"total_ver":9,"pre_total_ver":8,"list_count":1,"info":{"code":1,"listid":9001,"list_ver":1}}}""",
             )))), source, MutationAdmission.Always)
         assertEquals(AccountWriteOutcome.Succeeded(providerListId = "9001"), result)
-        assertEquals(1, read.playlistReadCount)
+        assertEquals(0, read.playlistReadCount)
         assertEquals(1, requests.size)
         assertEquals("/cloudlist.service/v4/add_list", requests.single().endpoint)
+        assertEquals(0, body(requests.single())["total_ver"].asInt)
         assertEquals(2, body(requests.single())["source"].asInt)
         assertEquals(789, body(requests.single())["list_create_listid"].asInt)
         assertEquals(3520, body(requests.single())["list_create_userid"].asInt)
@@ -499,7 +500,7 @@ class AccountWriteRepositoryTest {
         assertEquals("/cloudlist.service/v3/delete_list", requests.single().endpoint)
         assertEquals(9001, body(requests.single())["listid"].asInt)
         assertEquals(1, body(requests.single())["type"].asInt)
-        assertEquals(9, body(requests.single())["total_ver"].asInt)
+        assertEquals(0, body(requests.single())["total_ver"].asInt)
 
         val wrongRequests = mutableListOf<AuthenticatedRequest>()
         val wrong = KugouAccountWriteRepository(

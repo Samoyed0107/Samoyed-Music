@@ -27,8 +27,11 @@ data class LiteAlbumSource2Candidate(
         addProperty("name", title)
         addProperty("type", 1)
         addProperty("source", 2)
+        addProperty("is_pri", 0)
         creatorAuthorId?.let { addProperty("list_create_userid", it) }
         addProperty("list_create_listid", nativeAlbumId)
+        addProperty("list_create_gid", "")
+        addProperty("from_shupinmv", 0)
     }.toString()
 
     companion object {

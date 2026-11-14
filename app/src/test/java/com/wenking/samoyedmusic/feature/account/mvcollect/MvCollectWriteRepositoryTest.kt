@@ -113,7 +113,8 @@ class MvCollectWriteRepositoryTest {
         val neverSettles = repository(sequenceReader(MvCollectState.NotCollected))
         assertTrue(neverSettles.collect(unresolved.context, target()) is MvCollectWriteOutcome.Ambiguous)
         assertTrue(neverSettles.collect(unresolved.context, target()) is MvCollectWriteOutcome.Ambiguous)
-        assertEquals(1, unresolved.requests.size)
+        // Explicit later user retry is allowed; no automatic replay occurs.
+        assertEquals(2, unresolved.requests.size)
     }
 
     @Test

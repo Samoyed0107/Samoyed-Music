@@ -143,36 +143,42 @@ private fun buildSaveBody(logical: JsonObject, userId: Long, token: String): Str
     }.toString()
 }
 
-/** Do not require an unrelated source=2 anchor. Only the native Album ID and Singer ID
- * are passed; credentials are injected by the existing Lite authenticated request policy.
+/** Lite V4 source=2 follows the upstream add-list body. An absent creator stays
+ * absent through the authenticated adapter rather than becoming a fake ID.
  */
 private fun buildAlbumCollectBody(logical: JsonObject, userId: Long, token: String): String {
-    if (logical.keySet() != setOf(
-            "total_ver", "name", "type", "source",
-            "list_create_userid", "list_create_listid",
-        )
+    val required = setOf("total_ver", "name", "type", "source", "is_pri",
+        "list_create_listid", "list_create_gid", "from_shupinmv")
+    if (!logical.keySet().containsAll(required) ||
+        (logical.keySet() - required - setOf("list_create_userid")).isNotEmpty()
     ) rejectLiteCollectionMutation("Lite Album V4 body mismatch.")
     val version = logical.strictNonNegativeLong("total_ver", Int.MAX_VALUE.toLong())
     val name = logical.strictString("name").trim().takeIf(String::isNotBlank)
         ?: rejectLiteCollectionMutation("Lite Album name is blank.")
-    if (logical.strictInt("type") != 1 || logical.strictInt("source") != 2) {
-        rejectLiteCollectionMutation("Lite Album must be Saved source=2.")
-    }
-    val singer = logical.strictStringOrIntegerText("list_create_userid").toLongOrNull()
-        ?.takeIf { it > 0L }
-        ?: rejectLiteCollectionMutation("Lite Album singer ID invalid.")
+    if (logical.strictInt("type") != 1 || logical.strictInt("source") != 2 ||
+        logical.strictInt("is_pri") != 0 || logical.strictInt("from_shupinmv") != 0 ||
+        logical.strictString("list_create_gid") != ""
+    ) rejectLiteCollectionMutation("Lite Album source=2 fields invalid.")
+    val creator = if (logical.has("list_create_userid")) {
+        logical.strictStringOrIntegerText("list_create_userid").toLongOrNull()
+            ?.takeIf { it > 0L }
+            ?: rejectLiteCollectionMutation("Lite Album creator ID invalid.")
+    } else null
     val album = logical.strictStringOrIntegerText("list_create_listid").toLongOrNull()
         ?.takeIf { it > 0L }
         ?: rejectLiteCollectionMutation("Lite Album native Album ID invalid.")
     return JsonObject().apply {
-        addProperty("userid", userId)
+        addProperty("userid", userId.toString())
         addProperty("token", token)
         addProperty("total_ver", version)
         addProperty("name", name)
         addProperty("type", 1)
         addProperty("source", 2)
-        addProperty("list_create_userid", singer)
+        addProperty("is_pri", 0)
+        creator?.let { addProperty("list_create_userid", it) }
         addProperty("list_create_listid", album)
+        addProperty("list_create_gid", "")
+        addProperty("from_shupinmv", 0)
     }.toString()
 }
 

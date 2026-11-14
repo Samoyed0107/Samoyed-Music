@@ -36,39 +36,35 @@ class RealMvCollectUiTest {
     }
 
     @Test
-    fun ambiguousIntentStaysSelectedAndRecheckNeverReplaysPost() = forEachRoute { fixture ->
+    fun unknownAckDoesNotAutoReplayButExplicitRetryIsSinglePost() = forEachRoute { fixture ->
         fixture.unknownAck = true
         fixture.toggle()
-        val pending = ui(fixture)
-        assertEquals(fixture.desired == MvCollectState.Collected, pending.collected)
-        assertFalse(pending.enabled)
+        assertFalse(ui(fixture).enabled)
         fixture.scope.advanceUntilIdle()
-        assertTrue(fixture.owner.state is MvCollectOwnerState.Ambiguous)
-
         val ambiguous = ui(fixture)
-        assertEquals(fixture.desired == MvCollectState.Collected, ambiguous.collected)
-        assertTrue(ambiguous.label.contains("待核对"))
+        assertTrue(fixture.owner.state is MvCollectOwnerState.Ambiguous)
+        assertTrue(ambiguous.label.contains("重试"))
         assertTrue(ambiguous.enabled)
+        assertEquals(1, fixture.posts)
         val reads = fixture.reads
-        ambiguous.onToggle()
-        assertEquals(fixture.desired == MvCollectState.Collected, ui(fixture).collected)
-        fixture.scope.advanceUntilIdle()
-        assertEquals(1, fixture.posts)
-        assertEquals(reads + 1, fixture.reads)
-        assertEquals(fixture.desired == MvCollectState.Collected, ui(fixture).collected)
-        assertTrue(ui(fixture).label.contains("待核对"))
 
-        fixture.availableAt = 0L
-        ui(fixture).onToggle()
-        fixture.scope.advanceUntilIdle()
-        assertEquals(MvCollectOwnerState.Relation(fixture.target, fixture.desired), fixture.owner.state)
-        assertEquals(1, fixture.posts)
-        fixture.unknownAck = false
-        // The next click now uses the confirmed relation and sends the opposite direction.
-        ui(fixture).onToggle()
-        assertEquals(fixture.before, (fixture.owner.state as MvCollectOwnerState.Pending).desired)
+        // Only a direct user click retries; no automatic POST or mandatory read.
+        ambiguous.onToggle()
         fixture.scope.advanceUntilIdle()
         assertEquals(2, fixture.posts)
+        assertEquals(reads, fixture.reads)
+        assertTrue(fixture.owner.state is MvCollectOwnerState.Ambiguous)
+
+        fixture.unknownAck = false
+        ui(fixture).onToggle()
+        fixture.scope.advanceUntilIdle()
+        assertEquals(3, fixture.posts)
+        assertEquals(MvCollectOwnerState.Relation(fixture.target, fixture.desired), fixture.owner.state)
+
+        // Next explicit toggle reverses direction using the confirmed relation.
+        ui(fixture).onToggle()
+        fixture.scope.advanceUntilIdle()
+        assertEquals(4, fixture.posts)
     }
 
     @Test

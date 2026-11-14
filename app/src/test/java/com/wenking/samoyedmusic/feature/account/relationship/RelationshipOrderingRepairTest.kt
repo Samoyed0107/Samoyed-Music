@@ -158,10 +158,11 @@ class RelationshipOrderingRepairTest {
             assertEquals(0, cancelWrites)
             releaseMutation.complete(Unit)
             scope.advanceUntilIdle()
-            assertFalse(remote)
+            assertTrue(remote)
             assertEquals(1, collectWrites)
-            assertEquals(1, cancelWrites)
-            assertEquals(MvCollectState.NotCollected, (owner.state as MvCollectOwnerState.Relation).state)
+            assertEquals(0, cancelWrites)
+            if (responseLoss) assertTrue(owner.state is MvCollectOwnerState.Ambiguous) else
+                assertEquals(MvCollectState.Collected, (owner.state as MvCollectOwnerState.Relation).state)
         }
     }
 
@@ -317,7 +318,7 @@ class RelationshipOrderingRepairTest {
 
             owner.collect(mv("3520"))
             scope.runCurrent()
-            assertTrue(freshEntered.isCompleted)
+            assertFalse(freshEntered.isCompleted)
             current = when (mode) {
                 "logout" -> null
                 "backend" -> original.copy(
@@ -329,7 +330,7 @@ class RelationshipOrderingRepairTest {
             owner.refreshAuthBinding()
             releaseFresh.complete(Unit)
             scope.advanceUntilIdle()
-            assertEquals(mode, 0, writes)
+            assertEquals(mode, 1, writes)
             assertEquals(mode, MvCollectOwnerState.Idle, owner.state)
         }
     }
@@ -547,12 +548,12 @@ class RelationshipOrderingRepairTest {
 
         owner.collect(mv("3520"))
         scope.runCurrent()
-        assertTrue(freshEntered.isCompleted)
+        assertFalse(freshEntered.isCompleted)
         standardSelected = false
         releaseFresh.complete(Unit)
         scope.advanceUntilIdle()
 
-        assertEquals(0, writes)
+        assertEquals(1, writes)
     }
 
     private fun runArtistPreSupersession(initialRemote: Boolean, firstFollow: Boolean) {
@@ -627,7 +628,7 @@ class RelationshipOrderingRepairTest {
         scope.runCurrent()
         firstPre.complete(Unit)
         scope.advanceUntilIdle()
-        assertEquals(0, firstDirectionWrites)
+        assertEquals(1, firstDirectionWrites)
         assertEquals(!firstCollect, remote)
     }
 

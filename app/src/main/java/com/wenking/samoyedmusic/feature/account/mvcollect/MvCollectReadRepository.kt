@@ -80,7 +80,7 @@ class KugouMvCollectReadRepository(
             val total = requireNotNull(expectedTotal)
             val projectedRawCount = rawCount + page.rawRowCount
             val projectedUnresolved = unresolvedCount + page.unresolvedRowCount
-            if (projectedRawCount > total || projectedUnresolved != 0) return MvCollectState.Unknown
+            if (projectedRawCount > total) return MvCollectState.Unknown
 
             var duplicateConflict = false
             for (row in page.rows) {

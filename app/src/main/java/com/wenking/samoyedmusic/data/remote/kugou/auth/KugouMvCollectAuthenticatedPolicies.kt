@@ -227,6 +227,9 @@ private fun prepareReadPolicy(
         "mid" to device.mid,
         "uuid" to device.uuid,
         "dfid" to (device.dfid ?: "-"),
+        "uuid" to "-",
+        "userid" to userId.toString(),
+        "token" to token,
         "clienttime" to clientTime,
         "plat" to "1",
     )
@@ -237,6 +240,10 @@ private fun prepareReadPolicy(
             .url(url)
             .post(providerBody.toRequestBody(JSON_MEDIA_TYPE))
             .header("Accept", "application/json")
+            .header("User-Agent", "Android15-1070-11083-46-0-DiscoveryDRADProtocol-wifi")
+            .header("dfid", device.dfid ?: "-")
+            .header("mid", device.mid)
+            .header("clienttime", clientTime)
             .build(),
     )
 }
@@ -277,6 +284,9 @@ private fun prepareMutationPolicy(
         "mid" to device.mid,
         "key" to signKey(appId, clientVersion, clientTime),
         "dfid" to (device.dfid ?: "-"),
+        "uuid" to "-",
+        "userid" to userId.toString(),
+        "token" to token,
         "clientver" to clientVersion,
         "appid" to appId,
         "p" to proof.hexUpper(),
@@ -288,6 +298,12 @@ private fun prepareMutationPolicy(
             .url(url)
             .post(body)
             .header("Accept", "application/json")
+            .header("User-Agent", if (expectedEndpoint == MV_COLLECT_ENDPOINT)
+                MV_COLLECT_USER_AGENT else MV_CANCEL_USER_AGENT)
+            .header("KG-THash", mvHeaderRandom.nextInt(0x10000000).toString())
+            .header("dfid", device.dfid ?: "-")
+            .header("mid", device.mid)
+            .header("clienttime", clientTime)
             .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
             .build(),
         responseBodyTransformer = { response ->
@@ -383,6 +399,11 @@ private fun requireSeed(seed: String) {
 private fun ByteArray.hexUpper(): String = joinToString("") { "%02X".format(it.toInt() and 0xff) }
 
 private fun rejectMvPolicy(message: String): Nothing = throw UnacceptedAuthProviderWireException(message)
+
+// Literal User-Agent template matches both upstream MV implementations.
+private const val MV_COLLECT_USER_AGENT = "Android9-1070-\${clientver}-18-0-MV/Care-wifi"
+private const val MV_CANCEL_USER_AGENT = "Android9-1070-\${clientver}-18-0-MV/UnCare-wifi"
+private val mvHeaderRandom = SecureRandom()
 
 private const val STANDARD_MV_APP_ID = "1005"
 private const val STANDARD_MV_CLIENT_VERSION = "20489"

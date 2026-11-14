@@ -94,7 +94,7 @@ internal fun realMvCollectUi(
         pending -> if (pendingDesired == MvCollectState.Collected) "收藏中 · 待确认"
             else if (pendingDesired == MvCollectState.NotCollected) "取消中 · 待确认"
             else "读取中"
-        unresolved != null -> "结果待核对 · 点击核对"
+        unresolved != null -> "结果未确认 · 点击重试"
         current is MvCollectOwnerState.Failed -> "操作失败 · 点击重试"
         known == MvCollectState.Collected -> "已收藏"
         known == MvCollectState.NotCollected -> "收藏"
@@ -114,7 +114,11 @@ internal fun realMvCollectUi(
                         if (owner.lastConfirmedState(exact) == MvCollectState.Collected) owner.cancel(exact)
                         else owner.collect(exact)
                     }
-                    is MvCollectOwnerState.Ambiguous -> owner.refresh(exact)
+                    is MvCollectOwnerState.Ambiguous -> when (latest.desired) {
+                        MvCollectState.Collected -> owner.collect(exact)
+                        MvCollectState.NotCollected -> owner.cancel(exact)
+                        MvCollectState.Unknown, null -> owner.refresh(exact)
+                    }
                     else -> {
                         val latestKnown = when (latest) {
                             is MvCollectOwnerState.Relation -> latest.state

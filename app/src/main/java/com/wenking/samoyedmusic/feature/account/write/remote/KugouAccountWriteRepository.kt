@@ -308,15 +308,10 @@ internal class KugouAccountWriteRepository(
         if (!liteAuthorityAccepted(context, LITE_V4_COLLECT_ALBUM_CONTRACT)) {
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         }
-        val rootRead = readLibrary(context)
-        val root = rootRead.value ?: return AccountWriteOutcome.Failed(requireNotNull(rootRead.failure))
-        val preTruth = validateAlbumRelationshipTruth(root.playlists, candidate.nativeAlbumId.toString()) as? AlbumRelationshipTruthValidation.Complete
-            ?: return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
-        val matching = preTruth.albums.filter { it.catalogAlbum.nativeId == candidate.nativeAlbumId.toString() }
-        if (matching.size > 1) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
-        if (matching.size == 1) return AccountWriteOutcome.NoOpAlreadySatisfied
+        // The Lite V4 upstream emits total_ver=0 for source=2 collection.
+        // No account-wide pre-read is a prerequisite to this single-target POST.
         val request = try {
-            liteRequestFactory.collectAlbum(candidate, root.totalVersion)
+            liteRequestFactory.collectAlbum(candidate, 0L)
         } catch (_: IllegalArgumentException) {
             return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         }
@@ -359,7 +354,7 @@ internal class KugouAccountWriteRepository(
             target.providerType != 1 || target.providerSource != 2
         ) return AccountWriteOutcome.Failed(AccountWriteFailure.InvalidAuthoritativeState)
         val request = liteRequestFactory.deleteList(
-            LiteV3DeleteListCommand(membershipListId, root.totalVersion, 1, LITE_V3_UNCOLLECT_ALBUM_CONTRACT),
+            LiteV3DeleteListCommand(membershipListId, 0L, 1, LITE_V3_UNCOLLECT_ALBUM_CONTRACT),
         )
         if (!mutationAdmission.tryClaim {
                 context.sessionNamespace == KugouSessionNamespace.LITE &&
