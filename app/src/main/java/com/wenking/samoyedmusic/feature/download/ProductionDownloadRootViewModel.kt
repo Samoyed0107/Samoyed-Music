@@ -24,6 +24,9 @@ import com.wenking.samoyedmusic.data.remote.kugou.download.KugouStandardDownload
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
@@ -489,6 +492,8 @@ interface ProductionDownloadLibrary : DownloadLibraryProjection, StandardDownloa
     fun isCurrentStandardDownloadAuthority(generation: StandardDownloadAuthorityGeneration): Boolean = false
     /** New general remote playback only: never replace an explicitly selected local file. */
     suspend fun preferStandardLocalRenditions(entries: List<PlaybackQueueEntry>): List<PlaybackQueueEntry> = entries
+    /** Comments-only provenance. Must never become a remote audio playback binding. */
+    fun commentIdentityForManagedPlayback(entry: PlaybackQueueEntry): KugouRemoteBinding? = null
     val downloadedVideos: List<VideoEntity>
     val activeDownloads: List<ActiveManagedDownload>
     val isRootReady: Boolean
@@ -653,6 +658,29 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
                 remoteBinding = null,
             )
         }
+    }
+
+    override fun commentIdentityForManagedPlayback(entry: PlaybackQueueEntry): KugouRemoteBinding? {
+        if (entry.source != PlaybackQueueSource.ManagedDownload) return null
+        val location = (entry.sourceContext as? PlaybackSourceContext.LocalMediaLocation)?.location ?: return null
+        val sourceKey = entry.song?.id ?: return null
+        val completed = rootState.durableState.completedById.values.firstOrNull {
+            it.availability == ManagedDownloadAvailability.Available &&
+                it.requestIdentity.sourceKey == sourceKey &&
+                mediaStoreAudioContentUri(it.mediaStoreAssetKey) == location &&
+                it.requestIdentity.backendProvenance is KugouBackendProvenance.Known
+        } ?: return null
+        val identity = completed.requestIdentity
+        val native = when {
+            identity.songRef != null -> KugouNativeIdentity(
+                KugouNativeIdentityRole.MIX_SONG_ID, identity.songRef.nativeId,
+            )
+            identity.nativeAlbum != null -> KugouNativeIdentity(
+                KugouNativeIdentityRole.ALBUM_AUDIO_ID, identity.nativeAlbum.albumAudioId.toString(),
+            )
+            else -> return null
+        }
+        return KugouRemoteBinding(identity.backendProvenance, native)
     }
 
     private val controller = ProductionDownloadRootController(

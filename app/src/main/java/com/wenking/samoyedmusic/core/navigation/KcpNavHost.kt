@@ -669,7 +669,10 @@ fun KcpNavHost(
     val playerCommentsOwner = remember(playerCommentsScope) {
         PlayerCommentsStateOwner(defaultKugouSongCommentsRepository(), playerCommentsScope)
     }
-    val playerCommentsTarget = resolveCommentsTarget(playerState.currentOccurrence)
+    val playerCommentsTarget = resolveCommentsTarget(
+        playerState.currentOccurrence,
+        playerState.currentOccurrence?.let(downloadLibrary::commentIdentityForManagedPlayback),
+    )
     val playerCommentsEnabled = playerCommentsTarget != null
     val playerCommentsFloorOpen = playerCommentsOwner.repliesState !is PlayerRepliesState.Closed
     LaunchedEffect(playerCommentsFloorOpen) {
@@ -682,7 +685,10 @@ fun KcpNavHost(
         }
     }
     val onPlayerComments: () -> Unit = {
-        val currentTarget = resolveCommentsTarget(playerState.currentOccurrence)
+        val currentTarget = resolveCommentsTarget(
+            playerState.currentOccurrence,
+            playerState.currentOccurrence?.let(downloadLibrary::commentIdentityForManagedPlayback),
+        )
         if (currentTarget != null) {
             playerCommentsOwner.acceptCurrentTarget(currentTarget)
             onOpenComments()

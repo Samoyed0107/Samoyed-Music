@@ -17,6 +17,9 @@ import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.feature.download.data.persistence.AtomicFileManagedDownloadRepository
 import com.wenking.samoyedmusic.feature.download.data.persistence.ManagedDownloadStateFile
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
+import com.wenking.samoyedmusic.feature.localmusic.asPlaybackQueueEntry
+import com.wenking.samoyedmusic.feature.comments.CommentSongLocator
+import com.wenking.samoyedmusic.feature.comments.resolveCommentsTarget
 import com.wenking.samoyedmusic.playback.FakePlayerController
 import com.wenking.samoyedmusic.PlaybackSelectionGate
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
@@ -154,6 +157,58 @@ class R3PreferredPlaybackBoundaryProbeTest {
         assertEquals(listOf(exact), result)
         assertEquals(exact.occurrenceId, result.single().occurrenceId)
         assertEquals(exact.sourceContext, result.single().sourceContext)
+    }
+
+    @Test fun downloadedStandardSearchAndLiteNativeCommentIdentitiesDoNotChangeLocalAudio() = runBlocking {
+        val searchRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "501")
+        val standardRequest = DownloadRequestIdentity(searchRef, AudioQuality.HighQuality, hash)
+        val standard = completed.copy(
+            managedDownloadId = standardRequest.stableId,
+            requestIdentity = standardRequest,
+            songRef = searchRef,
+            mediaStoreAssetKey = MediaStoreAssetKey("external_primary", 502),
+        )
+        val nativeIdentity = ProviderNativeAlbumDownloadIdentity(null, 721L, null)
+        val liteRequest = DownloadRequestIdentity(
+            songRef = null,
+            requestedQuality = AudioQuality.Standard,
+            providerContentKey = hash,
+            nativeAlbum = nativeIdentity,
+        )
+        val lite = completed.copy(
+            managedDownloadId = liteRequest.stableId,
+            requestIdentity = liteRequest,
+            songRef = null,
+            requestedQuality = AudioQuality.Standard,
+            resolvedQuality = AudioQuality.Standard,
+            mediaStoreAssetKey = MediaStoreAssetKey("external_primary", 503),
+        )
+        repository.putCompleted(standard)
+        repository.putCompleted(lite)
+        controller.reconcileLiveAssets()
+
+        val remote = remoteEntry(searchRef.canonicalId())
+        val preferred = vm.preferStandardLocalRenditions(listOf(remote)).single()
+        assertEquals(PlaybackQueueSource.ManagedDownload, preferred.source)
+        assertNull(preferred.remoteBinding)
+        assertEquals(remote.occurrenceId, preferred.occurrenceId)
+        val standardBinding = requireNotNull(vm.commentIdentityForManagedPlayback(preferred))
+        val standardTarget = requireNotNull(resolveCommentsTarget(preferred, standardBinding))
+        assertEquals(KugouBackend.STANDARD, standardTarget.backend)
+        assertEquals(CommentSongLocator.MixSongId("501"), standardTarget.locator)
+        assertEquals(remote.occurrenceId, standardTarget.occurrenceId)
+        assertNull(vm.commentIdentityForManagedPlayback(preferred.copy(
+            sourceContext = PlaybackSourceContext.LocalMediaLocation("content://media/external_primary/audio/media/999"),
+        )))
+
+        val liteLocal = requireNotNull(completedDownloadLocalTrack(lite)).asPlaybackQueueEntry()
+        assertEquals(PlaybackQueueSource.ManagedDownload, liteLocal.source)
+        assertNull(liteLocal.remoteBinding)
+        val liteBinding = requireNotNull(vm.commentIdentityForManagedPlayback(liteLocal))
+        val liteTarget = requireNotNull(resolveCommentsTarget(liteLocal, liteBinding))
+        assertEquals(KugouBackend.LITE, liteTarget.backend)
+        assertEquals(CommentSongLocator.AlbumAudioId("721"), liteTarget.locator)
+        assertNull(vm.commentIdentityForManagedPlayback(liteLocal.copy(song = song("unknown-local"))))
     }
 
     @Test fun healthyPreferredLookupUsesExactCompletedUriAndRetainsOccurrence() = runBlocking {

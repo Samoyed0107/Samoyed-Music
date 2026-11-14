@@ -77,6 +77,44 @@ class CommentsContractTest {
     }
 
     @Test
+    fun managedDownloadKeepsLocalPlaybackAndUsesSeparateCommentsIdentity() {
+        for (backend in listOf(KugouBackend.STANDARD, KugouBackend.LITE)) {
+            val remote = canonicalEntry("711", backend, "occ-$backend")
+            val local = remote.copy(
+                source = PlaybackQueueSource.ManagedDownload,
+                sourceContext = PlaybackSourceContext.LocalMediaLocation("content://media/external/audio/media/711"),
+                remoteBinding = null,
+            )
+            val binding = requireNotNull(remote.remoteBinding)
+            assertNull(local.remoteBinding)
+            assertNull(resolveCommentsTarget(local))
+            assertEquals(
+                CommentsTarget(backend, CommentSongLocator.MixSongId("711"), local.occurrenceId),
+                resolveCommentsTarget(local, binding),
+            )
+            assertNull(resolveCommentsTarget(local, binding.copy(provenance = KugouBackendProvenance.UnknownLegacy)))
+            assertNull(resolveCommentsTarget(local, binding.copy(
+                nativeIdentity = KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, "712"),
+            )))
+            assertNull(resolveCommentsTarget(local.copy(source = PlaybackQueueSource.LocalLibrary), binding))
+        }
+        val native = PlaybackQueueEntry(
+            song = remoteSong("721").copy(id = "lite-album:-:721:-"),
+            source = PlaybackQueueSource.ManagedDownload,
+            sourceContext = PlaybackSourceContext.LocalMediaLocation("content://media/external/audio/media/721"),
+        )
+        val binding = KugouRemoteBinding(
+            KugouBackendProvenance.Known(KugouBackend.LITE),
+            KugouNativeIdentity(KugouNativeIdentityRole.ALBUM_AUDIO_ID, "721"),
+        )
+        assertEquals(
+            CommentsTarget(KugouBackend.LITE, CommentSongLocator.AlbumAudioId("721"), native.occurrenceId),
+            resolveCommentsTarget(native, binding),
+        )
+        assertNull(resolveCommentsTarget(native.copy(source = PlaybackQueueSource.LocalLibrary), binding))
+    }
+
+    @Test
     fun repositorySeparatesBackendLocatorRoleSortAndFloorThread() = runTest {
         val calls = mutableListOf<String>()
         val source = object : KugouSongCommentsRepository.Source {
