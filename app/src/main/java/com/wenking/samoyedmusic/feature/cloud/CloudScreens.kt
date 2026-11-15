@@ -1351,7 +1351,7 @@ private fun CloudReadSearchResults(
     val queue = results.mapNotNull(CloudProviderItem::toCloudPlaybackQueueEntryOrNull)
     KcpGlassSurface(GlassLevel.Level1, RoundedCornerShape(KcpRadii.xl), modifier.fillMaxWidth()) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = KcpSpacing.sm)) {
-            item { CloudSongTableHeader() }
+            item { if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) CloudSongTableHeader() }
             itemsIndexed(results, key = { _, item -> cloudMembershipPresentationKey(item.membershipId) }) { index, item ->
                 val song = item.canonicalSong
                 val queueIndex = queue.indexOfFirst { (it.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)?.membershipId == item.membershipId }
@@ -1420,6 +1420,7 @@ private fun CloudProviderRow(
     var songActionAnchor by remember(item.membershipId) { mutableStateOf<SongOverflowAnchor?>(null) }
 
     LibrarySongRow(
+        presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
         rowNumber = index + 1,
         title = displayName,
         compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(

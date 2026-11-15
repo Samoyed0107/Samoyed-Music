@@ -248,6 +248,7 @@ private fun RecentSongsContent(
     val scope = rememberCoroutineScope()
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val presentation = collectionPickerPresentation(maxWidth.value.toInt())
+        val showPadSongTableHeader = maxWidth >= 600.dp
         val results = state.searchResults(entries)
         val displayedEntries = state.displayedEntries(entries)
         val displayedQueue = displayedEntries.mapNotNull { productionByKey[it.historyEntryId] }
@@ -332,10 +333,12 @@ private fun RecentSongsContent(
                         }
                     }
                 }
-                stickyHeader("recent-table-header") {
-                    PadSongTableHeader(
-                        modifier = Modifier.fillMaxWidth().background(KcpTheme.colors.background),
-                    )
+                if (showPadSongTableHeader) {
+                    stickyHeader("recent-table-header") {
+                        PadSongTableHeader(
+                            modifier = Modifier.fillMaxWidth().background(KcpTheme.colors.background),
+                        )
+                    }
                 }
                 when {
                     entries.isEmpty() -> item("recent-empty") {
@@ -438,6 +441,7 @@ private fun LazyListScope.recentSongRows(
                     val titlePresentation = metadataTitlePresentation(entry.song.title, result.titleMatchRanges)
                     val artistPresentation = metadataArtistPresentation(entry.song.artist, result.artistMatchRanges)
                     LibrarySongRow(
+                        presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                         rowNumber = index + 1,
                         title = titlePresentation.label,
                         titleMatchRanges = titlePresentation.matchRanges,

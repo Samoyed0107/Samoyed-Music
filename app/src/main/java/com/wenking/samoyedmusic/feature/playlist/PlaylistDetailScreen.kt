@@ -358,7 +358,7 @@ fun PlaylistDetailScreen(
                         )
                     }
                     }
-                    com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader(indexWidth = playlistIndexWidth)
+                    if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader(indexWidth = playlistIndexWidth)
                     }
                 }
                 if (searchResults.isExplicitNoResult) {
@@ -390,6 +390,7 @@ fun PlaylistDetailScreen(
                             val titlePresentation = metadataTitlePresentation(track.title, result.titleMatchRanges)
                             val artistPresentation = metadataArtistPresentation(track.artist, result.artistMatchRanges)
                             LibrarySongRow(
+                                presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                                 rowNumber = playlistDisplayedIndex(collectionIndex),
                                 indexWidth = playlistIndexWidth,
                                 title = titlePresentation.label,

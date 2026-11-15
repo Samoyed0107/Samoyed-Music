@@ -284,7 +284,7 @@ private fun LocalGroupedSongsScreen(
                                 ),
                             )
                         }
-                        DetailSongTableHeader()
+                        if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) DetailSongTableHeader()
                     }
                 }
                 if (collection.isExplicitNoResult) {
@@ -296,6 +296,7 @@ private fun LocalGroupedSongsScreen(
                         val song = track.asPlaybackSong()
                         val current = playerState.currentSong?.id == song.id
                         LibrarySongRow(
+                            presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                             rowNumber = index + 1,
                             title = track.title,
                             titleMatchRanges = collection.titleMatches[track.id].orEmpty(),

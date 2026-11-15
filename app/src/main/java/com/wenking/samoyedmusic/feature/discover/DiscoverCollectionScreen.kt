@@ -282,12 +282,13 @@ private fun DiscoverReadOnlyCollectionScreen(
                                 playAllContentDescription = "播放全部${collection.title}歌曲",
                             )
                         }
-                        com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
+                        if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
                     }
                 }
                 itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
                     val isCurrent = playerState.currentSong?.id == song.id
                     LibrarySongRow(
+                        presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                         rowNumber = index + 1,
                         title = song.title,
                         isCurrentSong = isCurrent,

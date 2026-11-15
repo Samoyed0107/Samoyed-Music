@@ -334,7 +334,7 @@ private fun FavoriteSongsContent(
                     playAllContentDescription = "播放全部收藏歌曲",
                             )
                         }
-                        com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
+                        if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
                     }
                 }
                 when {
@@ -437,6 +437,7 @@ private fun LazyListScope.favoriteSongRows(
                     val titlePresentation = metadataTitlePresentation(song.title, result.titleMatchRanges)
                     val artistPresentation = metadataArtistPresentation(song.artist, result.artistMatchRanges)
                     LibrarySongRow(
+                        presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                         rowNumber = index + 1,
                         title = titlePresentation.label,
                         titleMatchRanges = titlePresentation.matchRanges,

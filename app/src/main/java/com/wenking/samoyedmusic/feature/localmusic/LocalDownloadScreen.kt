@@ -625,7 +625,7 @@ private fun LocalSongsContent(
                 },
                         )
                     }
-                    PadSongTableHeader()
+                    if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) PadSongTableHeader()
                 }
             }
             if (activeDownloads.isNotEmpty()) {
@@ -703,6 +703,7 @@ private fun LazyListScope.localTrackRows(
                     val song = track.asPlaybackSong()
                     val current = isCurrentLocalTrackOccurrence(playerState, track)
                     LibrarySongRow(
+                        presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                         rowNumber = index + 1,
                         title = track.title,
                         titleMatchRanges = collection.titleMatches[track.id].orEmpty(),

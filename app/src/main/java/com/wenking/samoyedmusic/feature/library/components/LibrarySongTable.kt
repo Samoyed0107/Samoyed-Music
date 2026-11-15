@@ -132,6 +132,20 @@ fun canonicalCollectionSongFields(hasMv: Boolean): List<CanonicalCollectionSongF
     add(CanonicalCollectionSongField.Overflow)
 }
 
+enum class LibrarySongRowPresentation {
+    PadTable,
+    PhoneCompact,
+}
+
+// Keep one shared visual policy for all song collections; Pad keeps its table.
+@Composable
+fun responsiveLibrarySongRowPresentation(): LibrarySongRowPresentation =
+    if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600) {
+        LibrarySongRowPresentation.PhoneCompact
+    } else {
+        LibrarySongRowPresentation.PadTable
+    }
+
 enum class LibrarySongRowTarget {
     Body,
     Mv,
@@ -299,29 +313,33 @@ private fun LibraryEqualizerWaveform(
     isPlaying: Boolean,
     modifier: Modifier = Modifier,
     tint: Color = Color(0xFF0AA4EC),
+    centered: Boolean = false,
 ) {
     Row(
-        modifier = modifier.height(14.dp),
+        modifier = modifier.height(if (centered) 12.dp else 14.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.Bottom,
+        verticalAlignment = if (centered) Alignment.CenterVertically else Alignment.Bottom,
     ) {
+        val barWidth = if (centered) 2.dp else 2.5.dp
+        val centerHeight = if (centered) 12.dp else 13.dp
+        val centerTint = if (centered) tint else Color(0xFF00A8F5)
         Box(
             modifier = Modifier
-                .width(2.5.dp)
+                .width(barWidth)
                 .height(7.dp)
                 .clip(RoundedCornerShape(1.dp))
                 .background(tint),
         )
         Box(
             modifier = Modifier
-                .width(2.5.dp)
-                .height(13.dp)
+                .width(barWidth)
+                .height(centerHeight)
                 .clip(RoundedCornerShape(1.dp))
-                .background(Color(0xFF00A8F5)),
+                .background(centerTint),
         )
         Box(
             modifier = Modifier
-                .width(2.5.dp)
+                .width(barWidth)
                 .height(9.dp)
                 .clip(RoundedCornerShape(1.dp))
                 .background(tint),
@@ -351,7 +369,27 @@ fun LibrarySongRow(
     dimTitleWhenPlaybackUnavailable: Boolean = true,
     compactDisplay: CanonicalSongRowDisplay? = null,
     onArtistClick: (() -> Unit)? = null,
+    presentation: LibrarySongRowPresentation = LibrarySongRowPresentation.PadTable,
 ) {
+    if (presentation == LibrarySongRowPresentation.PhoneCompact) {
+        PhoneCompactLibrarySongRow(
+            title = title,
+            isCurrentSong = isCurrentSong,
+            isPlaying = isPlaying,
+            onRowPlayback = onRowPlayback,
+            onOverflow = onOverflow,
+            artwork = artwork,
+            modifier = modifier,
+            onMv = onMv,
+            selection = selection,
+            titleMatchRanges = titleMatchRanges,
+            playbackEnabled = playbackEnabled,
+            dimTitleWhenPlaybackUnavailable = dimTitleWhenPlaybackUnavailable,
+            compactDisplay = compactDisplay,
+            onArtistClick = onArtistClick,
+        )
+        return
+    }
     val callbacks = LibrarySongRowCallbacks(
         onPlayback = onRowPlayback,
         onSelectionToggle = selection?.onToggle,
@@ -589,16 +627,265 @@ fun LibrarySongRow(
 }
 
 @Composable
+private fun PhoneCompactLibrarySongRow(
+    title: String,
+    isCurrentSong: Boolean,
+    isPlaying: Boolean,
+    onRowPlayback: () -> Unit,
+    onOverflow: ((SongOverflowAnchor?) -> Unit)?,
+    artwork: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    onMv: (() -> Unit)? = null,
+    selection: LibrarySongRowSelection? = null,
+    titleMatchRanges: List<IntRange> = emptyList(),
+    playbackEnabled: Boolean = true,
+    dimTitleWhenPlaybackUnavailable: Boolean = true,
+    compactDisplay: CanonicalSongRowDisplay? = null,
+    onArtistClick: (() -> Unit)? = null,
+) {
+    val callbacks = LibrarySongRowCallbacks(
+        onPlayback = onRowPlayback,
+        onSelectionToggle = selection?.onToggle,
+        onMv = onMv,
+        onOverflow = {},
+    )
+    val playbackDescription = when {
+        !playbackEnabled -> "$title 不可播放"
+        isCurrentSong && isPlaying -> "暂停$title"
+        isCurrentSong -> "继续播放$title"
+        else -> "播放$title"
+    }
+    val rowShape = RoundedCornerShape(12.dp)
+    val rowBackground by animateColorAsState(
+        targetValue = when {
+            selection?.selected == true -> KcpTheme.colors.accentSoft.copy(alpha = 0.38f)
+            selection == null && isCurrentSong -> Color(0xFFF0F9FF).copy(alpha = 0.95f)
+            else -> Color.Transparent
+        },
+        animationSpec = tween(150),
+        label = "phoneSongRowBackground",
+    )
+    val titleColor by animateColorAsState(
+        targetValue = when {
+            !playbackEnabled && dimTitleWhenPlaybackUnavailable -> KcpTheme.colors.textSecondary
+            selection?.selected == true -> Color(0xFF164E69)
+            selection == null && isCurrentSong -> Color(0xFF00A8FF)
+            else -> Color(0xFF0F172A)
+        },
+        animationSpec = tween(150),
+        label = "phoneSongRowTitle",
+    )
+    val showPlayingBorder = selection == null && isCurrentSong
+    val showOverflowAction = selection == null && onOverflow != null
+    val qualityLabel = compactDisplay?.let {
+        libraryQualityBadgeLabel(it.highestKnownQuality, showStandard = false)
+    }
+    val vipLabel = compactDisplay?.vipLabel?.takeIf(String::isNotBlank)
+    val artistLabel = compactDisplay?.artist?.takeIf(String::isNotBlank)
+    val hasSubtitleRow = qualityLabel != null || vipLabel != null || artistLabel != null
+    var overflowAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 58.dp)
+                .clip(rowShape)
+                .background(rowBackground)
+                .then(
+                    if (showPlayingBorder) {
+                        Modifier.border(
+                            width = 1.dp,
+                            color = Color(0xFFBAE5FF).copy(alpha = 0.40f),
+                            shape = rowShape,
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(
+                    start = 8.dp,
+                    end = if (showOverflowAction) 4.dp else 8.dp,
+                    top = 5.dp,
+                    bottom = 5.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(
+                        enabled = selection != null || playbackEnabled,
+                        role = Role.Button,
+                    ) {
+                        dispatchLibrarySongRowTarget(
+                            target = LibrarySongRowTarget.Body,
+                            selectionMode = selection != null,
+                            callbacks = callbacks,
+                        )
+                    }
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = if (selection != null) {
+                            "${if (selection.selected) "取消选择" else "选择"}$title"
+                        } else {
+                            playbackDescription
+                        }
+                        if (selection != null) selected = selection.selected
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (selection != null) {
+                    LibrarySelectionMark(
+                        selected = selection.selected,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(8.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    artwork()
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        LibraryHighlightedMatchText(
+                            text = title,
+                            matchRanges = titleMatchRanges,
+                            modifier = Modifier.weight(1f, fill = false),
+                            color = titleColor,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 15.sp,
+                                lineHeight = 19.sp,
+                            ),
+                            fontWeight = FontWeight.Bold,
+                        )
+                        if (isCurrentSong && selection == null) {
+                            LibraryEqualizerWaveform(
+                                isPlaying = isPlaying,
+                                tint = Color(0xFF00A8FF),
+                                centered = true,
+                                modifier = Modifier.size(width = 14.dp, height = 12.dp),
+                            )
+                        }
+                    }
+                    if (hasSubtitleRow) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            if (qualityLabel != null) {
+                                LibraryQualityBadge(
+                                    quality = compactDisplay?.highestKnownQuality ?: AudioQuality.Unknown,
+                                    showStandard = false,
+                                    compactPhoneStyle = true,
+                                )
+                            }
+                            if (vipLabel != null) {
+                                LibraryVipBadge(
+                                    label = vipLabel,
+                                    compactPhoneStyle = true,
+                                )
+                            }
+                            if (artistLabel != null) {
+                                Text(
+                                    text = artistLabel,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .then(
+                                            onArtistClick?.let { action ->
+                                                Modifier
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .clickable(role = Role.Button, onClick = action)
+                                                    .semantics {
+                                                        role = Role.Button
+                                                        contentDescription = "打开歌手$artistLabel"
+                                                    }
+                                            } ?: Modifier
+                                        ),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                    ),
+                                    color = if (onArtistClick != null) Color(0xFF00A8FF) else Color(0xFF64748B),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (showOverflowAction) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .onGloballyPositioned { coordinates ->
+                            val bounds = coordinates.boundsInWindow()
+                            overflowAnchor = SongOverflowAnchor(
+                                left = bounds.left.roundToInt(),
+                                top = bounds.top.roundToInt(),
+                                right = bounds.right.roundToInt(),
+                                bottom = bounds.bottom.roundToInt(),
+                            )
+                        }
+                        .clickable(role = Role.Button) {
+                            dispatchLibrarySongRowTarget(
+                                target = LibrarySongRowTarget.Overflow,
+                                selectionMode = false,
+                                callbacks = callbacks.copy(onOverflow = { onOverflow?.invoke(overflowAnchor) }),
+                            )
+                        }
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "${title}的更多操作"
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LibraryIcon(
+                        graphic = LibraryIconGraphic.More,
+                        tint = Color(0xFF64748B),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun LibraryQualityBadge(
     quality: AudioQuality,
     modifier: Modifier = Modifier,
     showStandard: Boolean = true,
+    compactPhoneStyle: Boolean = false,
 ) {
     val label = libraryQualityBadgeLabel(quality, showStandard) ?: return
     val (bgColor, strokeColor, textColor) = when (quality) {
         AudioQuality.SuperQuality -> Triple(Color(0xCCEAF8FF), Color(0xFF0AA4EC), Color(0xFF0AA4EC))
         AudioQuality.HiRes -> Triple(Color(0xBFFEF3C7), Color(0xFFD97706), Color(0xFFB45309))
-        AudioQuality.HighQuality -> Triple(Color(0xCCECFDF5), Color(0xFF059669), Color(0xFF047857))
+        AudioQuality.HighQuality -> if (compactPhoneStyle) {
+            Triple(Color(0xCCF0F9FF), Color(0xFF37B8EC), Color(0xFF0284C7))
+        } else {
+            Triple(Color(0xCCECFDF5), Color(0xFF059669), Color(0xFF047857))
+        }
         AudioQuality.Standard -> Triple(Color(0xCCF1F5F9), Color(0xFF94A3B8), Color(0xFF64748B))
         AudioQuality.Unknown -> return
     }
@@ -606,19 +893,20 @@ fun LibraryQualityBadge(
         modifier = modifier
             .clip(RoundedCornerShape(3.dp))
             .background(bgColor)
-            .border(0.75.dp, strokeColor, RoundedCornerShape(3.dp))
-            .padding(horizontal = 5.dp, vertical = 1.dp),
+            .border(if (compactPhoneStyle) 1.dp else 0.75.dp, strokeColor, RoundedCornerShape(3.dp))
+            .padding(horizontal = if (compactPhoneStyle) 4.dp else 5.dp, vertical = 1.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 9.sp,
+                fontSize = if (compactPhoneStyle) 10.sp else 9.sp,
                 fontWeight = FontWeight.Bold,
-                lineHeight = 11.sp,
+                lineHeight = if (compactPhoneStyle) 12.sp else 11.sp,
             ),
             color = textColor,
             maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -627,24 +915,26 @@ fun LibraryQualityBadge(
 fun LibraryVipBadge(
     label: String,
     modifier: Modifier = Modifier,
+    compactPhoneStyle: Boolean = false,
 ) {
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(3.dp))
             .background(Color(0xE5FEF08A))
-            .border(0.75.dp, Color(0xFFEAB308), RoundedCornerShape(3.dp))
-            .padding(horizontal = 5.dp, vertical = 1.dp),
+            .border(if (compactPhoneStyle) 1.dp else 0.75.dp, Color(0xFFEAB308), RoundedCornerShape(3.dp))
+            .padding(horizontal = if (compactPhoneStyle) 4.dp else 5.dp, vertical = 1.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 9.sp,
+                fontSize = if (compactPhoneStyle) 10.sp else 9.sp,
                 fontWeight = FontWeight.Bold,
-                lineHeight = 11.sp,
+                lineHeight = if (compactPhoneStyle) 12.sp else 11.sp,
             ),
             color = Color(0xFF713F12),
             maxLines = 1,
+            softWrap = false,
         )
     }
 }

@@ -495,7 +495,9 @@ private fun PassiveResultControl(
 
 @Composable
 private fun SearchSongTableHeader() {
-    CanonicalCompactSongTableHeader()
+    if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) {
+        CanonicalCompactSongTableHeader()
+    }
 }
 
 @Composable
@@ -522,6 +524,7 @@ private fun SearchSongRow(
         qualityEvidence = MetadataQualityEvidence.CatalogWithoutDefaultStandard,
     )
     LibrarySongRow(
+        presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
         rowNumber = rowNumber,
         title = debugSearchFavoriteIdentityTitle(presentation.title, routedResult),
         isCurrentSong = isCurrentSong,

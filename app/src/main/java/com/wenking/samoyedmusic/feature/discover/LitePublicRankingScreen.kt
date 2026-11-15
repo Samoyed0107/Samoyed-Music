@@ -329,7 +329,7 @@ private fun PublicRankContent(
                             playAllContentDescription = "播放全部" + snapshot.selectedRank.name + "歌曲",
                         )
                     }
-                    com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
+                    if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
                 }
             }
             // Public rank rows are independent of optional metadata loading.
@@ -341,6 +341,7 @@ private fun PublicRankContent(
                 val isCurrent = entry != null && playerState.currentOccurrence?.rankIdentityKey == entry.rankIdentityKey
                 val providerTruth = providerTruthState.rows[publicRankTruthKey(snapshot, index, song)]
                 LibrarySongRow(
+                    presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                     rowNumber = index + 1,
                     title = song.title,
                     isCurrentSong = isCurrent,

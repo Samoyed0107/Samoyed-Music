@@ -539,6 +539,7 @@ private fun LiteAlbumReadOnlyPresentation(
                             else -> SongDownloadState.Unsupported
                         }
                         com.wenking.samoyedmusic.feature.library.components.LibrarySongRow(
+                            presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                             rowNumber = index + 1,
                             indexWidth = songIndexColumnWidthForTotal(members.size),
                             title = member.title,

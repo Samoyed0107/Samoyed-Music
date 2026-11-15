@@ -222,7 +222,7 @@ fun ArtistDetailScreen(
                                 style = MaterialTheme.typography.labelLarge,
                             )
                         }
-                        DetailSongTableHeader()
+                        if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) DetailSongTableHeader()
                     }
                 }
             HorizontalPager(
@@ -261,6 +261,7 @@ fun ArtistDetailScreen(
                                 )
                             },
                             { EntityArtwork(song.id, presentation.title, LibraryDensity.songArtworkSize) },
+                            presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                             onMv = providerTruth?.mvTarget
                                 ?.takeIf { it.video != null && onRemoteVideoClick != null }
                                 ?.let { target -> { onRemoteVideoClick?.invoke(target) } },

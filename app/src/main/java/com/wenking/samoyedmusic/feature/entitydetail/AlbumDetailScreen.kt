@@ -136,6 +136,7 @@ fun AlbumDetailScreen(
                         MetadataQualityEvidence.CatalogWithoutDefaultStandard,
                     )
                     LibrarySongRow(
+                        presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                         rowNumber = index + 1,
                         indexWidth = songIndexColumnWidthForTotal(detail.songs.size),
                         title = presentation.title,

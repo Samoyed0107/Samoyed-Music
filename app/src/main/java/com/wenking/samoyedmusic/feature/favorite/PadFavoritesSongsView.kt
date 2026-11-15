@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,6 +69,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySearchNoResult
 import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionActionBar
 import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionHeader
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
+import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowPresentation
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowSelection
 import com.wenking.samoyedmusic.feature.library.components.LibrarySortPicker
 import com.wenking.samoyedmusic.feature.library.components.LibraryVipBadge
@@ -298,6 +301,11 @@ internal fun PadFavoritesSongsView(
                                 playbackEnabled = allowPlayback,
                                 dimTitleWhenPlaybackUnavailable = false,
                                 indexWidth = if (isPhone) 24.dp else CanonicalSongColumnMetrics.indexWidth,
+                                presentation = if (isPhone) {
+                                    LibrarySongRowPresentation.PhoneCompact
+                                } else {
+                                    LibrarySongRowPresentation.PadTable
+                                },
                                 compactDisplay = CanonicalSongRowDisplay(
                                     artist = artistPresentation.label,
                                     highestKnownQuality = presentation.highestKnownQuality,
@@ -330,7 +338,12 @@ internal fun PadFavoritesSongsView(
                                         onToggle = { songsState = songsState.toggleSelection(song.id) },
                                     )
                                 },
-                                artwork = { FavoriteArtwork(song) },
+                                artwork = {
+                                    FavoriteArtwork(
+                                        song = song,
+                                        size = if (isPhone) 48.dp else LibraryDensity.songArtworkSize,
+                                    )
+                                },
                                 titleTrailing = {
                                     if (columnPolicy.showQualityInTitle) {
                                         LibraryQualityBadge(presentation.highestKnownQuality)
@@ -625,7 +638,8 @@ private fun PhoneToolbarActionButton(
             .clip(CircleShape)
             .background(Color.White.copy(alpha = 0.85f))
             .border(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.8f), CircleShape)
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
         LibraryIcon(

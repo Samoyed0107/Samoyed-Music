@@ -77,7 +77,10 @@ internal fun FavoritesBackground(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun FavoriteArtwork(song: Song) {
+internal fun FavoriteArtwork(
+    song: Song,
+    size: androidx.compose.ui.unit.Dp = LibraryDensity.songArtworkSize,
+) {
     val palettes = listOf(
         listOf(Color(0xFF9BC4D9), Color(0xFFE8B7A1), Color(0xFF56677C)),
         listOf(Color(0xFF8EB5D5), Color(0xFFC5DBE9), Color(0xFFE4C9BF)),
@@ -88,7 +91,7 @@ internal fun FavoriteArtwork(song: Song) {
     val artworkModel = metadataArtworkModel(song.artworkUrl)
     val artworkIdentity = metadataArtworkIdentity(song.id, song.artworkUrl)
     Box(
-        Modifier.size(LibraryDensity.songArtworkSize).clip(RoundedCornerShape(8.dp))
+        Modifier.size(size).clip(RoundedCornerShape(8.dp))
             .background(Brush.linearGradient(palettes[index.mod(palettes.size)])),
         contentAlignment = Alignment.Center,
     ) {

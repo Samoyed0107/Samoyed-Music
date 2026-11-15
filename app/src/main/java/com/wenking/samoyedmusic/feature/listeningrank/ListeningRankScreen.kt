@@ -286,6 +286,7 @@ private fun ListeningRankContent(
     onRemoteVideoClick: ((SongRowMvTarget) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val showPadSongTableHeader = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
     val providerPeriod = selectedPeriod.toProviderPeriod()
     val entries = state.entriesFor(providerPeriod)
     val providerTruthLookups = remember(entries) {
@@ -383,9 +384,11 @@ private fun ListeningRankContent(
         }
         if (entries.isNotEmpty()) {
         // Display verified ranking rows before optional metadata.
-        stickyHeader("listening-rank-columns") {
-            Box(Modifier.fillMaxWidth().background(Color(0xFFF8FCFF))) {
-                com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
+        if (showPadSongTableHeader) {
+            stickyHeader("listening-rank-columns") {
+                Box(Modifier.fillMaxWidth().background(Color(0xFFF8FCFF))) {
+                    com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
+                }
             }
         }
         itemsIndexed(entries, key = { _, entry -> entry.providerListeningRankStableKey() }) { index, entry ->
@@ -394,6 +397,7 @@ private fun ListeningRankContent(
                         val playbackEntry = queue[index]
                         val providerTruth = providerTruthState.rows[entry.providerListeningRankStableKey()]
                         LibrarySongRow(
+                            presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                             rowNumber = entry.ordinal,
                             title = metadataTitleLabel(entry.title),
                             isCurrentSong = current,
