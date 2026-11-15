@@ -1,40 +1,20 @@
 package com.wenking.samoyedmusic.feature.settings
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.snap
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.unit.IntOffset
-import kotlin.math.abs
-import kotlin.math.roundToInt
-
-
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,37 +24,63 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import com.wenking.samoyedmusic.feature.player.PlayerAppearanceAvailability
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
+import com.wenking.samoyedmusic.feature.player.PlayerAppearanceAvailability
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @Composable
 internal fun SettingsAmbientBackground(modifier: Modifier = Modifier) {
@@ -210,6 +216,127 @@ private fun SettingsCategoryItem(
 }
 
 @Composable
+internal fun PhoneSettingsCategoryTabs(
+    categories: List<SettingsCategory>,
+    selectedCategory: SettingsCategory,
+    onCategorySelected: (SettingsCategory) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val edgeMarginPx = with(density) { 16.dp.toPx() }
+    var viewportWidthPx by remember { mutableIntStateOf(0) }
+    val tabBounds = remember { mutableStateMapOf<SettingsCategory, Pair<Float, Int>>() }
+    var hasCompletedInitialReveal by remember { mutableStateOf(false) }
+
+    val selectedBounds = tabBounds[selectedCategory]
+    LaunchedEffect(selectedCategory, viewportWidthPx, selectedBounds, scrollState.maxValue) {
+        val bounds = selectedBounds ?: return@LaunchedEffect
+        if (viewportWidthPx <= 0) return@LaunchedEffect
+        val (tabLeft, tabWidth) = bounds
+        val tabRight = tabLeft + tabWidth
+        val visibleStart = scrollState.value.toFloat()
+        val visibleEnd = visibleStart + viewportWidthPx
+        val target = when {
+            tabLeft < visibleStart + edgeMarginPx ->
+                (tabLeft - edgeMarginPx).roundToInt().coerceIn(0, scrollState.maxValue)
+            tabRight > visibleEnd - edgeMarginPx ->
+                (tabRight - viewportWidthPx + edgeMarginPx).roundToInt().coerceIn(0, scrollState.maxValue)
+            else -> scrollState.value
+        }
+        if (!hasCompletedInitialReveal) {
+            if (target != scrollState.value) {
+                scrollState.scrollTo(target)
+            }
+            hasCompletedInitialReveal = true
+        } else if (target != scrollState.value) {
+            scrollState.animateScrollTo(target)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp)
+            .background(Color(0x8CFFFFFF))
+            .onSizeChanged { viewportWidthPx = it.width },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(scrollState),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(22.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                categories.forEach { category ->
+                    PhoneSettingsCategoryTabItem(
+                        category = category,
+                        selected = category == selectedCategory,
+                        onClick = { onCategorySelected(category) },
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            tabBounds[category] = coords.positionInParent().x to coords.size.width
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneSettingsCategoryTabItem(
+    category: SettingsCategory,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) Color(0xFF00A8FF) else Color(0xFF64748B),
+        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        label = "PhoneSettingsTabColor",
+    )
+    val indicatorColor by animateColorAsState(
+        targetValue = if (selected) Color(0xFF00A8FF) else Color.Transparent,
+        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        label = "PhoneSettingsTabIndicatorColor",
+    )
+
+    Column(
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Tab, onClick = onClick)
+            .semantics {
+                role = Role.Tab
+                this.selected = selected
+                contentDescription = "设置分类：${category.label}"
+            }
+            .padding(horizontal = 2.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+    ) {
+        Text(
+            text = category.label,
+            fontSize = 15.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false,
+        )
+        Box(
+            modifier = Modifier
+                .size(width = 18.dp, height = 3.dp)
+                .clip(RoundedCornerShape(1.5.dp))
+                .background(indicatorColor),
+        )
+    }
+}
+
+@Composable
 internal fun SettingsContentPanel(
     state: SettingsUiState,
     activeChoice: SettingsControl?,
@@ -217,15 +344,27 @@ internal fun SettingsContentPanel(
     onChoiceSelected: (SettingsControl, String) -> Unit,
     onChoiceDismissed: () -> Unit,
     modifier: Modifier = Modifier,
+    isPhone: Boolean = false,
 ) {
-    val containerShape = RoundedCornerShape(24.dp) // Figma 48px at 2.25x
-    Surface(
-        shape = containerShape,
-        color = Color(0x9EFFFFFF), // Figma #FFFFFF9E (Milky Glass 0.62 alpha)
-        border = BorderStroke(1.dp, Color(0x8CFFFFFF)), // Figma #FFFFFF8C (subtle ice-white stroke)
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
-        modifier = modifier
+    val containerShape = RoundedCornerShape(if (isPhone) 20.dp else 24.dp)
+    val surfaceColor = if (isPhone) Color(0xA6FFFFFF) else Color(0x9EFFFFFF)
+    val borderStroke = if (isPhone) {
+        BorderStroke(1.2.dp, Color(0x99FFFFFF))
+    } else {
+        BorderStroke(1.dp, Color(0x8CFFFFFF))
+    }
+    val surfaceModifier = if (isPhone) {
+        modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 2.dp,
+                shape = containerShape,
+                clip = false,
+                spotColor = Color(0x1400A8FF),
+                ambientColor = Color(0x0A0A142E),
+            )
+    } else {
+        modifier
             .fillMaxHeight()
             .shadow(
                 elevation = 1.dp,
@@ -233,17 +372,35 @@ internal fun SettingsContentPanel(
                 clip = false,
                 spotColor = Color(0x060D1729),
                 ambientColor = Color(0x060D1729),
-            ),
+            )
+    }
+    val contentModifier = if (isPhone) {
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .semantics {
+                contentDescription = "${state.selectedCategory.label}设置内容"
+            }
+    } else {
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 32.dp, vertical = 24.dp)
+            .verticalScroll(rememberScrollState())
+            .semantics {
+                contentDescription = "${state.selectedCategory.label}设置内容"
+            }
+    }
+    val dividerColor = if (isPhone) Color(0x80E2E8F0) else Color(0xB2E2E8F0)
+
+    Surface(
+        shape = containerShape,
+        color = surfaceColor,
+        border = borderStroke,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+        modifier = surfaceModifier,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 32.dp, vertical = 24.dp)
-                .verticalScroll(rememberScrollState())
-                .semantics {
-                    contentDescription = "${state.selectedCategory.label}设置内容"
-                },
-        ) {
+        Column(modifier = contentModifier) {
             when (val content = settingsContentFor(state)) {
                 is SettingsPanelContent.Rows -> content.rows.forEachIndexed { index, row ->
                     SettingsRow(
@@ -259,27 +416,37 @@ internal fun SettingsContentPanel(
                             onChoiceSelected(row.control, optionId)
                         },
                         onChoiceDismissed = onChoiceDismissed,
+                        isPhone = isPhone,
                     )
                     if (index != content.rows.lastIndex) {
                         HorizontalDivider(
                             thickness = 1.dp,
-                            color = Color(0xB2E2E8F0), // Figma #E2E8F0B2
+                            color = dividerColor,
                         )
                     }
                 }
 
-                is SettingsPanelContent.Deferred -> SettingsDeferredContent(content)
+                is SettingsPanelContent.Deferred -> SettingsDeferredContent(
+                    content = content,
+                    isPhone = isPhone,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun SettingsDeferredContent(content: SettingsPanelContent.Deferred) {
+private fun SettingsDeferredContent(
+    content: SettingsPanelContent.Deferred,
+    isPhone: Boolean = false,
+) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 64.dp, horizontal = 24.dp),
+            .padding(
+                vertical = if (isPhone) 40.dp else 64.dp,
+                horizontal = if (isPhone) 8.dp else 24.dp,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -311,14 +478,16 @@ private fun SettingsDeferredContent(content: SettingsPanelContent.Deferred) {
             }
             Text(
                 text = "${content.title}功能将在后续版本提供",
-                fontSize = 19.sp,
+                fontSize = if (isPhone) 17.sp else 19.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFF111827),
+                textAlign = TextAlign.Center,
             )
             Text(
                 text = "当前版本专注基础播放体验（${content.message}）",
-                fontSize = 15.sp,
+                fontSize = if (isPhone) 14.sp else 15.sp,
                 color = Color(0xFF64748B),
+                textAlign = TextAlign.Center,
             )
         }
     }
@@ -333,6 +502,7 @@ private fun SettingsRow(
     onActivate: () -> Unit,
     onChoiceSelected: (String) -> Unit,
     onChoiceDismissed: () -> Unit,
+    isPhone: Boolean = false,
 ) {
     val isInteractive = row.interaction != SettingsControlInteraction.Passive
     val interactionModifier = when (row.interaction) {
@@ -362,59 +532,69 @@ private fun SettingsRow(
             }
     }
 
-    val minHeight = 52.dp
+    val minHeight = if (isPhone) 54.dp else 52.dp
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = minHeight)
             .then(interactionModifier)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(
+                horizontal = if (isPhone) 0.dp else 12.dp,
+                vertical = if (isPhone) 10.dp else 8.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 16.dp),
+                .padding(end = if (isPhone) 12.dp else 16.dp),
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
                 text = row.title,
-                fontSize = 17.sp,
+                fontSize = if (isPhone) 15.sp else 17.sp,
                 fontWeight = FontWeight.Normal,
                 color = if (isInteractive) Color(0xFF111827) else Color(0xFF334155),
+                maxLines = if (isPhone) 3 else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Box(contentAlignment = Alignment.CenterEnd) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isPhone) 6.dp else 8.dp),
             ) {
                 if (row.value != null) {
                     Text(
                         text = row.value,
-                        fontSize = 15.sp,
+                        fontSize = if (isPhone) 14.sp else 15.sp,
                         color = if (row.interaction == SettingsControlInteraction.Passive) {
                             Color(0xFF94A3B8)
                         } else {
                             Color(0xFF64748B)
                         },
+                        textAlign = TextAlign.End,
+                        maxLines = if (isPhone) 2 else Int.MAX_VALUE,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (isPhone) Modifier.widthIn(max = 152.dp) else Modifier,
                     )
                 }
                 when (row.interaction) {
                     SettingsControlInteraction.Toggle -> SettingsToggleIndicator(
                         checked = row.toggleValue == true,
+                        isPhone = isPhone,
                     )
 
                     SettingsControlInteraction.Choice -> KcpIcon(
                         graphic = KcpIconGraphic.ChevronRight,
                         tint = Color(0xFF94A3B8),
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(if (isPhone) 16.dp else 18.dp),
                     )
 
                     SettingsControlInteraction.Action -> Text(
                         text = "清除",
-                        fontSize = 15.sp,
+                        fontSize = if (isPhone) 14.sp else 15.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color(0xFF00A8F5),
                     )
@@ -422,7 +602,7 @@ private fun SettingsRow(
                     SettingsControlInteraction.Navigation -> KcpIcon(
                         graphic = KcpIconGraphic.ChevronRight,
                         tint = Color(0xFF94A3B8),
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(if (isPhone) 16.dp else 18.dp),
                     )
 
                     SettingsControlInteraction.Passive -> Unit
@@ -435,6 +615,7 @@ private fun SettingsRow(
                     selectedOptionId = selectedChoiceId,
                     onSelect = onChoiceSelected,
                     onDismiss = onChoiceDismissed,
+                    isPhone = isPhone,
                 )
             }
         }
@@ -448,13 +629,17 @@ private fun SettingsChoiceCard(
     selectedOptionId: String?,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
+    isPhone: Boolean = false,
 ) {
     val cardShape = RoundedCornerShape(16.dp) // Figma 20px at 2.25x density
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         modifier = Modifier
-            .widthIn(min = 280.dp, max = 360.dp)
+            .widthIn(
+                min = if (isPhone) 240.dp else 280.dp,
+                max = if (isPhone) 320.dp else 360.dp,
+            )
             .shadow(
                 elevation = 6.dp,
                 shape = cardShape,
@@ -565,21 +750,37 @@ private fun SettingsOptionUnavailableBadge() {
 }
 
 @Composable
-private fun SettingsToggleIndicator(checked: Boolean) {
-    val trackColor = if (checked) Color(0xFF0AA4EC) else Color(0xFFE2E8F0)
+private fun SettingsToggleIndicator(
+    checked: Boolean,
+    isPhone: Boolean = false,
+) {
+    val trackWidth = if (isPhone) 44.dp else 50.dp
+    val trackHeight = if (isPhone) 24.dp else 28.dp
+    val knobSize = if (isPhone) 20.dp else 22.dp
+    val trackPadding = if (isPhone) 2.dp else 3.dp
+    val trackColor = when {
+        isPhone && checked -> Color(0xFF00A8FF)
+        isPhone -> Color(0xFFCBD5E1)
+        checked -> Color(0xFF0AA4EC)
+        else -> Color(0xFFE2E8F0)
+    }
     val alignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
     Box(
         modifier = Modifier
-            .size(width = 50.dp, height = 28.dp)
+            .size(width = trackWidth, height = trackHeight)
             .clip(RoundedCornerShape(100.dp))
             .background(trackColor)
-            .padding(3.dp),
+            .padding(trackPadding),
     ) {
         Box(
             modifier = Modifier
                 .align(alignment)
-                .size(22.dp)
-                .shadow(elevation = 2.dp, shape = RoundedCornerShape(100.dp), spotColor = Color(0x3300264D))
+                .size(knobSize)
+                .shadow(
+                    elevation = if (isPhone) 1.5.dp else 2.dp,
+                    shape = RoundedCornerShape(100.dp),
+                    spotColor = if (isPhone) Color(0x2E001426) else Color(0x3300264D),
+                )
                 .background(Color.White, RoundedCornerShape(100.dp)),
         )
     }
