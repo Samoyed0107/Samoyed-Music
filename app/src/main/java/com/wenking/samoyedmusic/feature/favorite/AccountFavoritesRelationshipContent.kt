@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -110,7 +111,7 @@ internal fun PadFavoritesHeader(
     modifier: Modifier = Modifier,
 ) {
     val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
-    val headerHeight = if (isPhone) 48.dp else 56.dp
+    val headerHeight = if (isPhone) 44.dp else 56.dp
     val hPadding = if (isPhone) 16.dp else 24.dp
     val backSize = if (isPhone) 36.dp else 44.dp
     val iconSize = if (isPhone) 18.dp else 20.dp
@@ -118,8 +119,17 @@ internal fun PadFavoritesHeader(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(headerHeight)
-            .padding(horizontal = hPadding),
+            .then(
+                if (isPhone) {
+                    Modifier
+                        .heightIn(min = headerHeight)
+                        .padding(start = hPadding, end = hPadding, top = 4.dp, bottom = 2.dp)
+                } else {
+                    Modifier
+                        .height(headerHeight)
+                        .padding(horizontal = hPadding)
+                },
+            ),
     ) {
         // Left: Circular Back Button (Figma Btn_Back 1210:6068)
         Box(
@@ -144,7 +154,9 @@ internal fun PadFavoritesHeader(
             selected = selectedCollection,
             label = FavoriteCollectionSegment::label,
             onSelected = onCollectionSelected,
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = backSize + 8.dp),
         )
 
         // Right: Right_Spacer

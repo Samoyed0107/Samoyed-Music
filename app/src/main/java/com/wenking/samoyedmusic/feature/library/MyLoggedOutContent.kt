@@ -47,10 +47,12 @@ import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 internal fun LazyListScope.loggedOutLibraryItems(
     musicEntries: List<MyMusicEntry>,
     capabilityAccess: (MyCapability) -> MyCapabilityAccess,
+    isPhone: Boolean = false,
     onMusicEntryClick: (MyMusicEntry) -> Unit,
     onListeningRankClick: () -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
 ) {
+    val sectionGap = if (isPhone) 14.dp else MyDensity.SectionGap
     item(key = "my-logged-out-identity") {
         AccountRecoveryIdentityHeader(
             access = capabilityAccess(MyCapability.Profile),
@@ -58,8 +60,8 @@ internal fun LazyListScope.loggedOutLibraryItems(
         )
     }
     item(key = "my-logged-out-music-heading") {
-        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
-        MySectionHeading(title = "我的音乐")
+        Spacer(modifier = Modifier.height(sectionGap))
+        MySectionHeading(title = "我的音乐", isPhone = isPhone)
         Spacer(modifier = Modifier.height(MyDensity.HeadingToContentGap))
     }
     item(key = "my-logged-out-music-entries") {
@@ -79,7 +81,7 @@ internal fun LazyListScope.loggedOutLibraryItems(
     }
     item(key = "my-logged-out-listening-rank") {
         val access = capabilityAccess(MyCapability.ListeningRank)
-        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+        Spacer(modifier = Modifier.height(sectionGap))
         ListeningRankEntry(
             summary = ListeningRankSummary(
                 title = "我的听歌排行",
@@ -90,11 +92,12 @@ internal fun LazyListScope.loggedOutLibraryItems(
                     ?: if (access == MyCapabilityAccess.Available) onListeningRankClick() else Unit
             },
             enabled = access == MyCapabilityAccess.Available || access.loginRequestOrNull() != null,
+            isPhone = isPhone,
         )
     }
     item(key = "my-logged-out-playlists-heading") {
-        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
-        MySectionHeading(title = "我的歌单")
+        Spacer(modifier = Modifier.height(sectionGap))
+        MySectionHeading(title = "我的歌单", isPhone = isPhone)
         Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
     }
     item(key = "my-logged-out-playlists") {

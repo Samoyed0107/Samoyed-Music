@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -216,6 +219,7 @@ internal fun PadFavoritesSongsView(
                                     songsState = songsState.enterSelection()
                                 },
                                 sortExpanded = sortExpanded,
+                                modifier = Modifier.padding(horizontal = if (isPhone) 4.dp else 0.dp),
                                 sortPickerContent = {
                                     LibrarySortPicker(
                                         expanded = sortExpanded && !songsState.search.isActive && !songsState.selection.isActive,
@@ -424,76 +428,108 @@ internal fun PadSongListToolbar(
 ) {
     val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
     if (isPhone) {
-        Row(
+        Layout(
             modifier = modifier
                 .fillMaxWidth()
-                .height(48.dp)
-                .padding(vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // Left: Play All compact capsule + Song count (Figma 1210:6140)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+                .heightIn(min = 38.dp)
+                .padding(top = 4.dp, bottom = 6.dp),
+            content = {
+                // Left: Play All compact capsule + Song count (Figma 1210:6139)
                 Row(
-                    modifier = Modifier
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(100.dp))
-                        .background(Color.White.copy(alpha = 0.95f))
-                        .border(1.dp, Color(0xFFD1EBFD), RoundedCornerShape(100.dp))
-                        .clickable(enabled = playAllEnabled, onClick = onPlayAll)
-                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    LibraryIcon(
-                        graphic = LibraryIconGraphic.Play,
-                        tint = Color(0xFF00A8FF),
-                        modifier = Modifier.size(14.dp),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 30.dp)
+                            .heightIn(min = 30.dp)
+                            .clip(RoundedCornerShape(100.dp))
+                            .background(Color.White.copy(alpha = 0.95f))
+                            .border(1.dp, Color(0xFFD1EBFD).copy(alpha = 0.90f), RoundedCornerShape(100.dp))
+                            .clickable(enabled = playAllEnabled, onClick = onPlayAll)
+                            .padding(start = 12.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        LibraryIcon(
+                            graphic = LibraryIconGraphic.Play,
+                            tint = Color(0xFF0AA4EC),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "播放全部",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            color = Color(0xFF00A8FF),
+                        )
+                    }
+
                     Text(
-                        text = "播放全部",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF00A8FF),
+                        text = "${songCount}首歌曲",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        color = Color(0xFF64748B),
                     )
                 }
 
-                Text(
-                    text = "${songCount}首歌曲",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color(0xFF64748B),
-                )
-            }
-
-            // Right: Search, Sort, Manage circular buttons (Figma 1210:6151)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                PhoneToolbarActionButton(
-                    graphic = LibraryIconGraphic.Search,
-                    contentDescription = "搜索",
-                    onClick = onSearchClick,
-                )
-
-                Box {
+                // Right: Search, Sort, Manage circular buttons (Figma 1210:6151)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     PhoneToolbarActionButton(
-                        graphic = LibraryIconGraphic.Sort,
-                        contentDescription = "排序",
-                        onClick = onSortClick,
+                        graphic = LibraryIconGraphic.Search,
+                        contentDescription = "搜索",
+                        onClick = onSearchClick,
                     )
-                    sortPickerContent()
-                }
 
-                if (manageEnabled) {
-                    PhoneToolbarActionButton(
-                        graphic = LibraryIconGraphic.Manage,
-                        contentDescription = "管理",
-                        onClick = onManageClick,
+                    Box {
+                        PhoneToolbarActionButton(
+                            graphic = LibraryIconGraphic.Sort,
+                            contentDescription = "排序",
+                            onClick = onSortClick,
+                        )
+                        sortPickerContent()
+                    }
+
+                    if (manageEnabled) {
+                        PhoneToolbarActionButton(
+                            graphic = LibraryIconGraphic.Manage,
+                            contentDescription = "管理",
+                            onClick = onManageClick,
+                        )
+                    }
+                }
+            },
+        ) { measurables, constraints ->
+            val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+            val leftPlaceable = measurables[0].measure(looseConstraints)
+            val actionsPlaceable = measurables[1].measure(looseConstraints)
+            val gapPx = 8.dp.roundToPx()
+            val rowGapPx = 6.dp.roundToPx()
+            val singleRowFits = leftPlaceable.width + gapPx + actionsPlaceable.width <= constraints.maxWidth
+            if (singleRowFits) {
+                val layoutHeight = maxOf(30.dp.roundToPx(), leftPlaceable.height, actionsPlaceable.height)
+                layout(constraints.maxWidth, layoutHeight) {
+                    leftPlaceable.placeRelative(0, (layoutHeight - leftPlaceable.height) / 2)
+                    actionsPlaceable.placeRelative(
+                        constraints.maxWidth - actionsPlaceable.width,
+                        (layoutHeight - actionsPlaceable.height) / 2,
+                    )
+                }
+            } else {
+                // Compose requires each child to be measured at most once per pass.
+                // leftPlaceable is already constrained to the available width.
+                val layoutHeight = leftPlaceable.height + rowGapPx + actionsPlaceable.height
+                layout(constraints.maxWidth, layoutHeight) {
+                    leftPlaceable.placeRelative(0, 0)
+                    actionsPlaceable.placeRelative(
+                        (constraints.maxWidth - actionsPlaceable.width).coerceAtLeast(0),
+                        leftPlaceable.height + rowGapPx,
                     )
                 }
             }
@@ -585,7 +621,7 @@ private fun PhoneToolbarActionButton(
 ) {
     Box(
         modifier = modifier
-            .size(32.dp)
+            .size(30.dp)
             .clip(CircleShape)
             .background(Color.White.copy(alpha = 0.85f))
             .border(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.8f), CircleShape)
@@ -595,7 +631,7 @@ private fun PhoneToolbarActionButton(
         LibraryIcon(
             graphic = graphic,
             tint = Color(0xFF64748B),
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(18.dp),
         )
     }
 }

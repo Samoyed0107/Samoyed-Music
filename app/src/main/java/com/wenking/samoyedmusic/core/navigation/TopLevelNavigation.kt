@@ -110,7 +110,7 @@ fun TopLevelNavigation(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(CircleShape)
-                                .border(1.dp, Color(0xFFEAEFF5), CircleShape)
+                                .border(1.dp, Color(0xFFEAF8FF), CircleShape)
                                 .clickable(
                                     role = Role.Button,
                                     onClick = when (action) {
@@ -141,7 +141,7 @@ fun TopLevelNavigation(
                                         TopLevelAction.Settings -> KcpIconGraphic.Settings
                                     },
                                     tint = Color(0xFF00A8FF),
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
@@ -203,16 +203,28 @@ private fun PrimaryNavigationTabs(
     selectedDestination: AppDestination?, onSelected: (AppDestination) -> Unit,
     isPhone: Boolean, indicatorFollowFraction: Float?, modifier: Modifier,
 ) {
+    val isNarrowPhone = isPhone && androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 380
+    val phoneFontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+    val compactTabs = isPhone && (isNarrowPhone || phoneFontScale > 1.2f)
     MeasuredSelection(selectedDestination, modifier,
         indicatorColor = if (isPhone) Color(0xFF00A8FF) else KcpTheme.colors.accent,
-        indicatorHeight = 4.dp,
+        indicatorWidth = if (isPhone) 20.dp else null,
+        indicatorHeight = if (isPhone) 3.dp else 4.dp,
         indicatorFollow = indicatorFollowFraction?.let {
             Triple(AppDestination.Discover, AppDestination.Library, it)
         },
         // Keep the underline inside the clipped measured row on both form factors.
         bottomInset = if (isPhone) (-5).dp else (-6).dp) {
-        Row(horizontalArrangement = Arrangement.spacedBy(if (isPhone) 20.dp else 0.dp),
-            verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(
+                when {
+                    compactTabs -> 12.dp
+                    isPhone -> 20.dp
+                    else -> 0.dp
+                },
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             AppDestination.topLevelDestinations.forEach { destination ->
                 val selected = destination == selectedDestination
                 Box(Modifier
@@ -220,15 +232,21 @@ private fun PrimaryNavigationTabs(
                     .height(KcpDimensions.minimumTouchTarget)
                     .clip(RoundedCornerShape(KcpRadii.md))
                     .selectable(selected, role = Role.Tab) { onSelected(destination) }
-                    .padding(horizontal = if (isPhone) 8.dp else 0.dp),
+                    .padding(horizontal = if (isPhone) (if (compactTabs) 4.dp else 8.dp) else 0.dp),
                     contentAlignment = Alignment.Center) {
-                    Text(destination.label, modifier = Modifier.selectionTarget(destination), style = MaterialTheme.typography.titleLarge,
-                        fontSize = if (isPhone) 18.sp else 15.sp,
-                        lineHeight = if (isPhone) 22.sp else 18.sp,
-                        fontWeight = FontWeight.Medium,
+                    Text(
+                        destination.label,
+                        modifier = Modifier.selectionTarget(destination),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontSize = if (isPhone) (if (selected) 18.sp else 16.sp) else 15.sp,
+                        lineHeight = if (isPhone) (if (selected) 22.sp else 20.sp) else 18.sp,
+                        fontWeight = if (isPhone && selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = if (isPhone) 1 else Int.MAX_VALUE,
+                        softWrap = !isPhone,
                         color = selectionLabelColor(selected,
                             if (isPhone) Color(0xFF111827) else KcpTheme.colors.textPrimary,
-                            if (isPhone) Color(0xFF86909C) else KcpTheme.colors.textSecondary))
+                            if (isPhone) Color(0xFF86909C) else KcpTheme.colors.textSecondary),
+                    )
                 }
             }
         }

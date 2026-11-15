@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -42,9 +43,18 @@ internal fun <T> PadLibraryCategoryTabs(
     val screenWidth = configuration.screenWidthDp.dp
     val isPhone = screenWidth < 600.dp
     val requiresScroll = isPhone && (configuration.fontScale > 1.25f || screenWidth < 350.dp)
-    MeasuredSelection(selected, modifier, bottomInset = (-7).dp) {
+    MeasuredSelection(
+        selected,
+        modifier,
+        indicatorWidth = if (isPhone) 20.dp else null,
+        bottomInset = if (isPhone) (-6).dp else (-7).dp,
+    ) {
         Row(
-            Modifier.fillMaxWidth().height(LibraryDensity.categoryTabsHeight)
+            Modifier.fillMaxWidth()
+                .then(
+                    if (isPhone) Modifier.heightIn(min = 36.dp)
+                    else Modifier.height(LibraryDensity.categoryTabsHeight),
+                )
                 .then(if (requiresScroll) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
                 .padding(horizontal = if (centered) { if (isPhone) 24.dp else 120.dp }
                     else if (isPhone) 12.dp else 48.dp),
@@ -59,6 +69,7 @@ internal fun <T> PadLibraryCategoryTabs(
                 CategoryTabItem(item, selected, label, onSelected,
                     if (centered) { if (isPhone) 12.dp else 16.dp }
                     else if (requiresScroll) 10.dp else if (isPhone) 6.dp else 14.dp,
+                    isPhone = isPhone,
                     Modifier.selectionTarget(item))
             }
         }
@@ -68,19 +79,26 @@ internal fun <T> PadLibraryCategoryTabs(
 @Composable
 private fun <T> CategoryTabItem(
     item: T, selected: T, label: (T) -> String, onSelected: (T) -> Unit,
-    horizontalPadding: Dp, modifier: Modifier,
+    horizontalPadding: Dp, isPhone: Boolean, modifier: Modifier,
 ) {
     val active = item == selected
     Column(
         Modifier.clip(RoundedCornerShape(8.dp))
             .selectable(active, role = Role.Tab) { onSelected(item) }
-            .padding(horizontal = horizontalPadding, vertical = 6.dp),
+            .padding(horizontal = horizontalPadding, vertical = if (isPhone) 4.dp else 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isPhone) 3.dp else 4.dp),
     ) {
-        Text(label(item), modifier = modifier, fontSize = 15.sp, fontWeight = FontWeight.Medium,
-            color = selectionLabelColor(active, Color(0xFF00A8FF), Color(0xFF64748B)))
-        Spacer(Modifier.width(28.dp).height(3.dp))
+        Text(
+            label(item),
+            modifier = modifier,
+            fontSize = if (isPhone && active) 16.sp else 15.sp,
+            fontWeight = if (isPhone && active) FontWeight.Bold else FontWeight.Medium,
+            maxLines = if (isPhone) 1 else Int.MAX_VALUE,
+            softWrap = !isPhone,
+            color = selectionLabelColor(active, Color(0xFF00A8FF), Color(0xFF64748B)),
+        )
+        Spacer(Modifier.width(if (isPhone) 20.dp else 28.dp).height(3.dp))
     }
 }
 
@@ -90,15 +108,23 @@ internal fun <T> PadLibrarySegmentedControl(
     items: List<T>, selected: T, label: (T) -> String, onSelected: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
+    val configuration = LocalConfiguration.current
+    val isPhone = configuration.screenWidthDp.dp < 600.dp
+    val compactPhone = isPhone && (configuration.screenWidthDp < 380 || configuration.fontScale > 1.2f)
     val controlHeight = if (isPhone) 36.dp else 44.dp
     val itemHeight = if (isPhone) 30.dp else 36.dp
-    val horizontalPadding = if (isPhone) 16.dp else 24.dp
+    val horizontalPadding = if (isPhone) {
+        if (compactPhone) 12.dp else 16.dp
+    } else {
+        24.dp
+    }
     val itemFontSize = if (isPhone) 14.sp else 15.sp
     MeasuredSelection(selected,
-        modifier.height(controlHeight).clip(RoundedCornerShape(100.dp))
-            .background(Color(0xFFF8FCFF).copy(alpha = .85f))
-            .border(1.dp, Color(0xFFEAF8FF), RoundedCornerShape(100.dp))
+        modifier
+            .then(if (isPhone) Modifier.heightIn(min = controlHeight) else Modifier.height(controlHeight))
+            .clip(RoundedCornerShape(100.dp))
+            .background(Color(0xFFF8FCFF).copy(alpha = if (isPhone) 0.80f else 0.85f))
+            .border(1.dp, Color(0xFFEAF8FF).copy(alpha = if (isPhone) 0.95f else 1f), RoundedCornerShape(100.dp))
             .padding(if (isPhone) 3.dp else 4.dp),
         indicatorColor = Color.White.copy(alpha = .96f), indicatorHeight = null,
         indicatorBorder = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF00A8FF).copy(alpha = .26f)),
@@ -106,12 +132,19 @@ internal fun <T> PadLibrarySegmentedControl(
         Row(verticalAlignment = Alignment.CenterVertically) {
             items.forEach { item ->
                 val active = selected == item
-                Box(Modifier.selectionTarget(item).height(itemHeight)
+                Box(Modifier.selectionTarget(item)
+                    .then(if (isPhone) Modifier.heightIn(min = itemHeight) else Modifier.height(itemHeight))
                     .clip(RoundedCornerShape(100.dp))
                     .selectable(active, role = Role.Tab) { onSelected(item) }
                     .padding(horizontal = horizontalPadding), contentAlignment = Alignment.Center) {
-                    Text(label(item), fontSize = itemFontSize, fontWeight = FontWeight.Medium,
-                        color = selectionLabelColor(active, Color(0xFF00A8FF), Color(0xFF64748B)))
+                    Text(
+                        label(item),
+                        fontSize = itemFontSize,
+                        fontWeight = if (isPhone && active) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = if (isPhone) 1 else Int.MAX_VALUE,
+                        softWrap = !isPhone,
+                        color = selectionLabelColor(active, Color(0xFF00A8FF), Color(0xFF64748B)),
+                    )
                 }
             }
         }

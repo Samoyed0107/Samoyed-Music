@@ -32,19 +32,39 @@ import androidx.compose.ui.unit.dp
 private fun PhoneFavoritesIllustration() {
     var selectedCollection by remember { mutableStateOf(FavoriteCollectionSegment.Favorites) }
     var favoriteCategory by remember { mutableStateOf(AccountFavoriteCategory.Songs) }
+    var purchasedCategory by remember { mutableStateOf(AccountPurchasedCategory.Songs) }
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFFF8FCFF))) {
         PadFavoritesHeader(
             selectedCollection = selectedCollection,
             onCollectionSelected = { selectedCollection = it },
             onBack = {},
         )
-        AccountFavoriteCategoryTabs(
-            selected = favoriteCategory,
-            onSelected = { favoriteCategory = it },
-        )
-        if (favoriteCategory == AccountFavoriteCategory.Songs) {
+        if (selectedCollection == FavoriteCollectionSegment.Favorites) {
+            AccountFavoriteCategoryTabs(
+                selected = favoriteCategory,
+                onSelected = { favoriteCategory = it },
+            )
+        } else {
+            AccountPurchasedCategoryTabs(
+                selected = purchasedCategory,
+                onSelected = { purchasedCategory = it },
+            )
+        }
+        if (selectedCollection == FavoriteCollectionSegment.Favorites && favoriteCategory == AccountFavoriteCategory.Songs) {
+            PadSongListToolbar(
+                songCount = 12,
+                playAllEnabled = true,
+                manageEnabled = true,
+                onPlayAll = {},
+                onSearchClick = {},
+                onSortClick = {},
+                onManageClick = {},
+                sortExpanded = false,
+                sortPickerContent = {},
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp),
             ) {
                 listOf(
@@ -88,8 +108,20 @@ fun PhoneFavoritesSongsReferencePreview() {
     MaterialTheme { PhoneFavoritesIllustration() }
 }
 
+@Preview(name = "Phone C Favorites Five Tabs 360dp 1.3x", widthDp = 360, heightDp = 800, fontScale = 1.3f, showBackground = true)
+@Composable
+fun PhoneFavoritesFiveTabsMediumFontPreview() {
+    MaterialTheme { PhoneFavoritesIllustration() }
+}
+
 @Preview(name = "Phone C Favorites Five Tabs 360dp Large Font", widthDp = 360, heightDp = 800, fontScale = 1.6f, showBackground = true)
 @Composable
 fun PhoneFavoritesFiveTabsLargeFontPreview() {
+    MaterialTheme { PhoneFavoritesIllustration() }
+}
+
+@Preview(name = "Phone C Favorites 411dp", widthDp = 411, heightDp = 915, showBackground = true)
+@Composable
+fun PhoneFavoritesLargePhonePreview() {
     MaterialTheme { PhoneFavoritesIllustration() }
 }

@@ -205,14 +205,25 @@ internal fun OwnedPlaylistManagementDialog(
             onDismiss()
         }
     }
+    val isPhone = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier
-                .widthIn(min = 520.dp, max = 640.dp)
-                .fillMaxWidth(0.85f)
-                .heightIn(max = 760.dp)
-                .padding(horizontal = 24.dp, vertical = 20.dp),
-            shape = RoundedCornerShape(32.dp),
+                .then(
+                    if (isPhone) {
+                        Modifier
+                            .fillMaxWidth(0.92f)
+                            .widthIn(max = 420.dp)
+                            .padding(horizontal = 8.dp, vertical = 16.dp)
+                    } else {
+                        Modifier
+                            .widthIn(min = 520.dp, max = 640.dp)
+                            .fillMaxWidth(0.85f)
+                            .padding(horizontal = 24.dp, vertical = 20.dp)
+                    },
+                )
+                .heightIn(max = 760.dp),
+            shape = RoundedCornerShape(if (isPhone) 24.dp else 32.dp),
             color = Color(0xF5FFFFFF),
             border = BorderStroke(1.2.dp, Color(0xD9D7EBFF)),
             shadowElevation = 24.dp,
