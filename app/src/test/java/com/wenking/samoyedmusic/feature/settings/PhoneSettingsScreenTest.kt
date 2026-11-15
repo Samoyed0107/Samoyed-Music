@@ -17,6 +17,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import androidx.compose.ui.test.swipeLeft
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,6 +35,39 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w393dp-h852dp")
 class PhoneSettingsScreenTest {
+    @Test
+    @Config(qualifiers = "w393dp-h852dp")
+    fun phoneBlankContentSwipesAcrossSettingsAndUpdatesTabSelection() {
+        var state by mutableStateOf(SettingsUiState(selectedCategory = SettingsCategory.Playback))
+        setScreenContent(width = 393.dp, height = 852.dp, stateProvider = { state }) { action ->
+            if (action is SettingsAction.SelectCategory) state = state.copy(selectedCategory = action.category)
+        }
+        val content = compose.onNodeWithContentDescription("设置分类内容分页")
+        content.performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        assertEquals(SettingsCategory.SoundEffects, state.selectedCategory)
+        compose.onNodeWithText("音效功能将在后续版本提供").assertIsDisplayed()
+        content.performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        assertEquals(SettingsCategory.DownloadsAndStorage, state.selectedCategory)
+        compose.onNodeWithText("下载位置").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp")
+    fun padRightContentSwipesWhileKeepingVerticalCategoryRail() {
+        var state by mutableStateOf(SettingsUiState(selectedCategory = SettingsCategory.Playback))
+        setScreenContent(width = 1280.dp, height = 800.dp, stateProvider = { state }) { action ->
+            if (action is SettingsAction.SelectCategory) state = state.copy(selectedCategory = action.category)
+        }
+        compose.onNodeWithContentDescription("设置分类内容分页").performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        assertEquals(SettingsCategory.SoundEffects, state.selectedCategory)
+        compose.onNodeWithText("音效功能将在后续版本提供").assertIsDisplayed()
+        compose.onNodeWithContentDescription("设置分类：音效")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+    }
+
     @get:Rule
     val compose = createComposeRule()
 

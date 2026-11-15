@@ -1,15 +1,8 @@
 package com.wenking.samoyedmusic.feature.settings
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +25,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -55,7 +50,7 @@ import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.design.KcpSpacing
-import com.wenking.samoyedmusic.core.design.selectionDirection
+import kotlin.math.abs
 
 @Composable
 fun SettingsScreen(
@@ -70,6 +65,32 @@ fun SettingsScreen(
     val activeChoice = activeChoiceName?.let { name ->
         SettingsControl.entries.firstOrNull { it.name == name }
     }
+    val categories = SettingsCategory.frozenOrder
+    val pagerState = rememberPagerState(
+        initialPage = categories.indexOf(state.selectedCategory).coerceAtLeast(0),
+        pageCount = { categories.size },
+    )
+    // SettingsUiState remains the committed category. The pager may preview neighbors
+    // without changing persisted settings or dispatching any provider work.
+    LaunchedEffect(state.selectedCategory) {
+        val requestedIndex = categories.indexOf(state.selectedCategory)
+        if (requestedIndex >= 0 && pagerState.settledPage != requestedIndex) {
+            pagerState.animateScrollToPage(requestedIndex)
+        }
+    }
+    LaunchedEffect(pagerState.settledPage) {
+        val category = categories[pagerState.settledPage]
+        if (category != state.selectedCategory) {
+            activeChoiceName = null
+            onAction(SettingsAction.SelectCategory(category))
+        }
+    }
+    val selectCategory: (SettingsCategory) -> Unit = { category ->
+        if (category != state.selectedCategory) {
+            activeChoiceName = null
+            onAction(SettingsAction.SelectCategory(category))
+        }
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
@@ -83,33 +104,26 @@ fun SettingsScreen(
                 ) {
                     PhoneSettingsHeader(onBack = onBack)
                     PhoneSettingsCategoryTabs(
-                        categories = SettingsCategory.frozenOrder,
+                        categories = categories,
                         selectedCategory = state.selectedCategory,
-                        onCategorySelected = { category ->
-                            activeChoiceName = null
-                            onAction(SettingsAction.SelectCategory(category))
-                        },
+                        pagerPosition = pagerState.currentPage + pagerState.currentPageOffsetFraction,
+                        onCategorySelected = selectCategory,
                     )
                     HorizontalDivider(
                         thickness = 1.dp,
                         color = Color(0x99E2E8F0),
                     )
                 }
-                AnimatedContent(
-                    targetState = state.selectedCategory,
-                    transitionSpec = {
-                        val direction = selectionDirection(SettingsCategory.frozenOrder, initialState, targetState)
-                        (slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { direction * it / 16 } +
-                            fadeIn(tween(180))).togetherWith(
-                            slideOutHorizontally(tween(180, easing = FastOutSlowInEasing)) { -direction * it / 16 } +
-                                fadeOut(tween(120)))
-                    },
-                    label = "PhoneSettingsCategoryContentTransition",
+                HorizontalPager(
+                    state = pagerState,
+                    key = { categories[it].name },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
-                ) { targetCategory ->
-                    categoryScrollStates.SaveableStateProvider(targetCategory) {
+                        .weight(1f)
+                        .semantics { contentDescription = "设置分类内容分页" },
+                ) { page ->
+                    val category = categories[page]
+                    categoryScrollStates.SaveableStateProvider(category) {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -123,10 +137,10 @@ fun SettingsScreen(
                                 ),
                         ) {
                             SettingsContentPanel(
-                                state = state.copy(selectedCategory = targetCategory),
+                                state = state.copy(selectedCategory = category),
                                 activeChoice = activeChoice,
                                 onControlActivated = { control ->
-                                    if (targetCategory == state.selectedCategory) when (control.interaction) {
+                                    if (category == state.selectedCategory) when (control.interaction) {
                                         SettingsControlInteraction.Toggle -> onAction(SettingsAction.Toggle(control))
                                         SettingsControlInteraction.Choice -> activeChoiceName = control.name
                                         SettingsControlInteraction.Navigation -> onNavigate(control)
@@ -136,12 +150,14 @@ fun SettingsScreen(
                                     }
                                 },
                                 onChoiceSelected = { control, optionId ->
-                                    if (targetCategory == state.selectedCategory) onAction(SettingsAction.SelectChoice(control, optionId))
+                                    if (category == state.selectedCategory) onAction(SettingsAction.SelectChoice(control, optionId))
                                     activeChoiceName = null
                                 },
                                 onChoiceDismissed = { activeChoiceName = null },
                                 isPhone = true,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(settingsPageCardMotion(pagerState, page, isPhone = true)),
                             )
                         }
                     }
@@ -162,49 +178,43 @@ fun SettingsScreen(
                             .padding(top = KcpSpacing.xs, bottom = KcpSpacing.md),
                     ) {
                         SettingsCategoryNavigation(
-                            categories = SettingsCategory.frozenOrder,
+                            categories = categories,
                             selectedCategory = state.selectedCategory,
-                            onCategorySelected = { category ->
-                                activeChoiceName = null
-                                onAction(SettingsAction.SelectCategory(category))
-                            },
+                            onCategorySelected = selectCategory,
                             modifier = Modifier.width(240.dp),
                         )
-                        AnimatedContent(
-                            targetState = state.selectedCategory,
-                            transitionSpec = {
-                                val direction = selectionDirection(SettingsCategory.frozenOrder, initialState, targetState)
-                                (slideInVertically(tween(180, easing = FastOutSlowInEasing)) { direction * it / 12 } +
-                                    fadeIn(tween(180))).togetherWith(
-                                    slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { -direction * it / 12 } +
-                                        fadeOut(tween(120)))
-                            },
-                            label = "SettingsCategoryContentTransition",
+                        HorizontalPager(
+                            state = pagerState,
+                            key = { categories[it].name },
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(start = KcpSpacing.lg),
-                        ) { targetCategory ->
-                            categoryScrollStates.SaveableStateProvider(targetCategory) {
-                            SettingsContentPanel(
-                                state = state.copy(selectedCategory = targetCategory),
-                                activeChoice = activeChoice,
-                                onControlActivated = { control ->
-                                    if (targetCategory == state.selectedCategory) when (control.interaction) {
-                                        SettingsControlInteraction.Toggle -> onAction(SettingsAction.Toggle(control))
-                                        SettingsControlInteraction.Choice -> activeChoiceName = control.name
-                                        SettingsControlInteraction.Navigation -> onNavigate(control)
-                                        SettingsControlInteraction.Action,
-                                        SettingsControlInteraction.Passive,
-                                        -> Unit
-                                    }
-                                },
-                                onChoiceSelected = { control, optionId ->
-                                    if (targetCategory == state.selectedCategory) onAction(SettingsAction.SelectChoice(control, optionId))
-                                    activeChoiceName = null
-                                },
-                                onChoiceDismissed = { activeChoiceName = null },
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                                .padding(start = KcpSpacing.lg)
+                                .semantics { contentDescription = "设置分类内容分页" },
+                        ) { page ->
+                            val category = categories[page]
+                            categoryScrollStates.SaveableStateProvider(category) {
+                                SettingsContentPanel(
+                                    state = state.copy(selectedCategory = category),
+                                    activeChoice = activeChoice,
+                                    onControlActivated = { control ->
+                                        if (category == state.selectedCategory) when (control.interaction) {
+                                            SettingsControlInteraction.Toggle -> onAction(SettingsAction.Toggle(control))
+                                            SettingsControlInteraction.Choice -> activeChoiceName = control.name
+                                            SettingsControlInteraction.Navigation -> onNavigate(control)
+                                            SettingsControlInteraction.Action,
+                                            SettingsControlInteraction.Passive,
+                                            -> Unit
+                                        }
+                                    },
+                                    onChoiceSelected = { control, optionId ->
+                                        if (category == state.selectedCategory) onAction(SettingsAction.SelectChoice(control, optionId))
+                                        activeChoiceName = null
+                                    },
+                                    onChoiceDismissed = { activeChoiceName = null },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(settingsPageCardMotion(pagerState, page, isPhone = false)),
+                                )
                             }
                         }
                     }
@@ -212,6 +222,17 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+private fun settingsPageCardMotion(
+    pagerState: PagerState,
+    page: Int,
+    isPhone: Boolean,
+): Modifier = Modifier.graphicsLayer {
+    val pageDistance = (page - pagerState.currentPage - pagerState.currentPageOffsetFraction)
+        .coerceIn(-1f, 1f)
+    translationY = pageDistance * (if (isPhone) 6.dp.toPx() else 14.dp.toPx())
+    alpha = 1f - abs(pageDistance) * (if (isPhone) 0.06f else 0.10f)
 }
 
 @Composable

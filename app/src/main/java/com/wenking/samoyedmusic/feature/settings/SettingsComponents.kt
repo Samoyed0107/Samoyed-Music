@@ -80,6 +80,7 @@ import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.feature.player.PlayerAppearanceAvailability
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 @Composable
@@ -221,6 +222,7 @@ internal fun PhoneSettingsCategoryTabs(
     selectedCategory: SettingsCategory,
     onCategorySelected: (SettingsCategory) -> Unit,
     modifier: Modifier = Modifier,
+    pagerPosition: Float? = null,
 ) {
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
@@ -230,6 +232,7 @@ internal fun PhoneSettingsCategoryTabs(
     var hasCompletedInitialReveal by remember { mutableStateOf(false) }
 
     val selectedBounds = tabBounds[selectedCategory]
+    val indicatorCenter = pagerPosition?.let { settingsTabIndicatorCenter(categories, tabBounds, it) }
     LaunchedEffect(selectedCategory, viewportWidthPx, selectedBounds, scrollState.maxValue) {
         val bounds = selectedBounds ?: return@LaunchedEffect
         if (viewportWidthPx <= 0) return@LaunchedEffect
@@ -276,6 +279,7 @@ internal fun PhoneSettingsCategoryTabs(
                     PhoneSettingsCategoryTabItem(
                         category = category,
                         selected = category == selectedCategory,
+                        showIndividualIndicator = pagerPosition == null,
                         onClick = { onCategorySelected(category) },
                         modifier = Modifier.onGloballyPositioned { coords ->
                             tabBounds[category] = coords.positionInParent().x to coords.size.width
@@ -283,14 +287,44 @@ internal fun PhoneSettingsCategoryTabs(
                     )
                 }
             }
+            if (indicatorCenter != null) {
+                val halfIndicatorPx = with(density) { 9.dp.toPx() }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .offset { IntOffset((indicatorCenter - halfIndicatorPx).roundToInt(), 0) }
+                        .padding(bottom = 4.dp)
+                        .size(width = 18.dp, height = 3.dp)
+                        .clip(RoundedCornerShape(1.5.dp))
+                        .background(Color(0xFF00A8FF)),
+                )
+            }
         }
     }
+}
+
+/** Indicator geometry is relative to the full horizontally scrollable tab row. */
+internal fun settingsTabIndicatorCenter(
+    categories: List<SettingsCategory>,
+    bounds: Map<SettingsCategory, Pair<Float, Int>>,
+    position: Float,
+): Float? {
+    if (categories.isEmpty()) return null
+    val clamped = position.coerceIn(0f, categories.lastIndex.toFloat())
+    val firstIndex = floor(clamped).toInt()
+    val secondIndex = (firstIndex + 1).coerceAtMost(categories.lastIndex)
+    val first = bounds[categories[firstIndex]] ?: return null
+    val second = bounds[categories[secondIndex]] ?: first
+    val firstCenter = first.first + first.second / 2f
+    val secondCenter = second.first + second.second / 2f
+    return firstCenter + (secondCenter - firstCenter) * (clamped - firstIndex)
 }
 
 @Composable
 private fun PhoneSettingsCategoryTabItem(
     category: SettingsCategory,
     selected: Boolean,
+    showIndividualIndicator: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -300,7 +334,7 @@ private fun PhoneSettingsCategoryTabItem(
         label = "PhoneSettingsTabColor",
     )
     val indicatorColor by animateColorAsState(
-        targetValue = if (selected) Color(0xFF00A8FF) else Color.Transparent,
+        targetValue = if (selected && showIndividualIndicator) Color(0xFF00A8FF) else Color.Transparent,
         animationSpec = tween(180, easing = FastOutSlowInEasing),
         label = "PhoneSettingsTabIndicatorColor",
     )

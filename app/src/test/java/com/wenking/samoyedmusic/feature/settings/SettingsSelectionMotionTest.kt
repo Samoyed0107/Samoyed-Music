@@ -5,6 +5,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SettingsSelectionMotionTest {
+    @Test fun phoneUnderlineInterpolatesAcrossAllEightMeasuredTabs() {
+        val categories = SettingsCategory.frozenOrder
+        assertEquals(8, categories.size)
+        val measured = categories.mapIndexed { index, category ->
+            category to (index * 80f to 60)
+        }.toMap()
+        assertEquals(30f, settingsTabIndicatorCenter(categories, measured, 0f)!!, 0.01f)
+        assertEquals(70f, settingsTabIndicatorCenter(categories, measured, 0.5f)!!, 0.01f)
+        assertEquals(590f, settingsTabIndicatorCenter(categories, measured, 7f)!!, 0.01f)
+        assertEquals(590f, settingsTabIndicatorCenter(categories, measured, 20f)!!, 0.01f)
+        assertNull(settingsTabIndicatorCenter(emptyList(), emptyMap(), 0f))
+    }
+
     private val bounds = mapOf(
         SettingsCategory.Playback to Rect(0f, -35f, 200f, 17f),
         SettingsCategory.SoundEffects to Rect(0f, 25f, 200f, 95f),
