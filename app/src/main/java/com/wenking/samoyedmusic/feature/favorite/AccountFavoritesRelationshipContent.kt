@@ -1,9 +1,11 @@
 package com.wenking.samoyedmusic.feature.favorite
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,18 +19,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,13 +45,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
@@ -72,7 +73,6 @@ import com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectRowSubtype
 import com.wenking.samoyedmusic.feature.account.mvcollect.MvCollectSnapshotResult
 import com.wenking.samoyedmusic.feature.entitydetail.remote.KugouArtistDetailEvidence
 import com.wenking.samoyedmusic.feature.entitydetail.remote.KugouArtistDetailRemoteDataSource
-import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
 import com.wenking.samoyedmusic.feature.library.components.PadLibraryCategoryTabs
 import com.wenking.samoyedmusic.feature.library.components.PadLibrarySegmentedControl
 import com.wenking.samoyedmusic.feature.library.components.LibraryEmptyState
@@ -131,15 +131,22 @@ internal fun PadFavoritesHeader(
                 },
             ),
     ) {
-        // Left: Circular Back Button (Figma Btn_Back 1210:6068)
-        Box(
+        // Left: Circular Back Button with 3.0 soft porcelain relief
+        val backInteraction = remember { MutableInteractionSource() }
+        SoftRaisedBox(
+            shape = CircleShape,
+            level = SoftMaterialLevel.ControlCircle,
+            interactionSource = backInteraction,
             modifier = Modifier
                 .size(backSize)
                 .align(Alignment.CenterStart)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.85f))
-                .border(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.8f), CircleShape)
-                .clickable(role = Role.Button, onClick = onBack),
+                .clickable(
+                    interactionSource = backInteraction,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClick = onBack,
+                )
+                .semantics { contentDescription = "返回" },
             contentAlignment = Alignment.Center,
         ) {
             LibraryIcon(
@@ -157,6 +164,7 @@ internal fun PadFavoritesHeader(
             modifier = Modifier
                 .align(Alignment.Center)
                 .padding(horizontal = backSize + 8.dp),
+            raisedMaterial = true,
         )
 
         // Right: Right_Spacer

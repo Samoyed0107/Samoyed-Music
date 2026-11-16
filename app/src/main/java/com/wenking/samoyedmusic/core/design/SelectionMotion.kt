@@ -88,6 +88,8 @@ internal fun <T> MeasuredSelection(
     bottomInset: Dp = 0.dp,
     indicatorBorder: BorderStroke? = null,
     indicatorBrush: Brush? = null,
+    indicatorModifier: Modifier = Modifier,
+    clipIndicatorToBounds: Boolean = true,
     itemBackground: ((T) -> Color)? = null,
     itemBorder: ((T) -> BorderStroke?)? = null,
     indicatorFollow: Triple<T, T, Float>? = null,
@@ -113,7 +115,11 @@ internal fun <T> MeasuredSelection(
         }
     }
     val color by animateColorAsState(indicatorColor, tween(180), label = "selectionDecorationColor")
-    Box(modifier.clipToBounds().onGloballyPositioned { origin = it.positionInRoot() }) {
+    Box(
+        modifier
+            .then(if (clipIndicatorToBounds) Modifier.clipToBounds() else Modifier)
+            .onGloballyPositioned { origin = it.positionInRoot() },
+    ) {
         if (itemBackground != null) {
             bounds.forEach { (key, rootRect) ->
                 val rect = rootRect.translate(-origin)
@@ -138,6 +144,7 @@ internal fun <T> MeasuredSelection(
             val height = if (indicatorFollow == null) animatedHeight else target.height
             Box(Modifier.offset { IntOffset(left.roundToInt(), top.roundToInt()) }
                 .size(with(density) { width.toDp() }, with(density) { height.toDp() })
+                .then(indicatorModifier)
                 .then(if (indicatorBrush == null) Modifier.background(color, indicatorShape)
                     else Modifier.background(indicatorBrush, indicatorShape))
                 .then(if (indicatorBorder == null) Modifier else Modifier.border(indicatorBorder, indicatorShape)))

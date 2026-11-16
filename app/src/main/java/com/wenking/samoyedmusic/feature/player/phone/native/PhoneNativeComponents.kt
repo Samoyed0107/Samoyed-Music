@@ -4,18 +4,14 @@ import com.wenking.samoyedmusic.feature.player.motion.playerMotionArtwork
 import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkRequest
 import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkObserver
 
-import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -31,10 +27,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -42,8 +38,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,14 +53,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -77,11 +66,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
+import com.wenking.samoyedmusic.core.design.SoftSeekOrbThumb
+import com.wenking.samoyedmusic.core.design.SoftSeekTrack
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
@@ -91,9 +82,6 @@ import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
 import com.wenking.samoyedmusic.feature.player.LyricsDisplayCapabilities
 import com.wenking.samoyedmusic.feature.player.LyricsDisplayMode
-import com.wenking.samoyedmusic.feature.player.PlayerDismissAnchor
-import com.wenking.samoyedmusic.feature.player.PlayerDismissDragState
-import com.wenking.samoyedmusic.feature.player.PlayerDismissGestureContract
 import com.wenking.samoyedmusic.feature.player.formatPlayerDurationTime
 import com.wenking.samoyedmusic.feature.player.formatPlayerTime
 import com.wenking.samoyedmusic.feature.player.rememberPlayerSeekDraft
@@ -102,8 +90,6 @@ import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.playback.PlaybackMode
 import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.playback.PlayerUiState
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -207,15 +193,18 @@ fun PhoneNativeTopBar(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         // Btn_Back
-        Surface(
-            modifier = Modifier.size(40.dp),
+        val backInteraction = remember { MutableInteractionSource() }
+        SoftRaisedBox(
             shape = CircleShape,
-            color = PhoneNativeTokens.SurfaceWhite85,
-            border = BorderStroke(1.dp, PhoneNativeTokens.BorderButton),
-            shadowElevation = 3.dp,
+            level = SoftMaterialLevel.ControlCircle,
+            interactionSource = backInteraction,
+            translucentOverlay = true,
+            modifier = Modifier.size(40.dp),
+            contentAlignment = Alignment.Center,
         ) {
             IconButton(
                 onClick = onBack,
+                interactionSource = backInteraction,
                 modifier = Modifier
                     .fillMaxSize()
                     .semantics { contentDescription = "返回" },
@@ -297,7 +286,12 @@ fun PhoneNativeTopBar(
         }
 
         // Btn_More
-        Surface(
+        val moreInteraction = remember { MutableInteractionSource() }
+        SoftRaisedBox(
+            shape = CircleShape,
+            level = SoftMaterialLevel.ControlCircle,
+            interactionSource = moreInteraction,
+            translucentOverlay = true,
             modifier = Modifier
                 .size(40.dp)
                 .onGloballyPositioned { coordinates ->
@@ -309,13 +303,11 @@ fun PhoneNativeTopBar(
                         bounds.bottom.roundToInt(),
                     )
                 },
-            shape = CircleShape,
-            color = PhoneNativeTokens.SurfaceWhite85,
-            border = BorderStroke(1.dp, PhoneNativeTokens.BorderButton),
-            shadowElevation = 3.dp,
+            contentAlignment = Alignment.Center,
         ) {
             IconButton(
                 onClick = { moreAnchor?.let(onMore) },
+                interactionSource = moreInteraction,
                 modifier = Modifier
                     .fillMaxSize()
                     .semantics { contentDescription = "更多" },
@@ -415,18 +407,11 @@ fun PhoneNativeLyricsControlCapsule(
     val capsuleHeight = if (bothAvailable) 66.dp else 36.dp
     val shape = RoundedCornerShape(18.dp)
 
-    Surface(
-        modifier = modifier
-            .size(width = capsuleWidth, height = capsuleHeight)
-            .shadow(
-                elevation = 4.dp,
-                shape = shape,
-                ambientColor = Color(0x140F2440),
-                spotColor = Color(0x0F00A8FF),
-            ),
+    SoftRaisedBox(
         shape = shape,
-        color = PhoneNativeTokens.SurfaceWhite88,
-        border = BorderStroke(1.5.dp, PhoneNativeTokens.BorderCapsule),
+        level = SoftMaterialLevel.ControlPill,
+        translucentOverlay = true,
+        modifier = modifier.size(width = capsuleWidth, height = capsuleHeight),
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -512,16 +497,21 @@ fun PhoneNativeFavoriteButton(
         favoriteMembership == AccountFavoriteMembership.PendingFavorite
     val heartColor = if (isFavorite) PhoneNativeTokens.AccentCyan else PhoneNativeTokens.TextPrimary
 
-    Surface(
-        modifier = modifier.size(36.dp),
+    val favoriteInteraction = remember { MutableInteractionSource() }
+    SoftRaisedBox(
         shape = CircleShape,
-        color = PhoneNativeTokens.SurfaceWhite85,
-        border = BorderStroke(1.dp, PhoneNativeTokens.BorderButton),
-        shadowElevation = 3.dp,
+        level = SoftMaterialLevel.ControlCircle,
+        interactionSource = favoriteInteraction,
+        translucentOverlay = true,
+        modifier = modifier
+            .size(36.dp)
+            .alpha(if (enabled) 1f else 0.38f),
+        contentAlignment = Alignment.Center,
     ) {
         IconButton(
             onClick = onFavorite,
             enabled = enabled,
+            interactionSource = favoriteInteraction,
             modifier = Modifier
                 .fillMaxSize()
                 .semantics {
@@ -557,6 +547,7 @@ fun PhoneNativeFavoriteButton(
 /**
  * Phone Native Progress Bar with high-precision time formatting and styling.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PhoneNativeProgressBar(
     state: PlayerUiState,
@@ -566,6 +557,13 @@ fun PhoneNativeProgressBar(
     val seekDraft = rememberPlayerSeekDraft(state)
     val displayPositionMs = seekDraft.displayedPositionMs(state)
     val seekInteraction = remember { MutableInteractionSource() }
+    val isDragged by seekInteraction.collectIsDraggedAsState()
+    val isPressed by seekInteraction.collectIsPressedAsState()
+    val progressFraction = if (state.durationMs > 0L) {
+        (displayPositionMs.toFloat() / state.durationMs).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
     LaunchedEffect(seekInteraction) {
         seekInteraction.interactions.collect { if (it is DragInteraction.Cancel) seekDraft.cancel() }
     }
@@ -587,7 +585,7 @@ fun PhoneNativeProgressBar(
         )
         Slider(
             interactionSource = seekInteraction,
-            value = if (state.durationMs > 0L) displayPositionMs.toFloat() / state.durationMs else 0f,
+            value = progressFraction,
             onValueChange = { progress ->
                 seekDraft.preview(state, progress)
             },
@@ -598,6 +596,32 @@ fun PhoneNativeProgressBar(
                 activeTrackColor = PhoneNativeTokens.AccentCyan,
                 inactiveTrackColor = PhoneNativeTokens.TrackInactive,
             ),
+            thumb = {
+                Box(
+                    modifier = Modifier.size(20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SoftSeekOrbThumb(
+                        pressed = isDragged || isPressed,
+                        enabled = state.durationMs > 0L,
+                        orbSize = 14.dp,
+                        accentColor = PhoneNativeTokens.AccentCyan,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            },
+            track = {
+                SoftSeekTrack(
+                    fraction = progressFraction,
+                    enabled = state.durationMs > 0L,
+                    trackHeight = 3.5.dp,
+                    activeColor = PhoneNativeTokens.AccentCyan,
+                    inactiveColor = PhoneNativeTokens.TrackInactive,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp),
+                )
+            },
             modifier = Modifier
                 .weight(1f)
                 .height(24.dp),
@@ -638,15 +662,19 @@ fun PhoneNativeTransportControls(
         horizontalArrangement = Arrangement.SpaceAround,
     ) {
         // Previous
-        Surface(
-            modifier = Modifier.size(previousSize),
+        val previousInteraction = remember { MutableInteractionSource() }
+        SoftRaisedBox(
             shape = CircleShape,
-            color = PhoneNativeTokens.SurfaceWhite85,
-            border = BorderStroke(1.dp, PhoneNativeTokens.BorderButtonAlt),
+            level = SoftMaterialLevel.PlayerSecondaryCircle,
+            interactionSource = previousInteraction,
+            translucentOverlay = true,
+            modifier = Modifier.size(previousSize),
+            contentAlignment = Alignment.Center,
         ) {
             IconButton(
                 onClick = onPrevious,
                 enabled = state.hasPrevious,
+                interactionSource = previousInteraction,
                 modifier = Modifier
                     .fillMaxSize()
                     .alpha(if (state.hasPrevious) 1f else 0.4f)
@@ -677,21 +705,18 @@ fun PhoneNativeTransportControls(
         }
 
         // Play / Pause
-        Surface(
-            modifier = Modifier
-                .size(playSize)
-                .shadow(
-                    elevation = if (isLandscape) 10.dp else 16.dp,
-                    shape = CircleShape,
-                    ambientColor = Color(0x4700B2FE),
-                    spotColor = Color(0x14142640),
-                ),
+        val playInteraction = remember { MutableInteractionSource() }
+        SoftRaisedBox(
             shape = CircleShape,
-            color = PhoneNativeTokens.SurfaceWhite92,
-            border = BorderStroke(1.5.dp, Color(0xCCFFFFFF)),
+            level = SoftMaterialLevel.PlayerPrimaryCircle,
+            interactionSource = playInteraction,
+            translucentOverlay = true,
+            modifier = Modifier.size(playSize),
+            contentAlignment = Alignment.Center,
         ) {
             IconButton(
                 onClick = onPlayPause,
+                interactionSource = playInteraction,
                 modifier = Modifier
                     .fillMaxSize()
                     .semantics {
@@ -731,15 +756,19 @@ fun PhoneNativeTransportControls(
         }
 
         // Next
-        Surface(
-            modifier = Modifier.size(nextSize),
+        val nextInteraction = remember { MutableInteractionSource() }
+        SoftRaisedBox(
             shape = CircleShape,
-            color = PhoneNativeTokens.SurfaceWhite85,
-            border = BorderStroke(1.dp, PhoneNativeTokens.BorderButtonAlt),
+            level = SoftMaterialLevel.PlayerSecondaryCircle,
+            interactionSource = nextInteraction,
+            translucentOverlay = true,
+            modifier = Modifier.size(nextSize),
+            contentAlignment = Alignment.Center,
         ) {
             IconButton(
                 onClick = onNext,
                 enabled = state.hasNext,
+                interactionSource = nextInteraction,
                 modifier = Modifier
                     .fillMaxSize()
                     .alpha(if (state.hasNext) 1f else 0.4f)
@@ -792,53 +821,87 @@ fun PhoneNativeBottomActions(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         // Btn_Repeat
-        IconButton(
-            onClick = onRepeat,
-            modifier = Modifier
-                .size(36.dp)
-                .semantics {
-                    contentDescription = "切换播放模式"
-                    stateDescription = state.playbackMode.displayLabel
-                },
+        val repeatInteraction = remember { MutableInteractionSource() }
+        SoftRaisedBox(
+            shape = CircleShape,
+            level = SoftMaterialLevel.ControlCircle,
+            interactionSource = repeatInteraction,
+            translucentOverlay = true,
+            modifier = Modifier.size(36.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Canvas(modifier = Modifier.size(22.dp)) {
-                val w = size.width
-                val h = size.height
-                val strokeWidth = 2.2.dp.toPx()
-                val iconColor = if (state.playbackMode != PlaybackMode.Sequential) {
+            IconButton(
+                onClick = onRepeat,
+                interactionSource = repeatInteraction,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .semantics {
+                        contentDescription = "切换播放模式"
+                        stateDescription = state.playbackMode.displayLabel
+                    },
+            ) {
+                val repeatIconColor = if (state.playbackMode != PlaybackMode.Sequential) {
                     PhoneNativeTokens.AccentCyan
                 } else {
                     PhoneNativeTokens.TextSecondary
                 }
+                Box(modifier = Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        val strokeWidth = 2.dp.toPx()
 
-                if (state.playbackMode == PlaybackMode.Shuffle) {
-                    drawLine(iconColor, Offset(w * .22f, h * .28f), Offset(w * .78f, h * .72f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * .22f, h * .72f), Offset(w * .78f, h * .28f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * .78f, h * .28f), Offset(w * .66f, h * .20f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * .78f, h * .72f), Offset(w * .70f, h * .40f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                } else {
-                    drawLine(iconColor, Offset(w * 0.22f, h * 0.34f), Offset(w * 0.75f, h * 0.34f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.75f, h * 0.34f), Offset(w * 0.64f, h * 0.23f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.75f, h * 0.34f), Offset(w * 0.64f, h * 0.45f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.78f, h * 0.66f), Offset(w * 0.25f, h * 0.66f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.25f, h * 0.66f), Offset(w * 0.36f, h * 0.55f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.25f, h * 0.66f), Offset(w * 0.36f, h * 0.77f), strokeWidth, StrokeCap.Round)
+                        if (state.playbackMode == PlaybackMode.Shuffle) {
+                            drawLine(repeatIconColor, Offset(w * .20f, h * .28f), Offset(w * .80f, h * .72f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                            drawLine(repeatIconColor, Offset(w * .20f, h * .72f), Offset(w * .80f, h * .28f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                            drawLine(repeatIconColor, Offset(w * .80f, h * .28f), Offset(w * .68f, h * .20f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                            drawLine(repeatIconColor, Offset(w * .80f, h * .28f), Offset(w * .71f, h * .40f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                            drawLine(repeatIconColor, Offset(w * .80f, h * .72f), Offset(w * .68f, h * .80f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                            drawLine(repeatIconColor, Offset(w * .80f, h * .72f), Offset(w * .71f, h * .60f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
+                        } else {
+                            drawLine(repeatIconColor, Offset(w * 0.22f, h * 0.31f), Offset(w * 0.76f, h * 0.31f), strokeWidth, StrokeCap.Round)
+                            drawLine(repeatIconColor, Offset(w * 0.76f, h * 0.31f), Offset(w * 0.65f, h * 0.20f), strokeWidth, StrokeCap.Round)
+                            drawLine(repeatIconColor, Offset(w * 0.76f, h * 0.31f), Offset(w * 0.65f, h * 0.42f), strokeWidth, StrokeCap.Round)
+                            drawLine(repeatIconColor, Offset(w * 0.78f, h * 0.69f), Offset(w * 0.24f, h * 0.69f), strokeWidth, StrokeCap.Round)
+                            drawLine(repeatIconColor, Offset(w * 0.24f, h * 0.69f), Offset(w * 0.35f, h * 0.58f), strokeWidth, StrokeCap.Round)
+                            drawLine(repeatIconColor, Offset(w * 0.24f, h * 0.69f), Offset(w * 0.35f, h * 0.80f), strokeWidth, StrokeCap.Round)
+                        }
+                    }
+                    if (state.playbackMode == PlaybackMode.SingleRepeat) {
+                        Text(
+                            text = "1",
+                            fontSize = 8.sp,
+                            lineHeight = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = repeatIconColor,
+                        )
+                    }
                 }
             }
         }
 
         // Comment_Affordance (Center Pill)
-        Surface(
-            modifier = Modifier.size(width = 84.dp, height = 32.dp),
+        val commentsInteraction = remember { MutableInteractionSource() }
+        SoftRaisedBox(
             shape = RoundedCornerShape(16.dp),
-            color = PhoneNativeTokens.SurfaceWhite72,
-            border = BorderStroke(1.dp, PhoneNativeTokens.BorderComment),
-            shadowElevation = 2.dp,
+            level = SoftMaterialLevel.ControlPill,
+            interactionSource = commentsInteraction,
+            translucentOverlay = true,
+            modifier = Modifier
+                .size(width = 84.dp, height = 32.dp)
+                .alpha(if (commentsEnabled) 1f else 0.42f),
+            contentAlignment = Alignment.Center,
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clickable(enabled = commentsEnabled, onClick = onComments)
+                    .clickable(
+                        interactionSource = commentsInteraction,
+                        indication = LocalIndication.current,
+                        enabled = commentsEnabled,
+                        role = Role.Button,
+                        onClick = onComments,
+                    )
                     .padding(horizontal = 10.dp)
                     .semantics { contentDescription = "评论" },
                 verticalAlignment = Alignment.CenterVertically,
@@ -873,29 +936,40 @@ fun PhoneNativeBottomActions(
         }
 
         // Btn_Queue
-        IconButton(
-            onClick = onQueue,
-            modifier = Modifier
-                .size(36.dp)
-                .semantics { contentDescription = "播放队列" },
+        val queueInteraction = remember { MutableInteractionSource() }
+        SoftRaisedBox(
+            shape = CircleShape,
+            level = SoftMaterialLevel.ControlCircle,
+            interactionSource = queueInteraction,
+            translucentOverlay = true,
+            modifier = Modifier.size(36.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Canvas(modifier = Modifier.size(22.dp)) {
-                val w = size.width
-                val h = size.height
-                val strokeWidth = 2.2.dp.toPx()
-                listOf(0.28f, 0.50f, 0.72f).forEach { yFraction ->
-                    drawCircle(
-                        color = PhoneNativeTokens.TextSecondary,
-                        radius = 1.4.dp.toPx(),
-                        center = Offset(w * 0.20f, h * yFraction),
-                    )
-                    drawLine(
-                        color = PhoneNativeTokens.TextSecondary,
-                        start = Offset(w * 0.38f, h * yFraction),
-                        end = Offset(w * 0.82f, h * yFraction),
-                        strokeWidth = strokeWidth,
-                        cap = StrokeCap.Round,
-                    )
+            IconButton(
+                onClick = onQueue,
+                interactionSource = queueInteraction,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .semantics { contentDescription = "播放队列" },
+            ) {
+                Canvas(modifier = Modifier.size(20.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val strokeWidth = 2.dp.toPx()
+                    listOf(0.28f, 0.50f, 0.72f).forEach { yFraction ->
+                        drawCircle(
+                            color = PhoneNativeTokens.TextSecondary,
+                            radius = 1.3.dp.toPx(),
+                            center = Offset(w * 0.20f, h * yFraction),
+                        )
+                        drawLine(
+                            color = PhoneNativeTokens.TextSecondary,
+                            start = Offset(w * 0.38f, h * yFraction),
+                            end = Offset(w * 0.82f, h * yFraction),
+                            strokeWidth = strokeWidth,
+                            cap = StrokeCap.Round,
+                        )
+                    }
                 }
             }
         }

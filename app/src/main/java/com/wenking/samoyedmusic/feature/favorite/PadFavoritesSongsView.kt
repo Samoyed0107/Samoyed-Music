@@ -1,8 +1,9 @@
 package com.wenking.samoyedmusic.feature.favorite
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -35,7 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
@@ -48,6 +49,8 @@ import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadPlan
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
@@ -452,31 +455,43 @@ internal fun PadSongListToolbar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
+                    val playAllInteraction = remember { MutableInteractionSource() }
+                    SoftRaisedBox(
+                        shape = RoundedCornerShape(100.dp),
+                        level = SoftMaterialLevel.PlayAllCapsule,
+                        interactionSource = playAllInteraction,
                         modifier = Modifier
                             .defaultMinSize(minHeight = 30.dp)
                             .heightIn(min = 30.dp)
-                            .clip(RoundedCornerShape(100.dp))
-                            .background(Color.White.copy(alpha = 0.95f))
-                            .border(1.dp, Color(0xFFD1EBFD).copy(alpha = 0.90f), RoundedCornerShape(100.dp))
-                            .clickable(enabled = playAllEnabled, onClick = onPlayAll)
-                            .padding(start = 12.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            .alpha(if (playAllEnabled) 1f else 0.38f)
+                            .clickable(
+                                interactionSource = playAllInteraction,
+                                indication = LocalIndication.current,
+                                enabled = playAllEnabled,
+                                role = Role.Button,
+                                onClick = onPlayAll,
+                            ),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        LibraryIcon(
-                            graphic = LibraryIconGraphic.Play,
-                            tint = Color(0xFF0AA4EC),
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "播放全部",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            color = Color(0xFF00A8FF),
-                        )
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 14.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            LibraryIcon(
+                                graphic = LibraryIconGraphic.Play,
+                                tint = Color(0xFF0AA4EC),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "播放全部",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                color = Color(0xFF00A8FF),
+                            )
+                        }
                     }
 
                     Text(
@@ -561,28 +576,40 @@ internal fun PadSongListToolbar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Row(
+                val playAllInteraction = remember { MutableInteractionSource() }
+                SoftRaisedBox(
+                    shape = RoundedCornerShape(100.dp),
+                    level = SoftMaterialLevel.PlayAllCapsule,
+                    interactionSource = playAllInteraction,
                     modifier = Modifier
                         .height(40.dp)
-                        .clip(RoundedCornerShape(100.dp))
-                        .background(Color.White.copy(alpha = 0.95f))
-                        .border(1.dp, Color(0xFFD1EBFD), RoundedCornerShape(100.dp))
-                        .clickable(enabled = playAllEnabled, onClick = onPlayAll)
-                        .padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .alpha(if (playAllEnabled) 1f else 0.38f)
+                        .clickable(
+                            interactionSource = playAllInteraction,
+                            indication = LocalIndication.current,
+                            enabled = playAllEnabled,
+                            role = Role.Button,
+                            onClick = onPlayAll,
+                        ),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    LibraryIcon(
-                        graphic = LibraryIconGraphic.Play,
-                        tint = Color(0xFF00A8FF),
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = "播放全部",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF00A8FF),
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LibraryIcon(
+                            graphic = LibraryIconGraphic.Play,
+                            tint = Color(0xFF00A8FF),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "播放全部",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF00A8FF),
+                        )
+                    }
                 }
 
                 Text(
@@ -632,13 +659,19 @@ private fun PhoneToolbarActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(
+    val interactionSource = remember { MutableInteractionSource() }
+    SoftRaisedBox(
+        shape = CircleShape,
+        level = SoftMaterialLevel.ControlCircle,
+        interactionSource = interactionSource,
         modifier = modifier
             .size(30.dp)
-            .clip(CircleShape)
-            .background(Color.White.copy(alpha = 0.85f))
-            .border(1.dp, Color(0xFFE2E8F0).copy(alpha = 0.8f), CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
@@ -657,27 +690,37 @@ private fun PadActionPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    val interactionSource = remember { MutableInteractionSource() }
+    SoftRaisedBox(
+        shape = RoundedCornerShape(100.dp),
+        level = SoftMaterialLevel.ControlPill,
+        interactionSource = interactionSource,
         modifier = modifier
             .height(34.dp)
-            .clip(RoundedCornerShape(100.dp))
-            .background(Color.White.copy(alpha = 0.75f))
-            .border(1.dp, Color(0xFFD9E5F5).copy(alpha = 0.5f), RoundedCornerShape(100.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        LibraryIcon(
-            graphic = graphic,
-            tint = Color(0xFF64748B),
-            modifier = Modifier.size(15.dp),
-        )
-        Text(
-            text = label,
-            fontSize = 13.sp,
-            color = Color(0xFF64748B),
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            LibraryIcon(
+                graphic = graphic,
+                tint = Color(0xFF64748B),
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = label,
+                fontSize = 13.sp,
+                color = Color(0xFF64748B),
+            )
+        }
     }
 }
 

@@ -1,9 +1,10 @@
 package com.wenking.samoyedmusic.feature.library
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,13 +37,13 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.wenking.samoyedmusic.core.design.GlassLevel
-import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 
 internal fun LazyListScope.loggedOutLibraryItems(
@@ -114,9 +116,9 @@ private fun AccountRecoveryIdentityHeader(
     onAction: (LoginRequest) -> Unit,
 ) {
     val presentation = accountGatePresentation(access)
-    KcpGlassSurface(
-        level = GlassLevel.Level1,
+    MyMilkyGlassCard(
         shape = RoundedCornerShape(KcpRadii.xl),
+        materialLevel = SoftMaterialLevel.MyBarModerate,
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = MyDensity.LoggedOutIdentityHeight),
@@ -192,12 +194,19 @@ private fun LoginOutlineButton(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(KcpRadii.pill)
-    Box(
+    val interactionSource = remember { MutableInteractionSource() }
+    SoftRaisedBox(
+        shape = shape,
+        level = SoftMaterialLevel.ControlPill,
+        interactionSource = interactionSource,
         modifier = Modifier
             .height(48.dp)
-            .clip(shape)
-            .border(1.dp, KcpTheme.colors.accent.copy(alpha = 0.24f), shape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .semantics {
                 role = Role.Button
                 contentDescription = label
@@ -220,9 +229,9 @@ private fun AccountPlaylistsGate(
     onAction: (LoginRequest) -> Unit,
 ) {
     val presentation = accountGatePresentation(access)
-    KcpGlassSurface(
-        level = GlassLevel.Level1,
+    MyMilkyGlassCard(
         shape = RoundedCornerShape(KcpRadii.xl),
+        materialLevel = SoftMaterialLevel.MySectionSubtle,
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = MyDensity.LoggedOutPlaylistGateHeight),

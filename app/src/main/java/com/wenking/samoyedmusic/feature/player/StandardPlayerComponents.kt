@@ -2,8 +2,9 @@ package com.wenking.samoyedmusic.feature.player
 
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.animation.core.animate
@@ -16,6 +17,8 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,11 +34,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
@@ -66,6 +66,7 @@ import android.view.MotionEvent
 import androidx.compose.ui.input.pointer.motionEventSpy
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -77,12 +78,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
-import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
+import com.wenking.samoyedmusic.core.design.SoftSeekOrbThumb
+import com.wenking.samoyedmusic.core.design.SoftSeekTrack
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkIdentity
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
@@ -286,6 +290,7 @@ internal fun StandardPlayerArtwork(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun StandardPlayerProgress(
     state: PlayerUiState,
@@ -295,6 +300,13 @@ internal fun StandardPlayerProgress(
     val seekDraft = rememberPlayerSeekDraft(state)
     val displayPositionMs = seekDraft.displayedPositionMs(state)
     val seekInteraction = remember { MutableInteractionSource() }
+    val isDragged by seekInteraction.collectIsDraggedAsState()
+    val isPressed by seekInteraction.collectIsPressedAsState()
+    val progressFraction = if (state.durationMs > 0L) {
+        (displayPositionMs.toFloat() / state.durationMs).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
     LaunchedEffect(seekInteraction) {
         seekInteraction.interactions.collect { if (it is DragInteraction.Cancel) seekDraft.cancel() }
     }
@@ -310,7 +322,7 @@ internal fun StandardPlayerProgress(
         )
         Slider(
             interactionSource = seekInteraction,
-            value = if (state.durationMs > 0L) displayPositionMs.toFloat() / state.durationMs else 0f,
+            value = progressFraction,
             onValueChange = { progress ->
                 seekDraft.preview(state, progress)
             },
@@ -321,6 +333,29 @@ internal fun StandardPlayerProgress(
                 activeTrackColor = Color(0xFF00B2FE),
                 inactiveTrackColor = Color(0x99D9E3ED),
             ),
+            thumb = {
+                Box(
+                    modifier = Modifier.size(22.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SoftSeekOrbThumb(
+                        pressed = isDragged || isPressed,
+                        enabled = state.durationMs > 0L,
+                        orbSize = 15.dp,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            },
+            track = {
+                SoftSeekTrack(
+                    fraction = progressFraction,
+                    enabled = state.durationMs > 0L,
+                    trackHeight = 4.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp),
+                )
+            },
             modifier = Modifier
                 .weight(1f)
                 .height(32.dp),
@@ -422,22 +457,32 @@ internal fun PlayerCommentsSecondaryAction(
     onComments: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.padding(top = 8.dp),
-        shape = RoundedCornerShape(KcpRadii.pill),
-        color = Color(0xB8FFFFFF),
-        border = BorderStroke(1.dp, Color(0xBFD9E8F2)),
-        shadowElevation = 2.dp,
+    val interactionSource = remember { MutableInteractionSource() }
+    val pillShape = RoundedCornerShape(KcpRadii.pill)
+    SoftRaisedBox(
+        shape = pillShape,
+        level = SoftMaterialLevel.ControlPill,
+        interactionSource = interactionSource,
+        translucentOverlay = true,
+        modifier = modifier
+            .padding(top = 8.dp)
+            .alpha(if (enabled) 1f else 0.45f)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onComments,
+            )
+            .semantics { contentDescription = "评论" },
+        contentAlignment = Alignment.Center,
     ) {
         Row(
-            modifier = Modifier
-                .clickable(enabled = enabled, onClick = onComments)
-                .padding(horizontal = 16.dp, vertical = 6.dp)
-                .semantics { contentDescription = "评论" },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            val chevronColor = if (enabled) Color(0xD964748B) else Color(0x5964748B)
+            val chevronColor = Color(0xD964748B)
             Canvas(modifier = Modifier.size(width = 10.dp, height = 6.dp)) {
                 val path = Path().apply {
                     moveTo(0f, size.height)
@@ -515,9 +560,28 @@ private fun StandardPlayerControlButton(
     stateDescription: String? = null,
     playbackMode: PlaybackMode = PlaybackMode.Sequential,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isTransportSecondary = icon == StandardPlayerIcon.Previous || icon == StandardPlayerIcon.Next
+    val shellLevel = when {
+        prominent -> SoftMaterialLevel.PlayerPrimaryCircle
+        isTransportSecondary -> SoftMaterialLevel.PlayerSecondaryCircle
+        else -> SoftMaterialLevel.ControlCircle
+    }
+    val shellSize = when {
+        prominent -> 70.dp
+        isTransportSecondary -> 48.dp
+        else -> 40.dp
+    }
+    val iconSize = when {
+        prominent -> 32.dp
+        isTransportSecondary -> 24.dp
+        else -> 22.dp
+    }
+
     IconButton(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         modifier = modifier
             .size(if (prominent) 72.dp else 56.dp)
             .alpha(if (enabled) 1f else 0.34f)
@@ -527,29 +591,19 @@ private fun StandardPlayerControlButton(
                 stateDescription?.let { this.stateDescription = it }
             },
     ) {
-        if (prominent) {
-            Surface(
-                modifier = Modifier.size(70.dp),
-                shape = CircleShape,
-                color = Color(0xEBFFFFFF),
-                border = BorderStroke(1.5.dp, Color(0xCCFFFFFF)),
-                shadowElevation = 8.dp,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    StandardPlayerIconGraphic(
-                        icon = icon,
-                        playbackMode = playbackMode,
-                        selected = selectedState == true,
-                        modifier = Modifier.size(32.dp),
-                    )
-                }
-            }
-        } else {
+        SoftRaisedBox(
+            shape = CircleShape,
+            level = shellLevel,
+            interactionSource = interactionSource,
+            translucentOverlay = true,
+            modifier = Modifier.size(shellSize),
+            contentAlignment = Alignment.Center,
+        ) {
             StandardPlayerIconGraphic(
                 icon = icon,
                 playbackMode = playbackMode,
                 selected = selectedState == true,
-                modifier = Modifier.size(27.dp),
+                modifier = Modifier.size(iconSize),
             )
         }
     }
@@ -563,15 +617,18 @@ internal fun PlayerTopAction(
     modifier: Modifier = Modifier,
     buttonSize: Dp = 44.dp,
 ) {
-    Surface(
-        modifier = modifier.size(buttonSize),
+    val interactionSource = remember { MutableInteractionSource() }
+    SoftRaisedBox(
         shape = CircleShape,
-        color = Color(0xD9FFFFFF),
-        border = BorderStroke(1.dp, Color(0xCCE0E8F0)),
-        shadowElevation = 3.dp,
+        level = SoftMaterialLevel.ControlCircle,
+        interactionSource = interactionSource,
+        translucentOverlay = true,
+        modifier = modifier.size(buttonSize),
+        contentAlignment = Alignment.Center,
     ) {
         IconButton(
             onClick = onClick,
+            interactionSource = interactionSource,
             modifier = Modifier
                 .fillMaxSize()
                 .semantics { this.contentDescription = contentDescription },
@@ -781,12 +838,12 @@ private fun StandardPlayerIconGraphic(
                     drawLine(iconColor, Offset(w * .78f, h * .72f), Offset(w * .66f, h * .80f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
                     drawLine(iconColor, Offset(w * .78f, h * .72f), Offset(w * .70f, h * .60f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
                 } else {
-                    drawLine(iconColor, Offset(w * 0.22f, h * 0.34f), Offset(w * 0.75f, h * 0.34f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.75f, h * 0.34f), Offset(w * 0.64f, h * 0.23f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.75f, h * 0.34f), Offset(w * 0.64f, h * 0.45f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.78f, h * 0.66f), Offset(w * 0.25f, h * 0.66f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.25f, h * 0.66f), Offset(w * 0.36f, h * 0.55f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.25f, h * 0.66f), Offset(w * 0.36f, h * 0.77f), strokeWidth, StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.22f, h * 0.31f), Offset(w * 0.76f, h * 0.31f), strokeWidth, StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.76f, h * 0.31f), Offset(w * 0.65f, h * 0.20f), strokeWidth, StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.76f, h * 0.31f), Offset(w * 0.65f, h * 0.42f), strokeWidth, StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.78f, h * 0.69f), Offset(w * 0.24f, h * 0.69f), strokeWidth, StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.24f, h * 0.69f), Offset(w * 0.35f, h * 0.58f), strokeWidth, StrokeCap.Round)
+                    drawLine(iconColor, Offset(w * 0.24f, h * 0.69f), Offset(w * 0.35f, h * 0.80f), strokeWidth, StrokeCap.Round)
                 }
 
                 StandardPlayerIcon.Previous -> {
@@ -875,7 +932,10 @@ private fun StandardPlayerIconGraphic(
                 text = "1",
                 color = iconColor,
                 fontWeight = FontWeight.Bold,
-                style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+                style = androidx.compose.material3.MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 9.sp,
+                    lineHeight = 9.sp,
+                ),
             )
         }
     }
@@ -900,17 +960,11 @@ fun LyricsDisplayControl(
     val showRomanization = capabilities.romanization
     if (!showTranslation && !showRomanization) return
 
-    Surface(
-        modifier = modifier
-            .shadow(
-                elevation = 6.dp,
-                shape = RoundedCornerShape(20.dp),
-                ambientColor = Color(0x140F2440),
-                spotColor = Color(0x0F00A8FF),
-            ),
+    SoftRaisedBox(
         shape = RoundedCornerShape(20.dp),
-        color = Color(0xE0FFFFFF),
-        border = BorderStroke(1.dp, Color(0xF2FFFFFF)),
+        level = SoftMaterialLevel.ControlPill,
+        translucentOverlay = true,
+        modifier = modifier,
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,

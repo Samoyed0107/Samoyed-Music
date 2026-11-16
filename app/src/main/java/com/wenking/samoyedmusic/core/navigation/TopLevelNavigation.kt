@@ -4,9 +4,10 @@ import com.wenking.samoyedmusic.core.design.MeasuredSelection
 import com.wenking.samoyedmusic.core.design.selectionLabelColor
 
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
@@ -25,9 +26,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +44,8 @@ import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.pageHorizontalPadding
 import com.wenking.samoyedmusic.core.design.KcpDimensions
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.design.KcpRadii
@@ -106,12 +109,16 @@ fun TopLevelNavigation(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     topLevelActionsFor(currentDestination).forEach { action ->
-                        Surface(
+                        val interactionSource = remember { MutableInteractionSource() }
+                        SoftRaisedBox(
+                            shape = CircleShape,
+                            level = SoftMaterialLevel.ControlCircle,
+                            interactionSource = interactionSource,
                             modifier = Modifier
                                 .size(36.dp)
-                                .clip(CircleShape)
-                                .border(1.dp, Color(0xFFEAF8FF), CircleShape)
                                 .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = LocalIndication.current,
                                     role = Role.Button,
                                     onClick = when (action) {
                                         TopLevelAction.Search -> onSearch
@@ -126,24 +133,17 @@ fun TopLevelNavigation(
                                         TopLevelAction.Settings -> "设置"
                                     }
                                 },
-                            shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.94f),
-                            shadowElevation = 2.dp,
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                KcpIcon(
-                                    graphic = when (action) {
-                                        TopLevelAction.Search -> KcpIconGraphic.Search
-                                        TopLevelAction.Recognition -> KcpIconGraphic.Recognition
-                                        TopLevelAction.Settings -> KcpIconGraphic.Settings
-                                    },
-                                    tint = Color(0xFF00A8FF),
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                            KcpIcon(
+                                graphic = when (action) {
+                                    TopLevelAction.Search -> KcpIconGraphic.Search
+                                    TopLevelAction.Recognition -> KcpIconGraphic.Recognition
+                                    TopLevelAction.Settings -> KcpIconGraphic.Settings
+                                },
+                                tint = Color(0xFF00A8FF),
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
                 }
@@ -157,13 +157,16 @@ fun TopLevelNavigation(
                         .align(Alignment.CenterEnd),
                     horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
                 ) {
+                    val useMyRaisedCircles = currentDestination == AppDestination.Library
                     topLevelActionsFor(currentDestination).forEach { action ->
+                        val interactionSource = remember { MutableInteractionSource() }
                         IconButton(
                             onClick = when (action) {
                                 TopLevelAction.Search -> onSearch
                                 TopLevelAction.Recognition -> onRecognition
                                 TopLevelAction.Settings -> onSettings
                             },
+                            interactionSource = interactionSource,
                             modifier = Modifier
                                 .size(KcpDimensions.minimumTouchTarget)
                                 .semantics {
@@ -174,21 +177,41 @@ fun TopLevelNavigation(
                                     }
                                 },
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                KcpIcon(
-                                    graphic = when (action) {
-                                        TopLevelAction.Search -> KcpIconGraphic.Search
-                                        TopLevelAction.Recognition -> KcpIconGraphic.Recognition
-                                        TopLevelAction.Settings -> KcpIconGraphic.Settings
-                                    },
-                                    tint = KcpTheme.colors.accent,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                            if (useMyRaisedCircles) {
+                                SoftRaisedBox(
+                                    shape = CircleShape,
+                                    level = SoftMaterialLevel.ControlCircle,
+                                    interactionSource = interactionSource,
+                                    modifier = Modifier.size(38.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    KcpIcon(
+                                        graphic = when (action) {
+                                            TopLevelAction.Search -> KcpIconGraphic.Search
+                                            TopLevelAction.Recognition -> KcpIconGraphic.Recognition
+                                            TopLevelAction.Settings -> KcpIconGraphic.Settings
+                                        },
+                                        tint = KcpTheme.colors.accent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    KcpIcon(
+                                        graphic = when (action) {
+                                            TopLevelAction.Search -> KcpIconGraphic.Search
+                                            TopLevelAction.Recognition -> KcpIconGraphic.Recognition
+                                            TopLevelAction.Settings -> KcpIconGraphic.Settings
+                                        },
+                                        tint = KcpTheme.colors.accent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }

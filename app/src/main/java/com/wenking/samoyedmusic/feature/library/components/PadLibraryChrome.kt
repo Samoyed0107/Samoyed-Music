@@ -2,12 +2,14 @@ package com.wenking.samoyedmusic.feature.library.components
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
 import com.wenking.samoyedmusic.core.design.MeasuredSelection
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
 import com.wenking.samoyedmusic.core.design.selectionLabelColor
+import com.wenking.samoyedmusic.core.design.softRaisedRelief
+import com.wenking.samoyedmusic.core.design.softRecessedChannel
 
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -107,6 +109,7 @@ private fun <T> CategoryTabItem(
 internal fun <T> PadLibrarySegmentedControl(
     items: List<T>, selected: T, label: (T) -> String, onSelected: (T) -> Unit,
     modifier: Modifier = Modifier,
+    raisedMaterial: Boolean = false,
 ) {
     val configuration = LocalConfiguration.current
     val isPhone = configuration.screenWidthDp.dp < 600.dp
@@ -119,15 +122,42 @@ internal fun <T> PadLibrarySegmentedControl(
         24.dp
     }
     val itemFontSize = if (isPhone) 14.sp else 15.sp
-    MeasuredSelection(selected,
-        modifier
-            .then(if (isPhone) Modifier.heightIn(min = controlHeight) else Modifier.height(controlHeight))
-            .clip(RoundedCornerShape(100.dp))
-            .background(Color(0xFFF8FCFF).copy(alpha = if (isPhone) 0.80f else 0.85f))
-            .border(1.dp, Color(0xFFEAF8FF).copy(alpha = if (isPhone) 0.95f else 1f), RoundedCornerShape(100.dp))
-            .padding(if (isPhone) 3.dp else 4.dp),
-        indicatorColor = Color.White.copy(alpha = .96f), indicatorHeight = null,
-        indicatorBorder = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF00A8FF).copy(alpha = .26f)),
+    val capsuleShape = RoundedCornerShape(100.dp)
+    val containerModifier = modifier
+        .then(if (isPhone) Modifier.heightIn(min = controlHeight) else Modifier.height(controlHeight))
+        .then(
+            if (raisedMaterial) {
+                Modifier
+                    .softRecessedChannel(shape = capsuleShape)
+                    .padding(if (isPhone) 3.dp else 4.dp)
+            } else {
+                Modifier
+                    .clip(capsuleShape)
+                    .background(Color(0xFFF8FCFF).copy(alpha = if (isPhone) 0.80f else 0.85f))
+                    .border(1.dp, Color(0xFFEAF8FF).copy(alpha = if (isPhone) 0.95f else 1f), capsuleShape)
+                    .padding(if (isPhone) 3.dp else 4.dp)
+            },
+        )
+    MeasuredSelection(
+        selected = selected,
+        modifier = containerModifier,
+        indicatorColor = if (raisedMaterial) Color.Transparent else Color.White.copy(alpha = .96f),
+        indicatorHeight = null,
+        indicatorBorder = if (raisedMaterial) {
+            null
+        } else {
+            androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF00A8FF).copy(alpha = .26f))
+        },
+        indicatorModifier = if (raisedMaterial) {
+            Modifier.softRaisedRelief(
+                shape = capsuleShape,
+                level = SoftMaterialLevel.ControlPill,
+                compactShadow = true,
+            )
+        } else {
+            Modifier
+        },
+        clipIndicatorToBounds = !raisedMaterial,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             items.forEach { item ->

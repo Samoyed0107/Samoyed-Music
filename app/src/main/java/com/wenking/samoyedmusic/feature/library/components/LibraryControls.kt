@@ -3,8 +3,10 @@ import com.wenking.samoyedmusic.core.design.MeasuredSelection
 import com.wenking.samoyedmusic.core.design.selectionLabelColor
 
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +46,10 @@ import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
+import com.wenking.samoyedmusic.core.design.softRaisedRelief
+import com.wenking.samoyedmusic.core.design.softRecessedChannel
 
 data class LibraryToolbarAction(
     val label: String,
@@ -59,27 +66,64 @@ data class LibraryToolbarAction(
 fun <T> LibrarySegmentedControl(
     items: List<T>, selectedItem: T, label: (T) -> String, onItemSelected: (T) -> Unit,
     modifier: Modifier = Modifier,
+    raisedMaterial: Boolean = false,
 ) {
-    KcpGlassSurface(level = GlassLevel.Level1, shape = RoundedCornerShape(KcpRadii.pill),
-        modifier = modifier.height(LibraryDensity.segmentedControlHeight)) {
-        MeasuredSelection(selectedItem, Modifier.fillMaxSize().padding(3.dp),
+    val contentBlock: @Composable () -> Unit = {
+        val pillShape = RoundedCornerShape(KcpRadii.pill)
+        MeasuredSelection(
+            selected = selectedItem,
+            modifier = Modifier.fillMaxSize().padding(3.dp),
+            indicatorColor = Color.Transparent,
             indicatorHeight = null,
-            indicatorBrush = Brush.horizontalGradient(listOf(Color.White.copy(alpha = .94f),
-                KcpTheme.colors.accentSoft.copy(alpha = .88f)))) {
+            indicatorBrush = if (raisedMaterial) null else Brush.horizontalGradient(
+                listOf(Color.White.copy(alpha = .94f), KcpTheme.colors.accentSoft.copy(alpha = .88f)),
+            ),
+            indicatorModifier = if (raisedMaterial) {
+                Modifier.softRaisedRelief(
+                    shape = pillShape,
+                    level = SoftMaterialLevel.ControlPill,
+                    compactShadow = true,
+                )
+            } else {
+                Modifier
+            },
+            clipIndicatorToBounds = !raisedMaterial,
+        ) {
             Row(Modifier.fillMaxSize()) {
                 items.forEach { item ->
                     val selected = item == selectedItem
                     Box(Modifier.weight(1f).fillMaxHeight().selectionTarget(item)
-                        .clip(RoundedCornerShape(KcpRadii.pill))
+                        .clip(pillShape)
                         .selectable(selected, role = Role.Tab) { onItemSelected(item) }
                         .semantics { stateDescription = if (selected) "已选择" else "未选择" },
                         contentAlignment = Alignment.Center) {
                         Text(label(item), style = MaterialTheme.typography.titleMedium,
-                            color = selectionLabelColor(selected, KcpTheme.colors.textPrimary, KcpTheme.colors.textSecondary),
+                            color = selectionLabelColor(
+                                selected,
+                                if (raisedMaterial) Color(0xFF00A8FF) else KcpTheme.colors.textPrimary,
+                                KcpTheme.colors.textSecondary,
+                            ),
                             fontWeight = FontWeight.Medium)
                     }
                 }
             }
+        }
+    }
+    if (raisedMaterial) {
+        Box(
+            modifier = modifier
+                .height(LibraryDensity.segmentedControlHeight)
+                .softRecessedChannel(shape = RoundedCornerShape(KcpRadii.pill)),
+        ) {
+            contentBlock()
+        }
+    } else {
+        KcpGlassSurface(
+            level = GlassLevel.Level1,
+            shape = RoundedCornerShape(KcpRadii.pill),
+            modifier = modifier.height(LibraryDensity.segmentedControlHeight),
+        ) {
+            contentBlock()
         }
     }
 }
@@ -119,6 +163,7 @@ fun LibraryListToolbar(
     playAllContentDescription: String = "播放全部歌曲",
     playAllEnabled: Boolean = true,
     playAllLabel: String = "播放全部",
+    raisedMaterial: Boolean = false,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val compact = maxWidth < 760.dp
@@ -133,6 +178,7 @@ fun LibraryListToolbar(
                     contentDescription = playAllContentDescription,
                     onClick = onPlayAll.takeIf { playAllEnabled },
                     emphasized = true,
+                    raisedMaterial = raisedMaterial,
                 )
                 Text(
                     text = "${songCount}首歌曲",
@@ -154,6 +200,7 @@ fun LibraryListToolbar(
                             contentDescription = action.label,
                             onClick = action.onClick,
                             showLabel = action.showLabel,
+                            raisedMaterial = raisedMaterial,
                         )
                         action.triggerAnchoredContent?.invoke()
                     }
@@ -190,11 +237,19 @@ private fun LibraryToolbarButton(
     onClick: (() -> Unit)?,
     emphasized: Boolean = false,
     showLabel: Boolean = true,
+    raisedMaterial: Boolean = false,
 ) {
+    val pillShape = RoundedCornerShape(KcpRadii.pill)
+    val interactionSource = remember { MutableInteractionSource() }
     val interactionModifier = if (onClick != null) {
         Modifier
-            .clip(RoundedCornerShape(KcpRadii.pill))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clip(pillShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .semantics {
                 role = Role.Button
                 this.contentDescription = contentDescription
@@ -202,31 +257,47 @@ private fun LibraryToolbarButton(
     } else {
         Modifier
     }
-    Row(
-        modifier = Modifier
-            .height(KcpDimensions.minimumTouchTarget)
-            .then(interactionModifier)
-            .background(
-                if (emphasized) KcpTheme.colors.glassStrong.copy(alpha = .86f) else Color.Transparent,
-                RoundedCornerShape(KcpRadii.pill),
+    val rowContent: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .height(KcpDimensions.minimumTouchTarget)
+                .then(if (raisedMaterial) Modifier else interactionModifier)
+                .then(
+                    if (raisedMaterial) Modifier
+                    else Modifier.background(
+                        if (emphasized) KcpTheme.colors.glassStrong.copy(alpha = .86f) else Color.Transparent,
+                        pillShape,
+                    ),
+                )
+                .padding(horizontal = if (showLabel) KcpSpacing.sm else KcpSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+        ) {
+            LibraryIcon(
+                graphic = graphic,
+                tint = if (emphasized) KcpTheme.colors.accent else KcpTheme.colors.textSecondary,
+                modifier = Modifier.size(19.dp),
             )
-            .padding(horizontal = if (showLabel) KcpSpacing.sm else KcpSpacing.md),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
-    ) {
-        LibraryIcon(
-            graphic = graphic,
-            tint = if (emphasized) KcpTheme.colors.accent else KcpTheme.colors.textSecondary,
-            modifier = Modifier.size(19.dp),
-        )
-        if (showLabel) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (emphasized) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary,
-                fontWeight = FontWeight.Medium,
-            )
+            if (showLabel) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (emphasized) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
         }
+    }
+    if (raisedMaterial) {
+        SoftRaisedBox(
+            shape = pillShape,
+            level = if (emphasized) SoftMaterialLevel.PlayAllCapsule else SoftMaterialLevel.ControlPill,
+            interactionSource = if (onClick != null) interactionSource else null,
+            modifier = interactionModifier,
+            contentAlignment = Alignment.Center,
+        ) { rowContent() }
+    } else {
+        rowContent()
     }
 }
 
@@ -264,13 +335,20 @@ fun LibraryCircleAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     glass: Boolean = true,
+    raisedMaterial: Boolean = false,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     val button: @Composable () -> Unit = {
         Box(
             modifier = Modifier
                 .size(KcpDimensions.minimumTouchTarget)
                 .clip(CircleShape)
-                .clickable(role = Role.Button, onClick = onClick)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
                 .semantics {
                     role = Role.Button
                     this.contentDescription = contentDescription
@@ -280,9 +358,15 @@ fun LibraryCircleAction(
             LibraryIcon(graphic, KcpTheme.colors.textPrimary, Modifier.size(22.dp))
         }
     }
-    if (glass) {
-        KcpGlassSurface(level = GlassLevel.Level1, shape = CircleShape, modifier = modifier, content = button)
-    } else {
-        Box(modifier = modifier) { button() }
+    when {
+        raisedMaterial -> SoftRaisedBox(
+            shape = CircleShape,
+            level = SoftMaterialLevel.ControlCircle,
+            interactionSource = interactionSource,
+            modifier = modifier,
+            contentAlignment = Alignment.Center,
+        ) { button() }
+        glass -> KcpGlassSurface(level = GlassLevel.Level1, shape = CircleShape, modifier = modifier, content = button)
+        else -> Box(modifier = modifier) { button() }
     }
 }

@@ -1,8 +1,8 @@
 package com.wenking.samoyedmusic.feature.player.phone.nativeui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -30,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -49,8 +49,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
@@ -61,7 +62,6 @@ import com.wenking.samoyedmusic.feature.player.LyricsDisplayCapabilities
 import com.wenking.samoyedmusic.feature.player.LyricsDisplayMode
 import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
 import com.wenking.samoyedmusic.feature.player.StableKaraokeText
-import com.wenking.samoyedmusic.feature.player.TimedLyricLine
 import com.wenking.samoyedmusic.feature.player.broadPlayerDismissGesture
 import com.wenking.samoyedmusic.feature.player.presentationMessage
 import com.wenking.samoyedmusic.feature.player.rememberKaraokeFramePosition
@@ -321,14 +321,18 @@ private fun PhoneLandscapeTopButton(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Surface(
-        modifier = modifier.size(36.dp),
+    val interactionSource = remember { MutableInteractionSource() }
+    SoftRaisedBox(
         shape = CircleShape,
-        color = PhoneNativeTokens.SurfaceWhite85,
-        border = BorderStroke(1.dp, PhoneNativeTokens.BorderButton),
+        level = SoftMaterialLevel.ControlCircle,
+        interactionSource = interactionSource,
+        translucentOverlay = true,
+        modifier = modifier.size(36.dp),
+        contentAlignment = Alignment.Center,
     ) {
         IconButton(
             onClick = onClick,
+            interactionSource = interactionSource,
             modifier = Modifier
                 .fillMaxSize()
                 .semantics { this.contentDescription = contentDescription },
@@ -537,16 +541,22 @@ private fun PhoneLandscapeTransportRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceAround,
     ) {
-        // 1. Favorite (40dp)
-        Surface(
-            modifier = Modifier.size(40.dp),
+        // 1. Favorite (40dp) - static ON/OFF state (no favorite animation)
+        val favInteraction = remember { MutableInteractionSource() }
+        SoftRaisedBox(
             shape = CircleShape,
-            color = PhoneNativeTokens.SurfaceWhite85,
-            border = BorderStroke(1.dp, PhoneNativeTokens.BorderButton),
+            level = SoftMaterialLevel.ControlCircle,
+            interactionSource = favInteraction,
+            translucentOverlay = true,
+            modifier = Modifier
+                .size(40.dp)
+                .alpha(if (favoriteEnabled) 1f else 0.38f),
+            contentAlignment = Alignment.Center,
         ) {
             IconButton(
                 onClick = { canonicalSong?.let(onFavorite) },
                 enabled = favoriteEnabled,
+                interactionSource = favInteraction,
                 modifier = Modifier
                     .fillMaxSize()
                     .semantics {
@@ -579,14 +589,21 @@ private fun PhoneLandscapeTransportRow(
         }
 
         // 2. Previous (44dp)
-        Surface(
-            modifier = Modifier.size(44.dp),
+        val prevInteraction = remember { MutableInteractionSource() }
+        SoftRaisedBox(
             shape = CircleShape,
-            color = PhoneNativeTokens.SurfaceWhite85,
-            border = BorderStroke(1.dp, PhoneNativeTokens.BorderButtonAlt),
+            level = SoftMaterialLevel.PlayerSecondaryCircle,
+            interactionSource = prevInteraction,
+            translucentOverlay = true,
+            modifier = Modifier
+                .size(44.dp)
+                .alpha(if (state.hasPrevious) 1f else 0.4f),
+            contentAlignment = Alignment.Center,
         ) {
             IconButton(
                 onClick = onPrevious,
+                enabled = state.hasPrevious,
+                interactionSource = prevInteraction,
                 modifier = Modifier
                     .fillMaxSize()
                     .semantics { contentDescription = "上一首" },
@@ -616,15 +633,18 @@ private fun PhoneLandscapeTransportRow(
         }
 
         // 3. Play / Pause (58dp glowing)
-        Surface(
-            modifier = Modifier.size(58.dp),
+        val playInteraction = remember { MutableInteractionSource() }
+        SoftRaisedBox(
             shape = CircleShape,
-            color = PhoneNativeTokens.SurfaceWhite92,
-            border = BorderStroke(1.5.dp, Color.White),
-            shadowElevation = 6.dp,
+            level = SoftMaterialLevel.PlayerPrimaryCircle,
+            interactionSource = playInteraction,
+            translucentOverlay = true,
+            modifier = Modifier.size(58.dp),
+            contentAlignment = Alignment.Center,
         ) {
             IconButton(
                 onClick = onPlayPause,
+                interactionSource = playInteraction,
                 modifier = Modifier
                     .fillMaxSize()
                     .semantics { contentDescription = if (isPlaying) "暂停" else "播放" },
@@ -662,14 +682,21 @@ private fun PhoneLandscapeTransportRow(
         }
 
         // 4. Next (44dp)
-        Surface(
-            modifier = Modifier.size(44.dp),
+        val nextInteraction = remember { MutableInteractionSource() }
+        SoftRaisedBox(
             shape = CircleShape,
-            color = PhoneNativeTokens.SurfaceWhite85,
-            border = BorderStroke(1.dp, PhoneNativeTokens.BorderButtonAlt),
+            level = SoftMaterialLevel.PlayerSecondaryCircle,
+            interactionSource = nextInteraction,
+            translucentOverlay = true,
+            modifier = Modifier
+                .size(44.dp)
+                .alpha(if (state.hasNext) 1f else 0.4f),
+            contentAlignment = Alignment.Center,
         ) {
             IconButton(
                 onClick = onNext,
+                enabled = state.hasNext,
+                interactionSource = nextInteraction,
                 modifier = Modifier
                     .fillMaxSize()
                     .semantics { contentDescription = "下一首" },
@@ -699,14 +726,18 @@ private fun PhoneLandscapeTransportRow(
         }
 
         // 5. Queue (40dp)
-        Surface(
-            modifier = Modifier.size(40.dp),
+        val queueInteraction = remember { MutableInteractionSource() }
+        SoftRaisedBox(
             shape = CircleShape,
-            color = PhoneNativeTokens.SurfaceWhite85,
-            border = BorderStroke(1.dp, PhoneNativeTokens.BorderButton),
+            level = SoftMaterialLevel.ControlCircle,
+            interactionSource = queueInteraction,
+            translucentOverlay = true,
+            modifier = Modifier.size(40.dp),
+            contentAlignment = Alignment.Center,
         ) {
             IconButton(
                 onClick = onQueue,
+                interactionSource = queueInteraction,
                 modifier = Modifier
                     .fillMaxSize()
                     .semantics { contentDescription = "播放队列" },

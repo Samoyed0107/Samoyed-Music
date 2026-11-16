@@ -1,10 +1,12 @@
 package com.wenking.samoyedmusic.feature.library
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -29,7 +31,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -48,12 +50,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -67,15 +69,14 @@ import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.R
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
-import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpContentLane
-import com.wenking.samoyedmusic.core.design.KcpDimensions
-import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
-import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
+import com.wenking.samoyedmusic.core.design.softArtworkTileShadow
 import com.wenking.samoyedmusic.core.model.PlaylistSummary
 import com.wenking.samoyedmusic.core.model.PlaylistWriteOwnership
 import com.wenking.samoyedmusic.core.navigation.AppDestination
@@ -87,7 +88,6 @@ import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
 import com.wenking.samoyedmusic.feature.library.components.CollectionSortOption
 import com.wenking.samoyedmusic.feature.library.components.CollectionSortState
-import com.wenking.samoyedmusic.feature.library.components.LibrarySortPicker
 import com.wenking.samoyedmusic.feature.library.components.collectionPickerPresentation
 import com.wenking.samoyedmusic.feature.playlist.OwnedPlaylistSort
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileProviderSnapshot
@@ -134,7 +134,6 @@ internal object MyDensity {
     val StackedMusicCardHeight = 104.dp
     val CardContentPadding = 14.dp
     val ListeningRankHeight = 48.dp
-    val ListeningRankIconSize = 32.dp
     val PlaylistRowHeight = 52.dp
     val PlaylistArtworkSize = 36.dp
     val LoggedOutPlaylistGateHeight = 104.dp
@@ -523,23 +522,31 @@ private fun MyAmbientBackground() {
 }
 
 /**
- * Reusable Milky Glass card matching Wave 3 Figma design token standards (#FFFFFFF5 fill, #00A8FF33 stroke).
+ * Reusable Milky Porcelain Relief card honoring Wave 3 Samoyed tokens with 3.0 directional depth.
  */
 @Composable
 internal fun MyMilkyGlassCard(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(18.dp),
-    backgroundColor: Color = Color.White.copy(alpha = 0.96f),
-    borderColor: Color = Color(0x3300A8FF),
-    borderWidth: Dp = 1.dp,
-    elevation: Dp = 2.dp,
+    @Suppress("UNUSED_PARAMETER") backgroundColor: Color = Color.White.copy(alpha = 0.96f),
+    @Suppress("UNUSED_PARAMETER") borderColor: Color = Color(0x3300A8FF),
+    @Suppress("UNUSED_PARAMETER") borderWidth: Dp = 1.dp,
+    @Suppress("UNUSED_PARAMETER") elevation: Dp = 2.dp,
+    materialLevel: SoftMaterialLevel = SoftMaterialLevel.MyBarModerate,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     contentDescription: String? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     val clickModifier = if (onClick != null) {
-        Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            enabled = enabled,
+            role = Role.Button,
+            onClick = onClick,
+        )
     } else {
         Modifier
     }
@@ -552,18 +559,16 @@ internal fun MyMilkyGlassCard(
         Modifier
     }
 
-    Surface(
+    SoftRaisedBox(
+        shape = shape,
+        level = materialLevel,
+        interactionSource = if (onClick != null) interactionSource else null,
         modifier = modifier
-            .border(borderWidth, borderColor, shape)
-            .clip(shape)
+            .alpha(if (enabled || onClick == null) 1f else 0.45f)
             .then(semanticsModifier)
             .then(clickModifier),
-        shape = shape,
-        color = backgroundColor,
-        shadowElevation = elevation,
-    ) {
-        Box(content = content)
-    }
+        content = content,
+    )
 }
 
 @Composable
@@ -582,6 +587,7 @@ private fun MyIdentityHeader(
             .fillMaxWidth()
             .heightIn(min = 74.dp),
         shape = RoundedCornerShape(20.dp),
+        materialLevel = SoftMaterialLevel.MyBarModerate,
         onClick = onClick,
         enabled = enabled,
         contentDescription = "打开个人主页",
@@ -590,7 +596,7 @@ private fun MyIdentityHeader(
             ProfileBackgroundLayer(
                 backgroundUrl = backgroundUrl,
                 staticBackgroundUrl = staticBackgroundUrl,
-                scrimColor = Color.White.copy(alpha = 0.78f),
+                scrimColor = Color.White.copy(alpha = 0.68f),
                 modifier = Modifier.matchParentSize(),
             )
         }
@@ -906,6 +912,7 @@ private fun MyMusicCard(
     MyMilkyGlassCard(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
+        materialLevel = SoftMaterialLevel.MyCardProminent,
         onClick = onClick,
         enabled = enabled,
         contentDescription = "${entry.title}，$detailLabel",
@@ -922,9 +929,19 @@ private fun MyMusicCard(
                             .align(Alignment.TopStart)
                             .padding(start = 26.dp, top = 16.dp)
                             .size(44.dp)
+                            .softArtworkTileShadow(
+                                shape = RoundedCornerShape(8.dp),
+                                elevationAlpha = 0.11f,
+                                blurRadius = 4.dp,
+                                offsetY = 1.5.dp,
+                            )
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFE6F1FB))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(8.dp)),
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFFEDF6FF), Color(0xFFDCECFB)),
+                                ),
+                            )
+                            .border(0.9.dp, Color.White.copy(alpha = 0.94f), RoundedCornerShape(8.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (backArt != null) {
@@ -935,7 +952,7 @@ private fun MyMusicCard(
                                 contentScale = ContentScale.Crop,
                             )
                         } else {
-                            Text("♪", color = Color(0xFFB2C8DD), fontSize = 16.sp)
+                            Text("♪", color = Color(0xFF9AC0E0), fontSize = 16.sp)
                         }
                     }
 
@@ -946,10 +963,19 @@ private fun MyMusicCard(
                             .align(Alignment.TopStart)
                             .padding(start = 14.dp, top = 28.dp)
                             .size(44.dp)
-                            .shadow(4.dp, RoundedCornerShape(8.dp))
+                            .softArtworkTileShadow(
+                                shape = RoundedCornerShape(8.dp),
+                                elevationAlpha = 0.17f,
+                                blurRadius = 6.dp,
+                                offsetY = 2.5.dp,
+                            )
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFE6F1FB))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(8.dp)),
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFFEDF6FF), Color(0xFFDCECFB)),
+                                ),
+                            )
+                            .border(0.9.dp, Color.White.copy(alpha = 0.96f), RoundedCornerShape(8.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (frontArt != null) {
@@ -960,7 +986,7 @@ private fun MyMusicCard(
                                 contentScale = ContentScale.Crop,
                             )
                         } else {
-                            Text("♪", color = Color(0xFFB2C8DD), fontSize = 16.sp)
+                            Text("♪", color = Color(0xFF9AC0E0), fontSize = 16.sp)
                         }
                     }
                 }
@@ -973,10 +999,9 @@ private fun MyMusicCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
                 ) {
-                    MyGraphicIcon(
-                        graphic = entry.source.graphic(),
-                        tint = Color(0xFF00A3FF),
-                        modifier = Modifier.size(20.dp),
+                    MyDimensionalEntryIcon(
+                        source = entry.source,
+                        modifier = Modifier.size(21.dp),
                     )
                     if (loggedOut && entry.capability().requiresAccount) {
                         MyGraphicIcon(
@@ -1029,7 +1054,7 @@ private fun MyMusicCard(
                 }
             }
         } else {
-            // Pad 4-column / Wide layout completely unchanged
+            // Pad 4-column / Wide layout with sculpted cover occlusion and 3D category icons
             Box(modifier = Modifier.fillMaxSize()) {
                 // Three truthful top-of-list artworks. Missing evidence stays a neutral
                 // placeholder; fixed Discover assets must never masquerade as real songs.
@@ -1040,9 +1065,19 @@ private fun MyMusicCard(
                             .align(Alignment.TopEnd)
                             .padding(top = (10 + index * 4).dp, end = (26 - index * 10).dp)
                             .size(50.dp)
+                            .softArtworkTileShadow(
+                                shape = RoundedCornerShape(9.dp),
+                                elevationAlpha = if (index == 0) 0.16f else 0.095f,
+                                blurRadius = if (index == 0) 6.dp else 4.dp,
+                                offsetY = if (index == 0) 2.2.dp else 1.5.dp,
+                            )
                             .clip(RoundedCornerShape(9.dp))
-                            .background(Color(0xFFE6F1FB))
-                            .border(0.8.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(9.dp)),
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFFEDF6FF), Color(0xFFDCECFB)),
+                                ),
+                            )
+                            .border(0.9.dp, Color.White.copy(alpha = 0.94f), RoundedCornerShape(9.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (artwork != null) {
@@ -1053,12 +1088,12 @@ private fun MyMusicCard(
                                 contentScale = ContentScale.Crop,
                             )
                         } else {
-                            Text("♪", color = Color(0xFFB2C8DD), fontSize = 18.sp)
+                            Text("♪", color = Color(0xFF9AC0E0), fontSize = 18.sp)
                         }
                     }
                 }
 
-                // Top-Left Category Icon
+                // Top-Left Dimensional Category Icon
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -1066,10 +1101,9 @@ private fun MyMusicCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
                 ) {
-                    MyGraphicIcon(
-                        graphic = entry.source.graphic(),
-                        tint = Color(0xFF0088FF),
-                        modifier = Modifier.size(24.dp),
+                    MyDimensionalEntryIcon(
+                        source = entry.source,
+                        modifier = Modifier.size(26.dp),
                     )
                     if (loggedOut && entry.capability().requiresAccount) {
                         MyGraphicIcon(
@@ -1156,6 +1190,7 @@ private fun ListeningRankEntry(
             .fillMaxWidth()
             .heightIn(min = if (isPhone) 52.dp else MyDensity.ListeningRankHeight),
         shape = RoundedCornerShape(16.dp),
+        materialLevel = SoftMaterialLevel.MyBarModerate,
         onClick = onClick,
         enabled = enabled,
         contentDescription = "听歌排行，账号听歌统计",
@@ -1170,22 +1205,28 @@ private fun ListeningRankEntry(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (isPhone) 10.dp else 12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(if (isPhone) 28.dp else MyDensity.ListeningRankIconSize)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(Color(0xFFBFEBFF), Color(0x8CE0F5FF)),
-                        ),
-                    ),
+            SoftRaisedBox(
+                shape = CircleShape,
+                level = SoftMaterialLevel.ControlCircle,
+                modifier = Modifier.size(if (isPhone) 30.dp else 34.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                MyGraphicIcon(
-                    graphic = MyGraphic.Trophy,
-                    tint = Color(0xFF0088FF),
-                    modifier = Modifier.size(if (isPhone) 14.dp else 16.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(2.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFFD5F0FF), Color(0xFFAADFFF)),
+                            ),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MyDimensionalTrophyIcon(
+                        modifier = Modifier.size(if (isPhone) 15.dp else 17.dp),
+                    )
+                }
             }
             Text(
                 text = title,
@@ -1240,20 +1281,20 @@ private fun PlaylistAction(
     compact: Boolean = false,
     anchoredContent: (@Composable () -> Unit)? = null,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Box {
-        Surface(
+        SoftRaisedBox(
             shape = RoundedCornerShape(999.dp),
-            color = Color.White.copy(alpha = 0.96f),
-            shadowElevation = 1.dp,
+            level = SoftMaterialLevel.ControlPill,
+            interactionSource = interactionSource,
             modifier = Modifier
                 .heightIn(min = if (compact) 25.dp else 32.dp)
-                .border(
-                    1.dp,
-                    if (compact) Color(0x4D00A8FF) else Color(0x4D00A8FF),
-                    RoundedCornerShape(999.dp),
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    role = Role.Button,
+                    onClick = onClick,
                 )
-                .clip(RoundedCornerShape(999.dp))
-                .clickable(role = Role.Button, onClick = onClick)
                 .semantics {
                     role = Role.Button
                     contentDescription = label
@@ -1293,26 +1334,29 @@ private fun PlaylistMoreAction(
     contentDescription: String,
     onClick: () -> Unit,
 ) {
-    Surface(
+    val interactionSource = remember { MutableInteractionSource() }
+    SoftRaisedBox(
         shape = CircleShape,
-        color = Color.White.copy(alpha = 0.96f),
-        shadowElevation = 1.dp,
+        level = SoftMaterialLevel.ControlCircle,
+        interactionSource = interactionSource,
         modifier = Modifier
             .size(25.dp)
-            .border(1.dp, Color(0x4D00A8FF), CircleShape)
-            .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .semantics {
                 role = Role.Button
                 this.contentDescription = contentDescription
             },
+        contentAlignment = Alignment.Center,
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-            HorizontalDotsIcon(
-                tint = Color(0xFF00A8FF),
-                modifier = Modifier.size(14.dp),
-            )
-        }
+        HorizontalDotsIcon(
+            tint = Color(0xFF00A8FF),
+            modifier = Modifier.size(14.dp),
+        )
     }
 }
 
@@ -1403,6 +1447,7 @@ private fun PlaylistColumn(
     MyMilkyGlassCard(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
+        materialLevel = SoftMaterialLevel.MySectionSubtle,
     ) {
         Column(
             modifier = Modifier
@@ -1443,7 +1488,7 @@ private fun PlaylistColumn(
                                 end = 16.dp,
                             ),
                             thickness = 0.6.dp,
-                            color = Color(0x0D14294D),
+                            color = Color(0x1014294D),
                         )
                     }
                 }
@@ -1459,12 +1504,20 @@ private fun PlaylistRow(
     onMoreClick: (() -> Unit)? = null,
     isPhone: Boolean = false,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = MyDensity.PlaylistRowHeight)
             .then(if (isPhone) Modifier.clip(RoundedCornerShape(12.dp)) else Modifier)
-            .clickable(role = Role.Button, onClick = onClick)
+            .background(if (pressed) Color(0x0D00A8FF) else Color.Transparent)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .semantics {
                 role = Role.Button
                 contentDescription = "歌单${playlist.title}，${playlist.songCount ?: 0}首"
@@ -1579,22 +1632,240 @@ private fun ArtworkAtmosphere(
 }
 
 private enum class MyGraphic {
-    Heart,
-    Clock,
-    Local,
-    Cloud,
-    Trophy,
     Add,
     Sort,
     Refresh,
     Lock,
 }
 
-private fun MyMusicSource.graphic(): MyGraphic = when (this) {
-    MyMusicSource.AccountCollection -> MyGraphic.Heart
-    MyMusicSource.DevicePlaybackHistory -> MyGraphic.Clock
-    MyMusicSource.DeviceLocalMedia -> MyGraphic.Local
-    MyMusicSource.AccountPrivateCloud -> MyGraphic.Cloud
+@Composable
+private fun MyDimensionalEntryIcon(
+    source: MyMusicSource,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val rimBrush = Brush.linearGradient(
+            colors = listOf(Color.White.copy(alpha = 0.88f), Color.Transparent),
+            start = Offset.Zero,
+            end = Offset(w, h),
+        )
+        val bodyBrush = Brush.linearGradient(
+            colors = listOf(Color(0xFF56D2FF), Color(0xFF0088FF)),
+            start = Offset(0f, 0f),
+            end = Offset(w, h),
+        )
+        val shadowTint = Color(0x2B007BE0)
+
+        when (source) {
+            MyMusicSource.AccountCollection -> {
+                fun heartPath(dx: Float = 0f, dy: Float = 0f) = Path().apply {
+                    moveTo(w * 0.50f + dx, h * 0.84f + dy)
+                    cubicTo(
+                        w * 0.41f + dx, h * 0.72f + dy,
+                        w * 0.14f + dx, h * 0.55f + dy,
+                        w * 0.14f + dx, h * 0.34f + dy,
+                    )
+                    cubicTo(
+                        w * 0.14f + dx, h * 0.16f + dy,
+                        w * 0.38f + dx, h * 0.12f + dy,
+                        w * 0.50f + dx, h * 0.28f + dy,
+                    )
+                    cubicTo(
+                        w * 0.62f + dx, h * 0.12f + dy,
+                        w * 0.86f + dx, h * 0.16f + dy,
+                        w * 0.86f + dx, h * 0.34f + dy,
+                    )
+                    cubicTo(
+                        w * 0.86f + dx, h * 0.55f + dy,
+                        w * 0.59f + dx, h * 0.72f + dy,
+                        w * 0.50f + dx, h * 0.84f + dy,
+                    )
+                    close()
+                }
+                drawPath(path = heartPath(dy = h * 0.06f), color = shadowTint)
+                val main = heartPath()
+                drawPath(path = main, brush = bodyBrush)
+                drawPath(path = main, brush = rimBrush, style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round))
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.52f),
+                    radius = w * 0.085f,
+                    center = Offset(w * 0.33f, h * 0.30f),
+                )
+            }
+
+            MyMusicSource.DevicePlaybackHistory -> {
+                val center = Offset(w * 0.5f, h * 0.5f)
+                val radius = w * 0.39f
+                drawCircle(color = shadowTint, radius = radius, center = Offset(w * 0.5f, h * 0.56f))
+                drawCircle(brush = bodyBrush, radius = radius, center = center)
+                drawCircle(
+                    brush = rimBrush,
+                    radius = radius - 0.5.dp.toPx(),
+                    center = center,
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+                drawCircle(
+                    brush = Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFD9F1FF))),
+                    radius = radius * 0.64f,
+                    center = center,
+                )
+                val handStroke = (w * 0.085f).coerceAtLeast(1.6.dp.toPx())
+                drawLine(
+                    color = Color(0xFF0088FF),
+                    start = center,
+                    end = Offset(w * 0.5f, h * 0.33f),
+                    strokeWidth = handStroke,
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = Color(0xFF0088FF),
+                    start = center,
+                    end = Offset(w * 0.65f, h * 0.57f),
+                    strokeWidth = handStroke,
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            MyMusicSource.DeviceLocalMedia -> {
+                drawRoundRect(
+                    color = shadowTint,
+                    topLeft = Offset(w * 0.14f, h * 0.49f),
+                    size = Size(w * 0.72f, h * 0.36f),
+                    cornerRadius = CornerRadius(w * 0.12f),
+                )
+                drawRoundRect(
+                    brush = bodyBrush,
+                    topLeft = Offset(w * 0.14f, h * 0.43f),
+                    size = Size(w * 0.72f, h * 0.38f),
+                    cornerRadius = CornerRadius(w * 0.12f),
+                )
+                drawLine(
+                    color = Color(0xFFB3EAFF),
+                    start = Offset(w * 0.22f, h * 0.46f),
+                    end = Offset(w * 0.78f, h * 0.46f),
+                    strokeWidth = 1.2.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                // Glossy cyan-white arrow badge sitting above dock
+                val arrowStroke = (w * 0.11f).coerceAtLeast(2.dp.toPx())
+                drawLine(
+                    color = Color(0xFF006BD6).copy(alpha = 0.28f),
+                    start = Offset(w * 0.5f, h * 0.18f),
+                    end = Offset(w * 0.5f, h * 0.59f),
+                    strokeWidth = arrowStroke + 1.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+                drawLine(
+                    color = Color.White,
+                    start = Offset(w * 0.5f, h * 0.16f),
+                    end = Offset(w * 0.5f, h * 0.56f),
+                    strokeWidth = arrowStroke,
+                    cap = StrokeCap.Round,
+                )
+                val chevron = Path().apply {
+                    moveTo(w * 0.34f, h * 0.42f)
+                    lineTo(w * 0.50f, h * 0.58f)
+                    lineTo(w * 0.66f, h * 0.42f)
+                }
+                drawPath(
+                    path = chevron,
+                    color = Color.White,
+                    style = Stroke(width = arrowStroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+
+            MyMusicSource.AccountPrivateCloud -> {
+                fun cloudPath(dy: Float = 0f) = Path().apply {
+                    moveTo(w * 0.26f, h * 0.73f + dy)
+                    cubicTo(
+                        w * 0.09f, h * 0.71f + dy,
+                        w * 0.10f, h * 0.43f + dy,
+                        w * 0.30f, h * 0.42f + dy,
+                    )
+                    cubicTo(
+                        w * 0.35f, h * 0.17f + dy,
+                        w * 0.68f, h * 0.16f + dy,
+                        w * 0.73f, h * 0.42f + dy,
+                    )
+                    cubicTo(
+                        w * 0.90f, h * 0.45f + dy,
+                        w * 0.90f, h * 0.71f + dy,
+                        w * 0.73f, h * 0.73f + dy,
+                    )
+                    close()
+                }
+                drawPath(path = cloudPath(dy = h * 0.06f), color = shadowTint)
+                val cloud = cloudPath()
+                drawPath(path = cloud, brush = bodyBrush)
+                drawPath(path = cloud, brush = rimBrush, style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round))
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.52f),
+                    radius = w * 0.08f,
+                    center = Offset(w * 0.44f, h * 0.35f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MyDimensionalTrophyIcon(
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cupBrush = Brush.linearGradient(
+            colors = listOf(Color(0xFF39C4FF), Color(0xFF0084F5)),
+            start = Offset(0f, 0f),
+            end = Offset(w, h),
+        )
+        val stroke = 1.6.dp.toPx()
+        // Side handles
+        drawArc(
+            color = Color(0xFF0088FF),
+            startAngle = 90f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(w * 0.14f, h * 0.23f),
+            size = Size(w * 0.25f, h * 0.24f),
+            style = Stroke(stroke, cap = StrokeCap.Round),
+        )
+        drawArc(
+            color = Color(0xFF0088FF),
+            startAngle = 270f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(w * 0.61f, h * 0.23f),
+            size = Size(w * 0.25f, h * 0.24f),
+            style = Stroke(stroke, cap = StrokeCap.Round),
+        )
+        // Filled trophy bowl
+        drawRoundRect(
+            brush = cupBrush,
+            topLeft = Offset(w * 0.30f, h * 0.17f),
+            size = Size(w * 0.40f, h * 0.40f),
+            cornerRadius = CornerRadius(w * 0.10f),
+        )
+        // Specular highlight glint on left of bowl
+        drawLine(
+            color = Color.White.copy(alpha = 0.72f),
+            start = Offset(w * 0.38f, h * 0.24f),
+            end = Offset(w * 0.38f, h * 0.46f),
+            strokeWidth = 1.4.dp.toPx(),
+            cap = StrokeCap.Round,
+        )
+        // Stem and sculpted base
+        drawLine(Color(0xFF0088FF), Offset(w * 0.5f, h * 0.57f), Offset(w * 0.5f, h * 0.75f), stroke, StrokeCap.Round)
+        drawRoundRect(
+            color = Color(0xFF0088FF),
+            topLeft = Offset(w * 0.30f, h * 0.74f),
+            size = Size(w * 0.40f, h * 0.11f),
+            cornerRadius = CornerRadius(w * 0.055f),
+        )
+    }
 }
 
 @Composable
@@ -1608,63 +1879,6 @@ private fun MyGraphicIcon(
         val w = size.width
         val h = size.height
         when (graphic) {
-            MyGraphic.Heart -> drawPath(
-                path = Path().apply {
-                    moveTo(w * 0.50f, h * 0.82f)
-                    cubicTo(w * 0.42f, h * 0.70f, w * 0.18f, h * 0.55f, w * 0.18f, h * 0.34f)
-                    cubicTo(w * 0.18f, h * 0.17f, w * 0.39f, h * 0.12f, w * 0.50f, h * 0.29f)
-                    cubicTo(w * 0.61f, h * 0.12f, w * 0.82f, h * 0.17f, w * 0.82f, h * 0.34f)
-                    cubicTo(w * 0.82f, h * 0.55f, w * 0.58f, h * 0.70f, w * 0.50f, h * 0.82f)
-                },
-                color = tint,
-                style = Stroke(width = stroke, cap = StrokeCap.Round),
-            )
-
-            MyGraphic.Clock -> {
-                drawCircle(tint, radius = w * 0.32f, center = Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
-                drawLine(tint, Offset(w * 0.5f, h * 0.5f), Offset(w * 0.5f, h * 0.30f), stroke, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.5f, h * 0.5f), Offset(w * 0.66f, h * 0.58f), stroke, StrokeCap.Round)
-            }
-
-            MyGraphic.Local -> {
-                drawRoundRect(
-                    color = tint,
-                    topLeft = Offset(w * 0.18f, h * 0.38f),
-                    size = Size(w * 0.64f, h * 0.38f),
-                    cornerRadius = CornerRadius(w * 0.06f),
-                    style = Stroke(stroke),
-                )
-                drawLine(tint, Offset(w * 0.5f, h * 0.17f), Offset(w * 0.5f, h * 0.50f), stroke, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.38f, h * 0.39f), Offset(w * 0.5f, h * 0.51f), stroke, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.62f, h * 0.39f), Offset(w * 0.5f, h * 0.51f), stroke, StrokeCap.Round)
-            }
-
-            MyGraphic.Cloud -> drawPath(
-                path = Path().apply {
-                    moveTo(w * 0.28f, h * 0.68f)
-                    cubicTo(w * 0.11f, h * 0.66f, w * 0.13f, h * 0.43f, w * 0.31f, h * 0.42f)
-                    cubicTo(w * 0.36f, h * 0.18f, w * 0.67f, h * 0.17f, w * 0.72f, h * 0.42f)
-                    cubicTo(w * 0.88f, h * 0.45f, w * 0.87f, h * 0.66f, w * 0.72f, h * 0.68f)
-                    close()
-                },
-                color = tint,
-                style = Stroke(width = stroke, cap = StrokeCap.Round),
-            )
-
-            MyGraphic.Trophy -> {
-                drawRoundRect(
-                    color = tint,
-                    topLeft = Offset(w * 0.32f, h * 0.20f),
-                    size = Size(w * 0.36f, h * 0.35f),
-                    cornerRadius = CornerRadius(w * 0.05f),
-                    style = Stroke(stroke),
-                )
-                drawArc(tint, 90f, 180f, false, Offset(w * 0.15f, h * 0.25f), Size(w * 0.28f, h * 0.24f), style = Stroke(stroke))
-                drawArc(tint, 270f, 180f, false, Offset(w * 0.57f, h * 0.25f), Size(w * 0.28f, h * 0.24f), style = Stroke(stroke))
-                drawLine(tint, Offset(w * 0.5f, h * 0.55f), Offset(w * 0.5f, h * 0.72f), stroke, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.35f, h * 0.78f), Offset(w * 0.65f, h * 0.78f), stroke, StrokeCap.Round)
-            }
-
             MyGraphic.Add -> {
                 drawCircle(tint, radius = w * 0.34f, center = Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
                 drawLine(tint, Offset(w * 0.5f, h * 0.33f), Offset(w * 0.5f, h * 0.67f), stroke, StrokeCap.Round)

@@ -303,6 +303,7 @@ private fun FavoriteSongsContent(
 
                             else -> LibraryListToolbar(
                     songCount = songs.size,
+                    raisedMaterial = true,
                     onPlayAll = {
                         displayedSongs.takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
                     },

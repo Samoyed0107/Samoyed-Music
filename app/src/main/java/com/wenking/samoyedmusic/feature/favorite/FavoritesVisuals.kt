@@ -40,6 +40,7 @@ internal fun FavoritesHeader(
             "返回我的",
             onBack,
             Modifier.align(Alignment.CenterStart),
+            raisedMaterial = true,
         )
         LibrarySegmentedControl(
             FavoriteCollectionSegment.entries,
@@ -47,6 +48,7 @@ internal fun FavoritesHeader(
             FavoriteCollectionSegment::label,
             onCollectionSelected,
             Modifier.align(Alignment.Center).width(280.dp),
+            raisedMaterial = true,
         )
         Row(
             Modifier.align(Alignment.CenterEnd).heightIn(min = KcpDimensions.minimumTouchTarget),
