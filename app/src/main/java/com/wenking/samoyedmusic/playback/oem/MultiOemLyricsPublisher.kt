@@ -12,6 +12,7 @@ import com.wenking.samoyedmusic.feature.player.TimedLyricLine
 import com.wenking.samoyedmusic.playback.PlaybackEngineSnapshot
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import java.nio.charset.StandardCharsets
+import kotlin.math.ceil
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -225,10 +226,13 @@ internal class MultiOemLyricsPublisher(
         val entry = currentEntry ?: return
         val timed = currentTimed ?: return
         if (player.currentMediaItem?.mediaId != entry.occurrenceId.value) return
-        val frame = resolveTimedLyricFrame(timed.lines, player.currentPosition)
+        val positionMs = player.currentPosition
+        val frame = resolveTimedLyricFrame(timed.lines, positionMs)
         val boundary = frame.nextBoundaryMs ?: return
-        val remainingMs =
-            (boundary - player.currentPosition).coerceAtLeast(MIN_BOUNDARY_DELAY_MS)
+        // Lyric boundaries use media time; coroutine delay uses wall time.
+        val remainingMs = ceil(
+            (boundary - positionMs).coerceAtLeast(0L).toDouble() / player.playbackParameters.speed,
+        ).toLong().coerceAtLeast(MIN_BOUNDARY_DELAY_MS)
         val occurrenceId = entry.occurrenceId
         lineJob = scope.launch {
             delay(remainingMs)
