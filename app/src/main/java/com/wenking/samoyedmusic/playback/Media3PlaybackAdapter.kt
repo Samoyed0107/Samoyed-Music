@@ -39,6 +39,7 @@ internal data class MediaItemDescriptor(
     val artist: String,
     val album: String?,
     val durationMs: Long?,
+    val artworkUrl: String? = null,
     val deferredGeneration: Long = 0L,
 ) {
     val uri: String?
@@ -92,6 +93,7 @@ internal class Media3PlaybackSourceAdapter(
         artist = presentation.artist,
         album = presentation.album,
         durationMs = presentation.durationMs,
+        artworkUrl = presentation.artworkUrl,
         deferredGeneration = deferredGeneration,
     )
 }
@@ -113,6 +115,14 @@ internal fun MediaItemDescriptor.toMediaItem(): MediaItem {
         .setArtist(artist)
         .setAlbumTitle(album)
         .setDurationMs(durationMs)
+        .apply {
+            // Android standard media-card artwork; native ColorOS lyricInfo shares this item.
+            artworkUrl?.takeIf(String::isNotBlank)?.let { url ->
+                runCatching { android.net.Uri.parse(url) }.getOrNull()
+                    ?.takeIf { it.scheme == "https" || it.scheme == "http" || it.scheme == "content" }
+                    ?.let(::setArtworkUri)
+            }
+        }
         .build()
     val builder = MediaItem.Builder()
         .setMediaId(occurrenceId.value)

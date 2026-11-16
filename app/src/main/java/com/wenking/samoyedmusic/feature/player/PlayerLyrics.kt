@@ -309,8 +309,15 @@ sealed interface PlayerLyricsLoadState {
     data class Unavailable(override val songId: String) : PlayerLyricsLoadState
 }
 
+@Immutable
+internal data class PlayerLyricsMaterializationSnapshot(
+    val identity: QualifiedLyricsNotificationIdentity?,
+    val generation: Long,
+    val state: PlayerLyricsLoadState,
+)
+
 /**
- * The one shared PlayerLyrics materialization authority retained by the existing player ViewModel.
+ * The one shared PlayerLyrics materialization authority retained by process scope and observed by UI/service.
  * Playback position remains owned by PlayerUiState and seek requests remain PlayerController calls.
  *
  * Currentness contract: the Kugou lyrics transport is anonymous (userid=0, no account token), so
@@ -331,9 +338,15 @@ class PlayerLyrics internal constructor(
     private var requestJob: Job? = null
 
     // Raw provider layers never escape through the visible state until the
-    // user explicitly chooses a supported mode. This is shared by G04/G05.
-    private var sourceState: PlayerLyricsLoadState by mutableStateOf(PlayerLyricsLoadState.Idle)
-        private set
+    // user explicitly chooses a supported mode. System/OEM publishers observe this raw holder.
+    private val sourceStateHolder = mutableStateOf<PlayerLyricsLoadState>(PlayerLyricsLoadState.Idle)
+    private var materializationObserver: ((PlayerLyricsMaterializationSnapshot) -> Unit)? = null
+    private var sourceState: PlayerLyricsLoadState
+        get() = sourceStateHolder.value
+        set(value) {
+            sourceStateHolder.value = value
+            materializationObserver?.invoke(materializationSnapshot())
+        }
 
     var displaySelection: LyricsDisplaySelection by mutableStateOf(LyricsDisplaySelection())
         private set
@@ -360,6 +373,18 @@ class PlayerLyrics internal constructor(
 
     val content: LyricsContent?
         get() = (state as? PlayerLyricsLoadState.Content)?.lyrics
+
+    internal fun setMaterializationObserver(observer: ((PlayerLyricsMaterializationSnapshot) -> Unit)?) {
+        materializationObserver = observer
+        observer?.invoke(materializationSnapshot())
+    }
+
+    internal fun materializationSnapshot(): PlayerLyricsMaterializationSnapshot =
+        PlayerLyricsMaterializationSnapshot(
+            identity = currentQualifiedLyricsIdentity,
+            generation = generation.get(),
+            state = sourceState,
+        )
 
     internal fun acceptCurrentSong(song: Song?) {
         acceptCurrentPlaybackIdentity(

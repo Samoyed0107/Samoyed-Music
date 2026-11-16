@@ -461,11 +461,15 @@ class PlayerLyricsRemoteTest {
     }
 
     @Test
-    fun appLyricsBindingObservesSharedQualifiedPlaybackIdentityRatherThanSongIdAlone() {
+    fun serviceLyricsBindingObservesSharedQualifiedPlaybackIdentityRatherThanSongIdAlone() {
+        val service = File("src/main/java/com/wenking/samoyedmusic/playback/PlaybackService.kt").readText()
         val app = File("src/main/java/com/wenking/samoyedmusic/SamoyedMusicApp.kt").readText()
-        assertTrue(app.contains("playerState.currentOccurrence?.qualifiedLyricsNotificationIdentity()"))
-        assertTrue(app.contains("LaunchedEffect(qualifiedLyricsNotificationIdentity)"))
-        assertTrue(app.contains("playerLyrics.acceptCurrentPlayback(playerState.currentOccurrence)"))
+        val viewModel = File("src/main/java/com/wenking/samoyedmusic/playback/PlaybackConnectionViewModel.kt").readText()
+
+        assertTrue(service.contains("SharedPlayerLyricsRuntime.playerLyrics"))
+        assertTrue(service.contains("oemLyricsPublisher.onPlaybackSnapshot(snapshot)"))
+        assertTrue(viewModel.contains("SharedPlayerLyricsRuntime.playerLyrics"))
+        assertFalse(app.contains("playerLyrics.acceptCurrentPlayback(playerState.currentOccurrence)"))
         assertFalse(app.contains("playerLyrics.acceptCurrentSong(playerState.currentSong)"))
     }
 

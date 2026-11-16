@@ -146,7 +146,6 @@ import com.wenking.samoyedmusic.feature.account.write.accountRoutePlaylistWriteA
 import com.wenking.samoyedmusic.feature.account.write.accountWriteSongEvidence
 import com.wenking.samoyedmusic.feature.player.CanonicalMiniPlayer
 import com.wenking.samoyedmusic.feature.player.PlayerLyrics
-import com.wenking.samoyedmusic.feature.player.qualifiedLyricsNotificationIdentity
 import com.wenking.samoyedmusic.feature.player.PlayerQualityInformationSurface
 import com.wenking.samoyedmusic.feature.player.PlayerQualitySelectorContext
 import com.wenking.samoyedmusic.feature.entitydetail.FakeVideoPlaybackController
@@ -839,11 +838,6 @@ fun SamoyedMusicApp(
         mutableStateOf(authState is ProductionAuthState.LoggedIn)
     }
     val playerState = playerController.state
-    val qualifiedLyricsNotificationIdentity =
-        playerState.currentOccurrence?.qualifiedLyricsNotificationIdentity()
-    LaunchedEffect(qualifiedLyricsNotificationIdentity) {
-        playerLyrics.acceptCurrentPlayback(playerState.currentOccurrence)
-    }
     val lyricsState = playerLyrics.state
     var playerSidePane by rememberSaveable { mutableStateOf(PlayerSidePane.None) }
     var commentsFloorOpen by remember { mutableStateOf(false) }

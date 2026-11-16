@@ -2,9 +2,8 @@ package com.wenking.samoyedmusic.playback
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import com.wenking.samoyedmusic.feature.player.PlayerLyrics
-import com.wenking.samoyedmusic.feature.player.remote.defaultPlayerLyricsRepository
+import com.wenking.samoyedmusic.feature.player.SharedPlayerLyricsRuntime
 
 /** Retains the single app-side Media3 connection across Activity configuration recreation. */
 internal class PlaybackConnectionViewModel(application: Application) : AndroidViewModel(application) {
@@ -16,10 +15,8 @@ internal class PlaybackConnectionViewModel(application: Application) : AndroidVi
     val playerController: PlayerController
         get() = connectionHolder.playerController
 
-    val playerLyrics = PlayerLyrics(
-        repository = defaultPlayerLyricsRepository(),
-        requestScope = viewModelScope,
-    )
+    val playerLyrics: PlayerLyrics
+        get() = SharedPlayerLyricsRuntime.playerLyrics
 
     override fun onCleared() {
         connectionHolder.close()

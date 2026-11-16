@@ -31,6 +31,8 @@ import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteUnifiedPlay
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteVipSourceResolver
 import com.wenking.samoyedmusic.feature.recent.AudioRecentPlaybackRecorder
 import com.wenking.samoyedmusic.feature.recent.ProductionPlaybackHistoryRepositoryProvider
+import com.wenking.samoyedmusic.feature.player.SharedPlayerLyricsRuntime
+import com.wenking.samoyedmusic.playback.oem.MultiOemLyricsPublisher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -270,6 +272,7 @@ class PlaybackService : MediaSessionService() {
     private var serviceJob: Job? = null
     private var remoteSourceStateMachine: RemotePlaybackSourceStateMachine? = null
     private var cloudSourceStateMachine: CloudPlaybackSourceStateMachine? = null
+    private var oemLyricsPublisher: MultiOemLyricsPublisher? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -490,9 +493,16 @@ class PlaybackService : MediaSessionService() {
         val recentPlaybackRecorder = AudioRecentPlaybackRecorder(
             ProductionPlaybackHistoryRepositoryProvider.get(this),
         )
+        val oemLyricsPublisher = MultiOemLyricsPublisher(
+            context = this,
+            player = servicePlayer,
+            playerLyrics = SharedPlayerLyricsRuntime.playerLyrics,
+            scope = serviceScope,
+        )
         serviceCoordinator.setSnapshotObserver { snapshot ->
             recentPlaybackRecorder.onSnapshot(snapshot)
             sessionCallback.publishSnapshot(serviceSession, snapshot)
+            oemLyricsPublisher.onPlaybackSnapshot(snapshot)
         }
 
         player = servicePlayer
@@ -502,11 +512,14 @@ class PlaybackService : MediaSessionService() {
         this.serviceJob = serviceJob
         this.remoteSourceStateMachine = remoteSourceStateMachine
         this.cloudSourceStateMachine = cloudSourceStateMachine
+        this.oemLyricsPublisher = oemLyricsPublisher
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
+        oemLyricsPublisher?.close()
+        oemLyricsPublisher = null
         cloudSourceStateMachine?.release()
         cloudSourceStateMachine = null
         remoteSourceStateMachine?.release()
