@@ -66,6 +66,7 @@ internal class MultiOemLyricsPublisher(
     private var currentTimed: LyricsContent.Timed? = null
     private var lineJob: Job? = null
     private var lastWholeToken: String? = null
+    private var lastColorOsPayload: String? = null
     private var lastLineToken: String? = null
     private var closed = false
 
@@ -84,6 +85,7 @@ internal class MultiOemLyricsPublisher(
             lineJob = null
             currentTimed = null
             lastWholeToken = null
+            lastColorOsPayload = null
             lastLineToken = null
             hyperOs.clear()
             originOs.clear()
@@ -115,8 +117,14 @@ internal class MultiOemLyricsPublisher(
                 val wholeToken = entry.occurrenceId.value + ":" +
                     materialization.generation + ":" + timed.hashCode()
                 if (wholeToken != lastWholeToken) {
-                    publishWholeDocument(entry, timed, materialization.generation)
+                    lastColorOsPayload = publishWholeDocument(entry, timed, materialization.generation)
                     lastWholeToken = wholeToken
+                } else if (
+                    player.currentMediaItem?.mediaId == entry.occurrenceId.value &&
+                    player.currentMediaItem?.mediaMetadata?.extras?.getString("lyricInfo") != lastColorOsPayload
+                ) {
+                    // A same-occurrence source replacement can discard the prior MediaMetadata extras.
+                    applyColorOsPayload(entry, lastColorOsPayload)
                 }
                 publishCurrentLineIfChanged()
                 scheduleLineBoundary()
@@ -136,7 +144,7 @@ internal class MultiOemLyricsPublisher(
         entry: PlaybackQueueEntry,
         timed: LyricsContent.Timed,
         generation: Long,
-    ) {
+    ): String? {
         val payload = ColorOsLyricPort.encode(
             songId = entry.song?.id ?: entry.occurrenceId.value,
             title = entry.presentation.title,
@@ -160,6 +168,7 @@ internal class MultiOemLyricsPublisher(
         }.onSuccess { result ->
             if (result == Publisher.PublishResult.PAYLOAD_TOO_LARGE) Unit
         }
+        return payload
     }
 
     private fun applyColorOsPayload(entry: PlaybackQueueEntry, lyricInfo: String?) {

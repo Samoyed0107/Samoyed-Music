@@ -27,6 +27,8 @@ import com.wenking.samoyedmusic.feature.player.PlayerLyrics
 import com.wenking.samoyedmusic.feature.player.PlayerLyricsRepository
 import com.wenking.samoyedmusic.feature.player.TimedLyricLine
 import com.wenking.samoyedmusic.playback.Media3PlaybackEngine
+import com.wenking.samoyedmusic.playback.MediaItemDescriptor
+import com.wenking.samoyedmusic.playback.MediaItemDescriptorSource
 import com.wenking.samoyedmusic.playback.PlaybackEngineSnapshot
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntryId
@@ -38,6 +40,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -156,6 +160,102 @@ class Stage5LyricTimingR2Test {
         }
     }
 
+    @Test fun sameOccurrenceDeferredReplacementRestoresFullNativeLyrics() = runTest {
+        Fixture(this).use { f ->
+            f.start()
+            val expected = f.lyricInfo()
+            assertNotNull(expected)
+            f.replaceDeferredSource()
+            assertNull(f.lyricInfo())
+            f.republishSnapshot()
+            assertEquals(expected, f.lyricInfo())
+        }
+    }
+
+    @Test fun sameOccurrenceRemoteRetryAndQualitySwitchRestoreWithoutExtraReplacements() = runTest {
+        Fixture(this).use { f ->
+            f.start()
+            f.seek(750L)
+            val expected = f.lyricInfo()
+            assertNotNull(expected)
+            val position = f.positionMs()
+            val mediaId = f.currentItem().mediaId
+            for (source in listOf(
+                MediaItemDescriptorSource.Uri("https://example.com/quality.mp3"),
+                MediaItemDescriptorSource.DeferredRemote,
+                MediaItemDescriptorSource.Uri("https://example.com/retry.mp3"),
+            )) {
+                f.replaceSource(source)
+                assertNull(f.lyricInfo())
+                f.republishSnapshot()
+                assertEquals(expected, f.lyricInfo())
+                val restoredCount = f.replaceCount()
+                f.republishSnapshot()
+                assertEquals(restoredCount, f.replaceCount())
+                assertEquals("A", f.currentItem().mediaMetadata.title)
+                assertEquals("Artist", f.currentItem().mediaMetadata.artist)
+                assertEquals("Album", f.currentItem().mediaMetadata.albumTitle)
+                assertEquals("https://example.com/cover.jpg", f.currentItem().mediaMetadata.artworkUri.toString())
+                assertEquals(mediaId, f.currentItem().mediaId)
+                assertEquals(position, f.positionMs())
+            }
+        }
+    }
+
+    @Test fun correctLiveDocumentAvoidsRewriteButOutdatedDocumentIsReplaced() = runTest {
+        Fixture(this).use { f ->
+            f.start()
+            val expected = checkNotNull(f.lyricInfo())
+            val before = f.replaceCount()
+            f.republishSnapshot()
+            assertEquals(before, f.replaceCount())
+            f.replaceWithLyricInfo(expected)
+            val goodReplacementCount = f.replaceCount()
+            f.republishSnapshot()
+            assertEquals(goodReplacementCount, f.replaceCount())
+            f.replaceWithLyricInfo("{\"stale\":true}")
+            f.republishSnapshot()
+            assertEquals(expected, f.lyricInfo())
+            val correctedCount = f.replaceCount()
+            f.republishSnapshot()
+            assertEquals(correctedCount, f.replaceCount())
+        }
+    }
+
+    @Test fun rapidSwitchAndRepeatedSongOccurrencesNeverReuseOldWholeMetadata() = runTest {
+        Fixture(this).use { f ->
+            f.start()
+            val first = checkNotNull(f.lyricInfo())
+            f.select("b", "B")
+            runCurrent()
+            val b = checkNotNull(f.lyricInfo())
+            assertNotEquals(first, b)
+            f.select("c", "C")
+            runCurrent()
+            val c = checkNotNull(f.lyricInfo())
+            assertNotEquals(b, c)
+            f.select("c-again", "C")
+            runCurrent()
+            assertNotEquals(c, f.lyricInfo())
+            f.replaceDeferredSource()
+            f.republishSnapshot()
+            assertNotEquals(c, f.lyricInfo())
+        }
+    }
+
+    @Test fun noLyricsStateDoesNotRestorePreviousDocument() = runTest {
+        Fixture(this).use { f ->
+            f.start()
+            assertNotNull(f.lyricInfo())
+            f.select("silent", "NO-LYRICS")
+            runCurrent()
+            assertNull(f.lyricInfo())
+            f.replaceDeferredSource()
+            f.republishSnapshot()
+            assertNull(f.lyricInfo())
+        }
+    }
+
     private class Fixture(
         val scope: TestScope,
         initialSpeed: Float = 1f,
@@ -171,6 +271,7 @@ class Stage5LyricTimingR2Test {
         private var baseTime = 0L
         private var entry = entry("a", "")
         private var item = mediaItem(entry)
+        private var replacementCount = 0
         private val listeners = mutableListOf<Player.Listener>()
         private fun position() = basePosition +
             if (playing) ((scope.testScheduler.currentTime - baseTime) * speed).toLong() else 0L
@@ -189,7 +290,7 @@ class Stage5LyricTimingR2Test {
                 "getPlayerError" -> null
                 "addListener" -> { listeners += args!![0] as Player.Listener; null }
                 "removeListener" -> { listeners -= args!![0] as Player.Listener; null }
-                "replaceMediaItem" -> { item = args!![1] as MediaItem; null }
+                "replaceMediaItem" -> { item = args!![1] as MediaItem; replacementCount++; null }
                 else -> error("Unexpected player call ${method.name}")
             }
         } as ExoPlayer
@@ -197,11 +298,12 @@ class Stage5LyricTimingR2Test {
             PlayerLyricsRepository { evidence ->
                 val title = evidence.canonicalSongRef!!.nativeId
                 val prefix = if (title == "A") "" else "$title "
-                RemoteDataResult.Success(LyricsContent.Timed(listOf(
-                    TimedLyricLine("${prefix}First", 0),
-                    TimedLyricLine("${prefix}Second", 6_000),
-                    TimedLyricLine("${prefix}Third", 10_000),
-                )))
+                RemoteDataResult.Success(if (title == "NO-LYRICS") LyricsContent.None else
+                    LyricsContent.Timed(listOf(
+                        TimedLyricLine("${prefix}First", 0),
+                        TimedLyricLine("${prefix}Second", 6_000),
+                        TimedLyricLine("${prefix}Third", 10_000),
+                    )))
             }, scope,
         )
         private val publisher: MultiOemLyricsPublisher
@@ -215,6 +317,33 @@ class Stage5LyricTimingR2Test {
 
         private fun snapshot() = PlaybackEngineSnapshot(listOf(entry), 0)
         fun start() { publisher.onPlaybackSnapshot(snapshot()); scope.runCurrent() }
+        fun positionMs() = position()
+        fun republishSnapshot() = publisher.onPlaybackSnapshot(snapshot())
+        fun lyricInfo(): String? = item.mediaMetadata.extras?.getString("lyricInfo")
+        fun replaceCount() = replacementCount
+        fun currentItem(): MediaItem = item
+        fun replaceDeferredSource() = replaceSource(MediaItemDescriptorSource.DeferredRemote)
+        fun replaceWithLyricInfo(value: String) {
+            replaceDeferredSource()
+            item = checkNotNull(ColorOsMetadataPatch.attachIfCurrent(
+                item = item,
+                liveMediaId = entry.occurrenceId.value,
+                capturedMediaId = entry.occurrenceId.value,
+                lyricInfo = value,
+            ))
+        }
+        fun replaceSource(source: MediaItemDescriptorSource) {
+            engine.replaceItem(0, MediaItemDescriptor(
+                occurrenceId = entry.occurrenceId,
+                source = source,
+                title = entry.presentation.title,
+                artist = entry.presentation.artist,
+                album = entry.presentation.album,
+                durationMs = entry.presentation.durationMs,
+                artworkUrl = entry.presentation.artworkUrl,
+                deferredGeneration = 2L,
+            ))
+        }
         fun line(): String? = notifications.activeNotifications
             .firstOrNull { it.id == notificationId }?.notification?.extras
             ?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
@@ -253,7 +382,7 @@ class Stage5LyricTimingR2Test {
                 song = Song(
                     id = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, name).canonicalId(),
                     hash = "0123456789abcdef0123456789abcdef", title = name, artist = "Artist",
-                    album = "Album", artworkUrl = null, durationMs = 20_000,
+                    album = "Album", artworkUrl = "https://example.com/cover.jpg", durationMs = 20_000,
                     quality = AudioQuality.Standard, playbackAccess = PlaybackAccess.Free,
                 ),
                 source = PlaybackQueueSource.RemoteCatalog,
