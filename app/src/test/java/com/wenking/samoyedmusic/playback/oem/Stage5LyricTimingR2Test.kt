@@ -256,10 +256,32 @@ class Stage5LyricTimingR2Test {
         }
     }
 
+    @Test fun oppoPresentationObserverDoesNotReplaceMediaItemPerLine() = runTest {
+        val observed = mutableListOf<Pair<String?, String?>>()
+        Fixture(
+            scope = this,
+            manufacturer = "OPPO",
+            colorOsLineObserver = { occurrence, line -> observed += occurrence to line },
+        ).use { fixture ->
+            fixture.start()
+            assertEquals("a" to "First", observed.last())
+            val replacementsAfterWholeDocument = fixture.replaceCount()
+            advanceTimeBy(6_000L)
+            runCurrent()
+            assertEquals("a" to "Second", observed.last())
+            assertEquals(replacementsAfterWholeDocument, fixture.replaceCount())
+            fixture.select("b", "B")
+            runCurrent()
+            assertEquals("b" to "B First", observed.last())
+            assertEquals(true, observed.contains(null to null))
+        }
+    }
+
     private class Fixture(
         val scope: TestScope,
         initialSpeed: Float = 1f,
         manufacturer: String = "Xiaomi",
+        colorOsLineObserver: ((String?, String?) -> Unit)? = null,
     ) : AutoCloseable {
         private val context = ApplicationProvider.getApplicationContext<Context>()
         private val notifications = context.getSystemService(NotificationManager::class.java)
@@ -311,7 +333,7 @@ class Stage5LyricTimingR2Test {
 
         init {
             ShadowBuild.setManufacturer(manufacturer)
-            publisher = MultiOemLyricsPublisher(context, player, lyrics, scope)
+            publisher = MultiOemLyricsPublisher(context, player, lyrics, scope, colorOsLineObserver)
             engine.setObserver { publisher.onPlaybackSnapshot(snapshot()) }
         }
 

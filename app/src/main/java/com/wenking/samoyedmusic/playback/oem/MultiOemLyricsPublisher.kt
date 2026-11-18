@@ -56,6 +56,7 @@ internal class MultiOemLyricsPublisher(
     private val player: ExoPlayer,
     private val playerLyrics: PlayerLyrics,
     private val scope: CoroutineScope,
+    private val colorOsLineObserver: ((String?, String?) -> Unit)? = null,
 ) : AutoCloseable {
     private val hyperOs = HyperOsFocusPublisher(context)
     private val originOs = OriginOsSuperXPublisher(context)
@@ -87,6 +88,7 @@ internal class MultiOemLyricsPublisher(
             lastWholeToken = null
             lastColorOsPayload = null
             lastLineToken = null
+            colorOsLineObserver?.invoke(null, null)
             hyperOs.clear()
             originOs.clear()
             if (next == null) SuperLyricV4Publisher.clear()
@@ -194,6 +196,7 @@ internal class MultiOemLyricsPublisher(
         lineJob?.cancel()
         lineJob = null
         lastLineToken = null
+        colorOsLineObserver?.invoke(null, null)
         hyperOs.clear()
         originOs.clear()
         SuperLyricV4Publisher.clear()
@@ -201,7 +204,7 @@ internal class MultiOemLyricsPublisher(
     }
 
     private fun publishCurrentLineIfChanged() {
-        if (!xiaomiDevice && !vivoDevice) return
+        if (!xiaomiDevice && !vivoDevice && colorOsLineObserver == null) return
         val entry = currentEntry ?: return
         val timed = currentTimed ?: return
         if (player.currentMediaItem?.mediaId != entry.occurrenceId.value) return
@@ -210,6 +213,7 @@ internal class MultiOemLyricsPublisher(
         val token = entry.occurrenceId.value + ":" + frame.currentIndex + ":" + currentLine
         if (token == lastLineToken) return
         lastLineToken = token
+        colorOsLineObserver?.invoke(entry.occurrenceId.value, currentLine)
 
         if (xiaomiDevice) {
             hyperOs.publish(
@@ -231,7 +235,7 @@ internal class MultiOemLyricsPublisher(
     private fun scheduleLineBoundary() {
         lineJob?.cancel()
         lineJob = null
-        if ((!xiaomiDevice && !vivoDevice) || !player.isPlaying) return
+        if ((!xiaomiDevice && !vivoDevice && colorOsLineObserver == null) || !player.isPlaying) return
         val entry = currentEntry ?: return
         val timed = currentTimed ?: return
         if (player.currentMediaItem?.mediaId != entry.occurrenceId.value) return
@@ -258,6 +262,7 @@ internal class MultiOemLyricsPublisher(
     override fun close() {
         if (closed) return
         closed = true
+        colorOsLineObserver?.invoke(null, null)
         playerLyrics.setMaterializationObserver(null)
         lineJob?.cancel()
         lineJob = null
