@@ -143,7 +143,7 @@ class LibrarySongRowGrammarTest {
 
         assertSingleLazyOwner(section(screen, "private fun RecentSongsContent(", "private fun LazyListScope.recentSongRows("))
         assertSingleLazyOwner(browse)
-        assertTrue(screen.contains("stickyHeader(\"recent-song-controls\")"))
+        assertTrue(screen.contains("item(\"recent-song-controls\")"))
         assertTrue(browse.contains("stickyHeader(\"recent-categories\")"))
     }
 

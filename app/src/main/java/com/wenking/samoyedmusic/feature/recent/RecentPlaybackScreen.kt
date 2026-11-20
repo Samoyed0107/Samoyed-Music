@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -26,6 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpSpacing
@@ -62,6 +64,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySearchNoResult
 import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionActionBar
 import com.wenking.samoyedmusic.feature.library.components.LibrarySelectionHeader
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
+import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowPresentation
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowSelection
 import com.wenking.samoyedmusic.feature.library.components.ResponsiveCanonicalCollectionSongTableHeader
 import com.wenking.samoyedmusic.feature.library.components.LibrarySortPicker
@@ -162,61 +165,70 @@ fun RecentPlaybackScreen(
     }
     Box(modifier.fillMaxSize().background(KcpTheme.colors.background)) {
         RecentBackground(Modifier.fillMaxSize())
-        KcpPage(contentLane = KcpContentLane.Library) {
-            val header: @Composable () -> Unit = { RecentHeader(onBack) }
-            val categoryTabs: @Composable () -> Unit = {
-                PadLibraryCategoryTabs(
-                    items = RecentPlaybackCategory.entries,
-                    selected = RecentPlaybackCategory.entries[pagerState.currentPage],
-                    label = RecentPlaybackCategory::label,
-                    onSelected = { category ->
-                        sortExpanded = false
-                        songsState = songsState.cancelSearch().exitSelection()
-                        pagerScope.launch { pagerState.animateScrollToPage(category.ordinal) }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            Column(Modifier.fillMaxSize()) {
-                header()
-                categoryTabs()
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    key = { RecentPlaybackCategory.entries[it].name },
-                ) { page ->
-            if (RecentPlaybackCategory.entries[page] == RecentPlaybackCategory.Songs) {
-                RecentSongsContent(
-                        state = songsState,
-                        entries = entries,
-                        playerState = playerState,
-                        sortExpanded = sortExpanded,
-                        onStateChange = { songsState = it },
-                        onSortExpandedChange = { sortExpanded = it },
-                        onPlayQueue = onPlayQueue,
-                        onQueueNext = onQueueNext,
-                        onPlayPause = onPlayPause,
-                        onSongOverflow = onSongOverflow,
-                        productionByKey = productionByKey,
-                        downloadLibrary = downloadLibrary,
-                        onAddToPlaylist = onAddToPlaylist,
-                        onVideoSelected = onVideoSelected,
-                    header = {},
-                    categoryTabs = {},
-                    modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
-                )
-            } else {
-                RecentBrowseContent(
-                    category = RecentPlaybackCategory.entries[page],
-                    projection = projection,
-                    onPlaylistSelected = onPlaylistSelected,
-                    onAlbumSelected = onAlbumSelected,
-                    onVideoSelected = onVideoSelected,
-                    header = {},
-                    categoryTabs = {},
-                    modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
-                )
-            }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
+            KcpPage(
+                contentLane = KcpContentLane.Library,
+                compactHorizontalPadding = if (isPhone) 0.dp else null,
+            ) {
+                val header: @Composable () -> Unit = { RecentHeader(onBack, isPhone = isPhone) }
+                val categoryTabs: @Composable () -> Unit = {
+                    PadLibraryCategoryTabs(
+                        items = RecentPlaybackCategory.entries,
+                        selected = RecentPlaybackCategory.entries[pagerState.currentPage],
+                        label = RecentPlaybackCategory::label,
+                        onSelected = { category ->
+                            sortExpanded = false
+                            songsState = songsState.cancelSearch().exitSelection()
+                            pagerScope.launch { pagerState.animateScrollToPage(category.ordinal) }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Column(Modifier.fillMaxSize()) {
+                    header()
+                    categoryTabs()
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        key = { RecentPlaybackCategory.entries[it].name },
+                    ) { page ->
+                        val pageModifier = Modifier.fillMaxSize().then(
+                            if (isPhone) Modifier else Modifier.padding(vertical = KcpSpacing.xs),
+                        )
+                        if (RecentPlaybackCategory.entries[page] == RecentPlaybackCategory.Songs) {
+                            RecentSongsContent(
+                                state = songsState,
+                                entries = entries,
+                                playerState = playerState,
+                                sortExpanded = sortExpanded,
+                                onStateChange = { songsState = it },
+                                onSortExpandedChange = { sortExpanded = it },
+                                onPlayQueue = onPlayQueue,
+                                onQueueNext = onQueueNext,
+                                onPlayPause = onPlayPause,
+                                onSongOverflow = onSongOverflow,
+                                productionByKey = productionByKey,
+                                downloadLibrary = downloadLibrary,
+                                onAddToPlaylist = onAddToPlaylist,
+                                onVideoSelected = onVideoSelected,
+                                header = {},
+                                categoryTabs = {},
+                                modifier = pageModifier,
+                            )
+                        } else {
+                            RecentBrowseContent(
+                                category = RecentPlaybackCategory.entries[page],
+                                projection = projection,
+                                onPlaylistSelected = onPlaylistSelected,
+                                onAlbumSelected = onAlbumSelected,
+                                onVideoSelected = onVideoSelected,
+                                header = {},
+                                categoryTabs = {},
+                                modifier = pageModifier,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -247,6 +259,7 @@ private fun RecentSongsContent(
     var downloadNotice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     BoxWithConstraints(modifier.fillMaxWidth()) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
         val presentation = collectionPickerPresentation(maxWidth.value.toInt())
         val showPadSongTableHeader = maxWidth >= 600.dp
         val results = state.searchResults(entries)
@@ -282,53 +295,74 @@ private fun RecentSongsContent(
 
         val columnPolicy = canonicalResponsiveSongColumnPolicy(maxWidth.value)
         Column(Modifier.fillMaxSize()) {
-            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(
+                    start = if (isPhone) 12.dp else 0.dp,
+                    end = if (isPhone) 12.dp else 0.dp,
+                    top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
+                    bottom = when {
+                        state.selection.isActive -> KcpSpacing.sm
+                        isPhone -> CompactPageVisualPolicy.PhoneBottomContentInset
+                        else -> 84.dp
+                    },
+                ),
+            ) {
                 item("recent-song-controls") {
                     Column(Modifier.fillMaxWidth()) {
                         when {
                             state.search.isActive -> LibraryScopedSearchBar(
-                    state = state.search,
-                    onQueryChange = { onStateChange(state.updateSearchQuery(it)) },
-                    onCancel = { onStateChange(state.cancelSearch()) },
-                )
+                                state = state.search,
+                                onQueryChange = { onStateChange(state.updateSearchQuery(it)) },
+                                onCancel = { onStateChange(state.cancelSearch()) },
+                                modifier = Modifier.padding(
+                                    horizontal = if (isPhone) 4.dp else 0.dp,
+                                    vertical = if (isPhone) 4.dp else 0.dp,
+                                ),
+                            )
 
                             state.selection.isActive -> LibrarySelectionHeader(
-                    selectedCount = state.selection.selectedCount,
-                    allSelected = state.selection.isAllSelected(
-                        state.sortedEntries(entries).map(RecentSongEntry::historyEntryId),
-                    ),
-                    onToggleAll = { onStateChange(state.toggleSelectAll(entries)) },
-                    onDone = { onStateChange(state.exitSelection()) },
-                )
+                                selectedCount = state.selection.selectedCount,
+                                allSelected = state.selection.isAllSelected(
+                                    state.sortedEntries(entries).map(RecentSongEntry::historyEntryId),
+                                ),
+                                onToggleAll = { onStateChange(state.toggleSelectAll(entries)) },
+                                onDone = { onStateChange(state.exitSelection()) },
+                                modifier = Modifier.padding(
+                                    horizontal = if (isPhone) 4.dp else 0.dp,
+                                    vertical = if (isPhone) 4.dp else 0.dp,
+                                ),
+                            )
 
                             else -> PadSongListToolbar(
-                    songCount = entries.size,
-                    onPlayAll = {
-                        displayedQueue.takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
-                    },
-                    onSearchClick = {
-                        onSortExpandedChange(false)
-                        onStateChange(state.activateSearch())
-                    },
-                    onSortClick = { onSortExpandedChange(!sortExpanded) },
-                    onManageClick = {
-                        onSortExpandedChange(false)
-                        onStateChange(state.enterSelection())
-                    },
-                    sortExpanded = sortExpanded,
-                    sortPickerContent = {
-                        LibrarySortPicker(
-                            expanded = sortExpanded && !state.search.isActive && !state.selection.isActive,
-                            presentation = presentation,
-                            state = state.sortState,
-                            options = recentSongSortOptions,
-                            onOptionSelected = { option ->
-                                onStateChange(state.selectSort(option.id))
-                                onSortExpandedChange(false)
-                            },
-                            onDismissRequest = { onSortExpandedChange(false) },
-                        )
-                    },
+                                songCount = entries.size,
+                                onPlayAll = {
+                                    displayedQueue.takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
+                                },
+                                onSearchClick = {
+                                    onSortExpandedChange(false)
+                                    onStateChange(state.activateSearch())
+                                },
+                                onSortClick = { onSortExpandedChange(!sortExpanded) },
+                                onManageClick = {
+                                    onSortExpandedChange(false)
+                                    onStateChange(state.enterSelection())
+                                },
+                                sortExpanded = sortExpanded,
+                                modifier = Modifier.padding(horizontal = if (isPhone) 4.dp else 0.dp),
+                                sortPickerContent = {
+                                    LibrarySortPicker(
+                                        expanded = sortExpanded && !state.search.isActive && !state.selection.isActive,
+                                        presentation = presentation,
+                                        state = state.sortState,
+                                        options = recentSongSortOptions,
+                                        onOptionSelected = { option ->
+                                            onStateChange(state.selectSort(option.id))
+                                            onSortExpandedChange(false)
+                                        },
+                                        onDismissRequest = { onSortExpandedChange(false) },
+                                    )
+                                },
                             )
                         }
                     }
@@ -345,13 +379,16 @@ private fun RecentSongsContent(
                         LibraryEmptyState(
                             title = "暂无最近播放",
                             message = "在当前设备实际播放过的歌曲会显示在这里",
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = if (isPhone) 4.dp else 0.dp),
                             graphic = LibraryIconGraphic.HistoryMusic,
                         )
                     }
 
                     results.isExplicitNoResult -> item("recent-no-results") {
-                        LibrarySearchNoResults(query = results.query, modifier = Modifier.fillMaxWidth())
+                        LibrarySearchNoResults(
+                            query = results.query,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = if (isPhone) 4.dp else 0.dp),
+                        )
                     }
 
                     else -> {
@@ -361,6 +398,7 @@ private fun RecentSongsContent(
                             entries = displayedEntries,
                             searchResults = results,
                             playerState = playerState,
+                            isPhone = isPhone,
                             columnPolicy = columnPolicy,
                             onStateChange = onStateChange,
                             onPlayQueue = onPlayQueue,
@@ -410,6 +448,7 @@ private fun LazyListScope.recentSongRows(
     entries: List<RecentSongEntry>,
     searchResults: CollectionSearchResults<RecentSongEntry>,
     playerState: PlayerUiState,
+    isPhone: Boolean,
     columnPolicy: CanonicalSongColumnPolicy,
     onStateChange: (RecentSongsCollectionState) -> Unit,
     onPlayQueue: (List<ProductionRecentSongEntry>, Int) -> Unit,
@@ -441,7 +480,7 @@ private fun LazyListScope.recentSongRows(
                     val titlePresentation = metadataTitlePresentation(entry.song.title, result.titleMatchRanges)
                     val artistPresentation = metadataArtistPresentation(entry.song.artist, result.artistMatchRanges)
                     LibrarySongRow(
-                        presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
+                        presentation = if (isPhone) LibrarySongRowPresentation.PhoneCompact else LibrarySongRowPresentation.PadTable,
                         rowNumber = index + 1,
                         title = titlePresentation.label,
                         titleMatchRanges = titlePresentation.matchRanges,
@@ -474,6 +513,7 @@ private fun LazyListScope.recentSongRows(
                             RecentArtwork(
                                 identity = entry.artworkIdentity,
                                 artworkUrl = presentation.artworkUrl,
+                                size = if (isPhone) 48.dp else LibraryDensity.songArtworkSize,
                             )
                         },
                         titleTrailing = {
