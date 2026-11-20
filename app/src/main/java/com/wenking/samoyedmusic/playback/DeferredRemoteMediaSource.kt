@@ -238,12 +238,20 @@ internal class DeferredRemoteMediaSourceRegistry {
                 occurrenceId in retiredOccurrences ||
                 occurrenceId !in activeOccurrences ||
                 activeGenerations[occurrenceId] != generation
-            ) return false
+            ) {
+                CloudABTrace.emit("REGISTRY_REJECT_GENERATION", occurrenceId,
+                    attempt = sourceAttemptId, generation = generation)
+                return false
+            }
             val existing = acceptedDeliveries[occurrenceId]
             if (
                 existing != null &&
                 (existing.generation != generation || existing.sourceAttemptId != sourceAttemptId || existing.source != source)
-            ) return false
+            ) {
+                CloudABTrace.emit("REGISTRY_REJECT_DELIVERY", occurrenceId,
+                    attempt = sourceAttemptId, generation = generation)
+                return false
+            }
             if (existing == null) {
                 acceptedDeliveries[occurrenceId] = AcceptedDelivery(generation, sourceAttemptId, source)
             }
@@ -482,6 +490,7 @@ private class DeferredChildMediaSource(
 
     override fun prepareSourceInternal(mediaTransferListener: TransferListener?) {
         super.prepareSourceInternal(mediaTransferListener)
+        CloudABTrace.emit("DEFERRED_PREPARE", occurrenceId, generation = generation)
         val looper = checkNotNull(Looper.myLooper()) { "MediaSource preparation requires a playback Looper" }
         val sourceToAttach: RemotePlayableSource?
         val sourceAttemptId: Long?
@@ -504,6 +513,8 @@ private class DeferredChildMediaSource(
             diagnosticAttempt = attempt
             handler = playbackHandler
         }
+        CloudABTrace.emit("DEFERRED_REQUEST", occurrenceId, attempt = sourceAttemptId,
+            generation = generation, state = if (handler == null) "before_prepare" else "looper_available")
         if (source.guard != null) {
             LiteAudioPlaybackDiagnostics.emit(attempt, LiteAudioPlaybackDiagnostics.Stage.GUARD_CREATED)
             LiteAudioPlaybackDiagnostics.emitSourceUriStructure(attempt, source.uri)
@@ -543,6 +554,7 @@ private class DeferredChildMediaSource(
             if (invalidated || attachmentStarted || requestedSource != source) return
             attachmentStarted = true
         }
+        CloudABTrace.emit("DEFERRED_ATTACH_BEGIN", occurrenceId, attempt = sourceAttemptId, generation = generation)
         val resolvedItem = originalMediaItem.buildUpon().setUri(source.uri).build()
         val guard = source.guard
         val attempt = diagnosticAttempt ?: PlaybackDiagnosticAttemptRegistry.find(originalMediaItem.mediaId)
@@ -589,6 +601,8 @@ private class DeferredChildMediaSource(
             childSource = createdChild
         }
         prepareChildSource(Unit, createdChild)
+        CloudABTrace.emit("DEFERRED_CHILD_ATTACHED", occurrenceId,
+            attempt = sourceAttemptId, generation = generation)
     }
 
     override fun onChildSourceInfoRefreshed(
@@ -609,6 +623,8 @@ private class DeferredChildMediaSource(
             return
         }
         hasPublishedTimeline = true
+        CloudABTrace.emit("DEFERRED_TIMELINE", occurrenceId, generation = generation,
+            state = "one_window_one_period")
         refreshSourceInfo(TimelineWithUpdatedMediaItem.create(timeline, originalMediaItem))
     }
 

@@ -7,6 +7,7 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.playback.CloudABTrace
 import com.wenking.samoyedmusic.playback.CloudPlaybackSourceFailure
 import com.wenking.samoyedmusic.playback.CloudPlaybackSourceRef
 import com.wenking.samoyedmusic.playback.CloudPlaybackSourceRepository
@@ -37,15 +38,25 @@ internal class KugouCloudPlaybackSourceRepository(
         if (context.accountIdentity != source.membershipId.accountIdentity) {
             return failed(CloudPlaybackSourceFailure.AuthRequired)
         }
+        val startedMs = System.nanoTime() / 1_000_000L
         val response = try {
             context.executor.execute(requestFactory(source.sourceRef))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: SocketTimeoutException) {
+            CloudABTrace.emit("CLOUD_HTTP_EXCEPTION", state = "Timeout",
+                backend = expectedNamespace.backend.name,
+                elapsedMs = System.nanoTime() / 1_000_000L - startedMs)
             return failed(if (isCurrent(context)) CloudPlaybackSourceFailure.Timeout else CloudPlaybackSourceFailure.StaleSession)
         } catch (_: IOException) {
+            CloudABTrace.emit("CLOUD_HTTP_EXCEPTION", state = "IOException",
+                backend = expectedNamespace.backend.name,
+                elapsedMs = System.nanoTime() / 1_000_000L - startedMs)
             return failed(if (isCurrent(context)) CloudPlaybackSourceFailure.Network else CloudPlaybackSourceFailure.StaleSession)
         }
+        CloudABTrace.emit("CLOUD_HTTP_RESPONSE", backend = expectedNamespace.backend.name,
+            state = response.failureCategory?.name,
+            httpStatus = response.statusCode, elapsedMs = System.nanoTime() / 1_000_000L - startedMs)
         if (!isCurrent(context)) return failed(CloudPlaybackSourceFailure.StaleSession)
         return when (response.statusCode) {
             in 200..299 -> parseCloudPlaybackResponse(response.body)

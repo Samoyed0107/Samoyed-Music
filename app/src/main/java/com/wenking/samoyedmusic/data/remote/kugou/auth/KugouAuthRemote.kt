@@ -56,6 +56,9 @@ data class KugouAuthHttpResponse(
     val headers: Map<String, String> = emptyMap(),
 )
 
+/** Keep signed query credentials on the original endpoint while allowing connection recovery. */
+internal object KugouNoRedirects
+
 internal data class KugouAuthResponseLimit(val maximumBytes: Long) {
     init {
         require(maximumBytes in 1..1_048_576)
@@ -154,12 +157,15 @@ internal class OkHttpKugouAuthTransport private constructor(
         dispatchProbe: (AuthenticatedDispatchStage) -> Unit = {},
     ) : this(defaultAuthClient(), callFactory, dispatchProbe)
 
-    private val noAutomaticReplayClient: OkHttpClient by lazy {
+    private val noRedirectClient: OkHttpClient by lazy {
         client.newBuilder()
-            .retryOnConnectionFailure(false)
             .followRedirects(false)
             .followSslRedirects(false)
             .build()
+    }
+
+    private val noAutomaticReplayClient: OkHttpClient by lazy {
+        noRedirectClient.newBuilder().retryOnConnectionFailure(false).build()
     }
 
     override suspend fun execute(request: Request): AuthGatewayResult<KugouAuthHttpResponse> =
@@ -183,10 +189,10 @@ internal class OkHttpKugouAuthTransport private constructor(
         ) when (request.url.queryParameter("appid")) { "1005" -> "standard"; "3116" -> "lite"; else -> "unknown" }
         else null
         return suspendCancellableCoroutine { continuation ->
-            val effectiveClient = if (request.tag(KugouNoAutomaticReplay::class.java) != null) {
-                noAutomaticReplayClient
-            } else {
-                client
+            val effectiveClient = when {
+                request.tag(KugouNoAutomaticReplay::class.java) != null -> noAutomaticReplayClient
+                request.tag(KugouNoRedirects::class.java) != null -> noRedirectClient
+                else -> client
             }
             val call = (testCallFactory ?: effectiveClient).newCall(request)
             var lease: AuthenticatedDispatchCoordinator.Lease? = null

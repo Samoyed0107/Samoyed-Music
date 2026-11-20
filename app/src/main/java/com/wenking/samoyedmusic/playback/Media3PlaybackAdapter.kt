@@ -331,6 +331,23 @@ internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEng
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
+        if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) ||
+            events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
+            events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED) ||
+            events.contains(Player.EVENT_PLAYER_ERROR)) {
+            val id = player.currentMediaItem?.mediaId?.let {
+                runCatching { PlaybackQueueEntryId(it) }.getOrNull()
+            }
+            CloudABTrace.emit("MEDIA3_EVENT", id,
+                state = when (player.playbackState) {
+                    Player.STATE_BUFFERING -> "BUFFERING"
+                    Player.STATE_READY -> "READY"
+                    Player.STATE_ENDED -> "ENDED"
+                    Player.STATE_IDLE -> "IDLE"
+                    else -> "OTHER"
+                },
+                playWhenReady = player.playWhenReady, positionMs = player.currentPosition)
+        }
         if (player.playerError == null) {
             failedMediaId = null
             failedDeferredGeneration = null
@@ -342,6 +359,10 @@ internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEng
     }
 
     override fun onPlayerError(error: PlaybackException) {
+        CloudABTrace.emit("MEDIA3_ERROR",
+            occurrenceId = player.currentMediaItem?.mediaId?.let {
+                runCatching { PlaybackQueueEntryId(it) }.getOrNull()
+            }, state = error.errorCodeName, playWhenReady = player.playWhenReady)
         val failedItem = player.currentMediaItem
         failedMediaId = failedItem?.mediaId
         failedDeferredGeneration = failedItem
@@ -428,6 +449,7 @@ internal class ServicePlaybackCoordinator(
     private var pendingFreshSourceRecovery: PendingFreshSourceRecovery? = null
     private var pendingCloudSourceRecovery: PendingCloudSourceRecovery? = null
     private var cloudRecoveryIntent: CloudRecoveryIntent? = null
+    private var lastObservedPlayWhenReady = engine.playWhenReady
     private val installedCloudGenerations = mutableMapOf<PlaybackQueueEntryId, Long>()
 
     var snapshot: PlaybackEngineSnapshot = PlaybackEngineSnapshot()
@@ -685,6 +707,11 @@ internal class ServicePlaybackCoordinator(
         val standaloneCloud = cloudId != null &&
             queueEntries.firstOrNull { it.occurrenceId == cloudId }?.requiresPrivateMusicCloudResolution() == true
         val cloudState = cloudId?.let { cloudOwner?.stateFor(it) }
+        if (standaloneCloud) {
+            CloudABTrace.emit("COORDINATOR_PLAY_REQUEST", cloudId,
+                state = cloudState?.javaClass?.simpleName,
+                playWhenReady = engine.playWhenReady, positionMs = engine.positionMs)
+        }
         val continuingCloudRecovery = cloudId != null && cloudRecoveryIntentMatches(cloudId)
         val manualCloudRetry = cloudId != null &&
             cloudState is CloudPlaybackSourceState.Failed &&
@@ -694,6 +721,10 @@ internal class ServicePlaybackCoordinator(
             prepareFreshCloudGenerationForManualRetry(checkNotNull(cloudId), checkNotNull(cloudOwner))
         } else {
             false
+        }
+        if (manualCloudRetry) {
+            CloudABTrace.emit("COORDINATOR_MANUAL_RECOVERY", cloudId,
+                state = if (cloudPrepared) "fresh_prepared" else "prepare_failed")
         }
         val catalogStarted = remoteOwner?.onPlayRequested() == true
         val cloudStarted = if (!standaloneCloud || (manualCloudRetry && !cloudPrepared)) {
@@ -767,6 +798,7 @@ internal class ServicePlaybackCoordinator(
             val previousGeneration = registry.resetGeneration(occurrenceId, nextAttempt)
             check(previousGeneration == generation) { "Cloud source generation changed during manual recovery" }
             engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, nextAttempt))
+            installedCloudGenerations[occurrenceId] = nextAttempt
             pendingCloudSourceRecovery = PendingCloudSourceRecovery(
                 occurrenceId = occurrenceId,
                 generation = nextAttempt,
@@ -1169,6 +1201,11 @@ internal class ServicePlaybackCoordinator(
 
     private fun reconcileRemoteSources() {
         RankPlaybackDiagnosticRegistry.retainOccurrences(queueEntries.mapTo(mutableSetOf()) { it.occurrenceId.value })
+        val playWhenReady = engine.playWhenReady
+        // Manual recovery can start while the engine is idle. Clear it only after playback intent drops.
+        if (lastObservedPlayWhenReady && !playWhenReady) clearCloudRecoveryIntent()
+        lastObservedPlayWhenReady = playWhenReady
+        cloudSourceStateMachine?.onPlaybackIntentChanged(playWhenReady)
         cloudSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
         remoteMaterializationRegistry?.reconcile(queueEntries)
         remoteSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
@@ -1432,6 +1469,7 @@ internal class ServicePlaybackCoordinator(
                 registry.resetGeneration(entry.occurrenceId, generation) ?: return@forEachIndexed
                 engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, generation))
                 installedCloudGenerations[entry.occurrenceId] = generation
+                CloudABTrace.emit("COORDINATOR_RESET_ITEM", entry.occurrenceId, generation = generation)
             } catch (_: Exception) {
                 stableError = PlaybackError.EngineFailure("Cloud deferred source reset failed")
             } finally {
@@ -1443,7 +1481,10 @@ internal class ServicePlaybackCoordinator(
         val generation = owner.generationFor(id) ?: return
         val attempt = owner.attemptIdFor(id) ?: return
         val resolved = owner.stateFor(id) as? CloudPlaybackSourceState.Resolved ?: return
-        if (!registry.materialize(id, generation, attempt, resolved.source)) return
+        if (!registry.materialize(id, generation, attempt, resolved.source)) {
+            CloudABTrace.emit("COORDINATOR_MATERIALIZE_REJECT", id, attempt = attempt, generation = generation)
+            return
+        }
         val pending = pendingCloudSourceRecovery
             ?.takeIf {
                 it.occurrenceId == id &&
@@ -1457,6 +1498,8 @@ internal class ServicePlaybackCoordinator(
         try {
             stableError = null
             engine.prepare(pending.playWhenReady)
+            CloudABTrace.emit("COORDINATOR_REPREPARE", id, attempt = attempt,
+                generation = generation, playWhenReady = pending.playWhenReady)
             cloudRecoveryIntent = null
         } catch (_: Exception) {
             stableError = PlaybackError.EngineFailure("Fresh Cloud source re-prepare failed")
