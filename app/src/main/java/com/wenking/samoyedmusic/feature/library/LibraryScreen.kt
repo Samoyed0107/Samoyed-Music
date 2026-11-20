@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,6 +58,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -64,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.R
@@ -860,11 +864,14 @@ internal fun MyMusicEntries(
         }
         val horizontalSpacing = if (isNarrowPhone) 11.dp else 14.dp
         val verticalSpacing = if (isNarrowPhone) 10.dp else 14.dp
+        val cardWidth = (maxWidth - horizontalSpacing * (columnCount - 1)) / columnCount
 
         Column(verticalArrangement = Arrangement.spacedBy(verticalSpacing)) {
             entries.chunked(columnCount).forEach { rowEntries ->
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
                 ) {
                     rowEntries.forEach { entry ->
@@ -877,8 +884,10 @@ internal fun MyMusicEntries(
                             enabled = isEntryEnabled(entry),
                             detailLabelOverride = detailLabel(entry),
                             isPhoneCompact = isNarrowPhone,
+                            cardWidth = cardWidth,
                             modifier = Modifier
                                 .weight(1f)
+                                .fillMaxHeight()
                                 .heightIn(min = cardHeight),
                         )
                     }
@@ -901,6 +910,7 @@ private fun MyMusicCard(
     enabled: Boolean,
     detailLabelOverride: String? = null,
     isPhoneCompact: Boolean = false,
+    cardWidth: Dp = 175.dp,
     modifier: Modifier = Modifier,
 ) {
     val detailLabel = when {
@@ -919,98 +929,24 @@ private fun MyMusicCard(
     ) {
         if (isPhoneCompact) {
             // PHONE_A 2x2 card compact presentation (Figma 1210:6152)
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val hasArtworks = artworkUrls.any { !it.isNullOrBlank() }
-                if (hasArtworks) {
-                    // Back artwork (Figma 26,16 44x44)
-                    val backArt = metadataArtworkModel(artworkUrls.getOrNull(1))
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(start = 26.dp, top = 16.dp)
-                            .size(44.dp)
-                            .softArtworkTileShadow(
-                                shape = RoundedCornerShape(8.dp),
-                                elevationAlpha = 0.11f,
-                                blurRadius = 4.dp,
-                                offsetY = 1.5.dp,
-                            )
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFFEDF6FF), Color(0xFFDCECFB)),
-                                ),
-                            )
-                            .border(0.9.dp, Color.White.copy(alpha = 0.94f), RoundedCornerShape(8.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (backArt != null) {
-                            AsyncImage(
-                                model = backArt,
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop,
-                            )
-                        } else {
-                            Text("♪", color = Color(0xFF9AC0E0), fontSize = 16.sp)
-                        }
-                    }
+            val hasArtworks = artworkUrls.any { !it.isNullOrBlank() }
+            val isCompactCard = cardWidth < 168.dp
+            val isLargeAccessibilityFont = LocalDensity.current.fontScale >= 1.45f
+            val horizontalPadding = if (isCompactCard) 12.dp else 14.dp
+            val iconSize = if (isCompactCard) 20.dp else 21.dp
+            val showLock = (loggedOut || recovering) && entry.capability().requiresAccount
 
-                    // Front artwork with shadow (Figma 14,28 44x44)
-                    val frontArt = metadataArtworkModel(artworkUrls.firstOrNull())
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(start = 14.dp, top = 28.dp)
-                            .size(44.dp)
-                            .softArtworkTileShadow(
-                                shape = RoundedCornerShape(8.dp),
-                                elevationAlpha = 0.17f,
-                                blurRadius = 6.dp,
-                                offsetY = 2.5.dp,
-                            )
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFFEDF6FF), Color(0xFFDCECFB)),
-                                ),
-                            )
-                            .border(0.9.dp, Color.White.copy(alpha = 0.96f), RoundedCornerShape(8.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (frontArt != null) {
-                            AsyncImage(
-                                model = frontArt,
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop,
-                            )
-                        } else {
-                            Text("♪", color = Color(0xFF9AC0E0), fontSize = 16.sp)
-                        }
-                    }
-                }
-
-                // Top-Left Category Icon rendered above artworks (Figma 1210:6193)
+            @Composable
+            fun EntryIconBadge() {
                 Row(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = 14.dp, top = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
                 ) {
                     MyDimensionalEntryIcon(
                         source = entry.source,
-                        modifier = Modifier.size(21.dp),
+                        modifier = Modifier.size(iconSize),
                     )
-                    if (loggedOut && entry.capability().requiresAccount) {
-                        MyGraphicIcon(
-                            graphic = MyGraphic.Lock,
-                            tint = Color(0xFF86909C),
-                            modifier = Modifier.size(12.dp),
-                        )
-                    }
-                    if (recovering && entry.capability().requiresAccount) {
+                    if (showLock) {
                         MyGraphicIcon(
                             graphic = MyGraphic.Lock,
                             tint = Color(0xFF86909C),
@@ -1018,18 +954,12 @@ private fun MyMusicCard(
                         )
                     }
                 }
+            }
 
-                // Title & Count: x=84, y=22 on 175dp reference card; slightly tighter start on <166dp cards
-                val textStartPadding = when {
-                    !hasArtworks -> 14.dp
-                    maxWidth >= 166.dp -> 84.dp
-                    else -> 76.dp
-                }
-                val textTopPadding = if (hasArtworks) 22.dp else 36.dp
+            @Composable
+            fun EntryLabels(modifier: Modifier = Modifier) {
                 Column(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = textStartPadding, top = textTopPadding, end = 10.dp, bottom = 12.dp),
+                    modifier = modifier,
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
@@ -1051,6 +981,118 @@ private fun MyMusicCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+
+            when {
+                !hasArtworks -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = horizontalPadding,
+                                top = 10.dp,
+                                end = 10.dp,
+                                bottom = 12.dp,
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        EntryIconBadge()
+                        EntryLabels()
+                    }
+                }
+
+                isLargeAccessibilityFont -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = horizontalPadding, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            EntryIconBadge()
+                            Box(modifier = Modifier.size(width = 38.dp, height = 28.dp)) {
+                                PhoneMusicArtworkTile(
+                                    artworkUrl = artworkUrls.getOrNull(1),
+                                    tileSize = 24.dp,
+                                    cornerRadius = 6.dp,
+                                    elevationAlpha = 0.11f,
+                                    blurRadius = 3.dp,
+                                    offsetY = 1.dp,
+                                    borderAlpha = 0.94f,
+                                    fallbackFontSize = 11.sp,
+                                    modifier = Modifier.align(Alignment.TopEnd),
+                                )
+                                PhoneMusicArtworkTile(
+                                    artworkUrl = artworkUrls.firstOrNull(),
+                                    tileSize = 24.dp,
+                                    cornerRadius = 6.dp,
+                                    elevationAlpha = 0.16f,
+                                    blurRadius = 4.dp,
+                                    offsetY = 1.5.dp,
+                                    borderAlpha = 0.96f,
+                                    fallbackFontSize = 11.sp,
+                                    modifier = Modifier.align(Alignment.BottomStart),
+                                )
+                            }
+                        }
+                        EntryLabels(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+
+                else -> {
+                    val artSize = if (isCompactCard) 40.dp else 44.dp
+                    val backArtStart = if (isCompactCard) 10.dp else 11.dp
+                    val backArtTop = if (isCompactCard) 5.dp else 6.dp
+                    val frontArtTop = if (isCompactCard) 16.dp else 18.dp
+                    val textStartPadding = if (isCompactCard) 70.dp else 77.dp
+
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = horizontalPadding),
+                        ) {
+                            PhoneMusicArtworkTile(
+                                artworkUrl = artworkUrls.getOrNull(1),
+                                tileSize = artSize,
+                                cornerRadius = 8.dp,
+                                elevationAlpha = 0.11f,
+                                blurRadius = 4.dp,
+                                offsetY = 1.5.dp,
+                                borderAlpha = 0.94f,
+                                fallbackFontSize = 16.sp,
+                                modifier = Modifier.padding(start = backArtStart, top = backArtTop),
+                            )
+                            PhoneMusicArtworkTile(
+                                artworkUrl = artworkUrls.firstOrNull(),
+                                tileSize = artSize,
+                                cornerRadius = 8.dp,
+                                elevationAlpha = 0.17f,
+                                blurRadius = 6.dp,
+                                offsetY = 2.5.dp,
+                                borderAlpha = 0.96f,
+                                fallbackFontSize = 16.sp,
+                                modifier = Modifier.padding(top = frontArtTop),
+                            )
+                            EntryIconBadge()
+                        }
+
+                        EntryLabels(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(
+                                    start = textStartPadding,
+                                    top = 12.dp,
+                                    end = 8.dp,
+                                    bottom = 12.dp,
+                                ),
+                        )
+                    }
                 }
             }
         } else {
@@ -1157,6 +1199,51 @@ private fun MyMusicCard(
                         .size(16.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PhoneMusicArtworkTile(
+    artworkUrl: String?,
+    tileSize: Dp,
+    cornerRadius: Dp,
+    elevationAlpha: Float,
+    blurRadius: Dp,
+    offsetY: Dp,
+    borderAlpha: Float,
+    fallbackFontSize: TextUnit,
+    modifier: Modifier = Modifier,
+) {
+    val artworkModel = metadataArtworkModel(artworkUrl)
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = modifier
+            .size(tileSize)
+            .softArtworkTileShadow(
+                shape = shape,
+                elevationAlpha = elevationAlpha,
+                blurRadius = blurRadius,
+                offsetY = offsetY,
+            )
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFFEDF6FF), Color(0xFFDCECFB)),
+                ),
+            )
+            .border(0.9.dp, Color.White.copy(alpha = borderAlpha), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (artworkModel != null) {
+            AsyncImage(
+                model = artworkModel,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        } else {
+            Text("♪", color = Color(0xFF9AC0E0), fontSize = fallbackFontSize)
         }
     }
 }
