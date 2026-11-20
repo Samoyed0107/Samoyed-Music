@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
@@ -656,7 +658,10 @@ private fun SearchRemoteSongStatus(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyLarge,
@@ -679,7 +684,10 @@ private fun SearchRemoteAlbumStatus(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyLarge,
@@ -704,7 +712,10 @@ private fun SearchRemotePlaylistStatus(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyLarge,
@@ -726,95 +737,115 @@ private fun SearchInitialContent(
     onRecentSearchClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val cardShape = RoundedCornerShape(20.dp)
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
+        val cardShape = RoundedCornerShape(if (isPhone) 16.dp else 20.dp)
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 12.dp)
-            .shadow(
-                elevation = 6.dp,
-                shape = cardShape,
-                ambientColor = Color(0x0A0D1A33),
-                spotColor = Color(0x1400CCD1),
-            )
-            .clip(cardShape)
-            .background(Color(0xD9FFFFFF))
-            .border(1.2.dp, Color(0xBFE0E8F2), cardShape),
-    ) {
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .padding(horizontal = 24.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxSize()
+                .padding(
+                    start = if (isPhone) 16.dp else 0.dp,
+                    end = if (isPhone) 16.dp else 0.dp,
+                    top = if (isPhone) 10.dp else 12.dp,
+                )
+                .shadow(
+                    elevation = 6.dp,
+                    shape = cardShape,
+                    ambientColor = Color(0x0A0D1A33),
+                    spotColor = Color(0x1400CCD1),
+                )
+                .clip(cardShape)
+                .background(Color(0xD9FFFFFF))
+                .border(1.2.dp, Color(0xBFE0E8F2), cardShape),
         ) {
-            Text(
-                text = "最近搜索",
-                style = TextStyle(
-                    fontFamily = FontFamily.Default,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    color = Color(0xFF0F172A),
-                ),
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            if (recentSearches.isNotEmpty()) {
-                TextButton(
-                    onClick = onClearHistory,
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = if (isPhone) 44.dp else 52.dp)
+                    .padding(
+                        horizontal = if (isPhone) 16.dp else 24.dp,
+                        vertical = if (isPhone) 4.dp else 8.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "最近搜索",
+                    style = TextStyle(
+                        fontFamily = FontFamily.Default,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (isPhone) 16.sp else 18.sp,
+                        color = Color(0xFF0F172A),
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        // The Pad uses font_scale=1.6; a fixed 36.dp button clips its label.
-                        // Keep the original typography and allow the button to measure its text.
-                        .heightIn(min = 48.dp)
-                        .semantics { contentDescription = "清空最近搜索" },
+                        .weight(1f, fill = false)
+                        .padding(end = 8.dp),
+                )
+                if (recentSearches.isNotEmpty()) {
+                    TextButton(
+                        onClick = onClearHistory,
+                        modifier = Modifier
+                            // The Pad uses font_scale=1.6; a fixed 36.dp button clips its label.
+                            // Keep the original typography and allow the button to measure its text.
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = "清空最近搜索" },
+                    ) {
+                        Text(
+                            text = "清空",
+                            style = TextStyle(
+                                fontFamily = FontFamily.Default,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.sp,
+                                color = Color(0xFF64748B),
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+
+            if (recentSearches.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "清空",
+                        text = "暂无最近搜索",
                         style = TextStyle(
                             fontFamily = FontFamily.Default,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 14.sp,
-                            color = Color(0xFF64748B),
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 16.sp,
+                            color = Color(0xFF94A3B8),
                         ),
                     )
                 }
-            }
-        }
-
-        if (recentSearches.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(180.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "暂无最近搜索",
-                    style = TextStyle(
-                        fontFamily = FontFamily.Default,
-                        fontWeight = FontWeight.Normal,
-                        fontSize = 16.sp,
-                        color = Color(0xFF94A3B8),
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        bottom = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else KcpSpacing.sm,
                     ),
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = KcpSpacing.sm),
-            ) {
-                items(
-                    items = recentSearches,
-                    key = RecentSearch::id,
-                ) { recentSearch ->
-                    RecentSearchRow(
-                        recentSearch = recentSearch,
-                        onClick = { onRecentSearchClick(recentSearch.text) },
-                    )
-                    HorizontalDivider(
-                        color = Color(0x66E2E8F0),
-                        thickness = 1.dp,
-                    )
+                ) {
+                    items(
+                        items = recentSearches,
+                        key = RecentSearch::id,
+                    ) { recentSearch ->
+                        RecentSearchRow(
+                            recentSearch = recentSearch,
+                            onClick = { onRecentSearchClick(recentSearch.text) },
+                            isPhone = isPhone,
+                        )
+                        HorizontalDivider(
+                            color = Color(0x66E2E8F0),
+                            thickness = 1.dp,
+                        )
+                    }
                 }
             }
         }
@@ -826,31 +857,38 @@ private fun RecentSearchRow(
     recentSearch: RecentSearch,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isPhone: Boolean = false,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = if (isPhone) 46.dp else 52.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = "使用最近搜索：${recentSearch.text}"
             }
-            .padding(horizontal = 24.dp),
+            .then(
+                if (isPhone) {
+                    Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                } else {
+                    Modifier.padding(horizontal = 24.dp)
+                },
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 14.dp),
     ) {
         SearchGlyphIcon(
             glyph = SearchGlyph.History,
             tint = Color(0xFF94A3B8),
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(if (isPhone) 18.dp else 20.dp),
         )
         Text(
             text = recentSearch.text,
             style = TextStyle(
                 fontFamily = FontFamily.Default,
                 fontWeight = FontWeight.Normal,
-                fontSize = 17.sp,
+                fontSize = if (isPhone) 15.sp else 17.sp,
                 color = Color(0xFF0F172A),
             ),
             maxLines = 1,
@@ -860,7 +898,7 @@ private fun RecentSearchRow(
         SearchGlyphIcon(
             glyph = SearchGlyph.Enter,
             tint = Color(0xFF94A3B8),
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(if (isPhone) 16.dp else 18.dp),
         )
     }
 }
@@ -876,14 +914,71 @@ private fun SearchSuggestionsContent(
     onSuggestionClick: (SearchSuggestion) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val cardShape = RoundedCornerShape(20.dp)
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
+        val cardShape = RoundedCornerShape(if (isPhone) 16.dp else 20.dp)
 
-    if (suggestions.isEmpty()) {
-        if (showEmptyState || failure != null || identityNotReady) {
-            Box(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp)
+        if (suggestions.isEmpty()) {
+            if (showEmptyState || failure != null || identityNotReady) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = if (isPhone) 16.dp else 0.dp,
+                            end = if (isPhone) 16.dp else 0.dp,
+                            top = if (isPhone) 10.dp else 12.dp,
+                        )
+                        .shadow(
+                            elevation = 6.dp,
+                            shape = cardShape,
+                            ambientColor = Color(0x0A0D1A33),
+                            spotColor = Color(0x1400CCD1),
+                        )
+                        .clip(cardShape)
+                        .background(Color(0xD9FFFFFF))
+                        .border(1.2.dp, Color(0xBFE0E8F2), cardShape)
+                        .height(180.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = if (isPhone) 16.dp else 0.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = if (identityNotReady) {
+                                "搜索建议暂不可用，请重试"
+                            } else when (failure) {
+                                RemoteDataError.Network, RemoteDataError.Timeout -> "网络连接失败，请重试"
+                                RemoteDataError.AuthRequired -> "登录状态需要重新验证"
+                                RemoteDataError.InvalidResponse -> "搜索建议解析失败"
+                                RemoteDataError.RateLimited -> "请求过于频繁，请稍后重试"
+                                null -> "暂无相关搜索建议"
+                                else -> "搜索建议服务暂不可用"
+                            },
+                            style = TextStyle(
+                                fontFamily = FontFamily.Default,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 16.sp,
+                                color = Color(0xFF64748B),
+                            ),
+                        )
+                        if (failure != null || identityNotReady) {
+                            onRetry?.let { retry -> TextButton(onClick = retry) { Text("重试") } }
+                        }
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.fillMaxSize())
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = if (isPhone) 16.dp else 0.dp,
+                        end = if (isPhone) 16.dp else 0.dp,
+                        top = if (isPhone) 10.dp else 12.dp,
+                    )
                     .shadow(
                         elevation = 6.dp,
                         shape = cardShape,
@@ -892,66 +987,26 @@ private fun SearchSuggestionsContent(
                     )
                     .clip(cardShape)
                     .background(Color(0xD9FFFFFF))
-                    .border(1.2.dp, Color(0xBFE0E8F2), cardShape)
-                    .height(180.dp),
-                contentAlignment = Alignment.Center,
+                    .border(1.2.dp, Color(0xBFE0E8F2), cardShape),
+                contentPadding = PaddingValues(
+                    bottom = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else KcpSpacing.sm,
+                ),
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = if (identityNotReady) {
-                            "搜索建议暂不可用，请重试"
-                        } else when (failure) {
-                            RemoteDataError.Network, RemoteDataError.Timeout -> "网络连接失败，请重试"
-                            RemoteDataError.AuthRequired -> "登录状态需要重新验证"
-                            RemoteDataError.InvalidResponse -> "搜索建议解析失败"
-                            RemoteDataError.RateLimited -> "请求过于频繁，请稍后重试"
-                            null -> "暂无相关搜索建议"
-                            else -> "搜索建议服务暂不可用"
-                        },
-                        style = TextStyle(
-                            fontFamily = FontFamily.Default,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 16.sp,
-                            color = Color(0xFF64748B),
-                        ),
+                items(
+                    items = suggestions,
+                    key = SearchSuggestion::id,
+                ) { suggestion ->
+                    SuggestionRow(
+                        query = query,
+                        suggestion = suggestion,
+                        onClick = { onSuggestionClick(suggestion) },
+                        isPhone = isPhone,
                     )
-                    if (failure != null || identityNotReady) {
-                        onRetry?.let { retry -> TextButton(onClick = retry) { Text("重试") } }
-                    }
+                    HorizontalDivider(
+                        color = Color(0x80E2E8F0),
+                        thickness = 1.dp,
+                    )
                 }
-            }
-        } else {
-            Spacer(modifier = modifier.fillMaxWidth())
-        }
-    } else {
-        LazyColumn(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp)
-                .shadow(
-                    elevation = 6.dp,
-                    shape = cardShape,
-                    ambientColor = Color(0x0A0D1A33),
-                    spotColor = Color(0x1400CCD1),
-                )
-                .clip(cardShape)
-                .background(Color(0xD9FFFFFF))
-                .border(1.2.dp, Color(0xBFE0E8F2), cardShape),
-            contentPadding = PaddingValues(bottom = KcpSpacing.sm),
-        ) {
-            items(
-                items = suggestions,
-                key = SearchSuggestion::id,
-            ) { suggestion ->
-                SuggestionRow(
-                    query = query,
-                    suggestion = suggestion,
-                    onClick = { onSuggestionClick(suggestion) },
-                )
-                HorizontalDivider(
-                    color = Color(0x80E2E8F0),
-                    thickness = 1.dp,
-                )
             }
         }
     }
@@ -963,24 +1018,31 @@ private fun SuggestionRow(
     suggestion: SearchSuggestion,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isPhone: Boolean = false,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 58.dp)
+            .heightIn(min = if (isPhone) 48.dp else 58.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = "搜索建议：${suggestion.text}"
             }
-            .padding(horizontal = 24.dp),
+            .then(
+                if (isPhone) {
+                    Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                } else {
+                    Modifier.padding(horizontal = 24.dp)
+                },
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 14.dp),
     ) {
         KcpIcon(
             graphic = KcpIconGraphic.Search,
             tint = Color(0xFF64748B),
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(if (isPhone) 18.dp else 20.dp),
         )
         Text(
             text = highlightedSuggestionText(
@@ -989,7 +1051,7 @@ private fun SuggestionRow(
             ),
             style = TextStyle(
                 fontFamily = FontFamily.Default,
-                fontSize = 17.sp,
+                fontSize = if (isPhone) 15.sp else 17.sp,
             ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

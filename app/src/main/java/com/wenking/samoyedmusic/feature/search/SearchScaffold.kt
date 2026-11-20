@@ -6,11 +6,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -46,8 +49,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpDimensions
@@ -76,26 +81,38 @@ fun SearchScaffold(
     ) {
         SearchAmbientBackground(modifier = Modifier.fillMaxSize())
 
-        KcpPage {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .widthIn(max = 1120.dp)
-                    .fillMaxSize()
-                    .padding(vertical = KcpSpacing.xl),
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
+            KcpPage(
+                compactHorizontalPadding = if (isPhone) 0.dp else null,
             ) {
-                if (!headerInContent) {
-                    SearchHeader(
-                        query = query,
-                        onQueryChange = onQueryChange,
-                        onClearQuery = onClearQuery,
-                        onBack = onBack,
-                        onCancel = onCancel,
-                        onSubmit = onSubmit,
-                    )
-                    resultTabs?.invoke()
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .widthIn(max = 1120.dp)
+                        .fillMaxSize()
+                        .then(
+                            if (isPhone) {
+                                Modifier.padding(top = 8.dp)
+                            } else {
+                                Modifier.padding(vertical = KcpSpacing.xl)
+                            },
+                        ),
+                ) {
+                    if (!headerInContent) {
+                        SearchHeader(
+                            query = query,
+                            onQueryChange = onQueryChange,
+                            onClearQuery = onClearQuery,
+                            onBack = onBack,
+                            onCancel = onCancel,
+                            onSubmit = onSubmit,
+                            isPhone = isPhone,
+                        )
+                        resultTabs?.invoke()
+                    }
+                    content()
                 }
-                content()
             }
         }
     }
@@ -109,19 +126,33 @@ internal fun SearchHeader(
     onBack: () -> Unit,
     onCancel: () -> Unit,
     onSubmit: ((String) -> Unit)?,
+    isPhone: Boolean = false,
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
         val compact = maxWidth < 720.dp
-        val headerSpacing = if (compact) 12.dp else 18.dp
+        val phoneCompact = isPhone || CompactPageVisualPolicy.isPhoneCompact(maxWidth)
+        val headerSpacing = when {
+            phoneCompact -> 8.dp
+            compact -> 12.dp
+            else -> 18.dp
+        }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (phoneCompact) {
+                        Modifier.padding(horizontal = CompactPageVisualPolicy.PhoneHorizontalPadding)
+                    } else {
+                        Modifier
+                    },
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(headerSpacing),
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(if (phoneCompact) 40.dp else 44.dp)
                     .shadow(
                         elevation = 3.dp,
                         shape = CircleShape,
@@ -141,7 +172,7 @@ internal fun SearchHeader(
                 KcpIcon(
                     graphic = KcpIconGraphic.Back,
                     tint = Color(0xFF111827),
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(if (phoneCompact) 18.dp else 20.dp),
                 )
             }
 
@@ -151,21 +182,35 @@ internal fun SearchHeader(
                 onClearQuery = onClearQuery,
                 onSubmit = onSubmit,
                 compact = compact,
+                isPhone = phoneCompact,
                 modifier = Modifier.weight(1f),
             )
 
-            TextButton(
-                onClick = onCancel,
-                modifier = Modifier.height(KcpDimensions.minimumTouchTarget),
-            ) {
+            val cancelText: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
                 Text(
                     text = "取消",
                     style = TextStyle(
                         fontFamily = FontFamily.Default,
                         fontWeight = FontWeight.Medium,
-                        fontSize = 16.sp,
+                        fontSize = if (phoneCompact) 15.sp else 16.sp,
                         color = Color(0xFF111827),
                     ),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (phoneCompact) {
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 44.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                    content = cancelText,
+                )
+            } else {
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier.height(KcpDimensions.minimumTouchTarget),
+                    content = cancelText,
                 )
             }
         }
@@ -179,6 +224,7 @@ private fun SearchInput(
     onClearQuery: () -> Unit,
     onSubmit: ((String) -> Unit)?,
     compact: Boolean,
+    isPhone: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
@@ -186,7 +232,13 @@ private fun SearchInput(
 
     Box(
         modifier = modifier
-            .height(if (compact) 48.dp else 52.dp)
+            .then(
+                if (isPhone) {
+                    Modifier.heightIn(min = 42.dp)
+                } else {
+                    Modifier.height(if (compact) 48.dp else 52.dp)
+                },
+            )
             .shadow(
                 elevation = 3.dp,
                 shape = pillShape,
@@ -201,12 +253,20 @@ private fun SearchInput(
             value = query,
             onValueChange = onQueryChange,
             modifier = Modifier
-                .fillMaxSize()
+                .then(
+                    if (isPhone) {
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 42.dp)
+                    } else {
+                        Modifier.fillMaxSize()
+                    },
+                )
                 .semantics { contentDescription = "搜索输入框" },
             textStyle = TextStyle(
                 fontFamily = FontFamily.Default,
                 fontWeight = FontWeight.Normal,
-                fontSize = 16.sp,
+                fontSize = if (isPhone) 15.sp else 16.sp,
                 color = Color(0xFF111827),
             ),
             cursorBrush = SolidColor(Color(0xFF0AA4EC)),
@@ -229,20 +289,34 @@ private fun SearchInput(
             decorationBox = { innerTextField ->
                 Row(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 18.dp, end = 10.dp),
+                        .then(
+                            if (isPhone) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = 12.dp,
+                                        end = if (query.isNotEmpty()) 4.dp else 12.dp,
+                                        top = 6.dp,
+                                        bottom = 6.dp,
+                                    )
+                            } else {
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 18.dp, end = 10.dp)
+                            },
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isPhone) 8.dp else 12.dp),
                 ) {
                     KcpIcon(
                         graphic = KcpIconGraphic.Search,
                         tint = Color(0xFF64748B),
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(if (isPhone) 18.dp else 20.dp),
                     )
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight(),
+                            .then(if (isPhone) Modifier else Modifier.fillMaxHeight()),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         if (query.isEmpty()) {
@@ -251,9 +325,12 @@ private fun SearchInput(
                                 style = TextStyle(
                                     fontFamily = FontFamily.Default,
                                     fontWeight = FontWeight.Normal,
-                                    fontSize = 16.sp,
+                                    fontSize = if (isPhone) 14.sp else 16.sp,
                                     color = Color(0xFF94A3B8),
                                 ),
+                                maxLines = if (isPhone) 1 else Int.MAX_VALUE,
+                                softWrap = !isPhone,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         innerTextField()
@@ -262,13 +339,13 @@ private fun SearchInput(
                         IconButton(
                             onClick = onClearQuery,
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(if (isPhone) 32.dp else 36.dp)
                                 .semantics { contentDescription = "清空搜索内容" },
                         ) {
                             SearchGlyphIcon(
                                 glyph = SearchGlyph.Close,
                                 tint = Color(0xFF94A3B8),
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(if (isPhone) 16.dp else 18.dp),
                             )
                         }
                     }

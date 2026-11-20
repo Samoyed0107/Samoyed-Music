@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.feature.video.VideoCatalogCard
@@ -66,6 +67,7 @@ internal fun SearchResultsVideos(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
                     .padding(top = KcpSpacing.giant),
                 contentAlignment = Alignment.TopCenter,
             ) {
@@ -88,25 +90,35 @@ internal fun SearchResultsVideos(
     }
 
     BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = KcpSpacing.md),
+        modifier = modifier.fillMaxWidth(),
     ) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
         val columnCount = videoCatalogGridColumns(maxWidth)
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(columnCount),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = KcpSpacing.xl),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = if (isPhone) 4.dp else KcpSpacing.md),
+            contentPadding = if (isPhone) {
+                PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 2.dp,
+                    bottom = CompactPageVisualPolicy.PhoneBottomContentInset,
+                )
+            } else {
+                PaddingValues(bottom = KcpSpacing.xl)
+            },
+            horizontalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 20.dp),
         ) {
             item(key = "search-videos-scrollable-header", span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     scrollHeader?.invoke()
                     val count = if (results.totalCount > 0) results.totalCount else results.videos.size
-                    VideoResultsHeader(totalCount = count)
-                    Spacer(modifier = Modifier.height(KcpSpacing.sm))
+                    VideoResultsHeader(totalCount = count, isPhone = isPhone)
+                    Spacer(modifier = Modifier.height(if (isPhone) 4.dp else KcpSpacing.sm))
                 }
             }
             items(
@@ -131,16 +143,19 @@ internal fun SearchResultsVideos(
 }
 
 @Composable
-private fun VideoResultsHeader(totalCount: Int) {
+private fun VideoResultsHeader(
+    totalCount: Int,
+    isPhone: Boolean = false,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp),
+            .heightIn(min = if (isPhone) 36.dp else 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = "找到 $totalCount 个相关视频",
-            style = MaterialTheme.typography.titleMedium,
+            style = if (isPhone) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
             color = Color(0xFF64748B),
             fontWeight = FontWeight.Normal,
         )
@@ -178,6 +193,7 @@ internal fun SearchRemoteVideoStatus(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = 16.dp)
             .padding(top = KcpSpacing.giant),
         contentAlignment = Alignment.TopCenter,
     ) {

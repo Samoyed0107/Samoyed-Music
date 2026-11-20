@@ -40,8 +40,10 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState
@@ -73,10 +75,9 @@ internal fun SearchResultsPlaylists(
     }
 
     BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = KcpSpacing.md),
+        modifier = modifier.fillMaxWidth(),
     ) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
         val columnCount = when {
             maxWidth >= 960.dp -> 5
             maxWidth >= 720.dp -> 4
@@ -86,16 +87,27 @@ internal fun SearchResultsPlaylists(
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(columnCount),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = KcpSpacing.xl),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = if (isPhone) 4.dp else KcpSpacing.md),
+            contentPadding = if (isPhone) {
+                PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 2.dp,
+                    bottom = CompactPageVisualPolicy.PhoneBottomContentInset,
+                )
+            } else {
+                PaddingValues(bottom = KcpSpacing.xl)
+            },
+            horizontalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 16.dp),
         ) {
             item(key = "search-playlists-scrollable-header", span = { GridItemSpan(maxLineSpan) }) {
                 Column {
                     scrollHeader?.invoke()
-                    PlaylistResultsHeader(totalCount = results.size)
-                    Spacer(modifier = Modifier.height(KcpSpacing.sm))
+                    PlaylistResultsHeader(totalCount = results.size, isPhone = isPhone)
+                    Spacer(modifier = Modifier.height(if (isPhone) 4.dp else KcpSpacing.sm))
                 }
             }
             items(
@@ -118,6 +130,7 @@ internal fun SearchResultsPlaylists(
                                 )
                         }
                         ?.let { callback -> { callback(result) } },
+                    isPhone = isPhone,
                 )
             }
             if (pagination != null && onLoadMore != null) {
@@ -133,16 +146,19 @@ internal fun SearchResultsPlaylists(
 }
 
 @Composable
-private fun PlaylistResultsHeader(totalCount: Int) {
+private fun PlaylistResultsHeader(
+    totalCount: Int,
+    isPhone: Boolean = false,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp),
+            .heightIn(min = if (isPhone) 36.dp else 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = "找到 $totalCount 个相关歌单",
-            style = MaterialTheme.typography.titleMedium,
+            style = if (isPhone) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
             color = Color(0xFF64748B),
             fontWeight = FontWeight.Normal,
         )
@@ -157,6 +173,7 @@ private fun SearchPlaylistCard(
     onGidOnlySave: (() -> Unit)? = null,
     onGidOnlyVerify: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    isPhone: Boolean = false,
 ) {
 
     val creatorLabel = result.creator?.takeIf(String::isNotBlank)?.let { "来自 $it" }
@@ -165,7 +182,8 @@ private fun SearchPlaylistCard(
     val subtitle = listOfNotNull(creatorLabel, playCountLabel ?: songCountLabel).joinToString(" · ")
         .ifEmpty { songCountLabel.orEmpty() }
 
-    val cardShape = RoundedCornerShape(18.dp)
+    val cardShape = RoundedCornerShape(if (isPhone) 14.dp else 18.dp)
+    val artworkCornerRadius = if (isPhone) 10.dp else 14.dp
     val cardModifier = modifier
         .fillMaxWidth()
         .shadow(
@@ -193,22 +211,29 @@ private fun SearchPlaylistCard(
                 base
             }
         }
-        .padding(top = 16.dp, start = 16.dp, end = 16.dp, bottom = 18.dp)
+        .then(
+            if (isPhone) {
+                Modifier.padding(10.dp)
+            } else {
+                Modifier.padding(top = 16.dp, start = 16.dp, end = 16.dp, bottom = 18.dp)
+            },
+        )
 
     Column(
         modifier = cardModifier,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isPhone) 8.dp else 12.dp),
     ) {
         val artworkModifier = Modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(artworkCornerRadius))
 
         if (result.artworkUrl != null || result.artworkIdentity == null) {
             SearchRemotePlaylistArtwork(
                 title = result.playlist.title,
                 artworkUrl = result.artworkUrl,
                 modifier = artworkModifier,
+                cornerRadius = artworkCornerRadius,
             )
         } else {
             SearchResultArtwork(
@@ -300,10 +325,11 @@ private fun SearchRemotePlaylistArtwork(
     title: String,
     artworkUrl: String?,
     modifier: Modifier = Modifier,
+    cornerRadius: Dp = 14.dp,
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(cornerRadius))
             .background(Color(0xFFF2F2F2)),
     ) {
         if (!artworkUrl.isNullOrBlank()) {
@@ -325,6 +351,7 @@ private fun SearchPlaylistsEmptyState(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = 16.dp)
             .padding(top = KcpSpacing.giant),
         contentAlignment = Alignment.TopCenter,
     ) {
