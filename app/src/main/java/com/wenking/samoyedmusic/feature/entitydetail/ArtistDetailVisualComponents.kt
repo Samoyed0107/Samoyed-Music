@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,8 +19,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -32,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -39,8 +43,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.core.model.VideoEntity
@@ -61,112 +67,241 @@ internal fun ArtistHeroIdentityHeader(
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
         val isWide = maxWidth >= 840.dp
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.weight(1f, fill = false),
-            ) {
-                LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
+        val followerText = detail.followerLabel ?: detail.followerCount?.let { "$it 粉丝" }
+        val descriptorText = detail.descriptor?.takeIf(String::isNotBlank)
+        val phoneArtworkSize = if (maxWidth < 380.dp) 68.dp else 74.dp
 
-                // Hero Identity Card (Figma Node 396:3758)
+        if (isPhone) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
+                    LibraryCircleAction(LibraryIconGraphic.More, "歌手更多操作", onMoreClick, glass = false)
+                }
+
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = Color(0x66FFFFFF), // #FFFFFF66 Milky Glass
-                    border = BorderStroke(1.5.dp, Color(0xA6D9EDFF)), // #D9EDFFA6
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xCCFFFFFF),
+                    border = BorderStroke(1.5.dp, Color(0xA6D9EDFF)),
                     shadowElevation = 0.dp,
                     tonalElevation = 0.dp,
                     modifier = Modifier
+                        .fillMaxWidth()
                         .shadow(
                             elevation = 2.dp,
-                            shape = RoundedCornerShape(24.dp),
+                            shape = RoundedCornerShape(18.dp),
                             spotColor = Color(0x140AA3ED),
                             ambientColor = Color(0x080F1A2E),
                         ),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         EntityArtwork(
                             identity = detail.artworkIdentity ?: detail.id,
                             label = detail.name,
-                            size = if (isWide) 96.dp else 76.dp,
+                            size = phoneArtworkSize,
                             circle = true,
                             artworkUrl = detail.artworkUrl,
                         )
                         Column(
+                            modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
                                 text = detail.name,
-                                fontSize = if (isWide) 26.sp else 22.sp,
+                                fontSize = 18.sp,
+                                lineHeight = 23.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF0F1729),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            (detail.followerLabel ?: detail.followerCount?.let { "$it 粉丝" })?.let {
-                                Text(
-                                    text = it,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color(0xFF63738C),
-                                )
-                            }
-                            detail.descriptor?.takeIf(String::isNotBlank)?.let {
+                            followerText?.let {
                                 Text(
                                     text = it,
                                     fontSize = 13.sp,
-                                    color = Color(0xFF94A3B8),
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFF63738C),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            descriptorText?.let {
+                                Text(
+                                    text = it,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    color = Color(0xFF94A3B8),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            ArtistCollectButton(
+                                isFavorite = isFavorite,
+                                favoriteStatusLabel = favoriteStatusLabel,
+                                onFavoriteToggle = onFavoriteToggle,
+                                compact = true,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
                         }
                     }
                 }
             }
-
-            // Right Action Controls
+        } else {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                // Collect Button (Figma Node 310:2581)
-                val collectShape = RoundedCornerShape(999.dp)
-                val collectBg = if (isFavorite) Color(0xFFEBF5FF) else Color(0xCCFFFFFF)
-                val collectText = favoriteStatusLabel ?: if (isFavorite) "♥ 已收藏" else "+ 收藏"
-                val collectTextColor = if (isFavorite) Color(0xFF0385C7) else Color(0xFF1E293B)
-
-                Surface(
-                    shape = collectShape,
-                    color = collectBg,
-                    border = BorderStroke(1.dp, if (isFavorite) Color(0x400385C7) else Color(0xCCE2E8F0)),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier
-                        .clip(collectShape)
-                        .clickable(enabled = onFavoriteToggle != null) { onFavoriteToggle?.invoke() }
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = collectText
-                        },
+                        .weight(1f, fill = false)
+                        .padding(end = 12.dp),
                 ) {
-                    Text(
-                        text = collectText,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = collectTextColor,
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                    )
+                    LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
+
+                    // Hero Identity Card (Figma Node 396:3758)
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color(0x66FFFFFF), // #FFFFFF66 Milky Glass
+                        border = BorderStroke(1.5.dp, Color(0xA6D9EDFF)), // #D9EDFFA6
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier
+                            .shadow(
+                                elevation = 2.dp,
+                                shape = RoundedCornerShape(24.dp),
+                                spotColor = Color(0x140AA3ED),
+                                ambientColor = Color(0x080F1A2E),
+                            ),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            EntityArtwork(
+                                identity = detail.artworkIdentity ?: detail.id,
+                                label = detail.name,
+                                size = if (isWide) 96.dp else 76.dp,
+                                circle = true,
+                                artworkUrl = detail.artworkUrl,
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f, fill = false),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = detail.name,
+                                    fontSize = if (isWide) 26.sp else 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF0F1729),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                followerText?.let {
+                                    Text(
+                                        text = it,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFF63738C),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                descriptorText?.let {
+                                    Text(
+                                        text = it,
+                                        fontSize = 13.sp,
+                                        color = Color(0xFF94A3B8),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
-                LibraryCircleAction(LibraryIconGraphic.More, "歌手更多操作", onMoreClick, glass = false)
+                // Right Action Controls
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ArtistCollectButton(
+                        isFavorite = isFavorite,
+                        favoriteStatusLabel = favoriteStatusLabel,
+                        onFavoriteToggle = onFavoriteToggle,
+                        compact = false,
+                    )
+
+                    LibraryCircleAction(LibraryIconGraphic.More, "歌手更多操作", onMoreClick, glass = false)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ArtistCollectButton(
+    isFavorite: Boolean,
+    favoriteStatusLabel: String?,
+    onFavoriteToggle: (() -> Unit)?,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    // Collect Button (Figma Node 310:2581)
+    val collectShape = RoundedCornerShape(999.dp)
+    val collectBg = if (isFavorite) Color(0xFFEBF5FF) else Color(0xCCFFFFFF)
+    val collectText = favoriteStatusLabel ?: if (isFavorite) "♥ 已收藏" else "+ 收藏"
+    val collectTextColor = if (isFavorite) Color(0xFF0385C7) else Color(0xFF1E293B)
+
+    Surface(
+        shape = collectShape,
+        color = collectBg,
+        border = BorderStroke(1.dp, if (isFavorite) Color(0x400385C7) else Color(0xCCE2E8F0)),
+        modifier = modifier
+            .clip(collectShape)
+            .clickable(enabled = onFavoriteToggle != null) { onFavoriteToggle?.invoke() }
+            .semantics {
+                role = Role.Button
+                contentDescription = collectText
+            },
+    ) {
+        Text(
+            text = collectText,
+            fontSize = if (compact) 13.sp else 14.sp,
+            fontWeight = FontWeight.Bold,
+            color = collectTextColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(
+                horizontal = if (compact) 14.dp else 18.dp,
+                vertical = if (compact) 7.dp else 10.dp,
+            ),
+        )
     }
 }
 
@@ -177,23 +312,108 @@ internal fun ArtistHeroIdentityHeader(
 internal fun ArtistDetailTabsBar(
     selectedTab: ArtistDetailTab, onTabSelected: (ArtistDetailTab) -> Unit, modifier: Modifier = Modifier,
 ) {
-    MeasuredSelection(selectedTab, modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
-        indicatorHeight = 4.dp, bottomInset = (-8).dp) {
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically) {
-            ArtistDetailTab.entries.forEach { currentTab ->
-                val isSelected = currentTab == selectedTab
-                val contentColor by animateColorAsState(
-                    if (isSelected) Color(0xFF00A8FF) else Color(0xFF64748B),
-                    tween(180, easing = FastOutSlowInEasing), label = "TabColor")
-                Column(Modifier.clip(RoundedCornerShape(8.dp))
-                    .selectable(isSelected, role = Role.Tab) { onTabSelected(currentTab) }
-                    .padding(horizontal = 24.dp, vertical = 6.dp)
-                    .semantics { contentDescription = "标签：${currentTab.label}" },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(currentTab.label, modifier = Modifier.selectionTarget(currentTab), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = contentColor)
-                    Spacer(Modifier.width(28.dp).height(4.dp))
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
+        val requiresScroll = isPhone && (LocalConfiguration.current.fontScale > 1.25f || maxWidth < 350.dp)
+        if (isPhone) {
+            MeasuredSelection(
+                selected = selectedTab,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .padding(horizontal = 4.dp),
+                indicatorWidth = 22.dp,
+                indicatorHeight = 4.dp,
+                bottomInset = (-6).dp,
+            ) {
+                Row(
+                    modifier = if (requiresScroll) {
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    } else {
+                        Modifier.fillMaxWidth()
+                    },
+                    horizontalArrangement = if (requiresScroll) {
+                        Arrangement.spacedBy(16.dp)
+                    } else {
+                        Arrangement.SpaceEvenly
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ArtistDetailTab.entries.forEach { currentTab ->
+                        val isSelected = currentTab == selectedTab
+                        val contentColor by animateColorAsState(
+                            if (isSelected) Color(0xFF00A8FF) else Color(0xFF64748B),
+                            tween(180, easing = FastOutSlowInEasing),
+                            label = "TabColor",
+                        )
+                        Column(
+                            modifier = (if (requiresScroll) Modifier else Modifier.weight(1f))
+                                .clip(RoundedCornerShape(8.dp))
+                                .selectable(isSelected, role = Role.Tab) { onTabSelected(currentTab) }
+                                .padding(horizontal = if (requiresScroll) 12.dp else 8.dp, vertical = 8.dp)
+                                .semantics { contentDescription = "标签：${currentTab.label}" },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = currentTab.label,
+                                modifier = Modifier.selectionTarget(currentTab),
+                                fontSize = if (isSelected) 16.sp else 15.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = contentColor,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            Spacer(Modifier.width(22.dp).height(4.dp))
+                        }
+                    }
+                }
+            }
+        } else {
+            MeasuredSelection(
+                selected = selectedTab,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .padding(horizontal = 8.dp),
+                indicatorHeight = 4.dp,
+                bottomInset = (-8).dp,
+            ) {
+                Row(
+                    Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ArtistDetailTab.entries.forEach { currentTab ->
+                        val isSelected = currentTab == selectedTab
+                        val contentColor by animateColorAsState(
+                            if (isSelected) Color(0xFF00A8FF) else Color(0xFF64748B),
+                            tween(180, easing = FastOutSlowInEasing),
+                            label = "TabColor",
+                        )
+                        Column(
+                            Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .selectable(isSelected, role = Role.Tab) { onTabSelected(currentTab) }
+                                .padding(horizontal = 24.dp, vertical = 6.dp)
+                                .semantics { contentDescription = "标签：${currentTab.label}" },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = currentTab.label,
+                                modifier = Modifier.selectionTarget(currentTab),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = contentColor,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            Spacer(Modifier.width(28.dp).height(4.dp))
+                        }
+                    }
                 }
             }
         }
@@ -210,16 +430,17 @@ internal fun ArtistAlbumsResponsiveGrid(
     columns: Int = 5,
     modifier: Modifier = Modifier,
 ) {
+    val spacing = if (columns <= 2) 12.dp else 16.dp
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
         albums.chunked(columns).forEach { rowAlbums ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing),
             ) {
                 rowAlbums.forEach { album ->
                     Box(modifier = Modifier.weight(1f)) {
@@ -281,16 +502,17 @@ internal fun ArtistVideosResponsiveGrid(
             }
         }
     } else {
+        val spacing = if (columns <= 2) 12.dp else 16.dp
         Column(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(spacing),
         ) {
             videos.chunked(columns).forEach { rowVideos ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(spacing),
                 ) {
                     rowVideos.forEach { video ->
                         Box(modifier = Modifier.weight(1f)) {
@@ -322,9 +544,11 @@ internal fun ArtistUnifiedVideoGridRow(
     modifier: Modifier = Modifier,
 ) {
     require(columns >= 1)
+    val spacing = if (columns <= 2) 12.dp else 16.dp
+    val bottomPadding = if (columns <= 2) 14.dp else 20.dp
     Row(
-        modifier = modifier.fillMaxWidth().padding(bottom = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = modifier.fillMaxWidth().padding(bottom = bottomPadding),
+        horizontalArrangement = Arrangement.spacedBy(spacing),
     ) {
         items.forEach { item ->
             Box(modifier = Modifier.weight(1f)) {

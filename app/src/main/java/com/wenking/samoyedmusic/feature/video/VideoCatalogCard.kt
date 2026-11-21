@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.model.Video
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -59,8 +61,9 @@ internal fun VideoCatalogCard(
     var artworkLoadFailed by remember(artworkUrl) { mutableStateOf(false) }
     val artworkModel = videoCatalogArtworkModel(artworkUrl, artworkLoadFailed)
     val artistDisplay = video.artistDisplayNames.takeIf(List<String>::isNotEmpty)?.joinToString("、")
+    val isPhone = LocalConfiguration.current.screenWidthDp < CompactPageVisualPolicy.PhoneBreakpointDp
 
-    val cardShape = RoundedCornerShape(18.dp)
+    val cardShape = RoundedCornerShape(if (isPhone) 14.dp else 18.dp)
     val cardModifier = modifier
         .fillMaxWidth()
         .shadow(
@@ -84,13 +87,16 @@ internal fun VideoCatalogCard(
                 base
             }
         }
-        .padding(top = 14.dp, start = 14.dp, end = 14.dp, bottom = 18.dp)
+        .let { base ->
+            if (isPhone) base.padding(10.dp)
+            else base.padding(top = 14.dp, start = 14.dp, end = 14.dp, bottom = 18.dp)
+        }
 
     Column(
         modifier = cardModifier,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isPhone) 8.dp else 10.dp),
     ) {
-        val coverShape = RoundedCornerShape(12.dp)
+        val coverShape = RoundedCornerShape(if (isPhone) 10.dp else 12.dp)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -117,7 +123,7 @@ internal fun VideoCatalogCard(
             } else {
                 Text(
                     text = "暂无封面",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = if (isPhone) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
                     color = Color(0xFF73859E),
                     fontWeight = FontWeight.Medium,
                 )
@@ -130,10 +136,10 @@ internal fun VideoCatalogCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(8.dp)
+                            .padding(if (isPhone) 6.dp else 8.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color(0xB8000000))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                            .padding(horizontal = if (isPhone) 6.dp else 8.dp, vertical = if (isPhone) 2.dp else 3.dp),
                     ) {
                         Text(
                             text = duration,
@@ -147,11 +153,11 @@ internal fun VideoCatalogCard(
 
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isPhone) 2.dp else 4.dp),
         ) {
             Text(
                 text = video.title,
-                style = MaterialTheme.typography.titleMedium,
+                style = if (isPhone) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
                 color = Color(0xFF111827),
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -160,7 +166,7 @@ internal fun VideoCatalogCard(
             artistDisplay?.let { artist ->
                 Text(
                     text = artist,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = if (isPhone) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
                     color = Color(0xFF73859E),
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,

@@ -14,7 +14,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
@@ -225,7 +228,11 @@ private fun RemoteArtistStatus(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
-    KcpPage(modifier) {
+    val isPhone = CompactPageVisualPolicy.isPhoneCompact(LocalConfiguration.current.screenWidthDp.dp)
+    KcpPage(
+        modifier = modifier,
+        compactHorizontalPadding = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else null,
+    ) {
         Column(
             Modifier.fillMaxSize().padding(vertical = KcpSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
