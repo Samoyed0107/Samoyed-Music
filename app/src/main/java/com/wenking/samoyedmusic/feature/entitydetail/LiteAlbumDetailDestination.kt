@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.design.KcpContentLane
@@ -589,11 +590,14 @@ private fun LiteAlbumReadOnlyPresentation(
                             playbackEnabled = localEntry != null || index in queue.indices,
                             dimTitleWhenPlaybackUnavailable = false,
                             artwork = {
+                                val isPhone = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp <
+                                    com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy.PhoneBreakpointDp
                                 EntityArtwork(
                                     identity = "lite-audio-${member.nativeAudioId}",
                                     label = member.title,
-                                    size = LibraryDensity.songArtworkSize,
+                                    size = if (isPhone) 48.dp else LibraryDensity.songArtworkSize,
                                     artworkUrl = artworkUrl,
+                                    cornerRadius = KcpRadii.sm,
                                 )
                             },
                             metadata = {
@@ -700,7 +704,13 @@ private fun LiteAlbumStatus(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
-    KcpPage(modifier) {
+    val isPhone = com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy.isPhoneCompact(
+        androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp,
+    )
+    KcpPage(
+        modifier = modifier,
+        compactHorizontalPadding = if (isPhone) com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy.PhoneHorizontalPadding else null,
+    ) {
         Column(
             Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,

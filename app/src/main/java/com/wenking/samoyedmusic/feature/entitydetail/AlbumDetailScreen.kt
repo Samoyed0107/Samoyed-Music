@@ -153,11 +153,14 @@ fun AlbumDetailScreen(
                             )
                         },
                         artwork = {
+                            val isPhone = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp <
+                                com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy.PhoneBreakpointDp
                             EntityArtwork(
                                 song.id,
                                 presentation.title,
-                                LibraryDensity.songArtworkSize,
+                                if (isPhone) 48.dp else LibraryDensity.songArtworkSize,
                                 artworkUrl = presentation.artworkUrl,
+                                cornerRadius = KcpRadii.sm,
                             )
                         },
                         onMv = providerTruth?.mvTarget

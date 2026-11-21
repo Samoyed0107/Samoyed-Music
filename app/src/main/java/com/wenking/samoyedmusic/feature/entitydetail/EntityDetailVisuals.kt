@@ -47,6 +47,7 @@ internal fun EntityArtwork(
     modifier: Modifier = Modifier,
     artworkUrl: String? = null,
     neutralFallback: Boolean = false,
+    cornerRadius: Dp = if (size <= 56.dp) KcpRadii.sm else if (size <= 96.dp) 14.dp else KcpRadii.lg,
 ) {
     val palettes = listOf(
         listOf(Color(0xFF152A42), Color(0xFF688FB1), Color(0xFFD2A58F)),
@@ -55,7 +56,7 @@ internal fun EntityArtwork(
         listOf(Color(0xFF6C4D56), Color(0xFFB98B7E), Color(0xFFE6C9B4)),
     )
     val colors = palettes[(identity.hashCode() and Int.MAX_VALUE) % palettes.size]
-    val shape = if (circle) CircleShape else RoundedCornerShape(KcpRadii.lg)
+    val shape = if (circle) CircleShape else RoundedCornerShape(cornerRadius)
     Box(
         modifier
             .size(size)
@@ -77,11 +78,11 @@ internal fun EntityArtwork(
         }
         Text(
             if (neutralFallback) "♪" else label.take(1),
-            style = MaterialTheme.typography.displaySmall,
+            style = if (size >= 100.dp) MaterialTheme.typography.displaySmall else MaterialTheme.typography.titleLarge,
             color = if (neutralFallback) KcpTheme.colors.textSecondary else Color.White.copy(alpha = .82f),
             fontWeight = FontWeight.SemiBold,
         )
-        artworkUrl?.let { url ->
+        artworkUrl?.takeIf(String::isNotBlank)?.let { url ->
             AsyncImage(
                 model = url,
                 contentDescription = label,
