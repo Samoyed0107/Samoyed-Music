@@ -8,9 +8,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,12 +29,14 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpTheme
 
@@ -52,6 +54,7 @@ fun ProfileAccountDataCard(
     fields: List<ProfileInformationField>,
     modifier: Modifier = Modifier,
 ) {
+    val isPhone = CompactPageVisualPolicy.isPhoneCompact(LocalConfiguration.current.screenWidthDp.dp)
     // Filter out stats and unintegrated placeholder fields
     val accountFields = fields.filter { field ->
         field.label !in StatFieldLabels && field.value != "未接入"
@@ -83,8 +86,11 @@ fun ProfileAccountDataCard(
 
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 28.dp, vertical = 24.dp),
+                .fillMaxWidth()
+                .padding(
+                    horizontal = if (isPhone) 18.dp else 28.dp,
+                    vertical = if (isPhone) 18.dp else 24.dp,
+                ),
         ) {
             // Header Row: Cyan icon container + Title
             Row(
@@ -113,7 +119,7 @@ fun ProfileAccountDataCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(if (isPhone) 14.dp else 18.dp))
 
             // Dynamic Key-Value Rows from real projection
             Column(
@@ -124,22 +130,24 @@ fun ProfileAccountDataCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .padding(vertical = if (isPhone) 10.dp else 12.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
                             text = field.label,
-                            modifier = Modifier.width(130.dp),
+                            modifier = if (isPhone) Modifier.weight(0.35f) else Modifier.width(120.dp),
                             style = MaterialTheme.typography.bodyLarge,
                             color = Color(0xFF64748B),
                             fontWeight = FontWeight.Normal,
                         )
                         Text(
                             text = field.value,
+                            modifier = Modifier.weight(if (isPhone) 0.65f else 1f),
                             style = MaterialTheme.typography.bodyLarge,
                             color = Color(0xFF0F172A),
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
+                            maxLines = if (field.label == "个性签名") 3 else 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -163,9 +171,11 @@ fun ProfilePersonalStatisticsCard(
     fields: List<ProfileInformationField>,
     modifier: Modifier = Modifier,
 ) {
+    val isPhone = CompactPageVisualPolicy.isPhoneCompact(LocalConfiguration.current.screenWidthDp.dp)
     val followCount = fields.firstOrNull { it.label == "关注" }?.value
     val fansCount = fields.firstOrNull { it.label == "粉丝" }?.value
     val visitorsCount = fields.firstOrNull { it.label == "访客" }?.value
+    val statIconSize = if (isPhone) 26.dp else 32.dp
 
     Box(
         modifier = modifier
@@ -193,8 +203,11 @@ fun ProfilePersonalStatisticsCard(
 
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 28.dp, vertical = 24.dp),
+                .fillMaxWidth()
+                .padding(
+                    horizontal = if (isPhone) 18.dp else 28.dp,
+                    vertical = if (isPhone) 18.dp else 24.dp,
+                ),
         ) {
             // Header Row: Cyan icon container + Title
             Row(
@@ -223,29 +236,32 @@ fun ProfilePersonalStatisticsCard(
                 )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(if (isPhone) 16.dp else 24.dp))
 
             // Three Subcards: 关注 / 粉丝 / 访客 (Figma 1521:10722, 10723, 10724)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isPhone) 10.dp else 16.dp),
             ) {
                 ProfileStatSubcard(
                     label = "关注",
                     count = followCount,
-                    icon = { ProfileFollowIcon(tint = Color(0xFF00A8FF), modifier = Modifier.size(32.dp)) },
+                    icon = { ProfileFollowIcon(tint = Color(0xFF00A8FF), modifier = Modifier.size(statIconSize)) },
+                    isPhone = isPhone,
                     modifier = Modifier.weight(1f),
                 )
                 ProfileStatSubcard(
                     label = "粉丝",
                     count = fansCount,
-                    icon = { ProfileFansIcon(tint = Color(0xFF00A8FF), modifier = Modifier.size(32.dp)) },
+                    icon = { ProfileFansIcon(tint = Color(0xFF00A8FF), modifier = Modifier.size(statIconSize)) },
+                    isPhone = isPhone,
                     modifier = Modifier.weight(1f),
                 )
                 ProfileStatSubcard(
                     label = "访客",
                     count = visitorsCount,
-                    icon = { ProfileVisitorsIcon(tint = Color(0xFF00A8FF), modifier = Modifier.size(32.dp)) },
+                    icon = { ProfileVisitorsIcon(tint = Color(0xFF00A8FF), modifier = Modifier.size(statIconSize)) },
+                    isPhone = isPhone,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -262,11 +278,12 @@ private fun ProfileStatSubcard(
     label: String,
     count: String?,
     icon: @Composable () -> Unit,
+    isPhone: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Box(
         modifier = modifier
-            .height(230.dp)
+            .heightIn(min = if (isPhone) 136.dp else 184.dp)
             .shadow(
                 elevation = 4.dp,
                 shape = RoundedCornerShape(20.dp),
@@ -283,20 +300,24 @@ private fun ProfileStatSubcard(
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(
+                horizontal = if (isPhone) 8.dp else 16.dp,
+                vertical = if (isPhone) 14.dp else 20.dp,
+            ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isPhone) 10.dp else 14.dp),
         ) {
             // Icon at top
             icon()
 
-            // Count in middle (fontSize 36.sp, Bold, #0F172A)
+            // Count in middle
             Text(
                 text = count ?: "—",
-                fontSize = 36.sp,
+                fontSize = if (isPhone) 24.sp else 32.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFF0F172A),
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
 
             // Label at bottom (Medium, #64748B)
@@ -305,6 +326,8 @@ private fun ProfileStatSubcard(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 color = Color(0xFF64748B),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

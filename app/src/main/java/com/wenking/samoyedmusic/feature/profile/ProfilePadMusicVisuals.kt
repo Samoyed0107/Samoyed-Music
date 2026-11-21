@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,11 +35,13 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,7 +69,7 @@ fun ProfileListenRankCard(
     onListeningRankClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .shadow(
                 elevation = 6.dp,
@@ -86,69 +90,90 @@ fun ProfileListenRankCard(
                 contentDescription = "我的听歌排行"
             },
     ) {
+        val isCompactCard = maxWidth < 420.dp
+        val isTightCard = maxWidth < 340.dp || LocalDensity.current.fontScale > 1.35f
+        val horizontalPad = if (isCompactCard) 16.dp else 24.dp
+        val verticalPad = if (isCompactCard) 16.dp else 20.dp
+        val iconContainerSize = if (isCompactCard) 44.dp else 54.dp
+        val iconContainerRadius = if (isCompactCard) 12.dp else 16.dp
+        val itemGap = if (isCompactCard) 12.dp else 16.dp
+
         // Decorative wave background at the bottom of the card
         ProfileCardWaveBackground(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(72.dp)
+                .height(if (isCompactCard) 56.dp else 72.dp)
                 .align(Alignment.BottomCenter),
         )
 
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .fillMaxWidth()
+                .heightIn(min = if (isCompactCard) 124.dp else 180.dp)
+                .padding(horizontal = horizontalPad, vertical = verticalPad),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Left: Cyan icon container with Trophy icon
             Box(
                 modifier = Modifier
-                    .size(54.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .size(iconContainerSize)
+                    .clip(RoundedCornerShape(iconContainerRadius))
                     .background(Color(0xFF00A8FF).copy(alpha = 0.12f))
-                    .border(1.dp, Color(0xFF00A8FF).copy(alpha = 0.25f), RoundedCornerShape(16.dp)),
+                    .border(
+                        1.dp,
+                        Color(0xFF00A8FF).copy(alpha = 0.25f),
+                        RoundedCornerShape(iconContainerRadius),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 ProfileTrophyIcon(
                     tint = Color(0xFF00A8FF),
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(if (isCompactCard) 22.dp else 28.dp),
                 )
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(itemGap))
 
             // Hairline vertical divider
             Box(
                 modifier = Modifier
                     .width(1.dp)
-                    .height(44.dp)
+                    .height(if (isCompactCard) 36.dp else 44.dp)
                     .background(Color(0xFF94A3B8).copy(alpha = 0.25f)),
             )
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(itemGap))
 
-            // Title (clean, no verbose subtitle)
+            // Title (clean, bounded so right-side motif never crushes it)
             Text(
                 text = "我的听歌排行",
-                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = if (isCompactCard) 8.dp else 12.dp),
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = if (isCompactCard) 17.sp else 20.sp,
+                    lineHeight = if (isCompactCard) 22.sp else 26.sp,
+                ),
                 color = Color(0xFF0F172A),
                 fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-
-            Spacer(modifier = Modifier.weight(1f))
 
             // Right: Decorative cyan bars motif (Figma 1500:10558)
             ProfileDecorativeBars(
+                compact = isCompactCard,
+                tight = isTightCard,
                 modifier = Modifier
-                    .height(90.dp)
-                    .padding(end = 12.dp),
+                    .height(if (isTightCard) 56.dp else if (isCompactCard) 68.dp else 90.dp)
+                    .padding(end = if (isCompactCard) 8.dp else 12.dp),
             )
 
             // Chevron
             KcpIcon(
                 graphic = KcpIconGraphic.ChevronRight,
                 tint = Color(0xFF94A3B8),
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(if (isCompactCard) 18.dp else 20.dp),
             )
         }
     }
@@ -164,7 +189,7 @@ fun ProfileFavoriteSongsCard(
     onFavoriteSongsClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .shadow(
                 elevation = 6.dp,
@@ -185,54 +210,77 @@ fun ProfileFavoriteSongsCard(
                 contentDescription = "我收藏的歌曲"
             },
     ) {
+        val isCompactCard = maxWidth < 420.dp
+        val isTightCard = maxWidth < 340.dp || LocalDensity.current.fontScale > 1.35f
+        val horizontalPad = if (isCompactCard) 16.dp else 24.dp
+        val verticalPad = if (isCompactCard) 16.dp else 20.dp
+        val iconContainerSize = if (isCompactCard) 44.dp else 54.dp
+        val iconContainerRadius = if (isCompactCard) 12.dp else 16.dp
+        val itemGap = if (isCompactCard) 12.dp else 16.dp
+
         // Decorative wave background at the bottom of the card
         ProfileCardWaveBackground(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(72.dp)
+                .height(if (isCompactCard) 56.dp else 72.dp)
                 .align(Alignment.BottomCenter),
         )
 
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .fillMaxWidth()
+                .heightIn(min = if (isCompactCard) 124.dp else 180.dp)
+                .padding(horizontal = horizontalPad, vertical = verticalPad),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Left: Cyan icon container with Heart icon
             Box(
                 modifier = Modifier
-                    .size(54.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .size(iconContainerSize)
+                    .clip(RoundedCornerShape(iconContainerRadius))
                     .background(Color(0xFF00A8FF).copy(alpha = 0.12f))
-                    .border(1.dp, Color(0xFF00A8FF).copy(alpha = 0.25f), RoundedCornerShape(16.dp)),
+                    .border(
+                        1.dp,
+                        Color(0xFF00A8FF).copy(alpha = 0.25f),
+                        RoundedCornerShape(iconContainerRadius),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 ProfileHeartIcon(
                     tint = Color(0xFF00A8FF),
-                    modifier = Modifier.size(26.dp),
+                    modifier = Modifier.size(if (isCompactCard) 22.dp else 26.dp),
                 )
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(itemGap))
 
             // Hairline vertical divider
             Box(
                 modifier = Modifier
                     .width(1.dp)
-                    .height(44.dp)
+                    .height(if (isCompactCard) 36.dp else 44.dp)
                     .background(Color(0xFF94A3B8).copy(alpha = 0.25f)),
             )
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(itemGap))
 
             // Title + optional real count (only when account-scoped count is present)
-            Column(verticalArrangement = Arrangement.Center) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = if (isCompactCard) 8.dp else 12.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
                 Text(
                     text = "我收藏的歌曲",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = if (isCompactCard) 17.sp else 20.sp,
+                        lineHeight = if (isCompactCard) 22.sp else 26.sp,
+                    ),
                     color = Color(0xFF0F172A),
                     fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (favoriteCount != null) {
                     Spacer(modifier = Modifier.height(4.dp))
@@ -241,23 +289,25 @@ fun ProfileFavoriteSongsCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color(0xFF64748B),
                         fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
-
             // Stacked three album covers (Figma 1500:10571)
             ProfileStackedCovers(
                 artworkUrls = artworkUrls,
-                modifier = Modifier.padding(end = 12.dp),
+                compact = isCompactCard,
+                tight = isTightCard,
+                modifier = Modifier.padding(end = if (isCompactCard) 8.dp else 12.dp),
             )
 
             // Chevron
             KcpIcon(
                 graphic = KcpIconGraphic.ChevronRight,
                 tint = Color(0xFF94A3B8),
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(if (isCompactCard) 18.dp else 20.dp),
             )
         }
     }
@@ -269,19 +319,36 @@ fun ProfileFavoriteSongsCard(
 @Composable
 fun ProfileDecorativeBars(
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    tight: Boolean = false,
 ) {
-    val barHeights = listOf(24.dp, 52.dp, 40.dp, 68.dp, 84.dp)
+    val barHeights = when {
+        tight -> listOf(18.dp, 36.dp, 28.dp, 48.dp)
+        compact -> listOf(18.dp, 38.dp, 28.dp, 50.dp, 62.dp)
+        else -> listOf(24.dp, 52.dp, 40.dp, 68.dp, 84.dp)
+    }
+    val barWidth = when {
+        tight -> 8.dp
+        compact -> 10.dp
+        else -> 12.dp
+    }
+    val barSpacing = when {
+        tight -> 5.dp
+        compact -> 6.dp
+        else -> 8.dp
+    }
+    val cornerRadius = if (tight) 4.dp else if (compact) 5.dp else 6.dp
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(barSpacing),
         verticalAlignment = Alignment.Bottom,
     ) {
         barHeights.forEach { h ->
             Box(
                 modifier = Modifier
-                    .width(12.dp)
+                    .width(barWidth)
                     .height(h)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(cornerRadius))
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
@@ -303,46 +370,77 @@ fun ProfileDecorativeBars(
 fun ProfileStackedCovers(
     artworkUrls: List<String>,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    tight: Boolean = false,
 ) {
     val urlBack = artworkUrls.getOrNull(2)
     val urlMid = artworkUrls.getOrNull(1)
     val urlFront = artworkUrls.getOrNull(0)
+    val containerWidth = when {
+        tight -> 84.dp
+        compact -> 94.dp
+        else -> 110.dp
+    }
+    val containerHeight = when {
+        tight -> 62.dp
+        compact -> 68.dp
+        else -> 80.dp
+    }
+    val backSize = when {
+        tight -> 48.dp
+        compact -> 54.dp
+        else -> 64.dp
+    }
+    val midSize = when {
+        tight -> 52.dp
+        compact -> 60.dp
+        else -> 70.dp
+    }
+    val frontSize = when {
+        tight -> 58.dp
+        compact -> 66.dp
+        else -> 76.dp
+    }
+    val backOffsetX = if (tight) 34.dp else if (compact) 38.dp else 42.dp
+    val backOffsetY = if (tight) 7.dp else if (compact) 7.dp else 8.dp
+    val midOffsetX = if (tight) 17.dp else if (compact) 18.dp else 20.dp
+    val midOffsetY = if (tight) 3.dp else 4.dp
 
     Box(
-        modifier = modifier.size(width = 110.dp, height = 80.dp),
+        modifier = modifier.size(width = containerWidth, height = containerHeight),
         contentAlignment = Alignment.CenterStart,
     ) {
         // Back album
         AlbumCoverItem(
             artworkUrl = urlBack,
-            size = 64.dp,
-            cornerRadius = 10.dp,
+            size = backSize,
+            cornerRadius = if (tight) 8.dp else 10.dp,
             gradientColors = listOf(Color(0xFFFFD6E7), Color(0xFFFFEBF3)),
             modifier = Modifier
-                .offset(x = 42.dp, y = 8.dp)
-                .shadow(4.dp, RoundedCornerShape(10.dp), ambientColor = Color.Black.copy(alpha = 0.08f)),
+                .offset(x = backOffsetX, y = backOffsetY)
+                .shadow(4.dp, RoundedCornerShape(if (tight) 8.dp else 10.dp), ambientColor = Color.Black.copy(alpha = 0.08f)),
         )
 
         // Mid album
         AlbumCoverItem(
             artworkUrl = urlMid,
-            size = 70.dp,
-            cornerRadius = 12.dp,
+            size = midSize,
+            cornerRadius = if (tight) 10.dp else 12.dp,
             gradientColors = listOf(Color(0xFFD6E4FF), Color(0xFFEDF2FF)),
             modifier = Modifier
-                .offset(x = 20.dp, y = 4.dp)
-                .shadow(6.dp, RoundedCornerShape(12.dp), ambientColor = Color.Black.copy(alpha = 0.10f)),
+                .offset(x = midOffsetX, y = midOffsetY)
+                .shadow(6.dp, RoundedCornerShape(if (tight) 10.dp else 12.dp), ambientColor = Color.Black.copy(alpha = 0.10f)),
         )
 
         // Front album
         AlbumCoverItem(
             artworkUrl = urlFront,
-            size = 76.dp,
-            cornerRadius = 14.dp,
+            size = frontSize,
+            cornerRadius = if (tight) 11.dp else 14.dp,
             gradientColors = listOf(Color(0xFFE2D6FF), Color(0xFFF3EDFF)),
             modifier = Modifier
                 .offset(x = 0.dp, y = 0.dp)
-                .shadow(8.dp, RoundedCornerShape(14.dp), ambientColor = Color.Black.copy(alpha = 0.14f)),
+                .shadow(8.dp, RoundedCornerShape(if (tight) 11.dp else 14.dp), ambientColor = Color.Black.copy(alpha = 0.14f)),
         )
     }
 }

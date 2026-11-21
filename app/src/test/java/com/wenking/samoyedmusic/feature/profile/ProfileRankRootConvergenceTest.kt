@@ -142,9 +142,10 @@ class ProfileRankRootConvergenceTest {
             ),
         )
         assertTrue(
-            app.contains(
-                "if (listeningRankAuthenticatedRequestContext != null) listeningRankStateOwner.load(period)",
-            ),
+            app.contains("if (listeningRankAuthenticatedRequestContext != null) {"),
+        )
+        assertTrue(
+            app.contains("listeningRankStateOwner.load(period, reuseCompleted = true)"),
         )
         assertTrue(
             app.contains(

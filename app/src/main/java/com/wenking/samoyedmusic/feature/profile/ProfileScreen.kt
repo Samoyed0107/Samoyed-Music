@@ -22,8 +22,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,6 +42,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -47,6 +50,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpContentLane
@@ -93,27 +97,37 @@ fun ProfileScreen(
 ) {
     val pagerState = rememberPagerState(pageCount = { ProfileTab.entries.size })
     val pagerScope = rememberCoroutineScope()
+    val isPhone = CompactPageVisualPolicy.isPhoneCompact(LocalConfiguration.current.screenWidthDp.dp)
+    val verticalGap = if (isPhone) KcpSpacing.xs else KcpSpacing.md
     val effectiveAccess = capabilityAccess ?: when (val legacy = resolveProfileAccess(sessionState)) {
         ProfileAccess.Available -> MyCapabilityAccess.Available
         ProfileAccess.Unavailable -> MyCapabilityAccess.ValidationPending
         is ProfileAccess.LoginRequired -> MyCapabilityAccess.LoginRequired(legacy.request)
     }
-    KcpPage(modifier = modifier, contentLane = KcpContentLane.Editorial) {
+    KcpPage(
+        modifier = modifier,
+        contentLane = KcpContentLane.Editorial,
+        compactHorizontalPadding = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else null,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(vertical = KcpSpacing.md),
+                .padding(top = verticalGap),
         ) {
             ProfilePageHeader(onBack = onBack)
-            Spacer(modifier = Modifier.height(KcpSpacing.md))
+            Spacer(modifier = Modifier.height(verticalGap))
             when (val access = effectiveAccess) {
                 MyCapabilityAccess.Available -> {
                     val verifiedIdentity = checkNotNull(accountIdentity) {
                         "LoggedIn profile projection requires a verified provider identity."
                     }
                     val identityProjection = profileIdentityProjection(verifiedIdentity, profileState)
-                    ProfileIdentityHeader(identityProjection, showProfileBackground)
-                    Spacer(modifier = Modifier.height(KcpSpacing.md))
+                    ProfileIdentityHeader(
+                        projection = identityProjection,
+                        showProfileBackground = showProfileBackground,
+                        isPhone = isPhone,
+                    )
+                    Spacer(modifier = Modifier.height(verticalGap))
                     PadLibrarySegmentedControl(
                         items = ProfileTab.entries,
                         selected = ProfileTab.entries[pagerState.currentPage],
@@ -123,7 +137,7 @@ fun ProfileScreen(
                         },
                         modifier = Modifier.align(Alignment.CenterHorizontally),
                     )
-                    Spacer(modifier = Modifier.height(KcpSpacing.md))
+                    Spacer(modifier = Modifier.height(verticalGap))
                     HorizontalPager(
                         state = pagerState,
                         modifier = Modifier.fillMaxWidth().weight(1f),
@@ -138,11 +152,13 @@ fun ProfileScreen(
                             favoriteCount = favoriteCount,
                             favoriteArtworkUrls = favoriteArtworkUrls,
                             onFavoriteSongsClick = onFavoriteSongsClick,
+                            isPhone = isPhone,
                             modifier = Modifier.fillMaxSize(),
                         )
 
                         ProfileTab.Information -> ProfileInformationContent(
                             fields = profileInformationProjection(verifiedIdentity, profileState),
+                            isPhone = isPhone,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -154,10 +170,11 @@ fun ProfileScreen(
                         "Authenticated unsupported profile projection requires a verified provider identity."
                     }
                     ProfileIdentityHeader(
-                        profileIdentityProjection(verifiedIdentity, profileState),
-                        showProfileBackground,
+                        projection = profileIdentityProjection(verifiedIdentity, profileState),
+                        showProfileBackground = showProfileBackground,
+                        isPhone = isPhone,
                     )
-                    Spacer(modifier = Modifier.height(KcpSpacing.md))
+                    Spacer(modifier = Modifier.height(verticalGap))
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -250,12 +267,19 @@ private fun ProfilePageHeader(
 private fun ProfileIdentityHeader(
     projection: ProfileIdentityProjection,
     showProfileBackground: Boolean,
+    isPhone: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(180.dp)
+            .then(
+                if (isPhone) {
+                    Modifier.heightIn(min = 128.dp)
+                } else {
+                    Modifier.height(180.dp)
+                },
+            )
             .shadow(
                 elevation = 6.dp,
                 shape = RoundedCornerShape(KcpRadii.xl),
@@ -270,7 +294,7 @@ private fun ProfileIdentityHeader(
                 shape = RoundedCornerShape(KcpRadii.xl),
             ),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.matchParentSize()) {
             if (showProfileBackground) {
                 ProfileBackgroundLayer(
                     backgroundUrl = projection.backgroundUrl,
@@ -284,7 +308,7 @@ private fun ProfileIdentityHeader(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(100.dp)
+                .height(if (isPhone) 72.dp else 100.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
@@ -298,16 +322,20 @@ private fun ProfileIdentityHeader(
         )
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = KcpSpacing.xl, vertical = KcpSpacing.lg),
+                .fillMaxWidth()
+                .align(Alignment.CenterStart)
+                .padding(
+                    horizontal = if (isPhone) 16.dp else KcpSpacing.xl,
+                    vertical = if (isPhone) 14.dp else KcpSpacing.lg,
+                ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
+            horizontalArrangement = Arrangement.spacedBy(if (isPhone) KcpSpacing.md else KcpSpacing.lg),
         ) {
             Box(
                 modifier = Modifier
-                    .size(80.dp)
+                    .size(if (isPhone) 64.dp else 80.dp)
                     .shadow(elevation = 6.dp, shape = CircleShape, ambientColor = Color.Black.copy(alpha = 0.12f))
-                    .border(width = 3.dp, color = Color.White, shape = CircleShape),
+                    .border(width = if (isPhone) 2.5.dp else 3.dp, color = Color.White, shape = CircleShape),
             ) {
                 MyIdentityAvatar(
                     modifier = Modifier.fillMaxSize(),
@@ -316,10 +344,11 @@ private fun ProfileIdentityHeader(
             }
             Text(
                 text = projection.identity.nickname,
-                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.weight(1f),
+                style = if (isPhone) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                 color = Color(0xFF1E293B),
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
+                maxLines = if (isPhone) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -348,28 +377,63 @@ private fun ProfileMusicContent(
     favoriteCount: Int? = null,
     favoriteArtworkUrls: List<String> = emptyList(),
     onFavoriteSongsClick: () -> Unit = {},
+    isPhone: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = KcpSpacing.sm, bottom = 88.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        ProfileListenRankCard(
-            onListeningRankClick = onListeningRankClick,
-            modifier = Modifier
-                .weight(1f)
-                .height(180.dp),
-        )
-        ProfileFavoriteSongsCard(
-            favoriteCount = favoriteCount,
-            artworkUrls = favoriteArtworkUrls,
-            onFavoriteSongsClick = onFavoriteSongsClick,
-            modifier = Modifier
-                .weight(1f)
-                .height(180.dp),
-        )
+    val scrollState = rememberScrollState()
+    if (isPhone) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(
+                    top = KcpSpacing.xs,
+                    bottom = CompactPageVisualPolicy.PhoneBottomContentInset,
+                ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            ProfileListenRankCard(
+                onListeningRankClick = onListeningRankClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 124.dp),
+            )
+            ProfileFavoriteSongsCard(
+                favoriteCount = favoriteCount,
+                artworkUrls = favoriteArtworkUrls,
+                onFavoriteSongsClick = onFavoriteSongsClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 124.dp),
+            )
+        }
+    } else {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(top = KcpSpacing.sm, bottom = 88.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                ProfileListenRankCard(
+                    onListeningRankClick = onListeningRankClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(180.dp),
+                )
+                ProfileFavoriteSongsCard(
+                    favoriteCount = favoriteCount,
+                    artworkUrls = favoriteArtworkUrls,
+                    onFavoriteSongsClick = onFavoriteSongsClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(180.dp),
+                )
+            }
+        }
     }
 }
 
@@ -525,25 +589,55 @@ private fun ProfilePlaylistArtwork(identity: String) {
 @Composable
 private fun ProfileInformationContent(
     fields: List<ProfileInformationField>,
+    isPhone: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = KcpSpacing.sm, bottom = 88.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-    ) {
-        ProfileAccountDataCard(
-            fields = fields,
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 360.dp),
-        )
-        ProfilePersonalStatisticsCard(
-            fields = fields,
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 360.dp),
-        )
+    val scrollState = rememberScrollState()
+    if (isPhone) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(
+                    top = KcpSpacing.sm,
+                    bottom = CompactPageVisualPolicy.PhoneBottomContentInset,
+                ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            ProfileAccountDataCard(
+                fields = fields,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            ProfilePersonalStatisticsCard(
+                fields = fields,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    } else {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(top = KcpSpacing.sm, bottom = 96.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                ProfileAccountDataCard(
+                    fields = fields,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 320.dp),
+                )
+                ProfilePersonalStatisticsCard(
+                    fields = fields,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 320.dp),
+                )
+            }
+        }
     }
 }
