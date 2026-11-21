@@ -290,25 +290,28 @@ internal fun AlbumGridCard(
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
+    val cardRadius = if (isPhone) 12.dp else 16.dp
+    val artRadius = if (isPhone) 9.dp else 12.dp
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(cardRadius))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(cardRadius),
         colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.85f)),
         border = BorderStroke(1.dp, Color(0xFFE0EBF5).copy(alpha = 0.9f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(if (isPhone) 10.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isPhone) 8.dp else 10.dp),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(artRadius))
                     .background(Color(0xFFE2E8F0)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -359,12 +362,14 @@ internal fun ArtistGridCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
+    val cardRadius = if (isPhone) 12.dp else 16.dp
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(cardRadius))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(cardRadius),
         colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.85f)),
         border = BorderStroke(1.dp, Color(0xFFE0EBF5).copy(alpha = 0.9f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -372,9 +377,12 @@ internal fun ArtistGridCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 18.dp, horizontal = 12.dp),
+                .padding(
+                    vertical = if (isPhone) 12.dp else 18.dp,
+                    horizontal = if (isPhone) 8.dp else 12.dp,
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isPhone) 8.dp else 12.dp),
         ) {
             Box(
                 modifier = Modifier
@@ -644,16 +652,21 @@ internal fun AccountFavoritesRelationshipContent(
     }
 
     val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
+    val horizontalMargin = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else 24.dp
     val gridPadding = PaddingValues(
-        horizontal = if (isPhone) 16.dp else 24.dp,
+        horizontal = horizontalMargin,
         vertical = 12.dp,
     )
     val gridSpacing = if (isPhone) 12.dp else 16.dp
     val bottomSpacerHeight = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp
+    val emptyStateModifier = Modifier.fillMaxWidth().padding(start = horizontalMargin, end = horizontalMargin, top = 48.dp)
 
     Column(Modifier.fillMaxSize()) {
         if (context == null) {
-            Text("需要有效账号会话才能读取这类收藏。", modifier = Modifier.padding(20.dp))
+            Text(
+                "需要有效账号会话才能读取这类收藏。",
+                modifier = Modifier.padding(horizontal = horizontalMargin, vertical = 20.dp),
+            )
             return@Column
         }
         when (selected) {
@@ -667,13 +680,13 @@ internal fun AccountFavoritesRelationshipContent(
                     LibraryEmptyState(
                         title = "正在读取账号歌单",
                         message = "正在确认账号收藏的公开歌单…",
-                        modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                        modifier = emptyStateModifier,
                     )
                 } else if (playlists.isEmpty()) {
                     LibraryEmptyState(
                         title = "暂无收藏的歌单",
                         message = "在歌单详情页收藏歌单后会显示在这里",
-                        modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                        modifier = emptyStateModifier,
                     )
                 } else {
                     LazyVerticalGrid(
@@ -706,7 +719,7 @@ internal fun AccountFavoritesRelationshipContent(
                         LibraryEmptyState(
                             title = "正在读取关注歌手",
                             message = "正在确认真实关注列表…",
-                            modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                            modifier = emptyStateModifier,
                         )
                     }
                     ArtistFollowSnapshotResult.Incomplete -> {
@@ -723,7 +736,7 @@ internal fun AccountFavoritesRelationshipContent(
                             LibraryEmptyState(
                                 title = "暂无关注的歌手",
                                 message = "关注歌手后会显示在这里",
-                                modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                                modifier = emptyStateModifier,
                             )
                         } else {
                             LazyVerticalGrid(
@@ -762,7 +775,7 @@ internal fun AccountFavoritesRelationshipContent(
                         LibraryEmptyState(
                             title = "正在读取收藏 MV",
                             message = "正在确认真实 MV 收藏列表…",
-                            modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                            modifier = emptyStateModifier,
                         )
                     }
                     MvCollectSnapshotResult.Incomplete -> {
@@ -779,7 +792,7 @@ internal fun AccountFavoritesRelationshipContent(
                             LibraryEmptyState(
                                 title = "暂无收藏的 MV",
                                 message = "收藏 MV 后会显示在这里",
-                                modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                                modifier = emptyStateModifier,
                             )
                         } else {
                             LazyVerticalGrid(
@@ -824,13 +837,13 @@ internal fun AccountFavoritesRelationshipContent(
                     LibraryEmptyState(
                         title = "正在读取账号专辑",
                         message = "正在确认账号收藏的专辑…",
-                        modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                        modifier = emptyStateModifier,
                     )
                 } else if (rows.isEmpty()) {
                     LibraryEmptyState(
                         title = "暂无收藏的专辑",
                         message = "在专辑详情页收藏专辑后会显示在这里",
-                        modifier = Modifier.fillMaxWidth().padding(top = 48.dp),
+                        modifier = emptyStateModifier,
                     )
                 } else {
                     LazyVerticalGrid(
@@ -888,7 +901,15 @@ private fun ProviderArtwork(url: String?, placeholder: String, circular: Boolean
 
 @Composable
 private fun RetryNotice(message: String, onRetry: () -> Unit) {
-    Column {
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else 24.dp,
+                vertical = 16.dp,
+            ),
+    ) {
         Text(message)
         TextButton(onClick = onRetry) { Text("重新读取") }
     }

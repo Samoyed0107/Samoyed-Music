@@ -21,7 +21,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
 import com.wenking.samoyedmusic.core.model.Song
@@ -83,11 +85,16 @@ internal fun PadPurchasedContent(
     onVideoClick: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
+    val horizontalPadding = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else 24.dp
+    val gridSpacing = if (isPhone) 12.dp else 16.dp
+    val bottomSpacerHeight = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp
+
     if (context == null) {
         LibraryEmptyState(
             title = "需要有效账号会话",
             message = "登录后可查看已购买的数字专辑与付费单曲。",
-            modifier = modifier.fillMaxWidth().padding(top = 48.dp),
+            modifier = modifier.fillMaxWidth().padding(start = horizontalPadding, end = horizontalPadding, top = 48.dp),
         )
         return
     }
@@ -105,7 +112,7 @@ internal fun PadPurchasedContent(
             LibraryEmptyState(
                 title = "已购内容暂无法加载",
                 message = "服务提供方返回异常，请稍后重试。",
-                modifier = modifier.fillMaxWidth().padding(top = 48.dp),
+                modifier = modifier.fillMaxWidth().padding(start = horizontalPadding, end = horizontalPadding, top = 48.dp),
             )
         }
         is PurchasedReadResult.Success -> {
@@ -116,15 +123,15 @@ internal fun PadPurchasedContent(
                         LibraryEmptyState(
                             title = "暂无已购数字专辑",
                             message = "购买数字专辑后会显示在这里。",
-                            modifier = modifier.fillMaxWidth().padding(top = 48.dp),
+                            modifier = modifier.fillMaxWidth().padding(start = horizontalPadding, end = horizontalPadding, top = 48.dp),
                         )
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Fixed(5),
+                            columns = GridCells.Fixed(if (isPhone) 2 else 5),
                             modifier = modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                            verticalArrangement = Arrangement.spacedBy(gridSpacing),
                         ) {
                             items(snapshot.albums, key = { it.identity.albumId }) { album ->
                                 AlbumGridCard(
@@ -135,7 +142,7 @@ internal fun PadPurchasedContent(
                                 )
                             }
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                Spacer(Modifier.height(84.dp))
+                                Spacer(Modifier.height(bottomSpacerHeight))
                             }
                         }
                     }
@@ -148,7 +155,7 @@ internal fun PadPurchasedContent(
                         LibraryEmptyState(
                             title = "暂无已购付费单曲",
                             message = "购买付费单曲后会显示在这里。",
-                            modifier = modifier.fillMaxWidth().padding(top = 48.dp),
+                            modifier = modifier.fillMaxWidth().padding(start = horizontalPadding, end = horizontalPadding, top = 48.dp),
                         )
                     } else {
                         PadFavoritesSongsView(
