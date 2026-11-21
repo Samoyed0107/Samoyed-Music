@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.search
 import com.wenking.samoyedmusic.core.design.tabContentMotion
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 
@@ -99,13 +101,18 @@ internal fun SearchScreen(
     val albumStateOwner: SearchAlbumStateOwner = viewModel()
     val playlistStateOwner: SearchPlaylistStateOwner = viewModel()
     val videoStateOwner: SearchVideoStateOwner = viewModel()
+    val artistStateOwner: SearchArtistStateOwner = viewModel()
     val suggestionStateOwner: SearchSuggestionStateOwner = viewModel(
         factory = SearchSuggestionStateOwner.factory(LocalContext.current.applicationContext),
     )
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val isShowingResults = state.contentState == SearchContentState.Results
-    val submittedOperation = state.submittedOperation
+    val submittedOperation = state.submittedOperation?.takeIf {
+        it.requestedBackend == backendPreferenceState.backend &&
+            it.preferenceRevision == backendPreferenceState.preferenceRevision
+    }
+    val artistGridState = rememberSaveable(submittedOperation, saver = LazyGridState.Saver) { LazyGridState() }
     val enabledCategoriesForOperation = enabledSearchResultCategoriesFor(submittedOperation)
     val effectiveResultCategory = effectiveSearchResultCategoryFor(
         operation = submittedOperation,
@@ -133,6 +140,7 @@ internal fun SearchScreen(
     val resultContentMotion = if (isShowingResults) Modifier
         else Modifier.tabContentMotion(visibleSearchResultCategories.indexOf(effectiveResultCategory))
     LaunchedEffect(backendPreferenceState.backend, backendPreferenceState.preferenceRevision) {
+        state.rebindBackend(backendPreferenceState)
         videoStateOwner.updateLiteVideo1Authority(backendPreferenceState)
     }
     LaunchedEffect(submittedOperation) {
@@ -143,11 +151,13 @@ internal fun SearchScreen(
         albumStateOwner.acceptSubmittedOperation(submittedOperation)
         playlistStateOwner.acceptSubmittedOperation(submittedOperation)
         videoStateOwner.acceptSubmittedOperation(submittedOperation)
+        artistStateOwner.acceptSubmittedOperation(submittedOperation)
         submittedOperation?.let { operation ->
             when (effectiveResultCategory) {
                 SearchResultCategory.Albums -> albumStateOwner.ensureSubmittedOperation(operation)
                 SearchResultCategory.Playlists -> playlistStateOwner.ensureSubmittedOperation(operation)
                 SearchResultCategory.Videos -> videoStateOwner.ensureSubmittedOperation(operation)
+                SearchResultCategory.Artists -> artistStateOwner.ensureSubmittedOperation(operation)
                 SearchResultCategory.Songs -> Unit
             }
         }
@@ -169,6 +179,7 @@ internal fun SearchScreen(
         val previousOperation = state.submittedOperation
         val changed = value != state.query
         state.updateQuery(value)
+        if (changed) artistStateOwner.acceptSubmittedOperation(null)
         if (changed && previousOperation != null) {
             songStateOwner.invalidateSubmittedOperation(previousOperation)
         }
@@ -177,6 +188,7 @@ internal fun SearchScreen(
         val previousOperation = state.submittedOperation
         val changed = state.query.isNotEmpty()
         state.clearQuery()
+        artistStateOwner.acceptSubmittedOperation(null)
         if (changed && previousOperation != null) {
             songStateOwner.invalidateSubmittedOperation(previousOperation)
         }
@@ -189,7 +201,7 @@ internal fun SearchScreen(
         onBack = onBack,
         onCancel = onCancel,
         onSubmit = submitSelectedText,
-        // A single stable header stays outside the four horizontally moving result pages.
+        // A single stable header stays outside the five horizontally moving result pages.
         headerInContent = false,
         resultTabs = if (isShowingResults) {
             {
@@ -239,9 +251,37 @@ internal fun SearchScreen(
             ) { page ->
                 Column(Modifier.fillMaxSize()) {
             when (visibleSearchResultCategories[page]) {
+                SearchResultCategory.Artists -> {
+                    val remoteState = artistStateOwner.state
+                    val operation = submittedOperation
+                    val matches = operation != null &&
+                        remoteState.requestIdentity?.matches(operation, SearchResultCategory.Artists) == true
+                    when {
+                        !matches -> SearchRemoteSongStatus("正在搜索…", modifier = Modifier.weight(1f))
+                        remoteState is SearchArtistRemoteState.Content -> SearchResultsArtists(
+                            content = remoteState,
+                            gridState = artistGridState,
+                            onArtistClick = onArtistClick,
+                            onLoadMore = { operation?.let(artistStateOwner::loadMoreSubmittedOperation) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        remoteState is SearchArtistRemoteState.Empty -> SearchRemoteSongStatus(
+                            "暂无相关歌手", modifier = Modifier.weight(1f),
+                        )
+                        remoteState is SearchArtistRemoteState.Error -> SearchRemoteSongStatus(
+                            "歌手搜索失败，请稍后重试",
+                            onRetry = { operation?.let(artistStateOwner::retrySubmittedOperation) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        remoteState is SearchArtistRemoteState.Unavailable -> SearchRemoteSongStatus(
+                            "当前默认音乐服务暂不支持歌手搜索", modifier = Modifier.weight(1f),
+                        )
+                        else -> SearchRemoteSongStatus("正在搜索…", modifier = Modifier.weight(1f))
+                    }
+                }
                 SearchResultCategory.Songs -> {
                     val remoteState = songStateOwner.state
-                    val activeOperation = state.submittedOperation
+                    val activeOperation = submittedOperation
                     val matchesActiveRequest = activeOperation != null &&
                         remoteState.requestIdentity?.matches(activeOperation) == true
                     if (!matchesActiveRequest) {
@@ -386,7 +426,7 @@ internal fun SearchScreen(
                 }
 
                 SearchResultCategory.Albums -> {
-                    val activeOperation = state.submittedOperation
+                    val activeOperation = submittedOperation
                     val remoteState = albumStateOwner.state
                     val matchesActiveRequest = activeOperation != null &&
                         remoteState.requestIdentity?.matches(activeOperation, SearchResultCategory.Albums) == true
@@ -451,7 +491,7 @@ internal fun SearchScreen(
                 }
 
                 SearchResultCategory.Playlists -> {
-                    val activeOperation = state.submittedOperation
+                    val activeOperation = submittedOperation
                     val remoteState = playlistStateOwner.state
                     val matchesActiveRequest = activeOperation != null &&
                         remoteState.requestIdentity?.matches(activeOperation, SearchResultCategory.Playlists) == true
@@ -570,7 +610,7 @@ internal fun SearchScreen(
                 }
 
                 SearchResultCategory.Videos -> {
-                    val activeOperation = state.submittedOperation
+                    val activeOperation = submittedOperation
                     val remoteState = videoStateOwner.state
                     val matchesActiveRequest = activeOperation != null &&
                         remoteState.requestIdentity?.matches(activeOperation, SearchResultCategory.Videos) == true

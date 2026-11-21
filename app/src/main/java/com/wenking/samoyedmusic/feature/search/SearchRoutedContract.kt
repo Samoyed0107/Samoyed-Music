@@ -214,7 +214,8 @@ internal inline fun dispatchStandardOnlySearchResultCategory(
         SearchResultCategory.Albums -> SearchStandardOnlyCapability.ALBUMS
         SearchResultCategory.Playlists -> SearchStandardOnlyCapability.PLAYLISTS
         SearchResultCategory.Videos -> SearchStandardOnlyCapability.VIDEOS
-        SearchResultCategory.Songs -> error("Songs are not a Standard-only Search category.")
+        SearchResultCategory.Artists,
+        SearchResultCategory.Songs -> error("Songs and Artists are not Standard-only Search categories.")
     }
     if (category !in enabledSearchResultCategoriesFor(operation)) {
         return SearchStandardOnlyDispatch.Rejected(capability, operation.requestedBackend)

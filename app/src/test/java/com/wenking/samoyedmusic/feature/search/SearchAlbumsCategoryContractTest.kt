@@ -7,13 +7,14 @@ import org.junit.Test
 
 class SearchAlbumsCategoryContractTest {
     @Test
-    fun enabledPolicy_containsAllFourResultCategories() {
+    fun enabledPolicy_containsAllFiveResultCategories() {
         assertEquals(
             setOf(
                 SearchResultCategory.Songs,
                 SearchResultCategory.Videos,
                 SearchResultCategory.Albums,
                 SearchResultCategory.Playlists,
+                SearchResultCategory.Artists,
             ),
             enabledSearchResultCategories,
         )

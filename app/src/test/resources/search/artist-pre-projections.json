@@ -1,0 +1,354 @@
+{
+  "note": "Observed response projections, not complete raw bodies. body_sha256 hashes original HTTP response bytes. Dynamic public catalog data; no authenticated cookie/token/private device identity retained. Request MID/signature omitted.",
+  "captured_in_session": "wc_sess_HelqJS-WM3FKcTmc",
+  "endpoint": "https://gateway.kugou.com/v1/search/author",
+  "method": "GET",
+  "router": "complexsearch.kugou.com",
+  "profiles": {
+    "STANDARD": {
+      "appid": "1005",
+      "clientver": "20489",
+      "signing_profile": "STANDARD_ANDROID"
+    },
+    "LITE": {
+      "appid": "3116",
+      "clientver": "11440",
+      "signing_profile": "LITE_ANDROID"
+    }
+  },
+  "anonymous_context": {
+    "mid": "[REDACTED: generated anonymous decimal MID]",
+    "dfid": "-",
+    "uuid": "-",
+    "token": "[ABSENT]",
+    "cookie": "[ABSENT]"
+  },
+  "search_get_count": 8,
+  "observations": [
+    {
+      "backend": "STANDARD",
+      "query": "周",
+      "http": 200,
+      "status": 1,
+      "error_code": 0,
+      "page": 1,
+      "pagesize": 2,
+      "total": 130,
+      "rawRowCount": 2,
+      "rows": [
+        {
+          "AuthorId": 3520,
+          "AuthorName": "周杰伦",
+          "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/20260324/20260324203006202058.jpg",
+          "FansNum": 25968270
+        },
+        {
+          "AuthorId": 9681159,
+          "AuthorName": "周",
+          "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/20221106/20221106201326181266.jpg",
+          "FansNum": 2534
+        }
+      ],
+      "ssa_present": false,
+      "body_sha256": "a045f257adcf2ffb21aa87dd2e7e25da811fa7c4e161596ee71f9687b8c0c1a8"
+    },
+    {
+      "backend": "STANDARD",
+      "query": "周",
+      "http": 200,
+      "status": 1,
+      "error_code": 0,
+      "page": 2,
+      "pagesize": 2,
+      "total": 130,
+      "rawRowCount": 2,
+      "rows": [
+        {
+          "AuthorId": 169967,
+          "AuthorName": "周深",
+          "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/20230531/20230531155603291987.jpg",
+          "FansNum": 7077606
+        },
+        {
+          "AuthorId": 16865422,
+          "AuthorName": "周",
+          "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/20250730/20250730201104898895.jpg",
+          "FansNum": 74
+        }
+      ],
+      "ssa_present": false,
+      "body_sha256": "d17882aaa5424fbc337fcab28777a3a299ad3d906646f033b59d7d6749e6efd4"
+    },
+    {
+      "backend": "STANDARD",
+      "query": "zxqv_samoyed_artist_pre_987654321",
+      "http": 200,
+      "status": 1,
+      "error_code": 0,
+      "page": 1,
+      "pagesize": 2,
+      "total": 0,
+      "rawRowCount": 0,
+      "rows": [],
+      "ssa_present": false,
+      "body_sha256": "8d9104e752313e1fd647874860806146f6c570f80a165ba6d74a1072fcbc3399"
+    },
+    {
+      "backend": "LITE",
+      "query": "周",
+      "http": 200,
+      "status": 1,
+      "error_code": 0,
+      "page": 1,
+      "pagesize": 2,
+      "total": 130,
+      "rawRowCount": 2,
+      "rows": [
+        {
+          "AuthorId": 3520,
+          "AuthorName": "周杰伦",
+          "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/20260324/20260324203006202058.jpg",
+          "FansNum": 25968270
+        },
+        {
+          "AuthorId": 9681159,
+          "AuthorName": "周",
+          "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/20221106/20221106201326181266.jpg",
+          "FansNum": 2534
+        }
+      ],
+      "ssa_present": false,
+      "body_sha256": "a045f257adcf2ffb21aa87dd2e7e25da811fa7c4e161596ee71f9687b8c0c1a8"
+    },
+    {
+      "backend": "LITE",
+      "query": "周",
+      "http": 200,
+      "status": 1,
+      "error_code": 0,
+      "page": 2,
+      "pagesize": 2,
+      "total": 130,
+      "rawRowCount": 2,
+      "rows": [
+        {
+          "AuthorId": 169967,
+          "AuthorName": "周深",
+          "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/20230531/20230531155603291987.jpg",
+          "FansNum": 7077606
+        },
+        {
+          "AuthorId": 16865422,
+          "AuthorName": "周",
+          "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/20250730/20250730201104898895.jpg",
+          "FansNum": 74
+        }
+      ],
+      "ssa_present": false,
+      "body_sha256": "d17882aaa5424fbc337fcab28777a3a299ad3d906646f033b59d7d6749e6efd4"
+    },
+    {
+      "backend": "LITE",
+      "query": "zxqv_samoyed_artist_pre_987654321",
+      "http": 200,
+      "status": 1,
+      "error_code": 0,
+      "page": 1,
+      "pagesize": 2,
+      "total": 0,
+      "rawRowCount": 0,
+      "rows": [],
+      "ssa_present": false,
+      "body_sha256": "8d9104e752313e1fd647874860806146f6c570f80a165ba6d74a1072fcbc3399"
+    },
+    {
+      "backend": "STANDARD",
+      "pageRequested": 1,
+      "http": 200,
+      "status": 1,
+      "error_code": 0,
+      "dataKeys": [
+        "pagesize",
+        "page",
+        "from",
+        "size",
+        "total",
+        "correctiontype",
+        "correctionforce",
+        "correctiontip",
+        "lists"
+      ],
+      "page": 1,
+      "pagesize": 30,
+      "total": 130,
+      "fromValue": 0,
+      "size": 30,
+      "rawRowCount": 30,
+      "rows": [
+        {
+          "AuthorId": 3520,
+          "AuthorName": "周杰伦",
+          "IsSettledAuthor": 0,
+          "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/20260324/20260324203006202058.jpg",
+          "Heat": 21360771,
+          "Auxiliary": "",
+          "AlbumCount": 49,
+          "AudioCount": 1877,
+          "VideoCount": 2840,
+          "LyricistCount": 18845,
+          "ComposerCount": 86480,
+          "Identity": 1135,
+          "ComplexSongName": "",
+          "FansNum": 25968270,
+          "UserId": 0,
+          "AuthorStatus": 0,
+          "AlgPath": "",
+          "FirstFrameImage": "http://singerimg.kugou.com/uploadpic/softhead/{size}/20260326/20260326154852384779.jpg",
+          "IsReal": 1
+        },
+        {
+          "AuthorId": 9681159,
+          "AuthorName": "周",
+          "IsSettledAuthor": 1,
+          "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/20221106/20221106201326181266.jpg",
+          "Heat": 5889,
+          "Auxiliary": "",
+          "AlbumCount": 16,
+          "AudioCount": 50,
+          "VideoCount": 21,
+          "LyricistCount": 24,
+          "ComposerCount": 20,
+          "Identity": 7,
+          "ComplexSongName": "",
+          "FansNum": 2534,
+          "UserId": 1333793520,
+          "AuthorStatus": 834,
+          "AlgPath": "",
+          "FirstFrameImage": "",
+          "IsReal": 0
+        },
+        {
+          "AuthorId": 169967,
+          "AuthorName": "周深",
+          "IsSettledAuthor": 1,
+          "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/20230531/20230531155603291987.jpg",
+          "Heat": 4377216,
+          "Auxiliary": "",
+          "AlbumCount": 333,
+          "AudioCount": 1805,
+          "VideoCount": 2021,
+          "LyricistCount": 113,
+          "ComposerCount": 99,
+          "Identity": 47,
+          "ComplexSongName": "",
+          "FansNum": 7077612,
+          "UserId": 1000583876,
+          "AuthorStatus": 4,
+          "AlgPath": "",
+          "FirstFrameImage": "",
+          "IsReal": 1
+        }
+      ],
+      "ssa_present": false,
+      "body_sha256": "11611eef906ac81d22c7fdddfafcc11333c7150f0efd4148e289553a542af63a",
+      "query": "周"
+    },
+    {
+      "backend": "LITE",
+      "pageRequested": 2,
+      "http": 200,
+      "status": 1,
+      "error_code": 0,
+      "dataKeys": [
+        "pagesize",
+        "page",
+        "from",
+        "size",
+        "total",
+        "correctiontype",
+        "correctionforce",
+        "correctiontip",
+        "lists"
+      ],
+      "page": 2,
+      "pagesize": 30,
+      "total": 130,
+      "fromValue": 30,
+      "size": 30,
+      "rawRowCount": 30,
+      "rows": [
+        {
+          "AuthorId": 7952055,
+          "AuthorName": "周",
+          "IsSettledAuthor": 1,
+          "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/20220311/20220311193845116629.jpg",
+          "Heat": 1,
+          "Auxiliary": "",
+          "AlbumCount": 1,
+          "AudioCount": 2,
+          "VideoCount": 0,
+          "LyricistCount": 0,
+          "ComposerCount": 0,
+          "Identity": 1,
+          "ComplexSongName": "",
+          "FansNum": 8,
+          "UserId": 635999303,
+          "AuthorStatus": 834,
+          "AlgPath": "",
+          "FirstFrameImage": "",
+          "IsReal": 0
+        },
+        {
+          "AuthorId": 7662011,
+          "AuthorName": "周",
+          "IsSettledAuthor": 1,
+          "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/20231008/20231008180932165660.jpg",
+          "Heat": 1,
+          "Auxiliary": "",
+          "AlbumCount": 2,
+          "AudioCount": 8,
+          "VideoCount": 1,
+          "LyricistCount": 1,
+          "ComposerCount": 1,
+          "Identity": 7,
+          "ComplexSongName": "",
+          "FansNum": 131,
+          "UserId": 1069209964,
+          "AuthorStatus": 962,
+          "AlgPath": "",
+          "FirstFrameImage": "",
+          "IsReal": 0
+        },
+        {
+          "AuthorId": 4545343,
+          "AuthorName": "周",
+          "IsSettledAuthor": 0,
+          "Avatar": "http://singerimg.kugou.com/uploadpic/softhead/240/20200919/20200919013017730098.jpg",
+          "Heat": 1,
+          "Auxiliary": "",
+          "AlbumCount": 1,
+          "AudioCount": 1,
+          "VideoCount": 0,
+          "LyricistCount": 0,
+          "ComposerCount": 0,
+          "Identity": 1,
+          "ComplexSongName": "",
+          "FansNum": 68,
+          "UserId": 0,
+          "AuthorStatus": 0,
+          "AlgPath": "",
+          "FirstFrameImage": "",
+          "IsReal": 0
+        }
+      ],
+      "ssa_present": false,
+      "body_sha256": "ec9bbbf1b84fd745883d200127061a9341478dc6d2fe164149b22f9250ddba5a",
+      "query": "周"
+    }
+  ],
+  "artwork_https_head": {
+    "http": 200,
+    "content_type": "image/jpeg",
+    "content_length": "15761"
+  }
+}

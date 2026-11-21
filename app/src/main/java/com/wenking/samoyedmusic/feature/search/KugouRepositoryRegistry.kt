@@ -19,6 +19,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouRuntimeAvailability
 import com.wenking.samoyedmusic.data.remote.kugou.recognition.KugouRecognitionRemoteDataSource
 import com.wenking.samoyedmusic.data.remote.kugou.recognition.RecognitionRemoteDataSource
 import com.wenking.samoyedmusic.feature.search.remote.KugouLiteSearchRemoteDataSource
+import com.wenking.samoyedmusic.feature.search.remote.defaultKugouSearchArtistRepository
 import com.wenking.samoyedmusic.feature.search.remote.KugouSearchRemoteDataSource
 import com.wenking.samoyedmusic.feature.search.remote.defaultKugouLiteAlbumSearchRepository
 import com.wenking.samoyedmusic.feature.search.remote.defaultKugouLitePlaylistSearchRepository
@@ -37,6 +38,8 @@ internal class KugouRepositoryRegistry(
     private val liteAlbumSearchRepository: SearchAlbumRepository? = defaultKugouLiteAlbumSearchRepository(),
     private val standardPlaylistSearchRepository: SearchPlaylistRepository = defaultSearchPlaylistRepository(),
     private val litePlaylistSearchRepository: SearchPlaylistRepository? = defaultKugouLitePlaylistSearchRepository(),
+    private val standardArtistSearchRepository: SearchArtistRepository = defaultKugouSearchArtistRepository(KugouRequestProfiles.STANDARD_SEARCH_ARTISTS_1005_20489),
+    private val liteArtistSearchRepository: SearchArtistRepository? = defaultKugouSearchArtistRepository(KugouRequestProfiles.LITE_SEARCH_ARTISTS_3116_11440),
     private val standardRecognitionRemote: RecognitionRemoteDataSource = KugouRecognitionRemoteDataSource(),
 ) : KugouCapabilityRegistry {
     private val searchRouteSpec = KugouCapabilityRouteSpec(
@@ -65,6 +68,10 @@ internal class KugouRepositoryRegistry(
     )
 
     private val categorySearchRouteSpecs = mapOf(
+        KugouCapability.SEARCH_ARTISTS to KugouCapabilityRouteSpec(
+            KugouCapability.SEARCH_ARTISTS,
+            KugouRoutingPolicy.PreferenceBasedNewOperation,
+        ),
         KugouCapability.SEARCH_VIDEOS to KugouCapabilityRouteSpec(
             KugouCapability.SEARCH_VIDEOS,
             KugouRoutingPolicy.PreferenceBasedNewOperation,
@@ -80,6 +87,10 @@ internal class KugouRepositoryRegistry(
     )
 
     private val categorySearchDescriptors = listOf(
+        searchDescriptor(KugouCapability.SEARCH_ARTISTS, KugouBackend.STANDARD,
+            KugouRequestProfiles.STANDARD_SEARCH_ARTISTS_1005_20489.id),
+        searchDescriptor(KugouCapability.SEARCH_ARTISTS, KugouBackend.LITE,
+            KugouRequestProfiles.LITE_SEARCH_ARTISTS_3116_11440.id),
         searchDescriptor(
             KugouCapability.SEARCH_VIDEOS,
             KugouBackend.STANDARD,
@@ -141,7 +152,8 @@ internal class KugouRepositoryRegistry(
         KugouCapability.SEARCH_SONGS -> searchRouteSpec
         KugouCapability.SEARCH_VIDEOS,
         KugouCapability.SEARCH_ALBUMS,
-        KugouCapability.SEARCH_PUBLIC_PLAYLISTS -> categorySearchRouteSpecs[capability]
+        KugouCapability.SEARCH_PUBLIC_PLAYLISTS,
+        KugouCapability.SEARCH_ARTISTS -> categorySearchRouteSpecs[capability]
         KugouCapability.RECOGNIZE_AUDIO -> recognitionRouteSpec
         else -> null
     }
@@ -160,7 +172,8 @@ internal class KugouRepositoryRegistry(
         }
         KugouCapability.SEARCH_VIDEOS,
         KugouCapability.SEARCH_ALBUMS,
-        KugouCapability.SEARCH_PUBLIC_PLAYLISTS -> categorySearchDescriptors[capability to backend]
+        KugouCapability.SEARCH_PUBLIC_PLAYLISTS,
+        KugouCapability.SEARCH_ARTISTS -> categorySearchDescriptors[capability to backend]
             ?.copy(
                 runtimeAvailability = if (categoryRepositoryAvailable(capability, backend)) {
                     KugouRuntimeAvailability.AVAILABLE
@@ -193,6 +206,11 @@ internal class KugouRepositoryRegistry(
     fun searchPlaylistsRepository(backend: KugouBackend): SearchPlaylistRepository? = when (backend) {
         KugouBackend.STANDARD -> standardPlaylistSearchRepository
         KugouBackend.LITE -> litePlaylistSearchRepository
+    }
+
+    fun searchArtistsRepository(backend: KugouBackend): SearchArtistRepository? = when (backend) {
+        KugouBackend.STANDARD -> standardArtistSearchRepository
+        KugouBackend.LITE -> liteArtistSearchRepository
     }
 
     fun recognitionRemoteDataSource(backend: KugouBackend): RecognitionRemoteDataSource? = when (backend) {
@@ -228,6 +246,7 @@ internal class KugouRepositoryRegistry(
         KugouCapability.SEARCH_VIDEOS -> searchVideosRepository(backend) != null
         KugouCapability.SEARCH_ALBUMS -> searchAlbumsRepository(backend) != null
         KugouCapability.SEARCH_PUBLIC_PLAYLISTS -> searchPlaylistsRepository(backend) != null
+        KugouCapability.SEARCH_ARTISTS -> searchArtistsRepository(backend) != null
         else -> false
     }
 }

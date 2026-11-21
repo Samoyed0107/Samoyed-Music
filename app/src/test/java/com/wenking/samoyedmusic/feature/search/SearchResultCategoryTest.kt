@@ -14,20 +14,22 @@ class SearchResultCategoryTest {
                 SearchResultCategory.Videos,
                 SearchResultCategory.Albums,
                 SearchResultCategory.Playlists,
+                SearchResultCategory.Artists,
             ),
             visibleSearchResultCategories,
         )
         assertEquals(
-            listOf("歌曲", "视频", "专辑", "歌单"),
+            listOf("歌曲", "视频", "专辑", "歌单", "歌手"),
             visibleSearchResultCategories.map(SearchResultCategory::label),
         )
     }
 
     @Test
-    fun enabledCategories_includeAllFourCanonicalResultTypes() {
+    fun enabledCategories_includeAllFiveCanonicalResultTypes() {
         assertTrue(SearchResultCategory.Songs in enabledSearchResultCategories)
         assertTrue(SearchResultCategory.Videos in enabledSearchResultCategories)
         assertTrue(SearchResultCategory.Albums in enabledSearchResultCategories)
         assertTrue(SearchResultCategory.Playlists in enabledSearchResultCategories)
+        assertTrue(SearchResultCategory.Artists in enabledSearchResultCategories)
     }
 }

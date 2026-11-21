@@ -212,3 +212,23 @@ internal fun qualifySearchPlaylistResults(
     }
     return RoutedSearchPlaylistResults(results.totalCount, rows, binding)
 }
+
+internal data class RoutedSearchArtistResult(
+    val result: SearchArtistResult,
+    val routeBinding: KugouOperationRouteBinding,
+    val remoteBinding: KugouRemoteBinding,
+    val qualifiedRowKey: String,
+)
+
+internal fun qualifySearchArtistResults(
+    results: SearchArtistResults,
+    binding: KugouOperationRouteBinding,
+): List<RoutedSearchArtistResult> = results.artists.map { result ->
+    val ref = requireNotNull(RemoteCatalogRef.parseCanonicalId(result.artist.id))
+    val remote = KugouRemoteBinding(
+        KugouBackendProvenance.Known(binding.actualBackend),
+        KugouNativeIdentity(KugouNativeIdentityRole.ARTIST_ID, ref.nativeId),
+    )
+    RoutedSearchArtistResult(result, binding, remote,
+        qualifiedSearchRowKey(SearchResultCategory.Artists, binding, remote))
+}
