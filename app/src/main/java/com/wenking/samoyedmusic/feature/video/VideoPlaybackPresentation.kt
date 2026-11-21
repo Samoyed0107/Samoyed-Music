@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -260,7 +262,7 @@ internal fun VideoPlaybackFramePresentation(
                     },
                     onTimelineInteractionActiveChanged = visibility::onTimelineInteractionActiveChanged,
                     modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.md),
+                        .padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.sm),
                 )
             }
         }
@@ -351,7 +353,7 @@ internal fun VideoPlaybackFrameControls(
             enabled = transportEnabled,
             onPlayPause = if (userPlayIntent) onPause else onPlay,
         )
-        Spacer(Modifier.width(KcpSpacing.md))
+        Spacer(Modifier.width(KcpSpacing.xs))
         VideoPlaybackTimeline(
             positionMs = positionMs,
             durationMs = durationMs,
@@ -361,7 +363,7 @@ internal fun VideoPlaybackFrameControls(
             tint = Color.White,
             onInteractionActiveChanged = onTimelineInteractionActiveChanged,
         )
-        Spacer(Modifier.width(KcpSpacing.md))
+        Spacer(Modifier.width(KcpSpacing.xs))
         Box(
             Modifier.size(44.dp).clickable(role = Role.Button, onClick = onFullscreen)
                 .semantics { role = Role.Button; contentDescription = "进入全屏" },
@@ -390,11 +392,15 @@ internal fun VideoPlaybackTimeline(
     LaunchedEffect(sliderDragging) {
         onInteractionActiveChanged(sliderDragging)
     }
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text(formatVideoPlaybackTime(current), color = tint, style = MaterialTheme.typography.bodyMedium)
+    val timeLabel: @Composable (Long) -> Unit = { time ->
+        Text(
+            formatVideoPlaybackTime(time), color = tint, style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1, softWrap = false,
+        )
+    }
+    val progress: @Composable (Modifier) -> Unit = { sliderModifier ->
         if (duration != null) {
             val displayedSliderPosition = dragState.displayedPosition(current).coerceIn(0L, duration)
-            Spacer(Modifier.width(KcpSpacing.sm))
             Slider(
                 value = displayedSliderPosition.toFloat(),
                 onValueChange = {
@@ -406,17 +412,39 @@ internal fun VideoPlaybackTimeline(
                 valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
                 enabled = transportEnabled,
                 interactionSource = sliderInteractionSource,
-                modifier = Modifier.weight(1f).semantics { contentDescription = "视频播放进度" },
+                modifier = sliderModifier.semantics { contentDescription = "视频播放进度" },
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
                     activeTrackColor = KcpTheme.colors.accent,
                     inactiveTrackColor = tint.copy(alpha = .35f),
                 ),
             )
-            Spacer(Modifier.width(KcpSpacing.sm))
-            Text(formatVideoPlaybackTime(duration), color = tint, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    BoxWithConstraints(modifier) {
+        // On a Phone the frame's two actions leave little horizontal space for
+        // the timeline. Give the slider its own row rather than squeezing time.
+        val stacked = duration != null && maxWidth < 320.dp * LocalDensity.current.fontScale
+        if (stacked) {
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    timeLabel(current)
+                    timeLabel(requireNotNull(duration))
+                }
+                progress(Modifier.fillMaxWidth())
+            }
         } else {
-            Spacer(Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                timeLabel(current)
+                if (duration != null) {
+                    Spacer(Modifier.width(KcpSpacing.sm))
+                    progress(Modifier.weight(1f))
+                    Spacer(Modifier.width(KcpSpacing.sm))
+                    timeLabel(duration)
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
         }
     }
 }
@@ -438,7 +466,7 @@ internal fun VideoPlaybackFullscreenChrome(
     restartControlsInactivity: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier) {
+    Box(modifier.safeDrawingPadding()) {
         Box(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().height(132.dp)
                 .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .72f), Color.Transparent))),

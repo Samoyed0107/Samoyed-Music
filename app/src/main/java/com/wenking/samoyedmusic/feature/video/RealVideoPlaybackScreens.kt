@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -290,6 +291,7 @@ fun RemoteFullscreenVideoPlaybackScreen(
     showPlaybackQualityControl: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    VideoFullscreenWindowEffect()
     DisposableEffect(owner) {
         owner.enterFullscreen()
         onDispose { owner.enterSingle() }
@@ -493,7 +495,10 @@ internal fun RemoteVideoMetadataActions(
             }
         }
         val actions: @Composable () -> Unit = {
-            Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+            ) {
                 VideoMetadataPillAction(
                     label = favoriteLabel ?: if (isFavorite) "已收藏" else "收藏",
                     contentDescription = favoriteLabel ?: if (isFavorite) "已收藏视频" else "收藏视频",

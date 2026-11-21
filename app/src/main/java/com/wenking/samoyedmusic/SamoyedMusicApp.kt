@@ -927,12 +927,14 @@ fun SamoyedMusicApp(
     // surface and inset contract; no global edge-to-edge layout rewrite.
     val playerPageVisible = currentRoute == AppDestination.FullPlayer.route ||
         currentRoute == AppDestination.ImmersiveLyrics.route
+    val fullscreenVideoPageVisible = currentRoute == AppDestination.RemoteFullscreenVideoPlayback.route ||
+        currentRoute == AppDestination.DownloadedFullscreenVideoPlayback.route
     val applePlayerChrome = remember(currentRoute, context.applicationContext) {
         playerPageVisible && PlayerAppearancePreferenceStore(context.applicationContext).read() ==
             PlayerAppearance.AppleMusic
     }
     SideEffect {
-        (context as? Activity)?.let { activity ->
+        (context as? Activity)?.takeUnless { fullscreenVideoPageVisible }?.let { activity ->
             val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
             controller.isAppearanceLightStatusBars = !applePlayerChrome
             controller.isAppearanceLightNavigationBars = !applePlayerChrome
@@ -1538,7 +1540,7 @@ fun SamoyedMusicApp(
                 // system status bar. Each player presentation protects its own
                 // interactive controls with safeDrawingPadding instead; all other
                 // destinations retain the existing conservative root insets.
-                modifier = if (playerPageVisible) Modifier.fillMaxSize()
+                modifier = if (shouldDrawContentEdgeToEdge(currentRoute)) Modifier.fillMaxSize()
                     else Modifier.safeDrawingPadding(),
                 containerColor = if (applePlayerChrome) Color.Transparent else KcpTheme.colors.background,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -2422,6 +2424,11 @@ private fun NewPlaylistContext.AddToPlaylist.isCurrentForPlaylistCreate(
     authority.accountIdentity == current.accountIdentity &&
     authority.sessionGeneration == current.sessionGeneration &&
     authority.sessionNamespace == current.sessionNamespace
+
+internal fun shouldDrawContentEdgeToEdge(currentRoute: String?): Boolean =
+    currentRoute == AppDestination.FullPlayer.route || currentRoute == AppDestination.ImmersiveLyrics.route ||
+        currentRoute == AppDestination.RemoteFullscreenVideoPlayback.route ||
+        currentRoute == AppDestination.DownloadedFullscreenVideoPlayback.route
 
 internal fun shouldShowMiniPlayer(
     currentRoute: String?,

@@ -2,7 +2,10 @@ package com.wenking.samoyedmusic.feature.player
 
 import java.io.File
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
+import com.wenking.samoyedmusic.shouldDrawContentEdgeToEdge
+import com.wenking.samoyedmusic.core.navigation.AppDestination
 
 /**
  * Guards the player-only window inset split. This is a source contract test,
@@ -17,13 +20,16 @@ class PlayerEdgeToEdgeContractTest {
         assertTrue(source("MainActivity.kt").contains("enableEdgeToEdge()"))
     }
 
-    @Test fun onlyPlayerDestinationsDrawBehindSystemBars() {
-        val app = source("SamoyedMusicApp.kt")
-        assertTrue(app.contains("currentRoute == AppDestination.FullPlayer.route"))
-        assertTrue(app.contains("currentRoute == AppDestination.ImmersiveLyrics.route"))
-        assertTrue(app.contains("modifier = if (playerPageVisible) Modifier.fillMaxSize()"))
-        assertTrue(app.contains("else Modifier.safeDrawingPadding()"))
-        assertTrue(app.contains("isAppearanceLightStatusBars = !applePlayerChrome"))
+    @Test fun onlyAudioPlayersAndRealFullscreenVideoDrawBehindSystemBars() {
+        for (destination in listOf(AppDestination.FullPlayer, AppDestination.ImmersiveLyrics,
+            AppDestination.RemoteFullscreenVideoPlayback, AppDestination.DownloadedFullscreenVideoPlayback)) {
+            assertTrue(destination.route, shouldDrawContentEdgeToEdge(destination.route))
+        }
+        for (destination in listOf(AppDestination.Library, AppDestination.Search, AppDestination.ArtistDetail,
+            AppDestination.AlbumDetail, AppDestination.RemoteVideoPlayback, AppDestination.DownloadedVideoPlayback)) {
+            assertFalse(destination.route, shouldDrawContentEdgeToEdge(destination.route))
+        }
+        assertFalse(shouldDrawContentEdgeToEdge(null))
     }
 
     @Test fun nativeAndAppleKeepInteractiveContentInsideSafeInsets() {

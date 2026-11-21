@@ -104,6 +104,7 @@ fun DownloadedFullscreenVideoPlaybackScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    VideoFullscreenWindowEffect()
     LaunchedEffect(operationId, owner) {
         if (operationId != null && owner.state.downloadedOperationId != operationId) {
             owner.openDownloaded(DownloadedVideoPlaybackRequest(operationId))
