@@ -22,9 +22,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpSpacing
@@ -328,11 +330,12 @@ fun LocalDownloadScreen(
     )
 
     BoxWithConstraints(modifier.fillMaxSize()) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
         val presentation = collectionAdaptiveSurfacePresentation(maxWidth.value.toInt())
         val sortPresentation = collectionPickerPresentation(maxWidth.value.toInt())
         val songColumnPolicy = canonicalResponsiveSongColumnPolicy(maxWidth.value)
         LocalBackground(Modifier.fillMaxSize())
-        KcpPage(contentLane = KcpContentLane.Library) {
+        KcpPage(contentLane = KcpContentLane.Library, compactHorizontalPadding = if (isPhone) 0.dp else null) {
             val permissionRecovery = if (selectedSection == LocalDownloadSection.Local) {
                 localPermissionRecoveryPresentation(
                     tracks = externalLibrary.externalTracks,
@@ -354,8 +357,9 @@ fun LocalDownloadScreen(
                     onMore = if (selectedSection == LocalDownloadSection.Local) {
                         { pageMoreExpanded = true }
                     } else null,
+                    isPhone = isPhone,
                 )
-                Spacer(Modifier.height(KcpSpacing.sm))
+                Spacer(Modifier.height(if (isPhone) 2.dp else KcpSpacing.sm))
                 permissionRecovery?.let { presentation ->
                     LocalPermissionRecoveryBanner(
                         presentation = presentation,
@@ -365,8 +369,9 @@ fun LocalDownloadScreen(
                                 LocalPermissionRecoveryAction.OpenSettings -> onOpenLocalAudioSettings()
                             }
                         },
+                        modifier = if (isPhone) Modifier.padding(horizontal = CompactPageVisualPolicy.PhoneHorizontalPadding) else Modifier,
                     )
-                    Spacer(Modifier.height(KcpSpacing.sm))
+                    Spacer(Modifier.height(if (isPhone) 4.dp else KcpSpacing.sm))
                 }
             }
             val categoryTabs: @Composable () -> Unit = {
@@ -381,12 +386,14 @@ fun LocalDownloadScreen(
                     modifier = Modifier.fillMaxWidth(),
                     centered = true,
                 )
-                Spacer(Modifier.height(KcpSpacing.xs))
+                if (!isPhone) Spacer(Modifier.height(KcpSpacing.xs))
             }
             val footer: (@Composable () -> Unit)? = if (selectedSection == LocalDownloadSection.Local) {
                 {
                     Spacer(Modifier.height(KcpSpacing.xs))
-                    LocalScanEntry(::startScan)
+                    Box(Modifier.fillMaxWidth().padding(horizontal = if (isPhone) 4.dp else 0.dp)) {
+                        LocalScanEntry(::startScan, isPhone = isPhone)
+                    }
                 }
             } else {
                 null
@@ -402,6 +409,7 @@ fun LocalDownloadScreen(
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     key = { availableCategories[it].name },
                 ) { page ->
+            val pageModifier = Modifier.fillMaxSize().then(if (isPhone) Modifier else Modifier.padding(vertical = KcpSpacing.xs))
             when (availableCategories[page]) {
                 LocalMediaCategory.Songs -> LocalSongsContent(
                         tracks = visibleTracks,
@@ -465,7 +473,7 @@ fun LocalDownloadScreen(
                     categoryTabs = {},
                     footer = footer,
                     columnPolicy = songColumnPolicy,
-                    modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
+                    modifier = pageModifier,
                 )
                 LocalMediaCategory.Artists -> LocalArtistsBrowse(
                     artists = groupLocalArtists(localTracks),
@@ -473,7 +481,7 @@ fun LocalDownloadScreen(
                     header = {},
                     categoryTabs = {},
                     footer = footer,
-                    modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
+                    modifier = pageModifier,
                 )
                 LocalMediaCategory.Albums -> LocalAlbumsBrowse(
                     albums = groupLocalAlbums(localTracks),
@@ -481,7 +489,7 @@ fun LocalDownloadScreen(
                     header = {},
                     categoryTabs = {},
                     footer = footer,
-                    modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
+                    modifier = pageModifier,
                 )
                 LocalMediaCategory.Videos -> DownloadedVideosContent(
                     state = downloadedVideoLibraryState,
@@ -491,7 +499,7 @@ fun LocalDownloadScreen(
                     onCancel = onVideoDownloadCancel,
                     header = {},
                     categoryTabs = {},
-                    modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs),
+                    modifier = pageModifier,
                 )
             }
                 }
@@ -577,12 +585,25 @@ private fun LocalSongsContent(
     columnPolicy: CanonicalSongColumnPolicy,
     modifier: Modifier = Modifier,
 ) {
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
     val trackIds = remember(tracks) { tracks.map(LocalDownloadTrack::id) }
     val playbackEntries = remember(tracks) {
         tracks.filter(LocalDownloadTrack::isPlaybackEligible).map(LocalDownloadTrack::asPlaybackQueueEntry)
     }
     Column(modifier.fillMaxWidth()) {
-        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(
+                start = if (isPhone) 12.dp else 0.dp,
+                end = if (isPhone) 12.dp else 0.dp,
+                top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
+                bottom = when {
+                    selectionState.isActive -> KcpSpacing.sm
+                    isPhone -> CompactPageVisualPolicy.PhoneBottomContentInset
+                    else -> 84.dp
+                },
+            ),
+        ) {
             item("local-header") { header() }
             stickyHeader("local-song-controls") {
                 Column(Modifier.fillMaxWidth()) {
@@ -592,6 +613,10 @@ private fun LocalSongsContent(
                 state = searchState,
                 onQueryChange = { onSearchStateChange(searchState.updateQuery(it)) },
                 onCancel = { onSearchStateChange(searchState.cancel()) },
+                modifier = Modifier.padding(
+                    horizontal = if (isPhone) 4.dp else 0.dp,
+                    vertical = if (isPhone) 4.dp else 0.dp,
+                ),
             )
 
                         selectionState.isActive -> LibrarySelectionHeader(
@@ -604,6 +629,10 @@ private fun LocalSongsContent(
                     )
                 },
                 onDone = { onSelectionStateChange(selectionState.exit()) },
+                modifier = Modifier.padding(
+                    horizontal = if (isPhone) 4.dp else 0.dp,
+                    vertical = if (isPhone) 4.dp else 0.dp,
+                ),
             )
 
                         else -> PadSongListToolbar(
@@ -613,6 +642,7 @@ private fun LocalSongsContent(
                 onSortClick = { onSortExpandedChange(!sortExpanded) },
                 onManageClick = { onSelectionStateChange(selectionState.enter()) },
                 sortExpanded = sortExpanded,
+                modifier = Modifier.padding(horizontal = if (isPhone) 4.dp else 0.dp),
                 sortPickerContent = {
                     LibrarySortPicker(
                         expanded = sortExpanded,
@@ -625,7 +655,7 @@ private fun LocalSongsContent(
                 },
                         )
                     }
-                    if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) PadSongTableHeader()
+                    if (!isPhone) PadSongTableHeader()
                 }
             }
             if (activeDownloads.isNotEmpty()) {
@@ -718,7 +748,12 @@ private fun LazyListScope.localTrackRows(
                         ),
                         onRowPlayback = { onPlayTrack(track) },
                         onOverflow = { anchor -> onTrackOverflow(track, anchor) },
-                        artwork = { LocalArtwork(track) },
+                        artwork = {
+                            LocalArtwork(
+                                track = track,
+                                size = if (LocalConfiguration.current.screenWidthDp.dp < 600.dp) 48.dp else LibraryDensity.songArtworkSize,
+                            )
+                        },
                         titleTrailing = {
                             if (columnPolicy.showQualityInTitle) LibraryQualityBadge(track.quality)
                             if (track is LocalExternalTrack && !track.isPlayable) {
@@ -861,8 +896,13 @@ private fun DownloadedVideosContent(
     categoryTabs: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(
+            top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
+            bottom = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
     ) {
         item("local-header") { header() }
@@ -871,42 +911,73 @@ private fun DownloadedVideosContent(
         }
         when (state) {
             VideoDownloadLibraryState.Loading -> item("download-video-loading") {
-                DownloadedVideoLibraryMessage("正在读取已下载视频…")
+                DownloadedVideoLibraryMessage("正在读取已下载视频…", isPhone = isPhone)
             }
             VideoDownloadLibraryState.Empty -> item("download-video-empty") {
-                DownloadedVideoLibraryMessage("暂无已下载视频")
+                DownloadedVideoLibraryMessage("暂无已下载视频", isPhone = isPhone)
             }
             is VideoDownloadLibraryState.RepositoryError -> item("download-video-error") {
-                DownloadedVideoLibraryMessage("已下载视频列表读取失败")
+                DownloadedVideoLibraryMessage("已下载视频列表读取失败", isPhone = isPhone)
             }
             is VideoDownloadLibraryState.Content -> {
                 if (state.activeRows.isNotEmpty()) {
-                    item("download-video-active-heading") { DownloadedVideoLibraryMessage("正在下载") }
+                    item("download-video-active-heading") {
+                        DownloadedVideoLibraryMessage("正在下载", isPhone = isPhone)
+                    }
                     items(state.activeRows, key = { "active:${it.operationId.value}" }) { item ->
-                        ActiveVideoDownloadRow(item, onPause, onResume, onCancel)
+                        ActiveVideoDownloadRow(item, onPause, onResume, onCancel, isPhone = isPhone)
                     }
                 }
                 if (state.rows.isNotEmpty()) {
-                    item("download-video-completed-heading") { DownloadedVideoLibraryMessage("已下载") }
-                    item("download-video-count") { LibraryBrowseCount("${state.rows.size}个视频") }
+                    item("download-video-completed-heading") {
+                        DownloadedVideoLibraryMessage("已下载", isPhone = isPhone)
+                    }
+                    item("download-video-count") {
+                        LibraryBrowseCount(
+                            "${state.rows.size}个视频",
+                            modifier = Modifier.padding(horizontal = if (isPhone) 4.dp else 0.dp),
+                        )
+                    }
                 }
-                items(state.rows.chunked(4), key = { "videos:${it.first().operationId.value}" }) { row ->
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        row.forEach { video ->
-                            val presentation = remember(video) { downloadedVideoRowPresentation(video) }
-                            MvGridCard(
-                                title = presentation.title,
-                                subtitle = presentation.metadataLabel,
-                                durationText = null,
-                                artworkUrl = null,
-                                onClick = if (presentation.isPlayable) { { onVideoClick(video.operationId) } } else null,
-                                modifier = Modifier.weight(1f),
-                            )
+                if (isPhone) {
+                    items(state.rows.chunked(2), key = { "videos:${it.first().operationId.value}" }) { row ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = CompactPageVisualPolicy.PhoneHorizontalPadding),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            row.forEach { video ->
+                                val presentation = remember(video) { downloadedVideoRowPresentation(video) }
+                                MvGridCard(
+                                    title = presentation.title,
+                                    subtitle = presentation.metadataLabel,
+                                    durationText = null,
+                                    artworkUrl = null,
+                                    onClick = if (presentation.isPlayable) { { onVideoClick(video.operationId) } } else null,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
-                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                } else {
+                    items(state.rows.chunked(4), key = { "videos:${it.first().operationId.value}" }) { row ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            row.forEach { video ->
+                                val presentation = remember(video) { downloadedVideoRowPresentation(video) }
+                                MvGridCard(
+                                    title = presentation.title,
+                                    subtitle = presentation.metadataLabel,
+                                    durationText = null,
+                                    artworkUrl = null,
+                                    onClick = if (presentation.isPlayable) { { onVideoClick(video.operationId) } } else null,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
                     }
                 }
             }
@@ -921,6 +992,7 @@ private fun ActiveVideoDownloadRow(
     onPause: (VideoDownloadOperationId) -> Unit,
     onResume: (VideoDownloadOperationId) -> Unit,
     onCancel: (VideoDownloadOperationId) -> Unit,
+    isPhone: Boolean = false,
 ) {
     val phaseLabel = when (item.phase) {
         VideoDownloadAttemptPhase.Ready -> "等待下载"
@@ -942,7 +1014,10 @@ private fun ActiveVideoDownloadRow(
         else "${formatDownloadedVideoBytes(stored)} / ${formatDownloadedVideoBytes(total)}"
     }
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.xs),
+        Modifier.fillMaxWidth().padding(
+            horizontal = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else KcpSpacing.sm,
+            vertical = KcpSpacing.xs,
+        ),
         verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
     ) {
         Text(item.title, style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textPrimary)
@@ -1000,10 +1075,16 @@ private fun ActiveVideoDownloadRow(
 }
 
 @Composable
-private fun DownloadedVideoLibraryMessage(text: String) {
+private fun DownloadedVideoLibraryMessage(
+    text: String,
+    isPhone: Boolean = false,
+) {
     Text(
         text = text,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.md),
+        modifier = Modifier.fillMaxWidth().padding(
+            horizontal = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else KcpSpacing.sm,
+            vertical = KcpSpacing.md,
+        ),
         style = MaterialTheme.typography.bodyMedium,
         color = KcpTheme.colors.textSecondary,
     )
@@ -1082,7 +1163,7 @@ private fun LocalArtistsBrowse(
     categoryTabs: @Composable () -> Unit,
     footer: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
-) = LocalBrowseGrid(artists.size, header, categoryTabs, footer, modifier) { index, cardModifier ->
+) = LocalBrowseGrid(artists.size, header, categoryTabs, footer, modifier, phoneColumns = 3) { index, cardModifier ->
     val artist = artists[index]
     ArtistGridCard(
         name = artist.artist,
@@ -1101,7 +1182,7 @@ private fun LocalAlbumsBrowse(
     categoryTabs: @Composable () -> Unit,
     footer: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
-) = LocalBrowseGrid(albums.size, header, categoryTabs, footer, modifier) { index, cardModifier ->
+) = LocalBrowseGrid(albums.size, header, categoryTabs, footer, modifier, phoneColumns = 2) { index, cardModifier ->
     val album = albums[index]
     AlbumGridCard(
         title = album.album,
@@ -1119,23 +1200,41 @@ private fun LocalBrowseGrid(
     categoryTabs: @Composable () -> Unit,
     footer: (@Composable () -> Unit)?,
     modifier: Modifier,
+    phoneColumns: Int = 2,
     item: @Composable (Int, Modifier) -> Unit,
 ) {
-    LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
+    val columns = if (isPhone) phoneColumns else 5
+    val rowHorizontalPadding = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else 24.dp
+    val gridSpacing = if (isPhone) 12.dp else 16.dp
+    LazyColumn(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(
+            top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
+            bottom = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(gridSpacing),
+    ) {
         item("local-header") { header() }
         stickyHeader("local-categories") {
             Box(Modifier.fillMaxWidth()) { categoryTabs() }
         }
-        items((0 until itemCount).chunked(5)) { indices ->
+        items((0 until itemCount).chunked(columns)) { indices ->
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                Modifier.fillMaxWidth().padding(horizontal = rowHorizontalPadding),
+                horizontalArrangement = Arrangement.spacedBy(gridSpacing),
             ) {
                 indices.forEach { index -> item(index, Modifier.weight(1f)) }
-                repeat(5 - indices.size) { Spacer(Modifier.weight(1f)) }
+                repeat(columns - indices.size) { Spacer(Modifier.weight(1f)) }
             }
         }
-        footer?.let { footerContent -> item("local-footer") { footerContent() } }
+        footer?.let { footerContent ->
+            item("local-footer") {
+                Box(Modifier.fillMaxWidth().padding(horizontal = if (isPhone) 12.dp else 0.dp)) {
+                    footerContent()
+                }
+            }
+        }
     }
 }
 

@@ -29,18 +29,40 @@ internal fun LocalHeader(
     onSectionSelected: (LocalDownloadSection) -> Unit,
     onBack: () -> Unit,
     onMore: (() -> Unit)?,
+    isPhone: Boolean = false,
 ) {
-    Box(Modifier.fillMaxWidth().height(LibraryDensity.topUtilityHeight)) {
-        LibraryCircleAction(LibraryIconGraphic.Back, "返回我的", onBack, Modifier.align(Alignment.CenterStart))
-        PadLibrarySegmentedControl(
-            LocalDownloadSection.entries,
-            selectedSection,
-            LocalDownloadSection::label,
-            onSectionSelected,
-            Modifier.align(Alignment.Center),
-        )
-        if (onMore != null) {
-            LibraryCircleAction(LibraryIconGraphic.More, "本地音乐更多操作", onMore, Modifier.align(Alignment.CenterEnd))
+    if (isPhone) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp),
+        ) {
+            LibraryCircleAction(LibraryIconGraphic.Back, "返回我的", onBack, Modifier.align(Alignment.CenterStart))
+            PadLibrarySegmentedControl(
+                LocalDownloadSection.entries,
+                selectedSection,
+                LocalDownloadSection::label,
+                onSectionSelected,
+                Modifier.align(Alignment.Center).padding(horizontal = 52.dp),
+            )
+            if (onMore != null) {
+                LibraryCircleAction(LibraryIconGraphic.More, "本地音乐更多操作", onMore, Modifier.align(Alignment.CenterEnd))
+            }
+        }
+    } else {
+        Box(Modifier.fillMaxWidth().height(LibraryDensity.topUtilityHeight)) {
+            LibraryCircleAction(LibraryIconGraphic.Back, "返回我的", onBack, Modifier.align(Alignment.CenterStart))
+            PadLibrarySegmentedControl(
+                LocalDownloadSection.entries,
+                selectedSection,
+                LocalDownloadSection::label,
+                onSectionSelected,
+                Modifier.align(Alignment.Center),
+            )
+            if (onMore != null) {
+                LibraryCircleAction(LibraryIconGraphic.More, "本地音乐更多操作", onMore, Modifier.align(Alignment.CenterEnd))
+            }
         }
     }
 }
@@ -55,7 +77,10 @@ internal fun LocalBackground(modifier: Modifier = Modifier) {
 }
 
 @Composable
-internal fun LocalArtwork(track: LocalDownloadTrack) {
+internal fun LocalArtwork(
+    track: LocalDownloadTrack,
+    size: androidx.compose.ui.unit.Dp = LibraryDensity.songArtworkSize,
+) {
     val colors = when (track.artworkStyle) {
         LocalArtworkStyle.Autumn -> listOf(Color(0xFFF6C96E), Color(0xFFD77948), Color(0xFF87A264))
         LocalArtworkStyle.Concert -> listOf(Color(0xFF172350), Color(0xFF8B315E), Color(0xFFF58A49))
@@ -64,7 +89,7 @@ internal fun LocalArtwork(track: LocalDownloadTrack) {
         LocalArtworkStyle.Missing -> listOf(Color(0xFFE6F1FF), Color(0xFFDDE8F8), Color(0xFFF3F7FC))
     }
     Box(
-        Modifier.size(LibraryDensity.songArtworkSize).clip(RoundedCornerShape(KcpRadii.sm))
+        Modifier.size(size).clip(RoundedCornerShape(KcpRadii.sm))
             .background(Brush.linearGradient(colors)),
         contentAlignment = Alignment.Center,
     ) {
@@ -78,15 +103,24 @@ internal fun LocalArtwork(track: LocalDownloadTrack) {
 }
 
 @Composable
-internal fun LocalScanEntry(onScanSongs: () -> Unit) {
+internal fun LocalScanEntry(
+    onScanSongs: () -> Unit,
+    isPhone: Boolean = false,
+) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
         KcpGlassSurface(
             level = GlassLevel.Level1,
             shape = RoundedCornerShape(KcpRadii.md),
-            modifier = Modifier.widthIn(max = 560.dp).height(52.dp),
+            modifier = Modifier.then(
+                if (isPhone) Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                else Modifier.widthIn(max = 560.dp).heightIn(min = 52.dp),
+            ),
         ) {
             Row(
-                Modifier.fillMaxSize().padding(horizontal = KcpSpacing.md),
+                Modifier.fillMaxWidth().padding(
+                    horizontal = if (isPhone) 12.dp else KcpSpacing.md,
+                    vertical = if (isPhone) 8.dp else 6.dp,
+                ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
             ) {
