@@ -62,6 +62,8 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
@@ -71,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpContentLane
@@ -96,6 +99,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryEmptyState
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.library.components.LibraryListToolbar
 import com.wenking.samoyedmusic.feature.library.components.LibraryCollectionRemovalConfirmation
+import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
 import com.wenking.samoyedmusic.feature.library.components.LibrarySegmentedControl
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
@@ -241,9 +245,31 @@ fun PrivateMusicCloudScreen(
     LaunchedEffect(deleteAuthBinding) {
         pendingDelete = retainCurrentCloudDeleteConfirmation(pendingDelete, deleteAuthBinding)
     }
-    KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
-        Column(Modifier.fillMaxSize().background(Color(0xFFF8FCFF)).padding(vertical = KcpSpacing.xs)) {
-            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
+    KcpPage(
+        modifier = modifier,
+        contentLane = KcpContentLane.Library,
+        compactHorizontalPadding = if (isPhone) 0.dp else null,
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xFFF8FCFF))
+                .then(if (isPhone) Modifier else Modifier.padding(vertical = KcpSpacing.xs)),
+        ) {
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(
+                    start = if (isPhone) 12.dp else 0.dp,
+                    end = if (isPhone) 12.dp else 0.dp,
+                    top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
+                    bottom = when {
+                        selection.isActive -> KcpSpacing.sm
+                        isPhone -> CompactPageVisualPolicy.PhoneBottomContentInset
+                        else -> 84.dp
+                    },
+                ),
+            ) {
                 item("cloud-header") {
                     CloudHeader(
                         title = "私人音乐云盘",
@@ -252,22 +278,30 @@ fun PrivateMusicCloudScreen(
                         onSearch = if (sessionState == AccountSessionState.LoggedIn) onSearch else null,
                     )
                 }
-                item("cloud-header-gap") { Spacer(Modifier.height(KcpSpacing.md)) }
-                item("cloud-capacity") { CloudCapacityCard(capacityState, onRetry) }
-                item("cloud-capacity-gap") { Spacer(Modifier.height(KcpSpacing.sm)) }
+                item("cloud-header-gap") { Spacer(Modifier.height(if (isPhone) 8.dp else KcpSpacing.md)) }
+                item("cloud-capacity") {
+                    Box(Modifier.padding(horizontal = if (isPhone) 4.dp else 0.dp)) {
+                        CloudCapacityCard(capacityState, onRetry)
+                    }
+                }
+                item("cloud-capacity-gap") { Spacer(Modifier.height(if (isPhone) 6.dp else KcpSpacing.sm)) }
                 if (uploadTasks.any {
                         it.phase != com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Succeeded &&
                             it.phase != com.wenking.samoyedmusic.feature.cloud.provider.CloudUploadPhase.Cancelled
                     }
                 ) {
                     item("cloud-upload-status") {
-                        CloudUploadStatusSurface(uploadTasks = uploadTasks, onOpen = onUploads)
+                        Box(Modifier.padding(horizontal = if (isPhone) 4.dp else 0.dp)) {
+                            CloudUploadStatusSurface(uploadTasks = uploadTasks, onOpen = onUploads)
+                        }
                     }
                     item("cloud-upload-status-gap") { Spacer(Modifier.height(KcpSpacing.sm)) }
                 }
                 if (writeState !is CloudWriteState.Idle) {
                     item("cloud-write-status") {
-                        CloudDeleteStatus(writeState = writeState, onRefresh = onRetry)
+                        Box(Modifier.padding(horizontal = if (isPhone) 4.dp else 0.dp)) {
+                            CloudDeleteStatus(writeState = writeState, onRefresh = onRetry)
+                        }
                     }
                     item("cloud-write-status-gap") { Spacer(Modifier.height(KcpSpacing.sm)) }
                 }
@@ -298,7 +332,12 @@ fun PrivateMusicCloudScreen(
                     }
                     is CloudReadState.Content -> {
                         stickyHeader("cloud-toolbar") {
-                            Column(Modifier.background(Color(0xFFF8FCFF))) {
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFFF8FCFF))
+                                    .padding(horizontal = if (isPhone) 4.dp else 0.dp),
+                            ) {
                                 if (selection.isActive) {
                                     LibrarySelectionHeader(
                                         selectedCount = selection.selectedCount,
@@ -469,7 +508,15 @@ fun CloudSearchScreen(
     }
     val results = cloudReadSearchResults(query, state)
 
-    KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
+    KcpPage(
+        modifier = modifier,
+        contentLane = KcpContentLane.Library,
+        compactHorizontalPadding = if (LocalConfiguration.current.screenWidthDp.dp < 600.dp) {
+            CompactPageVisualPolicy.PhoneHorizontalPadding
+        } else {
+            null
+        },
+    ) {
         Column(Modifier.fillMaxSize().background(Color(0xFFF8FCFF)).padding(vertical = KcpSpacing.xs)) {
             CloudHeader("云盘搜索", "搜索当前真实云盘内容", onBack, onSearch = null, backContentDescription = "返回云盘")
             Spacer(Modifier.height(KcpSpacing.md))
@@ -590,7 +637,15 @@ fun CloudUploadPickerScreen(
         pickerStateOwner.cancelUploadPicker()
         onCancel()
     }
-    KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
+    KcpPage(
+        modifier = modifier,
+        contentLane = KcpContentLane.Library,
+        compactHorizontalPadding = if (LocalConfiguration.current.screenWidthDp.dp < 600.dp) {
+            CompactPageVisualPolicy.PhoneHorizontalPadding
+        } else {
+            null
+        },
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -815,7 +870,15 @@ fun CloudUploadManagerScreen(
         CloudUploadFilterTab.Completed to completed,
     )
 
-    KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
+    KcpPage(
+        modifier = modifier,
+        contentLane = KcpContentLane.Library,
+        compactHorizontalPadding = if (LocalConfiguration.current.screenWidthDp.dp < 600.dp) {
+            CompactPageVisualPolicy.PhoneHorizontalPadding
+        } else {
+            null
+        },
+    ) {
         Column(Modifier.fillMaxSize().background(Color(0xFFF8FCFF)).padding(vertical = KcpSpacing.xs)) {
             CloudHeader(
                 "上传管理",
@@ -1101,18 +1164,51 @@ private fun CloudHeader(
     onSearch: (() -> Unit)?,
     backContentDescription: String = "返回我的",
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = KcpSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-
-    ) {
-        LibraryCircleAction(LibraryIconGraphic.Back, backContentDescription, onBack)
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.headlineMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = KcpTheme.colors.textSecondary)
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
+    if (isPhone) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            LibraryCircleAction(LibraryIconGraphic.Back, backContentDescription, onBack)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = KcpTheme.colors.textPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = KcpTheme.colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            onSearch?.let {
+                LibraryCircleAction(LibraryIconGraphic.Search, "搜索私人音乐云盘", it)
+            }
         }
-        onSearch?.let {
-            LibraryCircleAction(LibraryIconGraphic.Search, "搜索私人音乐云盘", it)
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = KcpSpacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LibraryCircleAction(LibraryIconGraphic.Back, backContentDescription, onBack)
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.headlineMedium, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = KcpTheme.colors.textSecondary)
+            }
+            onSearch?.let {
+                LibraryCircleAction(LibraryIconGraphic.Search, "搜索私人音乐云盘", it)
+            }
         }
     }
 }
@@ -1138,11 +1234,74 @@ internal fun cloudCapacityHeaderSubtitle(
 }
 
 @Composable
+private fun CloudCapacityTitleAndValueLayout(
+    isPhone: Boolean,
+    title: @Composable () -> Unit,
+    value: @Composable () -> Unit,
+) {
+    if (!isPhone) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            title()
+            value()
+        }
+    } else {
+        Layout(
+            modifier = Modifier.fillMaxWidth(),
+            content = {
+                title()
+                value()
+            },
+        ) { measurables, constraints ->
+            val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+            val titlePlaceable = measurables[0].measure(looseConstraints)
+            val valuePlaceable = measurables[1].measure(looseConstraints)
+            val gapPx = 8.dp.roundToPx()
+            val verticalGapPx = 4.dp.roundToPx()
+            val layoutWidth = if (constraints.hasBoundedWidth) {
+                constraints.maxWidth
+            } else {
+                (titlePlaceable.width + gapPx + valuePlaceable.width).coerceAtLeast(constraints.minWidth)
+            }
+            val singleRow = titlePlaceable.width + gapPx + valuePlaceable.width <= layoutWidth
+            val layoutHeight = if (singleRow) {
+                maxOf(titlePlaceable.height, valuePlaceable.height)
+            } else {
+                titlePlaceable.height + verticalGapPx + valuePlaceable.height
+            }
+            layout(layoutWidth, layoutHeight) {
+                if (singleRow) {
+                    titlePlaceable.placeRelative(
+                        x = 0,
+                        y = (layoutHeight - titlePlaceable.height) / 2,
+                    )
+                    valuePlaceable.placeRelative(
+                        x = layoutWidth - valuePlaceable.width,
+                        y = (layoutHeight - valuePlaceable.height) / 2,
+                    )
+                } else {
+                    titlePlaceable.placeRelative(x = 0, y = 0)
+                    valuePlaceable.placeRelative(
+                        x = 0,
+                        y = titlePlaceable.height + verticalGapPx,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CloudCapacityCard(
     state: CloudCapacityState,
     onRetry: () -> Unit,
 ) {
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
     val cardShape = RoundedCornerShape(20.dp)
+    val iconBoxCorner = RoundedCornerShape(if (isPhone) 14.dp else 16.dp)
     KcpGlassSurface(
         level = GlassLevel.Level1,
         shape = cardShape,
@@ -1153,18 +1312,21 @@ private fun CloudCapacityCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 18.dp),
+                .padding(
+                    horizontal = if (isPhone) 16.dp else 24.dp,
+                    vertical = if (isPhone) 14.dp else 18.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .size(if (isPhone) 44.dp else 52.dp)
+                    .clip(iconBoxCorner)
                     .background(Color(0x1F00A8FF))
-                    .border(1.dp, Color(0x4D00A8FF), RoundedCornerShape(16.dp)),
+                    .border(1.dp, Color(0x4D00A8FF), iconBoxCorner),
                 contentAlignment = Alignment.Center,
             ) {
-                Canvas(modifier = Modifier.size(28.dp)) {
+                Canvas(modifier = Modifier.size(if (isPhone) 24.dp else 28.dp)) {
                     val strokeWidth = 2.4.dp.toPx()
                     val w = size.width
                     val h = size.height
@@ -1190,34 +1352,35 @@ private fun CloudCapacityCard(
                     )
                 }
             }
-            Spacer(Modifier.width(20.dp))
+            Spacer(Modifier.width(if (isPhone) 14.dp else 20.dp))
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isPhone) 6.dp else 8.dp),
             ) {
                 when (state) {
                     is CloudCapacityState.Available -> {
                         val snapshot = state.snapshot
                         val used = requireNotNull(snapshot.usedBytes)
                         val total = requireNotNull(snapshot.totalBytes)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "云盘容量",
-                                color = Color(0xFF0F172A),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                            )
-                            Text(
-                                "已使用 ${formatCloudBytes(used)} / ${formatCloudBytes(total)}",
-                                color = Color(0xFF00A8FF),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                            )
-                        }
+                        CloudCapacityTitleAndValueLayout(
+                            isPhone = isPhone,
+                            title = {
+                                Text(
+                                    "云盘容量",
+                                    color = Color(0xFF0F172A),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                )
+                            },
+                            value = {
+                                Text(
+                                    "已使用 ${formatCloudBytes(used)} / ${formatCloudBytes(total)}",
+                                    color = Color(0xFF00A8FF),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                )
+                            },
+                        )
                         snapshot.usageFraction?.let { fraction ->
                             LinearProgressIndicator(
                                 progress = { fraction },
@@ -1238,29 +1401,30 @@ private fun CloudCapacityCard(
                         }
                     }
                     is CloudCapacityState.Partial -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "云盘容量",
-                                color = Color(0xFF0F172A),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                            )
-                            val usageText = state.snapshot.usedBytes?.let {
-                                "已使用 ${formatCloudBytes(it)}"
-                            } ?: state.snapshot.totalBytes?.let {
-                                "总容量 ${formatCloudBytes(it)}"
-                            } ?: "容量信息暂不可用"
-                            Text(
-                                usageText,
-                                color = Color(0xFF00A8FF),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                            )
-                        }
+                        val usageText = state.snapshot.usedBytes?.let {
+                            "已使用 ${formatCloudBytes(it)}"
+                        } ?: state.snapshot.totalBytes?.let {
+                            "总容量 ${formatCloudBytes(it)}"
+                        } ?: "容量信息暂不可用"
+                        CloudCapacityTitleAndValueLayout(
+                            isPhone = isPhone,
+                            title = {
+                                Text(
+                                    "云盘容量",
+                                    color = Color(0xFF0F172A),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                )
+                            },
+                            value = {
+                                Text(
+                                    usageText,
+                                    color = Color(0xFF00A8FF),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                )
+                            },
+                        )
                         Text(
                             if (state.snapshot.totalBytes == null) "总容量暂不可用" else "已使用容量暂不可用",
                             color = Color(0xFF64748B),
@@ -1268,23 +1432,24 @@ private fun CloudCapacityCard(
                         )
                     }
                     is CloudCapacityState.Loading -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "云盘容量",
-                                color = Color(0xFF0F172A),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                            )
-                            Text(
-                                "正在读取 Provider 容量信息",
-                                color = Color(0xFF64748B),
-                                fontSize = 14.sp,
-                            )
-                        }
+                        CloudCapacityTitleAndValueLayout(
+                            isPhone = isPhone,
+                            title = {
+                                Text(
+                                    "云盘容量",
+                                    color = Color(0xFF0F172A),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                )
+                            },
+                            value = {
+                                Text(
+                                    "正在读取 Provider 容量信息",
+                                    color = Color(0xFF64748B),
+                                    fontSize = 14.sp,
+                                )
+                            },
+                        )
                         LinearProgressIndicator(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1295,23 +1460,24 @@ private fun CloudCapacityCard(
                         )
                     }
                     else -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "云盘容量",
-                                color = Color(0xFF0F172A),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                            )
-                            Text(
-                                "容量信息暂不可用",
-                                color = Color(0xFF94A3B8),
-                                fontSize = 14.sp,
-                            )
-                        }
+                        CloudCapacityTitleAndValueLayout(
+                            isPhone = isPhone,
+                            title = {
+                                Text(
+                                    "云盘容量",
+                                    color = Color(0xFF0F172A),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp,
+                                )
+                            },
+                            value = {
+                                Text(
+                                    "容量信息暂不可用",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 14.sp,
+                                )
+                            },
+                        )
                         Text(
                             "当前没有可用于展示的可信 Provider 容量数据。",
                             color = Color(0xFF64748B),
@@ -1463,6 +1629,11 @@ private fun CloudProviderRow(
                 artworkUrl = metadataPresentation.artworkUrl,
                 stableIdentity = metadataPresentation.canonicalIdentityKey
                     ?: cloudMembershipPresentationKey(item.membershipId),
+                size = if (LocalConfiguration.current.screenWidthDp.dp < 600.dp) {
+                    48.dp
+                } else {
+                    LibraryDensity.songArtworkSize
+                },
             )
         },
         metadata = {
@@ -1571,7 +1742,9 @@ internal fun cloudProviderDurationLabel(item: CloudProviderItem): String =
 
 @Composable
 private fun CloudSongTableHeader() {
-    com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
+    if (LocalConfiguration.current.screenWidthDp >= CompactPageVisualPolicy.PhoneBreakpointDp) {
+        com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
+    }
 }
 
 @Composable
@@ -1867,11 +2040,12 @@ private fun CloudArtwork(
     title: String,
     artworkUrl: String? = null,
     stableIdentity: String = title,
+    size: androidx.compose.ui.unit.Dp = 44.dp,
 ) {
     val artworkModel = metadataArtworkModel(artworkUrl)
     val artworkIdentity = metadataArtworkIdentity(stableIdentity, artworkUrl)
     Box(
-        Modifier.size(44.dp).clip(RoundedCornerShape(KcpRadii.sm)).background(
+        Modifier.size(size).clip(RoundedCornerShape(KcpRadii.sm)).background(
             Brush.linearGradient(listOf(Color(0xFFDDF1FF), Color(0xFFDCDFFF), Color(0xFFFFE6F0))),
         ),
         contentAlignment = Alignment.Center,

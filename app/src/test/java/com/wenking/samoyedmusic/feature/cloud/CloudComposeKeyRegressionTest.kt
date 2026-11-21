@@ -2,10 +2,12 @@ package com.wenking.samoyedmusic.feature.cloud
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
@@ -93,7 +95,7 @@ class CloudComposeKeyRegressionTest {
     }
 
     @Test
-    fun cloudTableUsesAlbumSlotInsteadOfQualitySlot() {
+    fun cloudPadTableUsesCompactDurationAndOperationSlots() {
         composeRule.setContent {
             PrivateMusicCloudScreen(
                 sessionState = AccountSessionState.LoggedIn,
@@ -117,7 +119,12 @@ class CloudComposeKeyRegressionTest {
             )
         }
 
-        composeRule.onNodeWithText("专辑").fetchSemanticsNode()
+        // Cloud's capacity section precedes the LazyColumn's sticky song toolbar.
+        // Verify the existing Pad compact header after bringing it into composition.
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(4)
+        composeRule.onNodeWithText("时长").fetchSemanticsNode()
+        composeRule.onNodeWithText("操作").fetchSemanticsNode()
+        assertTrue(composeRule.onAllNodesWithText("专辑").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithText("音质").fetchSemanticsNodes().isEmpty())
     }
 

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,13 +34,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -167,10 +173,11 @@ fun LibraryListToolbar(
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val compact = maxWidth < 760.dp
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
         val primary: @Composable () -> Unit = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
+                horizontalArrangement = Arrangement.spacedBy(if (isPhone) 10.dp else KcpSpacing.lg),
             ) {
                 LibraryToolbarButton(
                     label = playAllLabel,
@@ -182,15 +189,17 @@ fun LibraryListToolbar(
                 )
                 Text(
                     text = "${songCount}首歌曲",
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = if (isPhone) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                     color = KcpTheme.colors.textSecondary,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
         val secondary: @Composable () -> Unit = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(if (isPhone) 4.dp else KcpSpacing.xs),
             ) {
                 actions.forEach { action ->
                     Box {
@@ -208,7 +217,52 @@ fun LibraryListToolbar(
             }
         }
 
-        if (compact) {
+        if (isPhone) {
+            Layout(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                content = {
+                    primary()
+                    secondary()
+                },
+            ) { measurables, constraints ->
+                val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+                val primaryPlaceable = measurables[0].measure(looseConstraints)
+                val secondaryPlaceable = measurables[1].measure(looseConstraints)
+                val gapPx = 8.dp.roundToPx()
+                val rowGapPx = 4.dp.roundToPx()
+                val layoutWidth = if (constraints.hasBoundedWidth) {
+                    constraints.maxWidth
+                } else {
+                    (primaryPlaceable.width + gapPx + secondaryPlaceable.width).coerceAtLeast(constraints.minWidth)
+                }
+                val singleRow = primaryPlaceable.width + gapPx + secondaryPlaceable.width <= layoutWidth
+                val layoutHeight = if (singleRow) {
+                    maxOf(primaryPlaceable.height, secondaryPlaceable.height)
+                } else {
+                    primaryPlaceable.height + rowGapPx + secondaryPlaceable.height
+                }
+                layout(layoutWidth, layoutHeight) {
+                    if (singleRow) {
+                        primaryPlaceable.placeRelative(
+                            x = 0,
+                            y = (layoutHeight - primaryPlaceable.height) / 2,
+                        )
+                        secondaryPlaceable.placeRelative(
+                            x = layoutWidth - secondaryPlaceable.width,
+                            y = (layoutHeight - secondaryPlaceable.height) / 2,
+                        )
+                    } else {
+                        primaryPlaceable.placeRelative(x = 0, y = 0)
+                        secondaryPlaceable.placeRelative(
+                            x = (layoutWidth - secondaryPlaceable.width).coerceAtLeast(0),
+                            y = primaryPlaceable.height + rowGapPx,
+                        )
+                    }
+                }
+            }
+        } else if (compact) {
             Column(verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
                 primary()
                 secondary()
@@ -239,6 +293,7 @@ private fun LibraryToolbarButton(
     showLabel: Boolean = true,
     raisedMaterial: Boolean = false,
 ) {
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
     val pillShape = RoundedCornerShape(KcpRadii.pill)
     val interactionSource = remember { MutableInteractionSource() }
     val interactionModifier = if (onClick != null) {
@@ -260,7 +315,10 @@ private fun LibraryToolbarButton(
     val rowContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier
-                .height(KcpDimensions.minimumTouchTarget)
+                .then(
+                    if (isPhone) Modifier.heightIn(min = 34.dp)
+                    else Modifier.height(KcpDimensions.minimumTouchTarget),
+                )
                 .then(if (raisedMaterial) Modifier else interactionModifier)
                 .then(
                     if (raisedMaterial) Modifier
@@ -269,14 +327,20 @@ private fun LibraryToolbarButton(
                         pillShape,
                     ),
                 )
-                .padding(horizontal = if (showLabel) KcpSpacing.sm else KcpSpacing.md),
+                .then(
+                    if (isPhone) {
+                        Modifier.padding(horizontal = if (emphasized) 12.dp else 8.dp, vertical = 4.dp)
+                    } else {
+                        Modifier.padding(horizontal = if (showLabel) KcpSpacing.sm else KcpSpacing.md)
+                    },
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
         ) {
             LibraryIcon(
                 graphic = graphic,
                 tint = if (emphasized) KcpTheme.colors.accent else KcpTheme.colors.textSecondary,
-                modifier = Modifier.size(19.dp),
+                modifier = Modifier.size(if (isPhone) 16.dp else 19.dp),
             )
             if (showLabel) {
                 Text(
@@ -284,6 +348,9 @@ private fun LibraryToolbarButton(
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (emphasized) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary,
                     fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
