@@ -24,6 +24,15 @@ internal fun interface AuthDeviceRegistrationPolicy {
 
     companion object {
         val RequireProviderRegistration = AuthDeviceRegistrationPolicy { _, _ -> false }
+        val StandardSession = AuthDeviceRegistrationPolicy { use, credential ->
+            credential?.protocolProfile == "kugou-standard-android" &&
+                credential.accountIdentity.provider == AccountProvider.KUGOU &&
+                use in setOf(
+                    AuthDeviceRegistrationUse.SmsLogin,
+                    AuthDeviceRegistrationUse.QrAuthorization,
+                    AuthDeviceRegistrationUse.RestoreValidation,
+                )
+        }
     }
 }
 

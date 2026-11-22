@@ -131,6 +131,8 @@ class ProductionAuthRuntime internal constructor(
             verificationCode: String,
         ): AuthGatewayResult<AccountCredentialEnvelope> =
             controller.loginBySms(phone, verificationCode).also { publishAndReconcileInteractiveAuth() }
+
+        override fun cancelSmsAttempt() = controller.cancelSmsAttempt()
     }
 
     private val restoreStarted = AtomicBoolean(false)
@@ -638,6 +640,7 @@ class ProductionAuthRuntimes private constructor(
                 gateway = standardGateway,
                 secureSessionValidator = KugouStandardSecureSessionValidator(standardGateway),
                 generationAuthority = SessionGenerationAuthority(namespace = KugouSessionNamespace.STANDARD),
+                deviceRegistrationPolicy = AuthDeviceRegistrationPolicy.StandardSession,
             )
             val liteController = ProductionAuthController(
                 installIdentityOwner = liteIdentityOwner,

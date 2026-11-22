@@ -22,7 +22,9 @@ import javax.crypto.spec.SecretKeySpec
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 import okio.ByteString.Companion.decodeBase64
 import okio.ByteString.Companion.toByteString
 
@@ -48,6 +50,8 @@ interface KugouAuthCrypto {
         get() = AuthCryptoWireAcceptance.Unresolved
 
     fun encryptLoginPayload(plaintextJson: String, clientTimeMillis: Long): KugouEncryptedLoginPayload
+    fun encryptSmsSendPayload(plaintextJson: String, clientTimeSeconds: Long): KugouEncryptedLoginPayload =
+        throw UnacceptedAuthProviderWireException("Standard V8 SMS send crypto is unavailable.")
     fun encryptDeviceRegistration(
         plaintextJson: String,
         accountIdentity: String?,
@@ -68,6 +72,9 @@ class JcaKugouAuthCrypto(
     private val loginTempKeyProvider: () -> String = { randomLowercaseAlphaNumeric(random, 16) },
     private val deviceAesKeyProvider: () -> String = { randomLowercaseAlphaNumeric(random, 6) },
     private val gson: Gson = AUTH_WIRE_GSON,
+    private val smsSendSeedProvider: () -> String = {
+        ByteArray(16).also(random::nextBytes).toByteString().hex().uppercase()
+    },
 ) : KugouAuthCrypto {
     private val publicKey: PublicKey = KeyFactory.getInstance("RSA").generatePublic(
         X509EncodedKeySpec(
@@ -82,11 +89,28 @@ class JcaKugouAuthCrypto(
         clientTimeMillis: Long,
     ): KugouEncryptedLoginPayload {
         val tempKey = loginTempKeyProvider().also(::requireLoginTempKey)
+        return encryptExchangePayload(plaintextJson, clientTimeMillis, tempKey)
+    }
+
+    override fun encryptSmsSendPayload(
+        plaintextJson: String,
+        clientTimeSeconds: Long,
+    ): KugouEncryptedLoginPayload {
+        // Native V8 exchange uses a 16-byte random seed represented as 32 uppercase hex digits.
+        val seed = smsSendSeedProvider().also { require(it.matches(Regex("[0-9A-F]{32}"))) }
+        return encryptExchangePayload(plaintextJson, clientTimeSeconds, seed)
+    }
+
+    private fun encryptExchangePayload(
+        plaintextJson: String,
+        clientTime: Long,
+        tempKey: String,
+    ): KugouEncryptedLoginPayload {
         val (key, iv) = loginAesMaterial(tempKey)
         val params = aesCbcEncrypt(plaintextJson.toByteArray(StandardCharsets.UTF_8), key, iv).hexLower()
         val pkJson = gson.toJson(
             linkedMapOf<String, Any>(
-                "clienttime_ms" to clientTimeMillis,
+                "clienttime_ms" to clientTime,
                 "key" to tempKey,
             ),
         )
@@ -120,7 +144,9 @@ class JcaKugouAuthCrypto(
     }
 
     override fun decryptResponse(ciphertext: String, responseDecryptToken: String): String? = runCatching {
-        requireLoginTempKey(responseDecryptToken)
+        if (!responseDecryptToken.matches(Regex("[0-9A-F]{32}"))) {
+            requireLoginTempKey(responseDecryptToken)
+        }
         val (key, iv) = loginAesMaterial(responseDecryptToken)
         val encrypted = ciphertext.hexToBytes()
         String(aesCbcDecrypt(encrypted, key, iv), StandardCharsets.UTF_8)
@@ -435,10 +461,35 @@ class KugouAuthRequestFactory(
     fun sendSms(phone: MainlandChinaPhone, device: InstallDeviceIdentity): Request =
         prepareSendSms(phone, device).request
 
-    @Suppress("UNUSED_PARAMETER")
     fun prepareSendSms(phone: MainlandChinaPhone, device: InstallDeviceIdentity): KugouPreparedAuthRequest {
-        throw UnacceptedAuthProviderWireException(
-            "AUTH_SMS_MASK_FORMAT_EVIDENCE_PENDING: secure v8 transport exists, but the selected Standard outer mobile field contract is not accepted.",
+        requireStandardProfile("/v8/send_mobile_code")
+        requireAcceptedCrypto("/v8/send_mobile_code")
+        val now = clockMillis()
+        val seconds = now / 1_000L
+        val encrypted = crypto.encryptSmsSendPayload(
+            gson.toJson(mapOf("mobile" to phone.digits)),
+            seconds,
+        )
+        val bodyJson = gson.toJson(linkedMapOf(
+            "plat" to "1",
+            "businessid" to 5,
+            "clienttime_ms" to seconds,
+            "pk" to encrypted.pk,
+            "mobile" to (phone.digits.take(3) + "*****" + phone.digits.takeLast(3)),
+            "params" to encrypted.params,
+        ))
+        val query = baseQuery(device, now).toMutableMap()
+        query["signature"] = standardAndroidSignature(query, bodyJson)
+        val url = SMS_SEND_URL.toHttpUrl().newBuilder().addQuery(query).build()
+        return KugouPreparedAuthRequest(
+            request = Request.Builder()
+                .url(url)
+                .post(OneShotSmsRequestBody(bodyJson.toRequestBody(JSON_MEDIA_TYPE)))
+                .secureAuthHeaders(device)
+                .header("Accept", "application/json")
+                .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+                .build(),
+            responseDecryptToken = encrypted.responseDecryptToken,
         )
     }
 
@@ -484,8 +535,9 @@ class KugouAuthRequestFactory(
         return KugouPreparedAuthRequest(
             request = Request.Builder()
                 .url(url)
-                .post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
+                .post(OneShotSmsRequestBody(bodyJson.toRequestBody(JSON_MEDIA_TYPE)))
                 .secureAuthHeaders(device)
+                .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
                 .build(),
             responseDecryptToken = encrypted.responseDecryptToken,
         )
@@ -577,6 +629,7 @@ class KugouAuthRequestFactory(
         const val DEVICE_REGISTER_URL = "https://userservice.kugou.com/risk/v2/r_register_dev"
         const val QR_CREATE_URL = "https://login-user.kugou.com/v2/qrcode"
         const val QR_POLL_URL = "https://login-user.kugou.com/v2/get_userinfo_qrcode"
+        const val SMS_SEND_URL = "https://loginservice.kugou.com/v8/send_mobile_code"
         const val SMS_LOGIN_URL = "https://loginserviceretry.kugou.com/v7/login_by_verifycode"
         const val QR_OUTER_APP_ID = "1001"
         const val SOURCE_APP_ID = "2919"
@@ -584,6 +637,13 @@ class KugouAuthRequestFactory(
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         val TEXT_MEDIA_TYPE = "text/plain; charset=utf-8".toMediaType()
     }
+}
+
+private class OneShotSmsRequestBody(private val delegate: RequestBody) : RequestBody() {
+    override fun contentType() = delegate.contentType()
+    override fun contentLength() = delegate.contentLength()
+    override fun isOneShot() = true
+    override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
 }
 
 sealed interface KugouAuthFailure {

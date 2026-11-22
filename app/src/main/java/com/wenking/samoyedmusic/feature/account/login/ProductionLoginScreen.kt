@@ -415,11 +415,7 @@ private fun LoginModeButtons(
                         else -> Color(0xFF4E5969)
                     }
                     Text(
-                        text = if (!enabled && candidate == LoginMode.Phone) {
-                            "${candidate.label} (仅概念版)"
-                        } else {
-                            candidate.label
-                        },
+                        text = candidate.label,
                         style = TextStyle(
                             fontFamily = FontFamily.SansSerif,
                             fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,

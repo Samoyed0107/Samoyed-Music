@@ -168,7 +168,7 @@ class ProductionAuthRootViewModel private constructor(
                 KugouBackend.STANDARD -> standardLoginOperations
                 KugouBackend.LITE -> liteLoginOperations
             },
-            phoneLoginEnabled = backend == KugouBackend.LITE,
+            phoneLoginEnabled = true,
         )
 
     private data class Dependencies(

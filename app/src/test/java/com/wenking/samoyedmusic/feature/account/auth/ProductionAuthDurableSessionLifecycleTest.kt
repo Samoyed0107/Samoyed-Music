@@ -1,8 +1,20 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_CREDENTIAL_PROFILE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.JcaKugouAuthCrypto
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthRequestFactory
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthProviderGateway
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthTransport
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthHttpResponse
+import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouStandardSecureSessionValidator
+import com.wenking.samoyedmusic.data.remote.kugou.auth.productionAuthenticatedRequestPolicies
+import okhttp3.Request
 import java.io.FileNotFoundException
 import java.util.concurrent.atomic.AtomicReference
+import com.wenking.samoyedmusic.feature.account.login.LoginMode
+import com.wenking.samoyedmusic.feature.account.login.ProductionLoginStateOwner
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -14,6 +26,187 @@ import org.junit.Test
 class ProductionAuthDurableSessionLifecycleTest {
     private val identity = AccountIdentity(AccountProvider.KUGOU, "42")
     private val credential = AccountCredentialEnvelope(identity, "durable-token", credentialVersion = 1)
+
+    @Test
+    fun runtimeSmsCancellationPreventsLateProviderCredentialPublication() = runTest {
+        for (action in listOf("current", "phone", "mode", "backend", "logout")) {
+            val response = CompletableDeferred<Unit>()
+            val entered = CompletableDeferred<Unit>()
+            val crypto = JcaKugouAuthCrypto()
+            val seen = mutableListOf<Request>()
+            val gateway = KugouAuthProviderGateway(
+                KugouAuthRequestFactory(crypto), crypto,
+                KugouAuthTransport { request ->
+                    seen += request
+                    entered.complete(Unit)
+                    response.await()
+                    AuthGatewayResult.Success(KugouAuthHttpResponse(200,
+                        """{"status":1,"data":{"userid":"42","token":"durable-token"}}"""))
+                },
+                authenticatedRequestPolicies = productionAuthenticatedRequestPolicies(),
+            )
+            val store = SharedCredentialStore()
+            val install = SharedInstallStore(testDevice(dfid = null))
+            val controller = controller(store, install, gateway, KugouStandardSecureSessionValidator(gateway),
+                AuthDeviceRegistrationPolicy.StandardSession)
+            val runtime = ProductionAuthRuntime(controller, backgroundScope, restoreOnConstruction = false)
+            val ui = ProductionLoginStateOwner(runtime.loginOperations)
+            ui.selectMode(LoginMode.Phone)
+            ui.updatePhone("13800138000")
+            ui.updateVerificationCode("123456")
+            val login = launch { ui.submitSmsLogin() }
+            entered.await()
+            when (action) {
+                "phone" -> ui.updatePhone("13900139000")
+                "mode" -> ui.selectMode(LoginMode.Qr)
+                "backend" -> ui.deactivate()
+                "logout" -> runtime.logout()
+            }
+            response.complete(Unit)
+            login.join()
+            assertEquals(action, "/v7/login_by_verifycode", seen.single().url.encodedPath)
+            assertNull(install.load()?.dfid)
+            if (action == "current") {
+                assertEquals(credential, store.load())
+                assertTrue(runtime.state.value is ProductionAuthState.LoggedIn)
+            } else {
+                assertNull("Late credential after $action", store.load())
+                assertFalse(action, runtime.state.value is ProductionAuthState.LoggedIn)
+            }
+        }
+    }
+
+    @Test
+    fun standardPolicy_allowsOnlyTheThreeExistingSessionPaths() {
+        val policy = AuthDeviceRegistrationPolicy.StandardSession
+        for (use in listOf(AuthDeviceRegistrationUse.SmsLogin, AuthDeviceRegistrationUse.QrAuthorization,
+            AuthDeviceRegistrationUse.RestoreValidation)) {
+            assertTrue(policy.mayUseStableIdentityWithoutProviderRegistration(use, credential))
+            assertFalse(policy.mayUseStableIdentityWithoutProviderRegistration(use, null))
+            assertFalse(policy.mayUseStableIdentityWithoutProviderRegistration(
+                use, credential.copy(protocolProfile = LITE_CREDENTIAL_PROFILE),
+            ))
+        }
+        assertFalse(policy.mayUseStableIdentityWithoutProviderRegistration(AuthDeviceRegistrationUse.Explicit, credential))
+    }
+
+    @Test
+    fun standardPolicy_noDfidQrAuthorizationAndExplicitRegistrationRemainSeparate() = runTest {
+        val store = SharedCredentialStore()
+        val install = SharedInstallStore(testDevice(dfid = null))
+        val events = mutableListOf<String>()
+        val gateway = LifecycleGateway(events = events, qrCredential = credential, registrationDfid = "registered-dfid")
+        val owner = controller(store, install, gateway, RecordingValidator(events), AuthDeviceRegistrationPolicy.StandardSession)
+        val challenge = (owner.createQrChallenge() as AuthGatewayResult.Success).value
+        assertTrue(owner.pollQrChallenge(challenge) is AuthGatewayResult.Success)
+        assertEquals(listOf("qr-create:null", "qr-poll:null", "executor:null"), events)
+        assertEquals(identity, (owner.state as ProductionAuthState.LoggedIn).context.accountIdentity)
+        assertEquals(credential, store.load())
+        assertNull(install.load()?.dfid)
+        assertTrue(owner.registerDeviceIfNeeded() is AuthGatewayResult.Success)
+        assertEquals("registered-dfid", install.load()?.dfid)
+        assertEquals(1, gateway.registrationCalls)
+    }
+
+    @Test
+    fun standardPolicy_restoreWithoutDfidStillCallsValidator() = runTest {
+        val store = SharedCredentialStore(credential)
+        val install = SharedInstallStore(testDevice(dfid = null))
+        val events = mutableListOf<String>()
+        val gateway = LifecycleGateway(events = events, registrationFailure = AuthFailure.SecureValidationUnavailable)
+        val validator = RecordingValidator(events)
+        val owner = controller(store, install, gateway, validator, AuthDeviceRegistrationPolicy.StandardSession)
+        owner.restore()
+        assertEquals(listOf("validate:null", "executor:null"), events)
+        assertEquals(1, validator.calls)
+        assertEquals(0, gateway.registrationCalls)
+        assertTrue(owner.state is ProductionAuthState.LoggedIn)
+        assertEquals(credential, store.load())
+        assertNull(install.load()?.dfid)
+    }
+
+    @Test
+    fun standardRestoreUsesActualProfileValidatorAndPreservesProviderDecision() = runTest {
+        val crypto = JcaKugouAuthCrypto()
+        // In-memory transport only: no HTTP client and no provider connection.
+        for (accepted in listOf(true, false)) {
+            val seen = mutableListOf<Request>()
+            val transport = object : KugouAuthTransport {
+                override suspend fun execute(request: Request): AuthGatewayResult<KugouAuthHttpResponse> {
+                    seen += request
+                    val response = if (accepted) {
+                        KugouAuthHttpResponse(200, """{"status":1,"error_code":0,"data":{"userid":42,"nickname":"fixture"}}""")
+                    } else {
+                        KugouAuthHttpResponse(403, "provider-denied")
+                    }
+                    return AuthGatewayResult.Success(response)
+                }
+            }
+            val gateway = KugouAuthProviderGateway(
+                KugouAuthRequestFactory(crypto), crypto, transport,
+                authenticatedRequestPolicies = productionAuthenticatedRequestPolicies(),
+            )
+            val store = SharedCredentialStore(credential)
+            val install = SharedInstallStore(testDevice(dfid = null))
+            val owner = controller(store, install, gateway, KugouStandardSecureSessionValidator(gateway),
+                AuthDeviceRegistrationPolicy.StandardSession)
+            owner.restore()
+            assertEquals("/v3/get_my_info", seen.single().url.encodedPath)
+            assertEquals("-", seen.single().url.queryParameter("dfid"))
+            assertEquals(accepted, owner.state is ProductionAuthState.LoggedIn)
+            assertNull(install.load()?.dfid)
+        }
+    }
+
+    @Test
+    fun standardQrActualGatewayPublishesOnlyProviderAuthorizedCredentialWithoutRegistering() = runTest {
+        for (denied in listOf(false, true)) {
+            val seen = mutableListOf<Request>()
+            val crypto = JcaKugouAuthCrypto()
+            val gateway = KugouAuthProviderGateway(
+                KugouAuthRequestFactory(crypto), crypto,
+                KugouAuthTransport { request ->
+                    seen += request
+                    val body = when (request.url.encodedPath) {
+                        "/v2/qrcode" -> """{"status":1,"data":{"qrcode":"offline-qr"}}"""
+                        "/v2/get_userinfo_qrcode" -> if (denied) {
+                            """{"status":0,"error_code":20028,"ssaCode":"offline-risk"}"""
+                        } else {
+                            """{"status":1,"data":{"status":4,"userid":"42","token":"durable-token"}}"""
+                        }
+                        "/v3/get_my_info" -> """{"status":1,"data":{"userid":42}}"""
+                        else -> error("Unexpected auth request: ${request.url.encodedPath}")
+                    }
+                    AuthGatewayResult.Success(KugouAuthHttpResponse(200, body))
+                },
+                authenticatedRequestPolicies = productionAuthenticatedRequestPolicies(),
+            )
+            val store = SharedCredentialStore()
+            val install = SharedInstallStore(testDevice(dfid = null))
+            val owner = controller(store, install, gateway, KugouStandardSecureSessionValidator(gateway),
+                AuthDeviceRegistrationPolicy.StandardSession)
+            val challenge = (owner.createQrChallenge() as AuthGatewayResult.Success).value
+            val result = owner.pollQrChallenge(challenge)
+            if (denied) {
+                assertEquals(AuthFailure.RiskVerificationRequired("offline-risk"),
+                    (result as AuthGatewayResult.Failure).error)
+                assertNull(store.load())
+                assertTrue(owner.state is ProductionAuthState.RiskVerificationRequired)
+                assertEquals(2, seen.size)
+            } else {
+                assertTrue(result is AuthGatewayResult.Success)
+                assertEquals(credential, store.load())
+                val context = (owner.state as ProductionAuthState.LoggedIn).context
+                val profile = context.executor.execute(
+                    com.wenking.samoyedmusic.data.remote.kugou.profile.KugouProfileProtocol.logicalReadRequest())
+                assertEquals(200, profile.statusCode)
+                assertEquals(listOf("/v2/qrcode", "/v2/get_userinfo_qrcode", "/v3/get_my_info"),
+                    seen.map { it.url.encodedPath })
+            }
+            assertTrue(seen.all { it.url.queryParameter("dfid") == "-" })
+            assertNull(install.load()?.dfid)
+        }
+    }
 
     @Test
     fun restoreWithMissingDfid_registersBeforeValidationAndExecutor_andPublishesFinalDevice() = runTest {
