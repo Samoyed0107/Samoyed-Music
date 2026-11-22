@@ -28,6 +28,55 @@ import org.junit.Test
 
 class KugouGetListAllFileV5WireTest {
     @Test
+    fun malformedBoundedOptionalAlbumInfoPreservesMembershipAndFollowingBase() = runBlocking {
+        val album = message(f(5, 0, varint(7)))
+        val row = message(
+            f(1, 0, varint(1)), f(2, 0, varint(42424242L)), f(5, 1, double(1.0)),
+            f(8, 2, message(
+                f(5, 2, album),
+                f(1, 2, message(f(4, 0, varint(99)), f(5, 2, string("Song")), f(6, 2, string("Artist")))),
+            )),
+        )
+        val requests = mutableListOf<AuthenticatedRequest>()
+        val responses = ArrayDeque(listOf(AuthenticatedResponse(200, "binary",
+            bodyBytes = response(1, 0, data(count = 1, info = listOf(row))))))
+        val result = KugouAccountReadRepository().readPlaylistMembership(context(responses, requests), "3003", 0)
+            as AccountReadResult.Success
+        assertEquals("1", result.value.items.single().providerFileId)
+        assertEquals("Song", result.value.presentations.single().song?.title)
+        assertNull(result.value.presentations.single().song?.artworkUrl)
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun officialAlbumInfoCover_isOptionalMetadataAndDoesNotAddRequests() = runBlocking {
+        // Official PbResp.albumInfo tag 5; albumInfo.cover STRING tag 5 (qf6/m, qf6/q).
+        fun row(index: Int, cover: String?) = message(
+            f(1, 0, varint(index.toLong() + 1)),
+            f(2, 0, varint(42424242L)),
+            f(5, 1, double(index.toDouble())),
+            f(8, 2, message(
+                f(1, 2, message(f(4, 0, varint(99)), f(5, 2, string("Song")), f(6, 2, string("Artist")))),
+                f(5, 2, message(f(1, 0, varint(99)), f(5, 2, string(cover.orEmpty())))),
+            )),
+        )
+        val calls = mutableListOf<AuthenticatedRequest>()
+        val first = (0 until 300).map { row(it, "http://imge.kugou.com/a/{size}.jpg") }
+        val rest = (300 until 420).map { row(it, if (it == 419) null else "https://img.example/a.jpg") }
+        val responses = ArrayDeque(listOf(
+            AuthenticatedResponse(200, "binary", bodyBytes = response(1, 0, data(count = 420, snap = "snap-1", info = first))),
+            AuthenticatedResponse(200, "binary", bodyBytes = response(1, 0, data(count = 420, page = 2, snap = "snap-2", info = rest))),
+        ))
+        val result = KugouAccountReadRepository().readPlaylistMembership(context(responses, calls), "3003", 0)
+            as AccountReadResult.Success
+        assertEquals(420, result.value.presentations.size)
+        assertEquals(2, calls.size)
+        assertEquals("https://imge.kugou.com/a/400.jpg", result.value.presentations.first().song?.artworkUrl)
+        assertNull(result.value.presentations.last().song?.artworkUrl)
+        assertEquals((1..420).map(Int::toString), result.value.items.map { it.providerFileId })
+    }
+
+    @Test
     fun acceptedStandardScalarWireTypesDecode() {
         val row = message(
             f(1, 0, varint(73)), f(2, 0, varint(9000000001L)),

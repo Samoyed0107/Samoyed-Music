@@ -8,6 +8,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,6 +88,8 @@ internal fun LocalArtwork(
     track: LocalDownloadTrack,
     size: androidx.compose.ui.unit.Dp = LibraryDensity.songArtworkSize,
 ) {
+    val imageModel = metadataArtworkModel(track.asPlaybackSong().artworkUrl)
+    var imageFailed by remember(imageModel) { mutableStateOf(false) }
     val colors = when (track.artworkStyle) {
         LocalArtworkStyle.Autumn -> listOf(Color(0xFFF6C96E), Color(0xFFD77948), Color(0xFF87A264))
         LocalArtworkStyle.Concert -> listOf(Color(0xFF172350), Color(0xFF8B315E), Color(0xFFF58A49))
@@ -99,6 +108,15 @@ internal fun LocalArtwork(
             color = if (track.artworkStyle == LocalArtworkStyle.Missing) KcpTheme.colors.accent.copy(alpha = .45f) else Color.White.copy(alpha = .9f),
             fontWeight = FontWeight.SemiBold,
         )
+        if (imageModel != null && !imageFailed) {
+            AsyncImage(
+                model = imageModel,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                onError = { imageFailed = true },
+            )
+        }
     }
 }
 

@@ -24,6 +24,10 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.KugouConceptPad">
+        <provider
+            android:name=".feature.localmusic.artwork.EmbeddedArtworkProvider"
+            android:authorities="${applicationId}.artwork"
+            android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

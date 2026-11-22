@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.account.rank.remote
 
+import com.wenking.samoyedmusic.data.remote.kugou.normalizeKugouImageUrl
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.model.AudioQuality
@@ -94,7 +95,10 @@ internal class KugouListeningRankProtocol {
             ?: firstTextAcross(row, info, "hash_128")
         if (identity.mixSongId == null && hash.isNullOrBlank()) return null
         val durationMs = durationMsAcross(row, info)
-        val artworkUrl = firstTextAcross(row, info, "Image", "image", "img", "album_sizable_cover", "sizable_cover")
+        val artworkUrl = sequenceOf("Image", "image", "img", "album_sizable_cover", "sizable_cover")
+            .flatMap { field -> sequenceOf(row.firstText(field), info.firstText(field)) }
+            .mapNotNull(::normalizeKugouImageUrl)
+            .firstOrNull()
         val quality = AudioQuality.Unknown
         val canonicalSong = identity.mixSongId?.let { mixSongId ->
             val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, mixSongId)

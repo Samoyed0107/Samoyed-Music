@@ -16,7 +16,7 @@ class AccountPlaylistPresentation private constructor(
     val membership: AccountPlaylistMembership,
     val summary: PlaylistSummary,
 ) {
-    val artworkUrl: String? get() = membership.artworkUrl
+    val artworkUrl: String? get() = summary.artworkUrl
     val creator: AccountPlaylistCreatorIdentity? get() = membership.creator
 
     companion object {
@@ -32,6 +32,7 @@ class AccountPlaylistPresentation private constructor(
                     description = membership.description,
                     origin = PlaylistOrigin.PersonalLibrary,
                     writeOwnership = membership.relationship.toWriteOwnership(),
+                    artworkUrl = com.wenking.samoyedmusic.data.remote.kugou.normalizeKugouImageUrl(membership.artworkUrl),
                 ),
             )
         }

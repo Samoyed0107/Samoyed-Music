@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -101,6 +102,7 @@ internal fun SearchScreen(
     val albumStateOwner: SearchAlbumStateOwner = viewModel()
     val playlistStateOwner: SearchPlaylistStateOwner = viewModel()
     val videoStateOwner: SearchVideoStateOwner = viewModel()
+    videoStateOwner.artworkRepository = com.wenking.samoyedmusic.feature.video.remote.standardVideoArtworkRepository
     val artistStateOwner: SearchArtistStateOwner = viewModel()
     val suggestionStateOwner: SearchSuggestionStateOwner = viewModel(
         factory = SearchSuggestionStateOwner.factory(LocalContext.current.applicationContext),
@@ -145,6 +147,11 @@ internal fun SearchScreen(
     }
     LaunchedEffect(submittedOperation) {
         submittedOperation?.let(songStateOwner::ensureSubmittedOperation)
+    }
+    DisposableEffect(videoStateOwner, submittedOperation, isShowingResults, effectiveResultCategory) {
+        videoStateOwner.setArtworkActive(isShowingResults && submittedOperation != null &&
+            effectiveResultCategory == SearchResultCategory.Videos)
+        onDispose { videoStateOwner.setArtworkActive(false) }
     }
     LaunchedEffect(submittedOperation, effectiveResultCategory) {
         // Keep inactive categories' completed results for the same request identity.
@@ -675,6 +682,7 @@ internal fun SearchScreen(
                                     onLoadMore = {
                                         videoStateOwner.loadMoreSubmittedOperation(activeOperation)
                                     },
+                                    onVisibleVideoIdsChanged = videoStateOwner::loadVisibleArtwork,
                                     modifier = Modifier.weight(1f).then(resultContentMotion),
                                 )
                             }

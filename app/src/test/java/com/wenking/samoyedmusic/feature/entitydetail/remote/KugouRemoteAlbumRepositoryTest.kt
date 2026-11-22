@@ -18,6 +18,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouRemoteAlbumRepositoryTest {
+    @Test fun exactEnclosingAlbumCoverFillsMissingSongCoverWithoutReplacingOwnCover() = runBlocking {
+        val own = "https://imge.kugou.com/own.jpg"
+        val repo = repository { _, _, _ -> RemoteDataResult.Success(
+            page(2, 2, "art", listOf("A", "B")).let { page ->
+                page.copy(songs = page.songs.mapIndexed { i, row ->
+                    if (i == 1) row.copy(song = row.song.copy(artworkUrl = own)) else row
+                })
+            }
+        ) }
+        val album = ((repo.loadAlbum(canonicalAlbumId()) as RemoteDataResult.Success).value as RemoteAlbumLoad.Content).album
+        assertEquals(detail().artworkUrl, album.songs.first().artworkUrl)
+        assertEquals(own, album.songs.last().artworkUrl)
+        assertEquals(listOf(NATIVE_ALBUM_ID, NATIVE_ALBUM_ID), album.songs.map { it.providerAlbumId })
+    }
+
     @Test
     fun fullLoad_accumulatesAllRawPagesInProviderOrder_beforeContent() = runBlocking {
         val requested = mutableListOf<Int>()

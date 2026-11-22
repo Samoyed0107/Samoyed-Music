@@ -35,6 +35,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RecentPlaybackRuntimeRecorderTest {
+    @Test fun exactLocalArtworkUriIsRecordedWithoutChangingIdentityOrCollectionCover() {
+        val key = MediaStoreAssetKey("external_primary", 17)
+        val uri = "content://com.wenking.samoyedmusic.artwork/audio/external_primary/17?revision=20"
+        val song = remoteSong("fixture").copy(id = canonicalLocalSongId(key), artworkUrl = uri)
+        val entry = PlaybackQueueEntry(song = song, source = PlaybackQueueSource.LocalLibrary,
+            sourceContext = PlaybackSourceContext.LocalMediaLocation("content://media/external_primary/audio/media/17"),
+            recentContext = PlaybackRecentContext(localMediaStoreAssetKey = key))
+        val history = (entry.toPlaybackHistoryCommandOrNull() as PlaybackHistoryAudioCommand.SongOnly).song
+        assertEquals(uri, history.artworkUrl)
+        assertEquals(17L, history.localMediaStoreId)
+        assertEquals(key.volumeName, history.localVolumeName)
+    }
+
     @Test
     fun recognitionQualifiedMatchWritesNoRecentUntilPlaying_thenPersistsKnownStandardMixIdentity() {
         val repository = RecordingHistoryRepository()

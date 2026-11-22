@@ -30,6 +30,14 @@ import org.junit.Test
 class ListeningRankProviderCoreTest {
     private val context = context("7", 1)
 
+    @Test fun rankNormalizesEachRealArtworkCandidateAndKeepsMissingImagesOptional() {
+        val body = success("""{"lists":[{"mixsongid":11,"SongName":"A","Image":"relative.jpg","album_sizable_cover":"http://imge.kugou.com/rank/{size}.jpg"},{"mixsongid":12,"SongName":"B"}]}""")
+        val entries = (KugouListeningRankProtocol().parse(body, context, ListeningRankPeriod.RecentWeek) as RemoteDataResult.Success).value.entries
+        assertEquals("https://imge.kugou.com/rank/400.jpg", entries.first().artworkUrl)
+        assertEquals(entries.first().artworkUrl, entries.first().canonicalSong?.artworkUrl)
+        assertNull(entries.last().artworkUrl)
+    }
+
     @Test fun physicalAlbumAudioIdOnlyRankShapeIsAccepted() {
         val body = success("""{"lists":[{"album_audio_id":222,"hash":"0123456789abcdef0123456789abcdef","duration":245000,"SongName":"Provider Only","SingerName":"Artist"}]}""")
 

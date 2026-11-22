@@ -112,6 +112,7 @@ internal class KugouSearchVideoResponseParser(private val gson: Gson = Gson()) {
             video = Video(videoRef, title, durationMs, structuredArtists, artistNames),
             relatedSongRef = relatedSongRef,
             artworkToken = dto.pic?.trim()?.takeIf(String::isNotEmpty),
+            relationArtworkUrl = normalizeKugouArtwork(dto.pic),
             searchMvHash = dto.mvHash?.trim()?.takeIf(String::isNotEmpty),
         )
     }

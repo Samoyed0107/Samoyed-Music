@@ -299,17 +299,8 @@ private fun normalizeKugouPlaylistTrackTitle(rawTitle: String, artist: String): 
     return rawTitle.removePrefix(prefix).trim().takeIf(String::isNotBlank) ?: rawTitle
 }
 
-internal fun normalizeKugouPlaylistArtwork(raw: String?): String? {
-    val source = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
-    val sized = source.replace("{size}", "400")
-    val url = sized.toHttpUrlOrNull() ?: return null
-    return when {
-        url.isHttps -> url.toString()
-        url.host.equals("imge.kugou.com", ignoreCase = true) ->
-            url.newBuilder().scheme("https").build().toString()
-        else -> null
-    }
-}
+internal fun normalizeKugouPlaylistArtwork(raw: String?): String? =
+    com.wenking.samoyedmusic.data.remote.kugou.normalizeKugouImageUrl(raw)
 
 private fun extractTags(element: JsonElement?): List<String> {
     if (element == null || element.isJsonNull) return emptyList()

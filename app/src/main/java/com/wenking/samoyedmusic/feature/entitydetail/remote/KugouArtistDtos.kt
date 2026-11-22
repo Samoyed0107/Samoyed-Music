@@ -89,8 +89,14 @@ private data class KugouArtistSongDto(
     @SerializedName("author_id") val authorId: JsonElement?,
     val authors: List<KugouArtistAuthorDto>?,
     @SerializedName("album_id") val albumId: JsonElement?,
+    @SerializedName("album_info") val albumInfo: JsonElement?,
     @SerializedName("audio_info") val audioInfo: KugouArtistAudioInfoDto?,
 )
+
+// Optional album metadata must not make a valid artist song fail Gson deserialization.
+private fun JsonElement?.artistAlbumText(field: String): String? =
+    this?.takeIf { it.isJsonObject }?.asJsonObject?.get(field)
+        ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 
 private data class KugouArtistAuthorDto(
     @SerializedName("author_id") val authorId: JsonElement?,
@@ -244,8 +250,8 @@ internal class KugouArtistSongsResponseParser(
             hash = dto.audioInfo?.hash?.takeIf(String::isNotBlank),
             title = title,
             artist = artistName,
-            album = null,
-            artworkUrl = null,
+            album = dto.albumInfo.artistAlbumText("album_name")?.takeIf(String::isNotBlank),
+            artworkUrl = com.wenking.samoyedmusic.data.remote.kugou.normalizeKugouImageUrl(dto.albumInfo.artistAlbumText("cover")),
             durationMs = durationMs,
             quality = AudioQuality.Standard,
             playbackAccess = PlaybackAccess.Unresolved,

@@ -148,11 +148,9 @@ internal class KugouSearchResponseParser(
             entityKind = RemoteCatalogEntityKind.Song,
             nativeId = mixSongId,
         )
-        val artworkUrl = normalizeKugouArtwork(
-            dto.albumImage?.takeIf(String::isNotBlank)
-                ?: dto.image?.takeIf(String::isNotBlank)
-                ?: dto.transParam?.unionCover?.takeIf(String::isNotBlank),
-        )
+        val artworkUrl = sequenceOf(dto.albumImage, dto.image, dto.transParam?.unionCover)
+            .mapNotNull(::normalizeKugouArtwork)
+            .firstOrNull()
         val (quality, qualityLabel) = qualityProjection(dto)
         val artistRef = dto.singers
             ?.singleOrNull()
@@ -192,15 +190,8 @@ internal class KugouSearchResponseParser(
     }
 }
 
-internal fun normalizeKugouArtwork(raw: String?): String? {
-    val source = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
-    val sized = source.replace("{size}", "400")
-    return if (sized.startsWith("http://imge.kugou.com/", ignoreCase = true)) {
-        "https://${sized.substringAfter("://")}"
-    } else {
-        sized
-    }
-}
+internal fun normalizeKugouArtwork(raw: String?): String? =
+    com.wenking.samoyedmusic.data.remote.kugou.normalizeKugouImageUrl(raw)
 
 private fun qualityProjection(dto: KugouSearchSongDto): Pair<AudioQuality, String?> = when {
     dto.res.isPresentObject() -> AudioQuality.HiRes to "Hi-Res"

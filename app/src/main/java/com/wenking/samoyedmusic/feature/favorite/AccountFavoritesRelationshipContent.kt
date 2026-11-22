@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -38,6 +39,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -290,6 +295,7 @@ internal fun AlbumGridCard(
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    var artworkLoaded by remember(artworkUrl) { mutableStateOf(false) }
     val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
     val cardRadius = if (isPhone) 12.dp else 16.dp
     val artRadius = if (isPhone) 9.dp else 12.dp
@@ -315,18 +321,21 @@ internal fun AlbumGridCard(
                     .background(Color(0xFFE2E8F0)),
                 contentAlignment = Alignment.Center,
             ) {
+                if (!artworkLoaded) {
+                    LibraryIcon(
+                        graphic = LibraryIconGraphic.EmptyCollection,
+                        tint = Color(0xFF64748B),
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
                 if (!artworkUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = artworkUrl,
                         contentDescription = title,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
-                    )
-                } else {
-                    LibraryIcon(
-                        graphic = LibraryIconGraphic.EmptyCollection,
-                        tint = Color(0xFF64748B),
-                        modifier = Modifier.size(36.dp),
+                        onSuccess = { artworkLoaded = true },
+                        onError = { artworkLoaded = false },
                     )
                 }
             }
@@ -526,6 +535,7 @@ internal class AccountFavoritesRelationshipCache {
     val artistDetailsReady = mutableStateOf(false)
     val mvDetails = mutableStateOf<Map<Long, SearchVideoResult>>(emptyMap())
     val mvDetailsReady = mutableStateOf(false)
+    val mvArtwork = mutableStateOf<Map<String, String>>(emptyMap())
     val reload = mutableIntStateOf(0)
 }
 
@@ -544,6 +554,7 @@ internal fun AccountFavoritesRelationshipContent(
     rootReady: Boolean = true,
 ) {
     val currentContext by rememberUpdatedState(context)
+    val mvGridState = rememberLazyGridState()
     val authorityKey = context?.let {
         "${it.accountIdentity}:${it.sessionGeneration}:${it.sessionNamespace}"
     } ?: "none"
@@ -551,6 +562,7 @@ internal fun AccountFavoritesRelationshipContent(
     var mvResult by cache.mvResult
     var artistDetails by cache.artistDetails
     var artistDetailsReady by cache.artistDetailsReady
+    var mvArtwork by cache.mvArtwork
     var mvDetails by cache.mvDetails
     var mvDetailsReady by cache.mvDetailsReady
     var reload by cache.reload
@@ -625,10 +637,39 @@ internal fun AccountFavoritesRelationshipContent(
             artistDetailsReady = true
         }
     }
-    LaunchedEffect(authorityKey, selected, completedMvs, reload) {
+    LaunchedEffect(authorityKey, backend, selected, completedMvs, reload) {
+        if (selected != AccountFavoriteCategory.Mvs || backend != KugouBackend.STANDARD || completedMvs == null) return@LaunchedEffect
+        val captured = context ?: return@LaunchedEffect
+        val exactIds = completedMvs.snapshot.rows.filter { it.subtype == MvCollectRowSubtype.Mv }
+            .map { it.providerMvId }.toSet()
+        // One attempt per ID per visible-page session; a page/source change can retry transient failures.
+        val attempted = hashSetOf<String>()
+        snapshotFlow {
+            mvGridState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? Long }
+                .filter { it in exactIds && it.toString() !in mvArtwork && mvDetails[it]?.relationArtworkUrl == null }
+                .map(Long::toString).distinct()
+        }.distinctUntilChanged().collectLatest { ids ->
+            if (ids.isEmpty()) return@collectLatest
+            // A moving viewport must settle before any new request. Cancellation reaches OkHttp.
+            delay(200)
+            val pending = ids.filterNot(attempted::contains)
+            if (pending.isEmpty()) return@collectLatest
+            val posters = com.wenking.samoyedmusic.feature.video.remote.standardVideoArtworkRepository.loadPosters(pending)
+            attempted.addAll(pending)
+            val latest = currentContext
+            if (latest != null && captured.accountIdentity == latest.accountIdentity &&
+                captured.sessionGeneration == latest.sessionGeneration && captured.sessionNamespace == latest.sessionNamespace) {
+                mvArtwork = mvArtwork + posters
+            }
+        }
+    }
+    LaunchedEffect(authorityKey, backend, selected, completedMvs, reload) {
         if (selected != AccountFavoriteCategory.Mvs || completedMvs == null || mvDetailsReady) return@LaunchedEffect
         val captured = context ?: return@LaunchedEffect
-        val repository = defaultSearchVideoRepository()
+        val repository = when (backend) {
+            KugouBackend.STANDARD -> defaultSearchVideoRepository()
+            KugouBackend.LITE -> com.wenking.samoyedmusic.feature.search.remote.defaultKugouLiteVideoSearchRepository()
+        }
         val verified = linkedMapOf<Long, SearchVideoResult>()
         for (mv in completedMvs.snapshot.rows.filter { it.subtype == MvCollectRowSubtype.Mv }) {
             val search = try {
@@ -796,6 +837,7 @@ internal fun AccountFavoritesRelationshipContent(
                             )
                         } else {
                             LazyVerticalGrid(
+                                state = mvGridState,
                                 columns = GridCells.Fixed(if (isPhone) 2 else 4),
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = gridPadding,
@@ -815,7 +857,7 @@ internal fun AccountFavoritesRelationshipContent(
                                         title = matched?.video?.title ?: mv.videoName,
                                         subtitle = subtitle,
                                         durationText = durationText,
-                                        artworkUrl = matched?.relationArtworkUrl,
+                                        artworkUrl = matched?.relationArtworkUrl ?: if (backend == KugouBackend.STANDARD) mvArtwork[mv.providerMvId.toString()] else null,
                                         onClick = matched?.let { m -> { onMvClick(m) } },
                                     )
                                 }

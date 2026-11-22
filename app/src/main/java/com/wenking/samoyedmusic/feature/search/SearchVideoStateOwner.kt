@@ -25,6 +25,7 @@ import com.wenking.samoyedmusic.feature.video.defaultLiteVideoSearch2OwnerIntegr
 import com.wenking.samoyedmusic.feature.video.defaultVideoRelationRepository
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -79,7 +80,47 @@ internal class SearchVideoStateOwner(
     private val liteVideoRealAuthorityProvider: LiteVideoRealPlaybackAuthorityProvider =
         LiteVideoProductionAuthorityRegistry,
 ) : ViewModel() {
+    internal var artworkRepository: com.wenking.samoyedmusic.feature.video.remote.KugouVideoArtworkRepository? = null
+    private val artworkJobs = mutableListOf<Job>()
+    private var artworkActive = true
+    private var visibleArtworkIds = emptyList<String>()
     private val generation = AtomicLong(0L)
+
+    private fun cancelArtworkLoads() {
+        artworkJobs.forEach(Job::cancel)
+        artworkJobs.clear()
+    }
+
+    fun setArtworkActive(active: Boolean) {
+        if (artworkActive == active) return
+        artworkActive = active
+        if (!active) {
+            cancelArtworkLoads()
+            return
+        }
+        // Resume the retained viewport, or the bounded first page before layout is available.
+        val current = state as? SearchVideoRemoteState.Content ?: return
+        val identity = current.requestIdentity ?: return
+        val operation = acceptedOperation ?: return
+        val routed = current.routedResults ?: return
+        if (routed.routeBinding.actualBackend != KugouBackend.STANDARD) return
+        val visible = visibleArtworkIds.toSet()
+        val rows = if (visible.isEmpty()) routed.videos.take(30)
+            else routed.videos.filter { it.result.video.id in visible }.take(30)
+        enrichRoutedPosters(operation, identity.requestEpoch, routed.copy(videos = rows), identity)
+    }
+
+    fun loadVisibleArtwork(videoIds: List<String>) {
+        if (videoIds.isEmpty()) return
+        val current = state as? SearchVideoRemoteState.Content ?: return
+        val identity = current.requestIdentity ?: return
+        val operation = acceptedOperation ?: return
+        val routed = current.routedResults ?: return
+        val visible = videoIds.take(30).toSet()
+        val rows = routed.videos.filter { it.result.video.id in visible }.take(30)
+        visibleArtworkIds = rows.map { it.result.video.id }
+        enrichRoutedPosters(operation, identity.requestEpoch, routed.copy(videos = rows), identity)
+    }
     private var acceptedQuery: String? = null
     private var acceptedOperation: SearchSubmittedOperation? = null
     private var liteVideoAuthorityPreference: KugouBackendPreferenceState? = null
@@ -137,6 +178,8 @@ internal class SearchVideoStateOwner(
     fun acceptSubmittedQuery(query: String?) {
         val normalized = query?.trim()?.takeIf(String::isNotEmpty)
         if (acceptedQuery == normalized) return
+        cancelArtworkLoads()
+        visibleArtworkIds = emptyList()
         generation.incrementAndGet()
         acceptedQuery = normalized
         acceptedOperation = normalized?.let { SearchSubmittedOperation(it, KugouBackend.STANDARD, 0L) }
@@ -165,6 +208,8 @@ internal class SearchVideoStateOwner(
 
     fun acceptSubmittedOperation(operation: SearchSubmittedOperation?) {
         if (acceptedOperation == operation) return
+        cancelArtworkLoads()
+        visibleArtworkIds = emptyList()
         generation.incrementAndGet()
         liteVideo1Integration.invalidate()
         acceptedOperation = operation
@@ -236,7 +281,8 @@ internal class SearchVideoStateOwner(
                                         )
                                     } else Unit
                                 }
-                            val mergedRows = (routed.videos + next.videos)
+                            // The previous page's artwork may have completed while append was in flight.
+                            val mergedRows = ((current.routedResults ?: routed).videos + next.videos)
                                 .distinctBy(RoutedSearchVideoResult::qualifiedRowKey)
                             val total = maxOf(result.value.totalCount, mergedRows.size)
                             val merged = RoutedSearchVideoResults(total, mergedRows, routed.routeBinding)
@@ -257,7 +303,8 @@ internal class SearchVideoStateOwner(
                             )
                             if (portResult.binding.actualBackend == KugouBackend.STANDARD) {
                                 state = updated
-                                enrichRoutedRelations(operation, identity.requestEpoch, merged, identity)
+                                enrichRoutedRelations(operation, identity.requestEpoch, next, identity)
+                                enrichRoutedPosters(operation, identity.requestEpoch, next, identity)
                                 return@launch
                             }
                             updated
@@ -518,11 +565,40 @@ internal class SearchVideoStateOwner(
                             )
                             if (portResult.binding.actualBackend == KugouBackend.STANDARD) {
                                 enrichRoutedRelations(operation, requestEpoch, routed, identity)
+                                enrichRoutedPosters(operation, requestEpoch, routed, identity)
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    private fun enrichRoutedPosters(
+        operation: SearchSubmittedOperation,
+        epoch: Long,
+        routed: RoutedSearchVideoResults,
+        identity: SearchCategoryRequestIdentity,
+    ) {
+        val reader = artworkRepository ?: return
+        if (!artworkActive || !isCurrent(operation, epoch) ||
+            routed.routeBinding.actualBackend != KugouBackend.STANDARD) return
+        val currentResults = (state as? SearchVideoRemoteState.Content)?.results ?: return
+        val pageIds = routed.videos.map { it.result.video.id }.toSet()
+        val ids = currentResults.videos.filter { it.video.id in pageIds && it.relationArtworkUrl == null }
+            .map { it.video.remoteRef.nativeId }.distinct()
+        if (ids.isEmpty()) return
+        artworkJobs.removeAll { it.isCompleted }
+        artworkJobs += (requestScope ?: viewModelScope).launch {
+            val posters = reader.loadPosters(ids)
+            if (!artworkActive || !isCurrent(operation, epoch)) return@launch
+            val current = state as? SearchVideoRemoteState.Content ?: return@launch
+            val currentRouted = current.routedResults ?: return@launch
+            if (current.requestIdentity != identity || currentRouted.routeBinding != routed.routeBinding) return@launch
+            val results = current.results.copy(videos = current.results.videos.map { row ->
+                row.copy(relationArtworkUrl = row.relationArtworkUrl ?: posters[row.video.remoteRef.nativeId])
+            })
+            state = current.copy(results = results, routedResults = qualifySearchVideoResults(results, currentRouted.routeBinding))
         }
     }
 
@@ -568,17 +644,18 @@ internal class SearchVideoStateOwner(
         generation.get() == epoch && acceptedOperation == operation
 
     override fun onCleared() {
+        cancelArtworkLoads()
         liteVideo1Integration.dispose()
         super.onCleared()
     }
 }
 
 private fun SearchVideoResult.withRelationArtwork(batch: VideoRelationBatch): SearchVideoResult {
-    val songRef = relatedSongRef ?: return copy(relationArtworkUrl = null)
+    val songRef = relatedSongRef ?: return this
     val relation = batch.relationsFor(songRef)
         .firstOrNull { candidate -> candidate.videoRef == video.remoteRef }
-        ?: return copy(relationArtworkUrl = null)
+        ?: return this
     val normalized = normalizeKugouArtwork(batch.rawArtworkFor(relation))
     val usableArtwork = normalized?.takeIf { candidate -> candidate.toHttpUrlOrNull() != null }
-    return copy(relationArtworkUrl = usableArtwork)
+    return copy(relationArtworkUrl = usableArtwork ?: relationArtworkUrl)
 }

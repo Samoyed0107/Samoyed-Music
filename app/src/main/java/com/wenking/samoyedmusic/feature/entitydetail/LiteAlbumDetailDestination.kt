@@ -488,9 +488,7 @@ private fun LiteAlbumReadOnlyPresentation(
         detail.language?.takeIf(String::isNotBlank)?.let(::add)
         detail.type?.takeIf(String::isNotBlank)?.let(::add)
     }.joinToString("  |  ")
-    val artworkUrl = com.wenking.samoyedmusic.feature.entitydetail.remote.normalizeKugouArtistArtwork(
-        detail.sizableCover,
-    ) ?: com.wenking.samoyedmusic.feature.entitydetail.remote.normalizeKugouArtistArtwork(detail.cover)
+    val artworkUrl = liteAlbumArtworkUrl(detail)
 
     SharedAlbumPresentation(
         modifier = modifier,

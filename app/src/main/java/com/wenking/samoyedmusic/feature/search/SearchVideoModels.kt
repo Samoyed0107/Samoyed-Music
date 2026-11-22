@@ -6,9 +6,9 @@ import com.wenking.samoyedmusic.core.model.Video
 data class SearchVideoResult(
     val video: Video,
     val relatedSongRef: RemoteCatalogRef? = null,
-    /** Raw Search Pic provider evidence only; never production display authority or Video identity. */
+    /** Raw Pic retained as evidence. Only a complete validated URL is displayable. */
     val artworkToken: String? = null,
-    /** Relation-authorized, normalized artwork for Search presentation only; never Video identity. */
+    /** Optional normalized relation, exact-ID detail or full Search Pic; never Video identity. */
     val relationArtworkUrl: String? = null,
     /** Search MvHash is retained only as provider evidence; rendition hashes come from relation data. */
     val searchMvHash: String? = null,

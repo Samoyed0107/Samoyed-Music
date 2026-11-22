@@ -117,6 +117,7 @@ internal fun Request.Builder.kugouAndroidHeaders(
 internal data class KugouHttpResponse(
     val statusCode: Int,
     val body: String,
+    val providerVerificationRequired: Boolean = false,
 )
 
 internal class KugouHttpClient(
@@ -154,6 +155,7 @@ internal class KugouHttpClient(
                                     KugouHttpResponse(
                                         statusCode = response.code,
                                         body = response.body.string(),
+                                        providerVerificationRequired = response.header("ssa-code") != null,
                                     ),
                                 )
                             }

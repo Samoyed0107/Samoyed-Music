@@ -20,15 +20,19 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +53,9 @@ import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.feature.video.VideoCatalogCard
 import com.wenking.samoyedmusic.feature.video.videoCatalogArtworkModel
 import com.wenking.samoyedmusic.feature.video.videoCatalogGridColumns
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 internal fun SearchResultsVideos(
@@ -60,6 +67,7 @@ internal fun SearchResultsVideos(
     onLoadMore: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     scrollHeader: (@Composable () -> Unit)? = null,
+    onVisibleVideoIdsChanged: ((List<String>) -> Unit)? = null,
 ) {
     if (results.videos.isEmpty()) {
         Column(modifier = modifier.fillMaxWidth()) {
@@ -94,8 +102,26 @@ internal fun SearchResultsVideos(
     ) {
         val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
         val columnCount = videoCatalogGridColumns(maxWidth)
+        val gridState = rememberLazyGridState()
+        val currentRows by rememberUpdatedState(results.videos)
+        val currentKeys by rememberUpdatedState(qualifiedRowKeys)
+        val currentVisibleCallback by rememberUpdatedState(onVisibleVideoIdsChanged)
+        LaunchedEffect(gridState, submittedQuery, onVisibleVideoIdsChanged != null) {
+            if (currentVisibleCallback == null) return@LaunchedEffect
+            snapshotFlow {
+                val visibleKeys = gridState.layoutInfo.visibleItemsInfo.map { it.key }.toSet()
+                currentRows.filter { (currentKeys[it.video.id] ?: it.video.id) in visibleKeys }
+                    .take(30).map { it.video.id }
+            }.distinctUntilChanged().collectLatest { ids ->
+                if (ids.isNotEmpty()) {
+                    delay(200)
+                    currentVisibleCallback?.invoke(ids)
+                }
+            }
+        }
 
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(columnCount),
             modifier = Modifier
                 .fillMaxSize()

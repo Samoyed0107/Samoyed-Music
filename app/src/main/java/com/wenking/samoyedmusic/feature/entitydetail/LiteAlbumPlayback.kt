@@ -23,7 +23,13 @@ internal fun liteAlbumPlaybackQueue(detail: LiteAlbumDetail, members: List<LiteA
             ),
             presentation = PlaybackPresentation(
                 title = member.title, artist = member.artist.orEmpty(), album = detail.name,
+                artworkUrl = liteAlbumArtworkUrl(detail),
                 durationMs = member.durationMs, playbackAccess = PlaybackAccess.Unresolved, artworkSeed = key,
             ),
         )
     }
+
+/** The already identity-checked enclosing album supplies optional display metadata only. */
+internal fun liteAlbumArtworkUrl(detail: LiteAlbumDetail): String? =
+    com.wenking.samoyedmusic.feature.entitydetail.remote.normalizeKugouArtistArtwork(detail.sizableCover)
+        ?: com.wenking.samoyedmusic.feature.entitydetail.remote.normalizeKugouArtistArtwork(detail.cover)

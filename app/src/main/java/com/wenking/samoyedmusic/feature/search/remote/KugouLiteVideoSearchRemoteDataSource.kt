@@ -33,7 +33,7 @@ internal class KugouLiteVideoSearchAdapter {
                 relatedSongRef = null,
                 // Pic is only a relative provider filename. Never prepend an unverified CDN.
                 artworkToken = row.picFilename?.takeIf { it.matches(Regex("[A-Za-z0-9._-]+")) },
-                relationArtworkUrl = null,
+                relationArtworkUrl = normalizeKugouArtwork(row.picFilename),
                 searchMvHash = row.mvHash,
             )
         }

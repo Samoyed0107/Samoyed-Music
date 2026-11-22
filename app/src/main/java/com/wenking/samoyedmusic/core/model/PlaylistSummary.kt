@@ -21,4 +21,5 @@ data class PlaylistSummary(
     val description: String?,
     val origin: PlaylistOrigin,
     val writeOwnership: PlaylistWriteOwnership = PlaylistWriteOwnership.Unknown,
+    val artworkUrl: String? = null,
 )

@@ -408,9 +408,7 @@ fun LibraryScreen(
                             PlaylistList(
                                 playlists = sections.owned,
                                 onPlaylistClick = onPlaylistClick,
-                                onMoreClick = if (isPhone && allowOwnedPlaylistSort) {
-                                    { _ -> managementOpen = true }
-                                } else null,
+                                onMoreClick = null,
                                 emptyMessage = "还没有创建歌单",
                                 isPhone = isPhone,
                             )
@@ -428,7 +426,7 @@ fun LibraryScreen(
                             PlaylistList(
                                 playlists = sections.saved,
                                 onPlaylistClick = onPlaylistClick,
-                                onMoreClick = if (isPhone) onPlaylistClick else null,
+                                onMoreClick = null,
                                 emptyMessage = "还没有收藏歌单",
                                 isPhone = isPhone,
                             )
@@ -1618,6 +1616,7 @@ private fun PlaylistRow(
     ) {
         PlaylistArtwork(
             style = FakeMyData.playlistArtworkStyle(playlist.id),
+            artworkUrl = playlist.artworkUrl,
             artworkSize = if (isPhone) 42.dp else MyDensity.PlaylistArtworkSize,
         )
         Column(
@@ -1674,8 +1673,11 @@ private fun PlaylistRow(
 @Composable
 private fun PlaylistArtwork(
     style: MyArtworkStyle,
+    artworkUrl: String? = null,
     artworkSize: Dp = MyDensity.PlaylistArtworkSize,
 ) {
+    val imageModel = metadataArtworkModel(artworkUrl)
+    var imageFailed by remember(imageModel) { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .size(artworkSize)
@@ -1683,6 +1685,15 @@ private fun PlaylistArtwork(
             .background(Brush.linearGradient(myArtworkPalette(style))),
     ) {
         ArtworkAtmosphere(style = style, modifier = Modifier.fillMaxSize())
+        if (imageModel != null && !imageFailed) {
+            AsyncImage(
+                model = imageModel,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                onError = { imageFailed = true },
+            )
+        }
     }
 }
 

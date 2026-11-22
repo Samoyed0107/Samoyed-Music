@@ -31,6 +31,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouAccountReadRepositoryTest {
+    @Test fun bothBackendRootPicsReachOwnedAndSavedSummariesAsOptionalArtwork() = runBlocking {
+        for (lite in listOf(false, true)) {
+            for (type in listOf(0, 1)) {
+                for ((pic, expected) in listOf(
+                    "http://imge.kugou.com/root/{size}.jpg" to "https://imge.kugou.com/root/400.jpg",
+                    "https://img.example/root.jpg" to "https://img.example/root.jpg",
+                    "relative.jpg" to null,
+                )) {
+                    val row = playlistRow("101", "root-gid", type, 0, "Real playlist")
+                        .replace("https://example.invalid/cover.jpg", pic)
+                    val body = if (lite) litePlaylistEnvelope(1, 1, listOf(row)) else playlistEnvelope(1, 1, 0, listOf(row))
+                    val responses = ArrayDeque(listOf(AuthenticatedResponse(200, body)))
+                    val ctx = if (lite) liteContext(responses) else context(responses)
+                    val snapshot = (KugouAccountReadRepository().readPlaylists(ctx) as AccountReadResult.Success).value
+                    val membership = snapshot.playlists.single()
+                    assertEquals(expected, membership.artworkUrl)
+                    val summary = com.wenking.samoyedmusic.feature.account.library.presentation.AccountPlaylistPresentation.from(ctx.accountIdentity, membership).summary
+                    assertEquals(expected, summary.artworkUrl)
+                    assertEquals("Real playlist", summary.title)
+                    assertEquals(9, summary.songCount)
+                }
+            }
+        }
+    }
+
     @Test fun savedPlaylistWithCollectionGidAllowsMissingOrDefaultSourceButKeepsAlbumDistinct() = runBlocking {
         for (source in listOf<Int?>(null, 0, 1, 2, 99)) {
             val response = playlistEnvelope(92, 1, 1, listOf(playlistRow(
