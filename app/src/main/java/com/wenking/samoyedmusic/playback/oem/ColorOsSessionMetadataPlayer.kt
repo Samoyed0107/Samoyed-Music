@@ -1,19 +1,27 @@
 package com.wenking.samoyedmusic.playback.oem
 
+import android.os.Bundle
 import androidx.media3.common.ForwardingSimpleBasePlayer
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 
-/**
- * Debug-only, single-session ColorOS compatibility experiment.
- * Alters only MediaSession's presented metadata; the wrapped ExoPlayer item/queue is untouched.
- */
+/** Single-session lyrics presentation. Never mutates the wrapped ExoPlayer playlist or sources. */
 @UnstableApi
 internal class ColorOsSessionMetadataPlayer(player: Player) : ForwardingSimpleBasePlayer(player) {
     private data class Line(val occurrenceId: String, val text: String)
+    private data class Document(val occurrenceId: String, val lyricInfo: String)
     private var currentLine: Line? = null
+    private var currentDocument: Document? = null
+
+    fun updateLyricDocument(occurrenceId: String?, lyricInfo: String?) {
+        val next = if (occurrenceId.isNullOrBlank() || lyricInfo.isNullOrBlank()) null
+            else Document(occurrenceId, lyricInfo)
+        if (currentDocument == next) return
+        currentDocument = next
+        invalidateState()
+    }
 
     fun updateLyricLine(occurrenceId: String?, text: String?) {
         val next = if (occurrenceId.isNullOrBlank() || text.isNullOrBlank()) null
@@ -25,17 +33,23 @@ internal class ColorOsSessionMetadataPlayer(player: Player) : ForwardingSimpleBa
 
     override fun getState(): SimpleBasePlayer.State {
         val state = super.getState()
-        val line = currentLine ?: return state
         val item = getPlayer().currentMediaItem ?: return state
-        if (!getPlayer().isPlaying || item.mediaId != line.occurrenceId) return state
-        val presented = colorOsLyricMetadata(
-            original = state.currentMetadata,
-            lyricLine = line.text,
-        )
+        val document = currentDocument?.takeIf { it.occurrenceId == item.mediaId }
+        val line = currentLine?.takeIf { it.occurrenceId == item.mediaId && getPlayer().isPlaying }
+        if (document == null && line == null) return state
+        var presented = state.currentMetadata
+        if (document != null) presented = colorOsDocumentMetadata(presented, document.lyricInfo)
+        if (line != null) presented = colorOsLyricMetadata(presented, line.text)
         return state.buildUpon()
             .setPlaylist(state.timeline, state.currentTracks, presented)
             .build()
     }
+}
+
+/** Add only a presentation extra, preserving unrelated metadata and extras. */
+internal fun colorOsDocumentMetadata(original: MediaMetadata, lyricInfo: String): MediaMetadata {
+    val extras = Bundle(original.extras ?: Bundle()).apply { putString("lyricInfo", lyricInfo) }
+    return original.buildUpon().setExtras(extras).build()
 }
 
 internal fun colorOsLyricMetadata(original: MediaMetadata, lyricLine: String): MediaMetadata {

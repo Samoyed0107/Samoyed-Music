@@ -487,14 +487,10 @@ class PlaybackService : MediaSessionService() {
             snapshotProvider = { serviceCoordinator.snapshot },
             playRequestHandler = serviceCoordinator::onPlayRequested,
         )
-        // Only OPPO Debug builds use the experimental metadata presentation route.
-        // Release, benchmark and non-OPPO builds continue with the original Session player.
-        val colorOsPresentation = if (
-            com.wenking.samoyedmusic.BuildConfig.DEBUG &&
-            android.os.Build.MANUFACTURER.equals("OPPO", ignoreCase = true)
-        ) com.wenking.samoyedmusic.playback.oem.ColorOsSessionMetadataPlayer(servicePlayer)
-        else null
-        val serviceSession = MediaSession.Builder(this, colorOsPresentation ?: servicePlayer)
+        // A single presentation wrapper exposes whole-document lyrics through MediaSession
+        // on every build/device without replacing the real ExoPlayer's deferred media sources.
+        val colorOsPresentation = com.wenking.samoyedmusic.playback.oem.ColorOsSessionMetadataPlayer(servicePlayer)
+        val serviceSession = MediaSession.Builder(this, colorOsPresentation)
             .setCallback(sessionCallback)
             .build()
         val recentPlaybackRecorder = AudioRecentPlaybackRecorder(
@@ -505,9 +501,11 @@ class PlaybackService : MediaSessionService() {
             player = servicePlayer,
             playerLyrics = SharedPlayerLyricsRuntime.playerLyrics,
             scope = serviceScope,
-            colorOsLineObserver = colorOsPresentation?.let { presentation ->
-                presentation::updateLyricLine
-            },
+            colorOsLineObserver = if (
+                com.wenking.samoyedmusic.BuildConfig.DEBUG &&
+                android.os.Build.MANUFACTURER.equals("OPPO", ignoreCase = true)
+            ) colorOsPresentation::updateLyricLine else null,
+            colorOsDocumentObserver = colorOsPresentation::updateLyricDocument,
         )
         serviceCoordinator.setSnapshotObserver { snapshot ->
             recentPlaybackRecorder.onSnapshot(snapshot)

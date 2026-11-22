@@ -166,7 +166,7 @@ class Stage5LyricTimingR2Test {
             val expected = f.lyricInfo()
             assertNotNull(expected)
             f.replaceDeferredSource()
-            assertNull(f.lyricInfo())
+            assertEquals(expected, f.lyricInfo())
             f.republishSnapshot()
             assertEquals(expected, f.lyricInfo())
         }
@@ -186,7 +186,7 @@ class Stage5LyricTimingR2Test {
                 MediaItemDescriptorSource.Uri("https://example.com/retry.mp3"),
             )) {
                 f.replaceSource(source)
-                assertNull(f.lyricInfo())
+                assertEquals(expected, f.lyricInfo())
                 f.republishSnapshot()
                 assertEquals(expected, f.lyricInfo())
                 val restoredCount = f.replaceCount()
@@ -202,7 +202,7 @@ class Stage5LyricTimingR2Test {
         }
     }
 
-    @Test fun correctLiveDocumentAvoidsRewriteButOutdatedDocumentIsReplaced() = runTest {
+    @Test fun sessionDocumentIsIndependentOfRealItemMetadataAfterSourceReplacement() = runTest {
         Fixture(this).use { f ->
             f.start()
             val expected = checkNotNull(f.lyricInfo())
@@ -216,6 +216,7 @@ class Stage5LyricTimingR2Test {
             f.replaceWithLyricInfo("{\"stale\":true}")
             f.republishSnapshot()
             assertEquals(expected, f.lyricInfo())
+            assertEquals("{\"stale\":true}", f.currentItem().mediaMetadata.extras?.getString("lyricInfo"))
             val correctedCount = f.replaceCount()
             f.republishSnapshot()
             assertEquals(correctedCount, f.replaceCount())
@@ -294,6 +295,7 @@ class Stage5LyricTimingR2Test {
         private var entry = entry("a", "")
         private var item = mediaItem(entry)
         private var replacementCount = 0
+        private var presentedLyricInfo: String? = null
         private val listeners = mutableListOf<Player.Listener>()
         private fun position() = basePosition +
             if (playing) ((scope.testScheduler.currentTime - baseTime) * speed).toLong() else 0L
@@ -309,6 +311,7 @@ class Stage5LyricTimingR2Test {
                 "isPlaying", "getPlayWhenReady" -> playing
                 "getCurrentMediaItem" -> item
                 "getCurrentMediaItemIndex" -> 0
+                "getPlaybackState" -> Player.STATE_READY
                 "getPlayerError" -> null
                 "addListener" -> { listeners += args!![0] as Player.Listener; null }
                 "removeListener" -> { listeners -= args!![0] as Player.Listener; null }
@@ -333,7 +336,12 @@ class Stage5LyricTimingR2Test {
 
         init {
             ShadowBuild.setManufacturer(manufacturer)
-            publisher = MultiOemLyricsPublisher(context, player, lyrics, scope, colorOsLineObserver)
+            publisher = MultiOemLyricsPublisher(
+                context, player, lyrics, scope, colorOsLineObserver,
+                colorOsDocumentObserver = { occurrence, payload ->
+                    presentedLyricInfo = payload?.takeIf { occurrence == entry.occurrenceId.value }
+                },
+            )
             engine.setObserver { publisher.onPlaybackSnapshot(snapshot()) }
         }
 
@@ -341,7 +349,7 @@ class Stage5LyricTimingR2Test {
         fun start() { publisher.onPlaybackSnapshot(snapshot()); scope.runCurrent() }
         fun positionMs() = position()
         fun republishSnapshot() = publisher.onPlaybackSnapshot(snapshot())
-        fun lyricInfo(): String? = item.mediaMetadata.extras?.getString("lyricInfo")
+        fun lyricInfo(): String? = presentedLyricInfo
         fun replaceCount() = replacementCount
         fun currentItem(): MediaItem = item
         fun replaceDeferredSource() = replaceSource(MediaItemDescriptorSource.DeferredRemote)
