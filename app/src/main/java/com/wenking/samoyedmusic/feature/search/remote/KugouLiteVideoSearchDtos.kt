@@ -100,7 +100,9 @@ internal class KugouLiteVideoSearchResponseParser {
                 val title = row.requireString("MvName").trim().also { require(it.isNotBlank()) }
                 val seconds = row.optionalNumberLong("Duration")?.also { require(it >= 0L) }
                 val singer = row.optionalString("SingerName")?.trim()?.takeIf { it.isNotEmpty() }
-                val pic = row.optionalString("Pic")?.trim()?.takeIf { it.isNotEmpty() }
+                // Artwork is optional display metadata; an unknown type must not discard valid MVs.
+                val pic = row.get("Pic")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                    ?.asString?.trim()?.takeIf { it.isNotEmpty() }
                 val hash = row.optionalString("MvHash")?.trim()?.takeIf { it.isNotEmpty() }
                 // No MixSongID/AudioID/AlbumID mapping: these do not prove a Song-MV relation.
                 KugouLiteVideoSearchRowDto(id, title, singer, seconds, pic, hash)

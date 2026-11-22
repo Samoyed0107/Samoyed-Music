@@ -18,6 +18,59 @@ class KugouLitePlaylistSearchRemoteDataSourceTest {
     private fun response(lists: String = "[$row]", total: String = "480"): String =
         """{"status":1,"error_code":0,"data":{"lists":$lists,"total":$total}}"""
 
+    @Test fun runtimeHttpArtworkUpgradesOnlyVerifiedHostAndKeepsReadOnlyIdentity() {
+        val http = "http://imge.kugou.com/soft/collection/150/20261105/20261105174305581202.jpg"
+        assertArtworkAndReadOnlyIdentity(http, http.replace("http:", "https:"))
+        listOf(
+            "http://imge.kugou.com.evil.test/a.jpg", "http://evilkugou.com/a.jpg",
+            "http://user@imge.kugou.com/a.jpg", "http://imge.kugou.com:8080/a.jpg",
+            "http://imge.kugou.com/a%ZZ.jpg", "http://imge.kugou.com/a%G0.jpg", "http://imge.kugou.com/a%",
+            "http://imge.kugou.com/{size}/a.jpg", "http://imge.kugou.com/a b.jpg",
+        ).forEach { assertArtworkAndReadOnlyIdentity(it, null) }
+    }
+
+    @Test fun verifiedHttpArtworkAllowsDefaultPortAndHostCanonicalization() {
+        val path = "/soft/collection/150/20261105/20261105174305581202.jpg"
+        val expected = "https://imge.kugou.com/soft/collection/150/20261105/20261105174305581202.jpg"
+        listOf(
+            "http://imge.kugou.com:80$path",
+            "http://IMGE.KUGOU.COM$path",
+            "HTTP://IMGE.KUGOU.COM:80$path",
+        ).forEach { assertArtworkAndReadOnlyIdentity(it, expected) }
+        assertArtworkAndReadOnlyIdentity(
+            "http://IMGE.KUGOU.COM:80/a%2fb.jpg?x=%2F&y=1",
+            "https://imge.kugou.com/a%2fb.jpg?x=%2F&y=1",
+        )
+    }
+
+    @Test fun httpCanonicalizationStillRejectsMalformedOrUnsafeInputs() {
+        listOf(
+            "http:imge.kugou.com/a.jpg", "http:/imge.kugou.com/a.jpg",
+            "http:///imge.kugou.com/a.jpg", "http://imge.kugou.com\\a.jpg",
+            "http://imge.kugou.com/a.jpg\n", "http://imge.kugou.com/a\u0000.jpg",
+            "http://imge.kugou.com:443/a.jpg", "http://user:pass@IMGE.KUGOU.COM:80/a.jpg",
+            "http://IMGE.KUGOU.COM.evil.test:80/a.jpg", "http://IMGE.KUGOU.COM:80/a%ZZ.jpg",
+            "http://IMGE.KUGOU.COM:80/a.jpg?x=%G0", "http://IMGE.KUGOU.COM:80/a%",
+        ).forEach { assertArtworkAndReadOnlyIdentity(it, null) }
+    }
+
+    @Test fun malformedOptionalArtworkDoesNotRejectPlaylistPageOrChangeDetailIdentity() {
+        for (image in listOf("{}", "[]", "true", "17", "null", "\"\"")) {
+            val body = """{"status":1,"error_code":0,"data":{"page":1,"pagesize":30,"from":0,"size":30,"total":480,"lists":[{"specialid":6409645,"specialname":"Playlist","gid":"collection_3_123","song_count":154,"img":$image}]}}"""
+            val parsed = parser.parse(body, 1)
+            assertTrue("optional img $image", parsed is RemoteDataResult.Success)
+            val mapped = KugouLitePlaylistSearchAdapter().map((parsed as RemoteDataResult.Success).value)
+            val item = mapped.playlists.single()
+            assertEquals(480, mapped.totalCount)
+            assertEquals("lite-public-search-specialid:6409645", item.playlist.id)
+            assertEquals("collection_3_123", item.sourceGlobalId)
+            assertEquals(PlaylistWriteOwnership.ReadOnly, item.playlist.writeOwnership)
+            assertEquals(154, item.playlist.songCount)
+            assertTrue(item.detailActionEnabled)
+            assertNull(item.artworkUrl)
+        }
+    }
+
     @Test fun validFirstPageMapsScopedIdentityAndDistinctCounts() {
         val parsed = parser.parse(response()) as RemoteDataResult.Success
         val page = parsed.value

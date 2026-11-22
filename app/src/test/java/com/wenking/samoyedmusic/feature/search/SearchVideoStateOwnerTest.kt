@@ -23,6 +23,54 @@ import org.junit.Test
 
 class SearchVideoStateOwnerTest {
     @Test
+    fun nativeLitePicsSurviveAppendViewportReentryAndOperationReplacementWithoutPosterRequests() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val repository = com.wenking.samoyedmusic.feature.search.remote.KugouLiteVideoSearchRemoteDataSource(
+            requestFactory = com.wenking.samoyedmusic.data.remote.kugou.KugouLiteVideoSearchRequestFactory(),
+            executeRequest = { request ->
+                requests += request
+                val page = request.url.queryParameter("page")!!.toInt()
+                val rows = if (page == 1) """{"MvID":117613,"MvName":"晴天","Pic":"20200620174316264397.jpg"}"""
+                    else """{"MvID":592096,"MvName":"青花瓷","Pic":"20231213174015731863.jpg"}"""
+                RemoteDataResult.Success(com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse(200,
+                    """{"status":1,"error_code":0,"data":{"page":$page,"pagesize":30,"from":${(page - 1) * 30},"size":30,"total":31,"lists":[$rows]}}"""))
+            },
+        )
+        val owner = owner(repository)
+        var posterRequests = 0
+        owner.artworkRepository = com.wenking.samoyedmusic.feature.video.remote.KugouVideoArtworkRepository(execute = {
+            posterRequests++
+            RemoteDataResult.Failure(RemoteDataError.Network)
+        })
+        val operation = SearchSubmittedOperation("周杰伦", KugouBackend.LITE, 7L)
+        owner.ensureSubmittedOperation(operation)
+        yield()
+        owner.loadMoreSubmittedOperation(operation)
+        yield()
+        val content = owner.state as SearchVideoRemoteState.Content
+        assertEquals(KugouBackend.LITE, content.requestIdentity?.routeBinding?.actualBackend)
+        assertEquals(listOf("117613", "592096"), content.results.videos.map { it.video.providerVideoId })
+        assertEquals(listOf(
+            "https://imge.kugou.com/mvhdpic/480/20200620/20200620174316264397.jpg",
+            "https://imge.kugou.com/mvhdpic/480/20231213/20231213174015731863.jpg",
+        ), content.results.videos.map { it.relationArtworkUrl })
+        owner.loadVisibleArtwork(content.results.videos.map { it.video.id })
+        owner.setArtworkActive(false)
+        owner.setArtworkActive(true)
+        yield()
+        assertEquals(content, owner.state)
+        assertEquals(2, requests.size)
+        assertTrue(requests.all { it.url.queryParameter("appid") == "3116" && it.url.queryParameter("clientver") == "11440" })
+        assertEquals(0, posterRequests)
+        owner.acceptSubmittedOperation(SearchSubmittedOperation("new", KugouBackend.STANDARD, 8L))
+        assertTrue(owner.state is SearchVideoRemoteState.Idle)
+        owner.loadVisibleArtwork(content.results.videos.map { it.video.id })
+        yield()
+        assertTrue(owner.state is SearchVideoRemoteState.Idle)
+        assertEquals(0, posterRequests)
+    }
+
+    @Test
     fun visibleEarlierRowsRecoverWithoutBackfillingOtherPages() = runBlocking {
         val owner = owner(object : SearchVideoRepository {
             override suspend fun searchVideos(query: String) = searchVideos(query, 1)

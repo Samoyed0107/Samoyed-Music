@@ -31,9 +31,9 @@ internal class KugouLiteVideoSearchAdapter {
                     artistDisplayNames = listOfNotNull(row.singerName),
                 ),
                 relatedSongRef = null,
-                // Pic is only a relative provider filename. Never prepend an unverified CDN.
+                // Keep raw Pic evidence separate from the optional, source-verified display URL.
                 artworkToken = row.picFilename?.takeIf { it.matches(Regex("[A-Za-z0-9._-]+")) },
-                relationArtworkUrl = normalizeKugouArtwork(row.picFilename),
+                relationArtworkUrl = liteSearchMvArtwork(row.picFilename),
                 searchMvHash = row.mvHash,
             )
         }
@@ -41,6 +41,17 @@ internal class KugouLiteVideoSearchAdapter {
     } catch (_: RuntimeException) {
         RemoteDataResult.Failure(RemoteDataError.InvalidResponse)
     }
+}
+
+/**
+ * MoeKoeMusic 007d1017 MvGrid.vue resolves numeric Search Pic filenames under mvhdpic.
+ * Verified with public exact-row images (117613, 592096, 579265, 758538); no Detail request.
+ * Complete URLs retain the existing normalization path and priority. Unknown paths stay absent.
+ */
+private fun liteSearchMvArtwork(pic: String?): String? {
+    normalizeKugouArtwork(pic)?.let { return it }
+    if (pic == null || !pic.matches(Regex("[0-9]{14,}\\.jpg"))) return null
+    return normalizeKugouArtwork("https://imge.kugou.com/mvhdpic/480/${pic.take(8)}/$pic")
 }
 
 /** Injectable transport keeps SEARCH2 independent of shared registry and SEARCH1. */
