@@ -116,6 +116,7 @@ fun PhoneNativeStandardPresentation(
                     onBack = onBack,
                     onMore = onMore,
                     onArtistClick = onArtistClick,
+                    useDismissIcon = true,
                 )
 
                 if (song == null) {

@@ -147,6 +147,7 @@ fun PhoneNativeImmersivePresentation(
                 onBack = onBack,
                 onMore = onMore,
                 onArtistClick = onArtistClick,
+                useDismissIcon = false,
             )
 
             Spacer(modifier = Modifier.height(4.dp))

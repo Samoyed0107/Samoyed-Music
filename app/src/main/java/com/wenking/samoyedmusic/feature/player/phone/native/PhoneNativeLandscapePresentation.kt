@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -49,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.R
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
 import com.wenking.samoyedmusic.core.design.SoftRaisedBox
@@ -207,14 +210,14 @@ fun PhoneNativeLandscapePresentation(
                                     val h = size.height
                                     val stroke = 2.4.dp.toPx()
                                     drawLine(
-                                        color = PhoneNativeTokens.TextPrimary,
+                                        color = PhoneNativeTokens.IconForeground,
                                         start = Offset(w * 0.65f, h * 0.20f),
                                         end = Offset(w * 0.35f, h * 0.50f),
                                         strokeWidth = stroke,
                                         cap = StrokeCap.Round,
                                     )
                                     drawLine(
-                                        color = PhoneNativeTokens.TextPrimary,
+                                        color = PhoneNativeTokens.IconForeground,
                                         start = Offset(w * 0.35f, h * 0.50f),
                                         end = Offset(w * 0.65f, h * 0.80f),
                                         strokeWidth = stroke,
@@ -236,18 +239,12 @@ fun PhoneNativeLandscapePresentation(
                                     )
                                 },
                             ) {
-                                Canvas(modifier = Modifier.size(18.dp)) {
-                                    val w = size.width
-                                    val h = size.height
-                                    val radius = 1.6.dp.toPx()
-                                    listOf(0.25f, 0.50f, 0.75f).forEach { xFraction ->
-                                        drawCircle(
-                                            color = PhoneNativeTokens.TextSecondary,
-                                            radius = radius,
-                                            center = Offset(w * xFraction, h * 0.50f),
-                                        )
-                                    }
-                                }
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_native_more),
+                                    contentDescription = null,
+                                    tint = PhoneNativeTokens.IconForeground,
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
                         }
                     }
@@ -564,27 +561,14 @@ private fun PhoneLandscapeTransportRow(
                         selected = isFavorite
                     },
             ) {
-                Canvas(modifier = Modifier.size(20.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val heart = Path().apply {
-                        moveTo(w * 0.50f, h * 0.82f)
-                        cubicTo(w * 0.43f, h * 0.75f, w * 0.17f, h * 0.58f, w * 0.17f, h * 0.34f)
-                        cubicTo(w * 0.17f, h * 0.17f, w * 0.38f, h * 0.10f, w * 0.50f, h * 0.29f)
-                        cubicTo(w * 0.62f, h * 0.10f, w * 0.83f, h * 0.17f, w * 0.83f, h * 0.34f)
-                        cubicTo(w * 0.83f, h * 0.58f, w * 0.57f, h * 0.75f, w * 0.50f, h * 0.82f)
-                        close()
-                    }
-                    if (isFavorite) {
-                        drawPath(heart, color = PhoneNativeTokens.AccentCyan)
-                    } else {
-                        drawPath(
-                            heart,
-                            color = PhoneNativeTokens.TextPrimary,
-                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-                        )
-                    }
-                }
+                Icon(
+                    painter = painterResource(
+                        if (isFavorite) R.drawable.ic_native_favorite_filled else R.drawable.ic_native_favorite_outline,
+                    ),
+                    contentDescription = null,
+                    tint = if (isFavorite) PhoneNativeTokens.FavoritePink else PhoneNativeTokens.IconForeground,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
 
@@ -608,27 +592,12 @@ private fun PhoneLandscapeTransportRow(
                     .fillMaxSize()
                     .semantics { contentDescription = "上一首" },
             ) {
-                Canvas(modifier = Modifier.size(20.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val stroke = 2.dp.toPx()
-                    // Vertical bar on left
-                    drawLine(
-                        color = PhoneNativeTokens.TextPrimary,
-                        start = Offset(w * 0.22f, h * 0.25f),
-                        end = Offset(w * 0.22f, h * 0.75f),
-                        strokeWidth = stroke,
-                        cap = StrokeCap.Round,
-                    )
-                    // Left triangle
-                    val tri = Path().apply {
-                        moveTo(w * 0.78f, h * 0.25f)
-                        lineTo(w * 0.36f, h * 0.50f)
-                        lineTo(w * 0.78f, h * 0.75f)
-                        close()
-                    }
-                    drawPath(tri, color = PhoneNativeTokens.TextPrimary)
-                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_native_previous),
+                    contentDescription = null,
+                    tint = PhoneNativeTokens.IconForeground,
+                    modifier = Modifier.size(22.dp),
+                )
             }
         }
 
@@ -649,35 +618,14 @@ private fun PhoneLandscapeTransportRow(
                     .fillMaxSize()
                     .semantics { contentDescription = if (isPlaying) "暂停" else "播放" },
             ) {
-                Canvas(modifier = Modifier.size(24.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    if (isPlaying) {
-                        val barW = 5.dp.toPx()
-                        val barH = 18.dp.toPx()
-                        val top = (h - barH) / 2f
-                        drawRoundRect(
-                            color = PhoneNativeTokens.AccentCyan,
-                            topLeft = Offset(w * 0.32f - barW / 2f, top),
-                            size = Size(barW, barH),
-                            cornerRadius = CornerRadius(2.5.dp.toPx()),
-                        )
-                        drawRoundRect(
-                            color = PhoneNativeTokens.AccentCyan,
-                            topLeft = Offset(w * 0.68f - barW / 2f, top),
-                            size = Size(barW, barH),
-                            cornerRadius = CornerRadius(2.5.dp.toPx()),
-                        )
-                    } else {
-                        val playTri = Path().apply {
-                            moveTo(w * 0.32f, h * 0.20f)
-                            lineTo(w * 0.80f, h * 0.50f)
-                            lineTo(w * 0.32f, h * 0.80f)
-                            close()
-                        }
-                        drawPath(playTri, color = PhoneNativeTokens.AccentCyan)
-                    }
-                }
+                Icon(
+                    painter = painterResource(
+                        if (isPlaying) R.drawable.ic_native_pause else R.drawable.ic_native_play,
+                    ),
+                    contentDescription = null,
+                    tint = PhoneNativeTokens.IconForeground,
+                    modifier = Modifier.size(26.dp),
+                )
             }
         }
 
@@ -701,27 +649,12 @@ private fun PhoneLandscapeTransportRow(
                     .fillMaxSize()
                     .semantics { contentDescription = "下一首" },
             ) {
-                Canvas(modifier = Modifier.size(20.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val stroke = 2.dp.toPx()
-                    // Right triangle
-                    val tri = Path().apply {
-                        moveTo(w * 0.22f, h * 0.25f)
-                        lineTo(w * 0.64f, h * 0.50f)
-                        lineTo(w * 0.22f, h * 0.75f)
-                        close()
-                    }
-                    drawPath(tri, color = PhoneNativeTokens.TextPrimary)
-                    // Vertical bar on right
-                    drawLine(
-                        color = PhoneNativeTokens.TextPrimary,
-                        start = Offset(w * 0.78f, h * 0.25f),
-                        end = Offset(w * 0.78f, h * 0.75f),
-                        strokeWidth = stroke,
-                        cap = StrokeCap.Round,
-                    )
-                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_native_next),
+                    contentDescription = null,
+                    tint = PhoneNativeTokens.IconForeground,
+                    modifier = Modifier.size(22.dp),
+                )
             }
         }
 
@@ -742,25 +675,12 @@ private fun PhoneLandscapeTransportRow(
                     .fillMaxSize()
                     .semantics { contentDescription = "播放队列" },
             ) {
-                Canvas(modifier = Modifier.size(20.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val strokeWidth = 2.dp.toPx()
-                    listOf(0.28f, 0.50f, 0.72f).forEach { yFraction ->
-                        drawCircle(
-                            color = PhoneNativeTokens.TextSecondary,
-                            radius = 1.6.dp.toPx(),
-                            center = Offset(w * 0.20f, h * yFraction),
-                        )
-                        drawLine(
-                            color = PhoneNativeTokens.TextSecondary,
-                            start = Offset(w * 0.38f, h * yFraction),
-                            end = Offset(w * 0.82f, h * yFraction),
-                            strokeWidth = strokeWidth,
-                            cap = StrokeCap.Round,
-                        )
-                    }
-                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_native_queue),
+                    contentDescription = null,
+                    tint = PhoneNativeTokens.IconForeground,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }

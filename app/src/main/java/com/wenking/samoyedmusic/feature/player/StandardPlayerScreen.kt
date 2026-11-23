@@ -252,6 +252,7 @@ private fun PlayerHeader(
             contentDescription = "返回",
             onClick = onBack,
             buttonSize = if (wide) 40.dp else 52.dp,
+            useDismissIcon = true,
             modifier = if (wide) Modifier.offset(x = (-28).dp) else Modifier,
         )
         SafePlayerDismissHandle(

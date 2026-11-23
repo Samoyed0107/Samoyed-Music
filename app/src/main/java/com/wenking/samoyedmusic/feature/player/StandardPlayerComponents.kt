@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -66,6 +67,7 @@ import android.view.MotionEvent
 import androidx.compose.ui.input.pointer.motionEventSpy
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -78,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
+import com.wenking.samoyedmusic.R
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
@@ -578,6 +581,8 @@ private fun StandardPlayerControlButton(
         else -> 22.dp
     }
 
+    val isModeHighlighted = icon == StandardPlayerIcon.Repeat && playbackMode != PlaybackMode.Sequential
+
     IconButton(
         onClick = onClick,
         enabled = enabled,
@@ -599,12 +604,25 @@ private fun StandardPlayerControlButton(
             modifier = Modifier.size(shellSize),
             contentAlignment = Alignment.Center,
         ) {
-            StandardPlayerIconGraphic(
-                icon = icon,
-                playbackMode = playbackMode,
-                selected = selectedState == true,
-                modifier = Modifier.size(iconSize),
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (isModeHighlighted) {
+                            Modifier.background(Color(0x1600A8FF), CircleShape)
+                        } else {
+                            Modifier
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                StandardPlayerIconGraphic(
+                    icon = icon,
+                    playbackMode = playbackMode,
+                    selected = selectedState == true,
+                    modifier = Modifier.size(iconSize),
+                )
+            }
         }
     }
 }
@@ -616,6 +634,7 @@ internal fun PlayerTopAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     buttonSize: Dp = 44.dp,
+    useDismissIcon: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     SoftRaisedBox(
@@ -633,11 +652,31 @@ internal fun PlayerTopAction(
                 .fillMaxSize()
                 .semantics { this.contentDescription = contentDescription },
         ) {
-            KcpIcon(
-                graphic = graphic,
-                tint = if (graphic == KcpIconGraphic.More) Color(0xFF64748B) else Color(0xFF111827),
-                modifier = Modifier.size(20.dp),
-            )
+            when {
+                graphic == KcpIconGraphic.More -> {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_native_more),
+                        contentDescription = null,
+                        tint = Color(0xFF172638),
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                graphic == KcpIconGraphic.Back && useDismissIcon -> {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_native_back_dismiss),
+                        contentDescription = null,
+                        tint = Color(0xFF172638),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                else -> {
+                    KcpIcon(
+                        graphic = graphic,
+                        tint = Color(0xFF172638),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -815,122 +854,36 @@ private fun StandardPlayerIconGraphic(
     selected: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val iconColor = when (icon) {
-        StandardPlayerIcon.Previous, StandardPlayerIcon.Next -> Color(0xFF111827)
-        StandardPlayerIcon.Repeat -> if (playbackMode != PlaybackMode.Sequential) Color(0xFF00B2FE) else Color(0xFF64748B)
-        StandardPlayerIcon.Queue -> Color(0xFF64748B)
-        StandardPlayerIcon.Favorite -> if (selected) Color(0xFF00B2FE) else Color(0xFF0F172A)
-        StandardPlayerIcon.Play, StandardPlayerIcon.Pause -> Color(0xFF00A8F5)
-    }
-    val accentColor = Color(0xFF00A8F5)
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val strokeWidth = 2.2.dp.toPx()
-
-            when (icon) {
-                StandardPlayerIcon.Repeat -> if (playbackMode == PlaybackMode.Shuffle) {
-                    drawLine(iconColor, Offset(w * .22f, h * .28f), Offset(w * .78f, h * .72f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * .22f, h * .72f), Offset(w * .78f, h * .28f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * .78f, h * .28f), Offset(w * .66f, h * .20f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * .78f, h * .28f), Offset(w * .70f, h * .40f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * .78f, h * .72f), Offset(w * .66f, h * .80f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * .78f, h * .72f), Offset(w * .70f, h * .60f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                } else {
-                    drawLine(iconColor, Offset(w * 0.22f, h * 0.31f), Offset(w * 0.76f, h * 0.31f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.76f, h * 0.31f), Offset(w * 0.65f, h * 0.20f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.76f, h * 0.31f), Offset(w * 0.65f, h * 0.42f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.78f, h * 0.69f), Offset(w * 0.24f, h * 0.69f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.24f, h * 0.69f), Offset(w * 0.35f, h * 0.58f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.24f, h * 0.69f), Offset(w * 0.35f, h * 0.80f), strokeWidth, StrokeCap.Round)
-                }
-
-                StandardPlayerIcon.Previous -> {
-                    drawLine(iconColor, Offset(w * 0.23f, h * 0.22f), Offset(w * 0.23f, h * 0.78f), strokeWidth, StrokeCap.Round)
-                    drawPath(
-                        Path().apply {
-                            moveTo(w * 0.74f, h * 0.22f)
-                            lineTo(w * 0.31f, h * 0.50f)
-                            lineTo(w * 0.74f, h * 0.78f)
-                            close()
-                        },
-                        color = iconColor,
-                    )
-                }
-
-                StandardPlayerIcon.Play -> drawPath(
-                    Path().apply {
-                        moveTo(w * 0.31f, h * 0.20f)
-                        lineTo(w * 0.80f, h * 0.50f)
-                        lineTo(w * 0.31f, h * 0.80f)
-                        close()
-                    },
-                    color = accentColor,
-                )
-
-                StandardPlayerIcon.Pause -> {
-                    drawRoundRect(
-                        color = accentColor,
-                        topLeft = Offset(w * 0.29f, h * 0.20f),
-                        size = Size(w * 0.15f, h * 0.60f),
-                        cornerRadius = CornerRadius(w * 0.05f),
-                    )
-                    drawRoundRect(
-                        color = accentColor,
-                        topLeft = Offset(w * 0.57f, h * 0.20f),
-                        size = Size(w * 0.15f, h * 0.60f),
-                        cornerRadius = CornerRadius(w * 0.05f),
-                    )
-                }
-
-                StandardPlayerIcon.Next -> {
-                    drawPath(
-                        Path().apply {
-                            moveTo(w * 0.26f, h * 0.22f)
-                            lineTo(w * 0.69f, h * 0.50f)
-                            lineTo(w * 0.26f, h * 0.78f)
-                            close()
-                        },
-                        color = iconColor,
-                    )
-                    drawLine(iconColor, Offset(w * 0.77f, h * 0.22f), Offset(w * 0.77f, h * 0.78f), strokeWidth, StrokeCap.Round)
-                }
-
-                StandardPlayerIcon.Favorite -> {
-                    val heart = Path().apply {
-                        moveTo(w * 0.50f, h * 0.82f)
-                        cubicTo(w * 0.43f, h * 0.75f, w * 0.17f, h * 0.58f, w * 0.17f, h * 0.34f)
-                        cubicTo(w * 0.17f, h * 0.17f, w * 0.38f, h * 0.10f, w * 0.50f, h * 0.29f)
-                        cubicTo(w * 0.62f, h * 0.10f, w * 0.83f, h * 0.17f, w * 0.83f, h * 0.34f)
-                        cubicTo(w * 0.83f, h * 0.58f, w * 0.57f, h * 0.75f, w * 0.50f, h * 0.82f)
-                        close()
-                    }
-                    drawPath(
-                        path = heart,
-                        color = iconColor,
-                        style = if (selected) androidx.compose.ui.graphics.drawscope.Fill else Stroke(width = strokeWidth),
-                    )
-                }
-
-                StandardPlayerIcon.Queue -> {
-                    listOf(0.28f, 0.50f, 0.72f).forEach { y ->
-                        drawLine(
-                            color = iconColor,
-                            start = Offset(w * 0.22f, h * y),
-                            end = Offset(w * 0.80f, h * y),
-                            strokeWidth = strokeWidth,
-                            cap = StrokeCap.Round,
-                        )
-                    }
-                }
-            }
+    val (resId, iconColor) = when (icon) {
+        StandardPlayerIcon.Play -> R.drawable.ic_native_play to Color(0xFF172638)
+        StandardPlayerIcon.Pause -> R.drawable.ic_native_pause to Color(0xFF172638)
+        StandardPlayerIcon.Previous -> R.drawable.ic_native_previous to Color(0xFF172638)
+        StandardPlayerIcon.Next -> R.drawable.ic_native_next to Color(0xFF172638)
+        StandardPlayerIcon.Repeat -> when (playbackMode) {
+            PlaybackMode.Sequential -> R.drawable.ic_native_sequential to Color(0xFF172638)
+            PlaybackMode.SingleRepeat -> R.drawable.ic_native_single_repeat to Color(0xFF0095D9)
+            PlaybackMode.Shuffle -> R.drawable.ic_native_shuffle to Color(0xFF0095D9)
         }
+        StandardPlayerIcon.Favorite -> if (selected) {
+            R.drawable.ic_native_favorite_filled to Color(0xFFF23F68)
+        } else {
+            R.drawable.ic_native_favorite_outline to Color(0xFF172638)
+        }
+        StandardPlayerIcon.Queue -> R.drawable.ic_native_queue to Color(0xFF172638)
+    }
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Icon(
+            painter = painterResource(resId),
+            contentDescription = null,
+            tint = iconColor,
+            modifier = Modifier.fillMaxSize(),
+        )
 
         if (icon == StandardPlayerIcon.Repeat && playbackMode == PlaybackMode.SingleRepeat) {
             Text(
                 text = "1",
-                color = iconColor,
+                color = Color.Transparent,
                 fontWeight = FontWeight.Bold,
                 style = androidx.compose.material3.MaterialTheme.typography.labelLarge.copy(
                     fontSize = 9.sp,

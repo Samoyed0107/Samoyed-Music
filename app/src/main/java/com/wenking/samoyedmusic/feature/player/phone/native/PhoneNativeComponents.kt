@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -69,6 +71,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.R
 import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
 import com.wenking.samoyedmusic.core.design.SoftRaisedBox
 import com.wenking.samoyedmusic.core.design.SoftSeekOrbThumb
@@ -126,6 +129,11 @@ object PhoneNativeTokens {
     val AccentBlue = Color(0xFF00A8F5)
     val AccentActiveTint = Color(0x2600A8FF)
 
+    val IconForeground = Color(0xFF172638)
+    val FavoritePink = Color(0xFFF23F68)
+    val ModeSelectedAccent = Color(0xFF0095D9)
+    val ModeSelectedSurfaceTint = Color(0x1600A8FF)
+
     val TrackInactive = Color(0x99D9E3ED)
     val DividerLight = Color(0x99BFD1E5)
 }
@@ -180,6 +188,7 @@ fun PhoneNativeTopBar(
     onMore: (SongOverflowAnchor) -> Unit,
     modifier: Modifier = Modifier,
     onArtistClick: ((ArtistRef) -> Unit)? = null,
+    useDismissIcon: Boolean = true,
 ) {
     var moreAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
     val artistRef = song?.artistRef
@@ -209,24 +218,33 @@ fun PhoneNativeTopBar(
                     .fillMaxSize()
                     .semantics { contentDescription = "返回" },
             ) {
-                Canvas(modifier = Modifier.size(20.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val strokeWidth = 2.8.dp.toPx()
-                    drawLine(
-                        color = PhoneNativeTokens.TextPrimary,
-                        start = Offset(w * 0.65f, h * 0.20f),
-                        end = Offset(w * 0.35f, h * 0.50f),
-                        strokeWidth = strokeWidth,
-                        cap = StrokeCap.Round,
+                if (useDismissIcon) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_native_back_dismiss),
+                        contentDescription = null,
+                        tint = PhoneNativeTokens.IconForeground,
+                        modifier = Modifier.size(20.dp),
                     )
-                    drawLine(
-                        color = PhoneNativeTokens.TextPrimary,
-                        start = Offset(w * 0.35f, h * 0.50f),
-                        end = Offset(w * 0.65f, h * 0.80f),
-                        strokeWidth = strokeWidth,
-                        cap = StrokeCap.Round,
-                    )
+                } else {
+                    Canvas(modifier = Modifier.size(20.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        val strokeWidth = 2.8.dp.toPx()
+                        drawLine(
+                            color = PhoneNativeTokens.IconForeground,
+                            start = Offset(w * 0.65f, h * 0.20f),
+                            end = Offset(w * 0.35f, h * 0.50f),
+                            strokeWidth = strokeWidth,
+                            cap = StrokeCap.Round,
+                        )
+                        drawLine(
+                            color = PhoneNativeTokens.IconForeground,
+                            start = Offset(w * 0.35f, h * 0.50f),
+                            end = Offset(w * 0.65f, h * 0.80f),
+                            strokeWidth = strokeWidth,
+                            cap = StrokeCap.Round,
+                        )
+                    }
                 }
             }
         }
@@ -312,18 +330,12 @@ fun PhoneNativeTopBar(
                     .fillMaxSize()
                     .semantics { contentDescription = "更多" },
             ) {
-                Canvas(modifier = Modifier.size(24.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val dotRadius = 1.9.dp.toPx()
-                    listOf(0.24f, 0.50f, 0.76f).forEach { xFraction ->
-                        drawCircle(
-                            color = PhoneNativeTokens.TextSecondary,
-                            radius = dotRadius,
-                            center = Offset(w * xFraction, h * 0.5f),
-                        )
-                    }
-                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_native_more),
+                    contentDescription = null,
+                    tint = PhoneNativeTokens.IconForeground,
+                    modifier = Modifier.size(24.dp),
+                )
             }
         }
     }
@@ -495,7 +507,7 @@ fun PhoneNativeFavoriteButton(
 ) {
     val isFavorite = favoriteMembership == AccountFavoriteMembership.Favorite ||
         favoriteMembership == AccountFavoriteMembership.PendingFavorite
-    val heartColor = if (isFavorite) PhoneNativeTokens.AccentCyan else PhoneNativeTokens.TextPrimary
+    val heartColor = if (isFavorite) PhoneNativeTokens.FavoritePink else PhoneNativeTokens.IconForeground
 
     val favoriteInteraction = remember { MutableInteractionSource() }
     SoftRaisedBox(
@@ -519,27 +531,14 @@ fun PhoneNativeFavoriteButton(
                     selected = isFavorite
                 },
         ) {
-            Canvas(modifier = Modifier.size(20.dp)) {
-                val w = size.width
-                val h = size.height
-                val heart = Path().apply {
-                    moveTo(w * 0.50f, h * 0.82f)
-                    cubicTo(w * 0.43f, h * 0.75f, w * 0.17f, h * 0.58f, w * 0.17f, h * 0.34f)
-                    cubicTo(w * 0.17f, h * 0.17f, w * 0.38f, h * 0.10f, w * 0.50f, h * 0.29f)
-                    cubicTo(w * 0.62f, h * 0.10f, w * 0.83f, h * 0.17f, w * 0.83f, h * 0.34f)
-                    cubicTo(w * 0.83f, h * 0.58f, w * 0.57f, h * 0.75f, w * 0.50f, h * 0.82f)
-                    close()
-                }
-                drawPath(
-                    path = heart,
-                    color = heartColor,
-                    style = if (isFavorite) {
-                        androidx.compose.ui.graphics.drawscope.Fill
-                    } else {
-                        Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    },
-                )
-            }
+            Icon(
+                painter = painterResource(
+                    if (isFavorite) R.drawable.ic_native_favorite_filled else R.drawable.ic_native_favorite_outline,
+                ),
+                contentDescription = null,
+                tint = heartColor,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -680,27 +679,12 @@ fun PhoneNativeTransportControls(
                     .alpha(if (state.hasPrevious) 1f else 0.4f)
                     .semantics { contentDescription = "上一首" },
             ) {
-                Canvas(modifier = Modifier.size(22.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val strokeWidth = 2.4.dp.toPx()
-                    drawLine(
-                        color = PhoneNativeTokens.TextPrimary,
-                        start = Offset(w * 0.24f, h * 0.22f),
-                        end = Offset(w * 0.24f, h * 0.78f),
-                        strokeWidth = strokeWidth,
-                        cap = StrokeCap.Round,
-                    )
-                    drawPath(
-                        Path().apply {
-                            moveTo(w * 0.74f, h * 0.22f)
-                            lineTo(w * 0.32f, h * 0.50f)
-                            lineTo(w * 0.74f, h * 0.78f)
-                            close()
-                        },
-                        color = PhoneNativeTokens.TextPrimary,
-                    )
-                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_native_previous),
+                    contentDescription = null,
+                    tint = PhoneNativeTokens.IconForeground,
+                    modifier = Modifier.size(22.dp),
+                )
             }
         }
 
@@ -724,34 +708,14 @@ fun PhoneNativeTransportControls(
                         stateDescription = if (state.isPlaying) "正在播放" else "已暂停"
                     },
             ) {
-                Canvas(modifier = Modifier.size(if (isLandscape) 28.dp else 34.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    if (state.isPlaying) {
-                        drawRoundRect(
-                            color = PhoneNativeTokens.AccentBlue,
-                            topLeft = Offset(w * 0.29f, h * 0.20f),
-                            size = Size(w * 0.15f, h * 0.60f),
-                            cornerRadius = CornerRadius(w * 0.05f),
-                        )
-                        drawRoundRect(
-                            color = PhoneNativeTokens.AccentBlue,
-                            topLeft = Offset(w * 0.57f, h * 0.20f),
-                            size = Size(w * 0.15f, h * 0.60f),
-                            cornerRadius = CornerRadius(w * 0.05f),
-                        )
-                    } else {
-                        drawPath(
-                            Path().apply {
-                                moveTo(w * 0.32f, h * 0.18f)
-                                lineTo(w * 0.82f, h * 0.50f)
-                                lineTo(w * 0.32f, h * 0.82f)
-                                close()
-                            },
-                            color = PhoneNativeTokens.AccentBlue,
-                        )
-                    }
-                }
+                Icon(
+                    painter = painterResource(
+                        if (state.isPlaying) R.drawable.ic_native_pause else R.drawable.ic_native_play,
+                    ),
+                    contentDescription = null,
+                    tint = PhoneNativeTokens.IconForeground,
+                    modifier = Modifier.size(if (isLandscape) 28.dp else 34.dp),
+                )
             }
         }
 
@@ -774,27 +738,12 @@ fun PhoneNativeTransportControls(
                     .alpha(if (state.hasNext) 1f else 0.4f)
                     .semantics { contentDescription = "下一首" },
             ) {
-                Canvas(modifier = Modifier.size(22.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val strokeWidth = 2.4.dp.toPx()
-                    drawPath(
-                        Path().apply {
-                            moveTo(w * 0.26f, h * 0.22f)
-                            lineTo(w * 0.68f, h * 0.50f)
-                            lineTo(w * 0.26f, h * 0.78f)
-                            close()
-                        },
-                        color = PhoneNativeTokens.TextPrimary,
-                    )
-                    drawLine(
-                        color = PhoneNativeTokens.TextPrimary,
-                        start = Offset(w * 0.76f, h * 0.22f),
-                        end = Offset(w * 0.76f, h * 0.78f),
-                        strokeWidth = strokeWidth,
-                        cap = StrokeCap.Round,
-                    )
-                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_native_next),
+                    contentDescription = null,
+                    tint = PhoneNativeTokens.IconForeground,
+                    modifier = Modifier.size(22.dp),
+                )
             }
         }
     }
@@ -840,40 +789,42 @@ fun PhoneNativeBottomActions(
                         stateDescription = state.playbackMode.displayLabel
                     },
             ) {
-                val repeatIconColor = if (state.playbackMode != PlaybackMode.Sequential) {
-                    PhoneNativeTokens.AccentCyan
-                } else {
-                    PhoneNativeTokens.TextSecondary
+                val isModeSelected = state.playbackMode != PlaybackMode.Sequential
+                val repeatResId = when (state.playbackMode) {
+                    PlaybackMode.Sequential -> R.drawable.ic_native_sequential
+                    PlaybackMode.SingleRepeat -> R.drawable.ic_native_single_repeat
+                    PlaybackMode.Shuffle -> R.drawable.ic_native_shuffle
                 }
-                Box(modifier = Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val w = size.width
-                        val h = size.height
-                        val strokeWidth = 2.dp.toPx()
-
-                        if (state.playbackMode == PlaybackMode.Shuffle) {
-                            drawLine(repeatIconColor, Offset(w * .20f, h * .28f), Offset(w * .80f, h * .72f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                            drawLine(repeatIconColor, Offset(w * .20f, h * .72f), Offset(w * .80f, h * .28f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                            drawLine(repeatIconColor, Offset(w * .80f, h * .28f), Offset(w * .68f, h * .20f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                            drawLine(repeatIconColor, Offset(w * .80f, h * .28f), Offset(w * .71f, h * .40f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                            drawLine(repeatIconColor, Offset(w * .80f, h * .72f), Offset(w * .68f, h * .80f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                            drawLine(repeatIconColor, Offset(w * .80f, h * .72f), Offset(w * .71f, h * .60f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                        } else {
-                            drawLine(repeatIconColor, Offset(w * 0.22f, h * 0.31f), Offset(w * 0.76f, h * 0.31f), strokeWidth, StrokeCap.Round)
-                            drawLine(repeatIconColor, Offset(w * 0.76f, h * 0.31f), Offset(w * 0.65f, h * 0.20f), strokeWidth, StrokeCap.Round)
-                            drawLine(repeatIconColor, Offset(w * 0.76f, h * 0.31f), Offset(w * 0.65f, h * 0.42f), strokeWidth, StrokeCap.Round)
-                            drawLine(repeatIconColor, Offset(w * 0.78f, h * 0.69f), Offset(w * 0.24f, h * 0.69f), strokeWidth, StrokeCap.Round)
-                            drawLine(repeatIconColor, Offset(w * 0.24f, h * 0.69f), Offset(w * 0.35f, h * 0.58f), strokeWidth, StrokeCap.Round)
-                            drawLine(repeatIconColor, Offset(w * 0.24f, h * 0.69f), Offset(w * 0.35f, h * 0.80f), strokeWidth, StrokeCap.Round)
-                        }
-                    }
+                val repeatIconColor = if (isModeSelected) {
+                    PhoneNativeTokens.ModeSelectedAccent
+                } else {
+                    PhoneNativeTokens.IconForeground
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (isModeSelected) {
+                                Modifier.background(PhoneNativeTokens.ModeSelectedSurfaceTint, CircleShape)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(repeatResId),
+                        contentDescription = null,
+                        tint = repeatIconColor,
+                        modifier = Modifier.size(20.dp),
+                    )
                     if (state.playbackMode == PlaybackMode.SingleRepeat) {
                         Text(
                             text = "1",
                             fontSize = 8.sp,
                             lineHeight = 8.sp,
                             fontWeight = FontWeight.Bold,
-                            color = repeatIconColor,
+                            color = Color.Transparent,
                         )
                     }
                 }
@@ -952,25 +903,12 @@ fun PhoneNativeBottomActions(
                     .fillMaxSize()
                     .semantics { contentDescription = "播放队列" },
             ) {
-                Canvas(modifier = Modifier.size(20.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val strokeWidth = 2.dp.toPx()
-                    listOf(0.28f, 0.50f, 0.72f).forEach { yFraction ->
-                        drawCircle(
-                            color = PhoneNativeTokens.TextSecondary,
-                            radius = 1.3.dp.toPx(),
-                            center = Offset(w * 0.20f, h * yFraction),
-                        )
-                        drawLine(
-                            color = PhoneNativeTokens.TextSecondary,
-                            start = Offset(w * 0.38f, h * yFraction),
-                            end = Offset(w * 0.82f, h * yFraction),
-                            strokeWidth = strokeWidth,
-                            cap = StrokeCap.Round,
-                        )
-                    }
-                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_native_queue),
+                    contentDescription = null,
+                    tint = PhoneNativeTokens.IconForeground,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }
