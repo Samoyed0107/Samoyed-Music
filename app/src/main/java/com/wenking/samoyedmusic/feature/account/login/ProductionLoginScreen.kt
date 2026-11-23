@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -670,7 +671,7 @@ private fun ProductionQrLoginContent(
  * Maintains full IME focus bring-into-view, mainland 11-digit phone and 6-digit verification code.
  */
 @Composable
-private fun ProductionPhoneLoginContent(
+internal fun ProductionPhoneLoginContent(
     state: ProductionLoginUiState,
     onPhoneChanged: (String) -> Unit,
     onCodeChanged: (String) -> Unit,
@@ -700,143 +701,180 @@ private fun ProductionPhoneLoginContent(
         )
 
         // Row_Phone: Country code container + Phone input container (Figma 270:1715, 760x76 native px)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // Country Code Container (Figma 270:1716, 140x76 native px)
-            Box(
-                modifier = Modifier
-                    .width(76.dp)
-                    .height(50.dp)
-                    .shadow(
-                        elevation = 2.dp,
-                        shape = RoundedCornerShape(12.dp),
-                        ambientColor = Color(0x05000000),
-                    )
-                    .background(
-                        color = Color(0xCCFFFFFF),
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    .border(
-                        width = 1.5.dp,
-                        color = Color(0xE5FFFFFF),
-                        shape = RoundedCornerShape(12.dp),
-                    ),
-                contentAlignment = Alignment.Center,
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val compactField = maxWidth < 315.dp || LocalDensity.current.fontScale >= 1.3f
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(if (compactField) 6.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "+86",
-                    style = TextStyle(
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp,
-                        color = Color(0xFF1D2129),
-                    ),
-                )
-            }
-
-            // Phone Input Container (Figma 270:1718, 604x76 native px)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
-                    .shadow(
-                        elevation = 2.dp,
-                        shape = RoundedCornerShape(12.dp),
-                        ambientColor = Color(0x05000000),
-                    )
-                    .background(
-                        color = Color(0xCCFFFFFF),
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    .border(
-                        width = 1.5.dp,
-                        color = Color(0xE5FFFFFF),
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                BasicTextField(
-                    value = state.phone,
-                    onValueChange = onPhoneChanged,
+                // Country Code Container (Figma 270:1716, 140x76 native px)
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .bringIntoViewRequester(phoneBringIntoViewRequester)
-                        .onFocusChanged { focusState ->
-                            if (focusState.isFocused) {
-                                scope.launch {
-                                    delay(IME_BRING_INTO_VIEW_DELAY_MS)
-                                    phoneBringIntoViewRequester.bringIntoView()
+                        .width(if (compactField) 62.dp else 76.dp)
+                        .height(50.dp)
+                        .shadow(
+                            elevation = 2.dp,
+                            shape = RoundedCornerShape(12.dp),
+                            ambientColor = Color(0x05000000),
+                        )
+                        .background(
+                            color = Color(0xCCFFFFFF),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        .border(
+                            width = 1.5.dp,
+                            color = Color(0xE5FFFFFF),
+                            shape = RoundedCornerShape(12.dp),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "+86",
+                        style = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 15.sp,
+                            color = Color(0xFF1D2129),
+                        ),
+                    )
+                }
+
+                // Phone Input Container (Figma 270:1718, 604x76 native px)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .shadow(
+                            elevation = 2.dp,
+                            shape = RoundedCornerShape(12.dp),
+                            ambientColor = Color(0x05000000),
+                        )
+                        .background(
+                            color = Color(0xCCFFFFFF),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        .border(
+                            width = 1.5.dp,
+                            color = Color(0xE5FFFFFF),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        .padding(horizontal = if (compactField) 10.dp else 16.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    BasicTextField(
+                        value = state.phone,
+                        onValueChange = onPhoneChanged,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bringIntoViewRequester(phoneBringIntoViewRequester)
+                            .onFocusChanged { focusState ->
+                                if (focusState.isFocused) {
+                                    scope.launch {
+                                        delay(IME_BRING_INTO_VIEW_DELAY_MS)
+                                        phoneBringIntoViewRequester.bringIntoView()
+                                    }
                                 }
+                            },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 15.sp,
+                            color = Color(0xFF1D2129),
+                        ),
+                        cursorBrush = SolidColor(Color(0xFF0088FF)),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Phone,
+                            imeAction = ImeAction.Next,
+                        ),
+                        enabled = state.smsSendState !is SmsSendUiState.Sending && !state.submitting,
+                        decorationBox = { innerTextField ->
+                            if (state.phone.isEmpty()) {
+                                Text(
+                                    text = "请输入手机号",
+                                    style = TextStyle(
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontSize = 15.sp,
+                                        color = Color(0xFF86909C),
+                                    ),
+                                )
                             }
+                            innerTextField()
                         },
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 15.sp,
-                        color = Color(0xFF1D2129),
-                    ),
-                    cursorBrush = SolidColor(Color(0xFF0088FF)),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Phone,
-                        imeAction = ImeAction.Next,
-                    ),
-                    enabled = state.smsSendState !is SmsSendUiState.Sending && !state.submitting,
-                    decorationBox = { innerTextField ->
-                        if (state.phone.isEmpty()) {
-                            Text(
-                                text = "请输入手机号",
-                                style = TextStyle(
-                                    fontFamily = FontFamily.SansSerif,
-                                    fontSize = 15.sp,
-                                    color = Color(0xFF86909C),
-                                ),
-                            )
-                        }
-                        innerTextField()
-                    },
-                )
-            }
+                    )
+                }
+        }
         }
 
-        // Row_Code: Code input container with integrated GetCode button (Figma 270:1723, 760x76 native px)
+        // Keep the code field fully readable by moving the resend action below at large fonts.
         val sent = state.smsSendState as? SmsSendUiState.Sent
         val requestLabel = when {
             state.smsSendState is SmsSendUiState.Sending -> "正在发送…"
-            (sent?.resendAfterSeconds ?: 0) > 0 -> "${sent?.resendAfterSeconds} 秒后可重发"
+            (sent?.resendAfterSeconds ?: 0) > 0 -> (sent?.resendAfterSeconds.toString() + " 秒后可重发")
             else -> "获取验证码"
         }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp)
-                .shadow(
-                    elevation = 2.dp,
-                    shape = RoundedCornerShape(12.dp),
-                    ambientColor = Color(0x05000000),
-                )
-                .background(
-                    color = Color(0xCCFFFFFF),
-                    shape = RoundedCornerShape(12.dp),
-                )
-                .border(
-                    width = 1.5.dp,
-                    color = Color(0xE5FFFFFF),
-                    shape = RoundedCornerShape(12.dp),
-                )
-                .padding(start = 16.dp, end = 8.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+        val requestButton: @Composable () -> Unit = {
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .shadow(
+                        elevation = if (state.canRequestSmsCode) 2.dp else 0.dp,
+                        shape = RoundedCornerShape(10.dp),
+                        ambientColor = Color(0x140088FF),
+                    )
+                    .background(
+                        color = if (state.canRequestSmsCode) Color(0x140088FF) else Color(0x0A000000),
+                        shape = RoundedCornerShape(10.dp),
+                    )
+                    .clickable(
+                        enabled = state.canRequestSmsCode,
+                        onClick = onRequestCode,
+                    )
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = requestLabel,
+                    style = TextStyle(
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp,
+                        color = if (state.canRequestSmsCode) Color(0xFF0088FF) else Color(0xFF86909C),
+                    ),
+                    maxLines = 1,
+                )
+            }
+        }
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val stackedCodeAction = maxWidth < 315.dp || LocalDensity.current.fontScale >= 1.3f
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .shadow(
+                            elevation = 2.dp,
+                            shape = RoundedCornerShape(12.dp),
+                            ambientColor = Color(0x05000000),
+                        )
+                        .background(
+                            color = Color(0xCCFFFFFF),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        .border(
+                            width = 1.5.dp,
+                            color = Color(0xE5FFFFFF),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        .padding(start = 12.dp, end = 8.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
                     BasicTextField(
                         value = state.verificationCode,
                         onValueChange = onCodeChanged,
@@ -877,37 +915,17 @@ private fun ProductionPhoneLoginContent(
                             innerTextField()
                         },
                     )
+                        }
+                        if (!stackedCodeAction) requestButton()
+                    }
                 }
-
-                // Button_GetCode (Figma 270:1725, 142x48 native px)
-                Box(
-                    modifier = Modifier
-                        .height(36.dp)
-                        .shadow(
-                            elevation = if (state.canRequestSmsCode) 2.dp else 0.dp,
-                            shape = RoundedCornerShape(10.dp),
-                            ambientColor = Color(0x140088FF),
-                        )
-                        .background(
-                            color = if (state.canRequestSmsCode) Color(0x140088FF) else Color(0x0A000000),
-                            shape = RoundedCornerShape(10.dp),
-                        )
-                        .clickable(
-                            enabled = state.canRequestSmsCode,
-                            onClick = onRequestCode,
-                        )
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = requestLabel,
-                        style = TextStyle(
-                            fontFamily = FontFamily.SansSerif,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 13.sp,
-                            color = if (state.canRequestSmsCode) Color(0xFF0088FF) else Color(0xFF86909C),
-                        ),
-                    )
+                if (stackedCodeAction) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        requestButton()
+                    }
                 }
             }
         }

@@ -156,7 +156,7 @@ class ArtistNavigationClosureTest {
     }
 
     @Test
-    fun productionWiringUsesOnlyCanonicalMetadataNoLookupAndNoSecondArtistDestinationOrSearchTab() {
+    fun productionWiringUsesCanonicalArtistDestinationAndCurrentSearchCategories() {
         val standard = File("src/main/java/com/wenking/samoyedmusic/feature/player/StandardPlayerScreen.kt").readText()
         val nav = File("src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt").readText()
         val destinations = File("src/main/java/com/wenking/samoyedmusic/core/navigation/AppDestination.kt").readText()
@@ -177,7 +177,7 @@ class ArtistNavigationClosureTest {
         }
         assertEquals(1, Regex("data object ArtistDetail").findAll(destinations).count())
         assertEquals(
-            listOf("Songs", "Videos", "Albums", "Playlists"),
+            listOf("Songs", "Videos", "Albums", "Playlists", "Artists"),
             SearchResultCategory.entries.map { it.name },
         )
     }

@@ -513,7 +513,7 @@ class NativeComposeMaterialR1Test {
         compose.onNodeWithContentDescription("设置").assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription("打开个人主页").assertIsDisplayed().performClick()
         compose.onNodeWithText("收藏").assertIsDisplayed().performClick()
-        compose.onNodeWithText("12首").assertIsDisplayed()
+        compose.onNodeWithText("12").assertIsDisplayed()
         compose.onNodeWithText("最近").assertIsDisplayed()
         compose.onNodeWithText("本地").assertIsDisplayed()
         compose.onNodeWithText("云盘").assertIsDisplayed()
@@ -555,7 +555,8 @@ class NativeComposeMaterialR1Test {
 
         compose.onAllNodesWithText("登录酷狗账号").onFirst().assertIsDisplayed()
         compose.onNodeWithText("我的听歌排行").assertIsDisplayed()
-        compose.onAllNodesWithText("立即登录").onFirst().assertIsDisplayed().performClick()
+        compose.onNodeWithText("未登录").assertIsDisplayed()
+        compose.onNodeWithContentDescription("登录酷狗账号，未登录").assertIsDisplayed().performClick()
         compose.waitForIdle()
 
         assertEquals(1, loginRequests.size)

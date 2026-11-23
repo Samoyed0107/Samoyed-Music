@@ -7,14 +7,19 @@ import org.junit.Test
 
 class PlayerLyricsRootNotificationContractTest {
     @Test
-    fun productionRootKeysLyricsNotificationOnQualifiedPlaybackAuthority() {
-        val app = File("src/main/java/com/wenking/samoyedmusic/SamoyedMusicApp.kt").readText()
-        val lyricsEffect = app
-            .substringAfter("val playerState = playerController.state")
-            .substringBefore("val lyricsState = playerLyrics.state")
+    fun playbackSnapshotKeysLyricsNotificationOnQualifiedPlaybackAuthority() {
+        val publisher = File("src/main/java/com/wenking/samoyedmusic/playback/oem/MultiOemLyricsPublisher.kt").readText()
+        val playerLyrics = File("src/main/java/com/wenking/samoyedmusic/feature/player/PlayerLyrics.kt").readText()
+        val service = File("src/main/java/com/wenking/samoyedmusic/playback/PlaybackService.kt").readText()
 
-        assertTrue(lyricsEffect.contains("qualifiedLyricsNotificationIdentity"))
-        assertTrue(lyricsEffect.contains("LaunchedEffect(qualifiedLyricsNotificationIdentity)"))
-        assertFalse(lyricsEffect.contains("playerState.currentOccurrence?.lyricsLookupEvidence(),"))
+        // Service -> publisher playback snapshot -> qualified lyrics identity.
+        assertTrue(service.contains("MultiOemLyricsPublisher("))
+        assertTrue(publisher.contains("playerLyrics.acceptCurrentPlayback(next)"))
+        assertTrue(publisher.contains("val occurrenceChanged = currentEntry?.occurrenceId != next?.occurrenceId"))
+        assertTrue(publisher.contains("if (next == null) SuperLyricV4Publisher.clear()"))
+        assertTrue(playerLyrics.contains("entry?.qualifiedLyricsNotificationIdentity()"))
+        assertTrue(playerLyrics.contains("currentQualifiedLyricsIdentity == qualifiedIdentity"))
+        assertTrue(playerLyrics.contains("requestJob?.cancel()"))
+        assertFalse(publisher.contains("playerLyrics.acceptCurrentSong("))
     }
 }

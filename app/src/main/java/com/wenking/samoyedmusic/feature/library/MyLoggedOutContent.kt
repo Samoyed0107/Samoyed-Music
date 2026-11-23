@@ -36,6 +36,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
@@ -115,44 +117,59 @@ private fun AccountRecoveryIdentityHeader(
     access: MyCapabilityAccess,
     onAction: (LoginRequest) -> Unit,
 ) {
-    val presentation = accountGatePresentation(access)
+    val request = access.loginRequestOrNull()
+    val shortStatus = when (access) {
+        is MyCapabilityAccess.LoginRequired -> "未登录"
+        MyCapabilityAccess.ValidationPending -> "正在验证"
+        is MyCapabilityAccess.ReAuthRequired -> "需要重新登录"
+        is MyCapabilityAccess.TemporarilyUnavailable -> "暂时无法验证"
+        MyCapabilityAccess.Available -> "已登录"
+        MyCapabilityAccess.NotSupported -> "当前服务暂不支持"
+        MyCapabilityAccess.Unavailable -> "暂不可用"
+    }
     MyMilkyGlassCard(
-        shape = RoundedCornerShape(KcpRadii.xl),
+        shape = RoundedCornerShape(20.dp),
         materialLevel = SoftMaterialLevel.MyBarModerate,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = MyDensity.LoggedOutIdentityHeight),
+            .heightIn(min = 74.dp),
+        onClick = request?.let { { onAction(it) } },
+        enabled = request != null,
+        contentDescription = if (request != null) "登录酷狗账号，$shortStatus" else null,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = KcpSpacing.xl, vertical = KcpSpacing.xs),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             LoggedOutAvatar()
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = presentation.title,
+                    text = "登录酷狗账号",
                     style = MaterialTheme.typography.titleLarge,
+                    fontSize = 17.sp,
+                    lineHeight = 21.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     color = KcpTheme.colors.textPrimary,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = presentation.detail,
+                    text = shortStatus,
                     style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     color = KcpTheme.colors.textSecondary,
                 )
             }
-            val request = access.loginRequestOrNull()
-            if (presentation.actionLabel != null && request != null) {
-                LoginOutlineButton(
-                    label = presentation.actionLabel,
-                    onClick = { onAction(request) },
-                )
+            if (request != null) {
                 KcpIcon(
                     graphic = KcpIconGraphic.ChevronRight,
                     tint = KcpTheme.colors.textSecondary,
