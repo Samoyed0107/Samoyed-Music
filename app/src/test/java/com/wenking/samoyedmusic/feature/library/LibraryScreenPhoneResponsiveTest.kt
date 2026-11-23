@@ -106,6 +106,7 @@ class LibraryScreenPhoneResponsiveTest {
     @Config(qualifiers = "w960dp-h700dp")
     fun padMy_960dp_preservesFourCardSingleRow() {
         val clickedDestinations = mutableListOf<AppDestination>()
+        var refreshCount = 0
         compose.setContent {
             KugouConceptTheme {
                 Column(
@@ -126,6 +127,7 @@ class LibraryScreenPhoneResponsiveTest {
                         musicSummary = sampleMusicSummary(),
                         ownedPlaylists = FakePlaylistCatalog.personalPlaylists,
                         onMusicEntryClick = { clickedDestinations += it },
+                        onRefreshPlaylists = { refreshCount++ },
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
@@ -135,10 +137,10 @@ class LibraryScreenPhoneResponsiveTest {
         }
         compose.waitForIdle()
 
-        val favorites = compose.onNodeWithContentDescription("收藏，26首").assertIsDisplayed()
-        val recent = compose.onNodeWithContentDescription("最近，本设备 · 21首").assertIsDisplayed()
-        val local = compose.onNodeWithContentDescription("本地，本设备 · 1首").assertIsDisplayed()
-        val cloud = compose.onNodeWithContentDescription("云盘，44首").assertIsDisplayed()
+        val favorites = compose.onNodeWithContentDescription("收藏，26").assertIsDisplayed()
+        val recent = compose.onNodeWithContentDescription("最近，21").assertIsDisplayed()
+        val local = compose.onNodeWithContentDescription("本地，1").assertIsDisplayed()
+        val cloud = compose.onNodeWithContentDescription("云盘，44").assertIsDisplayed()
 
         val bounds = listOf(favorites, recent, local, cloud).map { it.fetchSemanticsNode().boundsInRoot }
         val baseTop = bounds.first().top
@@ -151,6 +153,9 @@ class LibraryScreenPhoneResponsiveTest {
             }
         }
 
+        // The refresh action is now a single icon-only click, not an overflow submenu.
+        compose.onNodeWithContentDescription("刷新").assertIsDisplayed().performClick()
+        assertEquals(1, refreshCount)
         captureBitmap(File("build/outputs/r1-previews/my_pad_960dp.png"))
 
         favorites.performClick()
@@ -209,10 +214,10 @@ class LibraryScreenPhoneResponsiveTest {
         }
         compose.waitForIdle()
 
-        val favoritesCard = compose.onNodeWithContentDescription("收藏，26首").assertIsDisplayed()
-        val recentCard = compose.onNodeWithContentDescription("最近，本设备 · 21首").assertIsDisplayed()
-        val localCard = compose.onNodeWithContentDescription("本地，本设备 · 1首").assertIsDisplayed()
-        val cloudCard = compose.onNodeWithContentDescription("云盘，44首").assertIsDisplayed()
+        val favoritesCard = compose.onNodeWithContentDescription("收藏，26").assertIsDisplayed()
+        val recentCard = compose.onNodeWithContentDescription("最近，21").assertIsDisplayed()
+        val localCard = compose.onNodeWithContentDescription("本地，1").assertIsDisplayed()
+        val cloudCard = compose.onNodeWithContentDescription("云盘，44").assertIsDisplayed()
 
         val favoritesBounds = favoritesCard.fetchSemanticsNode().boundsInRoot
         val recentBounds = recentCard.fetchSemanticsNode().boundsInRoot
@@ -241,12 +246,40 @@ class LibraryScreenPhoneResponsiveTest {
         )
         assertTrue("Row 2 left card before right card", cloudBounds.left > localBounds.right)
         assertTrue("Row 2 below Row 1", localBounds.top > favoritesBounds.bottom)
+        // Every Phone card uses the same height across both rows, even without artwork.
+        assertTrue(
+            "Four cards must share one height: $favoritesBounds / $localBounds / $cloudBounds",
+            abs(favoritesBounds.height - localBounds.height) <= 1f &&
+                abs(favoritesBounds.height - cloudBounds.height) <= 1f,
+        )
+        val cardLabels = listOf(
+            Triple("收藏", "26", favoritesBounds),
+            Triple("最近", "21", recentBounds),
+            Triple("本地", "1", localBounds),
+            Triple("云盘", "44", cloudBounds),
+        )
+        val titleOffsets = cardLabels.map { (title, _, card) ->
+            compose.onNodeWithText(title, useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot.top - card.top
+        }
+        val countOffsets = cardLabels.map { (_, count, card) ->
+            compose.onNodeWithText(count, useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot.top - card.top
+        }
+        assertTrue(
+            "All four title positions must match regardless of covers: $titleOffsets",
+            titleOffsets.maxOrNull()!! - titleOffsets.minOrNull()!! <= 1f,
+        )
+        assertTrue(
+            "All four number positions must match regardless of covers: $countOffsets",
+            countOffsets.maxOrNull()!! - countOffsets.minOrNull()!! <= 1f,
+        )
 
         // Verify all titles and labels are displayed, non-zero, non-overlapping, and contained in card bounds
-        verifyCardTexts("收藏", "26首", favoritesBounds)
-        verifyCardTexts("最近", "本设备 · 21首", recentBounds)
-        verifyCardTexts("本地", "本设备 · 1首", localBounds)
-        verifyCardTexts("云盘", "44首", cloudBounds)
+        verifyCardTexts("收藏", "26", favoritesBounds)
+        verifyCardTexts("最近", "21", recentBounds)
+        verifyCardTexts("本地", "1", localBounds)
+        verifyCardTexts("云盘", "44", cloudBounds)
 
         captureBitmap(File("build/outputs/r1-previews/$previewFileName"))
 

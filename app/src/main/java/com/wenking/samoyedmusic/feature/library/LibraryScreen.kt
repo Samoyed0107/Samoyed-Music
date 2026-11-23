@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,8 +28,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -221,7 +218,10 @@ fun LibraryScreen(
             val screenWidth = LocalConfiguration.current.screenWidthDp.dp
             val isPhone = CompactPageVisualPolicy.isPhoneCompact(screenWidth)
             val sectionGap = if (isPhone) 14.dp else MyDensity.SectionGap
-            var phoneOverflowOpen by remember { mutableStateOf(false) }
+            // Responsive one-line actions, preserving system font scale.
+            val playlistIconOnly = isPhone && (
+                screenWidth < 375.dp || LocalDensity.current.fontScale >= 1.3f
+            )
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -288,7 +288,7 @@ fun LibraryScreen(
                         Spacer(modifier = Modifier.height(sectionGap))
                         ListeningRankEntry(
                             title = FakeMyData.listeningRank.title,
-                            detail = access.presentationLabel() ?: FakeMyData.listeningRank.summary,
+                            detail = access.presentationLabel().orEmpty(),
                             onClick = {
                                 access.loginRequestOrNull()?.let(onLoginRequested)
                                     ?: if (access == MyCapabilityAccess.Available) onListeningRankClick() else Unit
@@ -333,73 +333,34 @@ fun LibraryScreen(
                                 title = "我创建的歌单",
                                 count = if (isPhone) sections.owned.size else null,
                                 isPhone = isPhone,
+                                compactTitle = true,
                                 actions = {
-                                    if (isPhone) {
-                                        val hasPrimaryPill = allowOwnedPlaylistCreate || allowOwnedPlaylistSort
-                                        if (!hasPrimaryPill) {
-                                            PlaylistAction(
-                                                label = "刷新",
-                                                graphic = MyGraphic.Refresh,
-                                                onClick = onRefreshPlaylists,
-                                                compact = true,
-                                            )
-                                        } else {
-                                            if (allowOwnedPlaylistCreate) {
-                                                PlaylistAction(
-                                                    label = "新建歌单",
-                                                    graphic = MyGraphic.Add,
-                                                    onClick = onCreatePlaylist,
-                                                    compact = true,
-                                                )
-                                            }
-                                            if (allowOwnedPlaylistSort) {
-                                                PlaylistAction(
-                                                    label = "管理",
-                                                    graphic = MyGraphic.Sort,
-                                                    onClick = { managementOpen = true },
-                                                    compact = true,
-                                                )
-                                            }
-                                            Box {
-                                                PlaylistMoreAction(
-                                                    contentDescription = "更多歌单操作",
-                                                    onClick = { phoneOverflowOpen = true },
-                                                )
-                                                DropdownMenu(
-                                                    expanded = phoneOverflowOpen,
-                                                    onDismissRequest = { phoneOverflowOpen = false },
-                                                ) {
-                                                    DropdownMenuItem(
-                                                        text = { Text("刷新歌单") },
-                                                        onClick = {
-                                                            phoneOverflowOpen = false
-                                                            onRefreshPlaylists()
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    } else {
+                                    if (allowOwnedPlaylistCreate) {
                                         PlaylistAction(
-                                            label = "刷新",
-                                            graphic = MyGraphic.Refresh,
-                                            onClick = onRefreshPlaylists,
+                                            label = "新建",
+                                            graphic = MyGraphic.Add,
+                                            onClick = onCreatePlaylist,
+                                            compact = isPhone,
+                                            iconOnly = playlistIconOnly,
                                         )
-                                        if (allowOwnedPlaylistCreate) {
-                                            PlaylistAction(
-                                                label = "新建歌单",
-                                                graphic = MyGraphic.Add,
-                                                onClick = onCreatePlaylist,
-                                            )
-                                        }
-                                        if (allowOwnedPlaylistSort) {
-                                            PlaylistAction(
-                                                label = "管理",
-                                                graphic = MyGraphic.Sort,
-                                                onClick = { managementOpen = true },
-                                            )
-                                        }
                                     }
+                                    if (allowOwnedPlaylistSort) {
+                                        PlaylistAction(
+                                            label = "管理",
+                                            graphic = MyGraphic.Sort,
+                                            onClick = { managementOpen = true },
+                                            compact = isPhone,
+                                            iconOnly = playlistIconOnly,
+                                        )
+                                    }
+                                    // Single direct refresh callback, never a secondary menu.
+                                    PlaylistAction(
+                                        label = "刷新",
+                                        graphic = MyGraphic.Refresh,
+                                        onClick = onRefreshPlaylists,
+                                        compact = isPhone,
+                                        iconOnly = true,
+                                    )
                                 },
                             )
                             Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
@@ -653,15 +614,6 @@ private fun MyIdentityHeader(
                         )
                     }
                 }
-                Text(
-                    text = "${identity.levelLabel} · 酷狗音乐用户",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontSize = if (isPhone) 13.sp else 12.sp,
-                    lineHeight = if (isPhone) 16.sp else 15.sp,
-                    color = Color(0xFF86909C),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
             KcpIcon(
                 graphic = KcpIconGraphic.ChevronRight,
@@ -722,6 +674,7 @@ internal fun MySectionHeading(
     title: String,
     count: Int? = null,
     isPhone: Boolean = false,
+    compactTitle: Boolean = false,
     actions: @Composable (() -> Unit)? = null,
 ) {
     if (isPhone) {
@@ -740,8 +693,8 @@ internal fun MySectionHeading(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontSize = 16.sp,
-                    lineHeight = 20.sp,
+                    fontSize = if (compactTitle) 14.sp else 16.sp,
+                    lineHeight = if (compactTitle) 18.sp else 20.sp,
                     color = Color(0xFF1D2129),
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -822,8 +775,8 @@ internal fun MySectionHeading(
             text = title,
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.titleMedium,
-            fontSize = 16.sp,
-            lineHeight = 20.sp,
+            fontSize = if (compactTitle) 15.sp else 16.sp,
+            lineHeight = if (compactTitle) 19.sp else 20.sp,
             color = Color(0xFF1D2129),
             fontWeight = FontWeight.SemiBold,
         )
@@ -853,10 +806,11 @@ internal fun MyMusicEntries(
             else -> 2 // PHONE_A: 2x2 grid on phone and compact widths, 4 on Pad wide!
         }
         val isNarrowPhone = maxWidth < TwoColumnBreakpoint
+        val largeFont = LocalDensity.current.fontScale >= 1.45f
         val cardHeight = if (columnCount == 4) {
             MyDensity.ExpandedMusicCardHeight
         } else if (isNarrowPhone) {
-            90.dp
+            if (largeFont) 108.dp else 90.dp
         } else {
             MyDensity.StackedMusicCardHeight
         }
@@ -869,7 +823,7 @@ internal fun MyMusicEntries(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(IntrinsicSize.Max),
+                        .height(cardHeight),
                     horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
                 ) {
                     rowEntries.forEach { entry ->
@@ -885,8 +839,7 @@ internal fun MyMusicEntries(
                             cardWidth = cardWidth,
                             modifier = Modifier
                                 .weight(1f)
-                                .fillMaxHeight()
-                                .heightIn(min = cardHeight),
+                                .fillMaxHeight(),
                         )
                     }
                     repeat(columnCount - rowEntries.size) {
@@ -915,7 +868,7 @@ private fun MyMusicCard(
         detailLabelOverride != null -> detailLabelOverride
         loggedOut -> entry.loggedOutDetailLabel()
         recovering && entry.capability().requiresAccount -> "账号恢复中"
-        else -> entry.countLabel
+        else -> entry.numericCount?.toString() ?: "—"
     }
     MyMilkyGlassCard(
         modifier = modifier,
@@ -926,38 +879,60 @@ private fun MyMusicCard(
         contentDescription = "${entry.title}，$detailLabel",
     ) {
         if (isPhoneCompact) {
-            // PHONE_A 2x2 card compact presentation (Figma 1210:6152)
-            val hasArtworks = artworkUrls.any { !it.isNullOrBlank() }
-            val isCompactCard = cardWidth < 168.dp
-            val isLargeAccessibilityFont = LocalDensity.current.fontScale >= 1.45f
-            val horizontalPadding = if (isCompactCard) 12.dp else 14.dp
-            val iconSize = if (isCompactCard) 20.dp else 21.dp
-            val showLock = (loggedOut || recovering) && entry.capability().requiresAccount
-
-            @Composable
-            fun EntryIconBadge() {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+            // One visual template for all categories, cover availability and font scales.
+            val compact = cardWidth < 168.dp
+            val artSize = if (compact) 40.dp else 44.dp
+            val labelStart = if (compact) 70.dp else 77.dp
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = if (compact) 12.dp else 14.dp),
                 ) {
-                    MyDimensionalEntryIcon(
-                        source = entry.source,
-                        modifier = Modifier.size(iconSize),
+                    PhoneMusicArtworkTile(
+                        artworkUrl = artworkUrls.getOrNull(1),
+                        tileSize = artSize,
+                        cornerRadius = 8.dp,
+                        elevationAlpha = 0.11f,
+                        blurRadius = 4.dp,
+                        offsetY = 1.5.dp,
+                        borderAlpha = 0.94f,
+                        fallbackFontSize = 16.sp,
+                        modifier = Modifier.padding(start = if (compact) 10.dp else 11.dp, top = if (compact) 5.dp else 6.dp),
                     )
-                    if (showLock) {
-                        MyGraphicIcon(
-                            graphic = MyGraphic.Lock,
-                            tint = Color(0xFF86909C),
-                            modifier = Modifier.size(12.dp),
+                    PhoneMusicArtworkTile(
+                        artworkUrl = artworkUrls.firstOrNull(),
+                        tileSize = artSize,
+                        cornerRadius = 8.dp,
+                        elevationAlpha = 0.17f,
+                        blurRadius = 6.dp,
+                        offsetY = 2.5.dp,
+                        borderAlpha = 0.96f,
+                        fallbackFontSize = 16.sp,
+                        modifier = Modifier.padding(top = if (compact) 16.dp else 18.dp),
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+                    ) {
+                        MyDimensionalEntryIcon(
+                            source = entry.source,
+                            modifier = Modifier.size(if (compact) 20.dp else 21.dp),
                         )
+                        if ((loggedOut || recovering) && entry.capability().requiresAccount) {
+                            MyGraphicIcon(
+                                graphic = MyGraphic.Lock,
+                                tint = Color(0xFF86909C),
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
                     }
                 }
-            }
-
-            @Composable
-            fun EntryLabels(modifier: Modifier = Modifier) {
                 Column(
-                    modifier = modifier,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth()
+                        .padding(start = labelStart, end = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
@@ -976,121 +951,9 @@ private fun MyMusicCard(
                         fontSize = 12.sp,
                         lineHeight = 15.sp,
                         color = Color(0xFF86909C),
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                }
-            }
-
-            when {
-                !hasArtworks -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = horizontalPadding,
-                                top = 10.dp,
-                                end = 10.dp,
-                                bottom = 12.dp,
-                            ),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        EntryIconBadge()
-                        EntryLabels()
-                    }
-                }
-
-                isLargeAccessibilityFont -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = horizontalPadding, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            EntryIconBadge()
-                            Box(modifier = Modifier.size(width = 38.dp, height = 28.dp)) {
-                                PhoneMusicArtworkTile(
-                                    artworkUrl = artworkUrls.getOrNull(1),
-                                    tileSize = 24.dp,
-                                    cornerRadius = 6.dp,
-                                    elevationAlpha = 0.11f,
-                                    blurRadius = 3.dp,
-                                    offsetY = 1.dp,
-                                    borderAlpha = 0.94f,
-                                    fallbackFontSize = 11.sp,
-                                    modifier = Modifier.align(Alignment.TopEnd),
-                                )
-                                PhoneMusicArtworkTile(
-                                    artworkUrl = artworkUrls.firstOrNull(),
-                                    tileSize = 24.dp,
-                                    cornerRadius = 6.dp,
-                                    elevationAlpha = 0.16f,
-                                    blurRadius = 4.dp,
-                                    offsetY = 1.5.dp,
-                                    borderAlpha = 0.96f,
-                                    fallbackFontSize = 11.sp,
-                                    modifier = Modifier.align(Alignment.BottomStart),
-                                )
-                            }
-                        }
-                        EntryLabels(modifier = Modifier.fillMaxWidth())
-                    }
-                }
-
-                else -> {
-                    val artSize = if (isCompactCard) 40.dp else 44.dp
-                    val backArtStart = if (isCompactCard) 10.dp else 11.dp
-                    val backArtTop = if (isCompactCard) 5.dp else 6.dp
-                    val frontArtTop = if (isCompactCard) 16.dp else 18.dp
-                    val textStartPadding = if (isCompactCard) 70.dp else 77.dp
-
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .padding(start = horizontalPadding),
-                        ) {
-                            PhoneMusicArtworkTile(
-                                artworkUrl = artworkUrls.getOrNull(1),
-                                tileSize = artSize,
-                                cornerRadius = 8.dp,
-                                elevationAlpha = 0.11f,
-                                blurRadius = 4.dp,
-                                offsetY = 1.5.dp,
-                                borderAlpha = 0.94f,
-                                fallbackFontSize = 16.sp,
-                                modifier = Modifier.padding(start = backArtStart, top = backArtTop),
-                            )
-                            PhoneMusicArtworkTile(
-                                artworkUrl = artworkUrls.firstOrNull(),
-                                tileSize = artSize,
-                                cornerRadius = 8.dp,
-                                elevationAlpha = 0.17f,
-                                blurRadius = 6.dp,
-                                offsetY = 2.5.dp,
-                                borderAlpha = 0.96f,
-                                fallbackFontSize = 16.sp,
-                                modifier = Modifier.padding(top = frontArtTop),
-                            )
-                            EntryIconBadge()
-                        }
-
-                        EntryLabels(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .padding(
-                                    start = textStartPadding,
-                                    top = 12.dp,
-                                    end = 8.dp,
-                                    bottom = 12.dp,
-                                ),
-                        )
-                    }
                 }
             }
         } else {
@@ -1322,16 +1185,18 @@ private fun ListeningRankEntry(
                 fontWeight = if (isPhone) FontWeight.Bold else FontWeight.SemiBold,
                 maxLines = 1,
             )
-            Text(
-                text = detail,
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 12.sp,
-                lineHeight = 15.sp,
-                color = Color(0xFF86909C),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (detail.isNotBlank()) {
+                Text(
+                    text = detail,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
+                    color = Color(0xFF86909C),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (enabled) {
                 KcpIcon(
                     graphic = KcpIconGraphic.ChevronRight,
@@ -1364,7 +1229,7 @@ private fun PlaylistAction(
     graphic: MyGraphic,
     onClick: () -> Unit,
     compact: Boolean = false,
-    anchoredContent: (@Composable () -> Unit)? = null,
+    iconOnly: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     Box {
@@ -1373,7 +1238,7 @@ private fun PlaylistAction(
             level = SoftMaterialLevel.ControlPill,
             interactionSource = interactionSource,
             modifier = Modifier
-                .heightIn(min = if (compact) 25.dp else 32.dp)
+                .then(if (iconOnly) Modifier.size(38.dp) else Modifier.heightIn(min = if (compact) 32.dp else 40.dp))
                 .clickable(
                     interactionSource = interactionSource,
                     indication = LocalIndication.current,
@@ -1387,8 +1252,8 @@ private fun PlaylistAction(
         ) {
             Row(
                 modifier = Modifier.padding(
-                    horizontal = if (compact) 10.dp else 12.dp,
-                    vertical = if (compact) 4.dp else 6.dp,
+                    horizontal = if (iconOnly) 10.dp else if (compact) 10.dp else 12.dp,
+                    vertical = if (iconOnly) 10.dp else if (compact) 8.dp else 10.dp,
                 ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
@@ -1398,50 +1263,20 @@ private fun PlaylistAction(
                     tint = if (compact) Color(0xFF00A8FF) else Color(0xFF0088FF),
                     modifier = Modifier.size(if (compact) 14.dp else 15.dp),
                 )
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontSize = 12.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = if (compact) FontWeight.Normal else FontWeight.Medium,
-                    color = if (compact) Color(0xFF00A8FF) else Color(0xFF0088FF),
-                    maxLines = 1,
-                    softWrap = false,
-                )
+                if (!iconOnly) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontSize = 12.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = if (compact) FontWeight.Normal else FontWeight.Medium,
+                        color = if (compact) Color(0xFF00A8FF) else Color(0xFF0088FF),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
-        anchoredContent?.invoke()
-    }
-}
-
-@Composable
-private fun PlaylistMoreAction(
-    contentDescription: String,
-    onClick: () -> Unit,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    SoftRaisedBox(
-        shape = CircleShape,
-        level = SoftMaterialLevel.ControlCircle,
-        interactionSource = interactionSource,
-        modifier = Modifier
-            .size(25.dp)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = LocalIndication.current,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .semantics {
-                role = Role.Button
-                this.contentDescription = contentDescription
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        HorizontalDotsIcon(
-            tint = Color(0xFF00A8FF),
-            modifier = Modifier.size(14.dp),
-        )
     }
 }
 
