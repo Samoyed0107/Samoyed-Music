@@ -24,9 +24,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -54,13 +55,17 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.ComposePolishRole
+import com.wenking.samoyedmusic.core.design.ComposePolishSurface
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
@@ -390,27 +395,31 @@ private fun DiscoverHeroLayout(
             }
 
             else -> {
-                // PHONE_B: Horizontal swipeable / peeking carousel (Figma 1210:6200)
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(end = 16.dp),
-                ) {
-                    itemsIndexed(
-                        items = recommendations,
-                        key = { _, recommendation -> recommendation.id },
-                    ) { index, recommendation ->
-                        DiscoverHeroCard(
-                            recommendation = recommendation,
-                            dominant = index == 0,
-                            onTarget = onTarget,
-                            itemCount = recommendations.size,
-                            currentIndex = index,
-                            modifier = Modifier
-                                .width(310.dp)
-                                .height(154.dp),
-                        )
-                    }
+                // Phone: finite, full-width, one-card-per-gesture pages. The real
+                // recommendation identities stay attached to each page on updates.
+                val pagerState = rememberPagerState(pageCount = { recommendations.size })
+                HorizontalPager(
+                    state = pagerState,
+                    key = { page ->
+                        val recommendation = recommendations[page]
+                        recommendation.category + ":" + recommendation.id
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(154.dp)
+                        .testTag("discover-hero-pager")
+                        .semantics {
+                            stateDescription = "第" + (pagerState.currentPage + 1) + "页，共" + recommendations.size + "页"
+                        },
+                ) { page ->
+                    DiscoverHeroCard(
+                        recommendation = recommendations[page],
+                        dominant = true,
+                        onTarget = onTarget,
+                        itemCount = recommendations.size,
+                        currentIndex = pagerState.currentPage,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
         }
@@ -638,7 +647,7 @@ private fun DiscoverSectionHeader(
 }
 
 @Composable
-private fun TodayRecommendations(
+internal fun TodayRecommendations(
     songs: List<Song>,
     onSongClick: (Int) -> Unit,
     onOverflow: (SongActionRequest) -> Unit,
@@ -655,55 +664,47 @@ private fun TodayRecommendations(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 listOf(indexedSongs.take(splitIndex), indexedSongs.drop(splitIndex)).forEach { columnSongs ->
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .shadow(
-                                elevation = 4.dp,
-                                shape = RoundedCornerShape(16.dp),
-                                ambientColor = Color(0x0A0A142E),
-                                spotColor = Color(0x1400A8FF),
-                            )
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color.White.copy(alpha = 0.96f))
-                            .border(0.8.dp, Color(0x3300A8FF), RoundedCornerShape(16.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(DiscoverDensity.SongRowGap),
+                    ComposePolishSurface(
+                        role = ComposePolishRole.TodayRecommendations,
+                        modifier = Modifier.weight(1f),
                     ) {
-                        columnSongs.forEach { indexedSong ->
-                            RecommendedSongRow(
-                                song = indexedSong.value,
-                                onClick = { onSongClick(indexedSong.index) },
-                                onOverflow = onOverflow,
-                                onMv = null,
-                            )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(DiscoverDensity.SongRowGap),
+                        ) {
+                            columnSongs.forEach { indexedSong ->
+                                RecommendedSongRow(
+                                    song = indexedSong.value,
+                                    onClick = { onSongClick(indexedSong.index) },
+                                    onOverflow = onOverflow,
+                                    onMv = null,
+                                )
+                            }
                         }
                     }
                 }
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .shadow(
-                        elevation = 4.dp,
-                        shape = RoundedCornerShape(16.dp),
-                        ambientColor = Color(0x0A0A142E),
-                        spotColor = Color(0x1400A8FF),
-                    )
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.White.copy(alpha = 0.96f))
-                    .border(0.8.dp, Color(0x3300A8FF), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(DiscoverDensity.SongRowGap),
+            ComposePolishSurface(
+                role = ComposePolishRole.TodayRecommendations,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                indexedSongs.forEach { indexedSong ->
-                    RecommendedSongRow(
-                        song = indexedSong.value,
-                        onClick = { onSongClick(indexedSong.index) },
-                        onOverflow = onOverflow,
-                        onMv = null,
-                    )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(DiscoverDensity.SongRowGap),
+                ) {
+                    indexedSongs.forEach { indexedSong ->
+                        RecommendedSongRow(
+                            song = indexedSong.value,
+                            onClick = { onSongClick(indexedSong.index) },
+                            onOverflow = onOverflow,
+                            onMv = null,
+                        )
+                    }
                 }
             }
         }

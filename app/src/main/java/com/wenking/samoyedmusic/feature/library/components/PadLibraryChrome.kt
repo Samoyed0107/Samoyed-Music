@@ -11,6 +11,7 @@ import com.wenking.samoyedmusic.core.design.softRecessedChannel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -109,7 +111,7 @@ private fun <T> CategoryTabItem(
 internal fun <T> PadLibrarySegmentedControl(
     items: List<T>, selected: T, label: (T) -> String, onSelected: (T) -> Unit,
     modifier: Modifier = Modifier,
-    raisedMaterial: Boolean = false,
+    raisedMaterial: Boolean = true,
 ) {
     val configuration = LocalConfiguration.current
     val isPhone = configuration.screenWidthDp.dp < 600.dp
@@ -123,6 +125,10 @@ internal fun <T> PadLibrarySegmentedControl(
     }
     val itemFontSize = if (isPhone) 14.sp else 15.sp
     val capsuleShape = RoundedCornerShape(100.dp)
+    val interactionSources = remember(items) {
+        items.associateWith { MutableInteractionSource() }
+    }
+    val activeInteractionSource = interactionSources[selected]
     val containerModifier = modifier
         .then(if (isPhone) Modifier.heightIn(min = controlHeight) else Modifier.height(controlHeight))
         .then(
@@ -152,6 +158,7 @@ internal fun <T> PadLibrarySegmentedControl(
             Modifier.softRaisedRelief(
                 shape = capsuleShape,
                 level = SoftMaterialLevel.ControlPill,
+                interactionSource = activeInteractionSource,
                 compactShadow = true,
             )
         } else {
@@ -162,11 +169,21 @@ internal fun <T> PadLibrarySegmentedControl(
         Row(verticalAlignment = Alignment.CenterVertically) {
             items.forEach { item ->
                 val active = selected == item
-                Box(Modifier.selectionTarget(item)
-                    .then(if (isPhone) Modifier.heightIn(min = itemHeight) else Modifier.height(itemHeight))
-                    .clip(RoundedCornerShape(100.dp))
-                    .selectable(active, role = Role.Tab) { onSelected(item) }
-                    .padding(horizontal = horizontalPadding), contentAlignment = Alignment.Center) {
+                val itemInteractionSource = interactionSources[item] ?: remember { MutableInteractionSource() }
+                Box(
+                    Modifier
+                        .selectionTarget(item)
+                        .then(if (isPhone) Modifier.heightIn(min = itemHeight) else Modifier.height(itemHeight))
+                        .clip(RoundedCornerShape(100.dp))
+                        .selectable(
+                            selected = active,
+                            interactionSource = itemInteractionSource,
+                            indication = null,
+                            role = Role.Tab,
+                        ) { onSelected(item) }
+                        .padding(horizontal = horizontalPadding, vertical = if (isPhone) 3.dp else 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Text(
                         label(item),
                         fontSize = itemFontSize,

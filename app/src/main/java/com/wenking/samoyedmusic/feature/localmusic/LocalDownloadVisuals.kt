@@ -52,6 +52,7 @@ internal fun LocalHeader(
                 LocalDownloadSection::label,
                 onSectionSelected,
                 Modifier.align(Alignment.Center).padding(horizontal = 52.dp),
+                raisedMaterial = true,
             )
             if (onMore != null) {
                 LibraryCircleAction(LibraryIconGraphic.More, "本地音乐更多操作", onMore, Modifier.align(Alignment.CenterEnd))
@@ -66,6 +67,7 @@ internal fun LocalHeader(
                 LocalDownloadSection::label,
                 onSectionSelected,
                 Modifier.align(Alignment.Center),
+                raisedMaterial = true,
             )
             if (onMore != null) {
                 LibraryCircleAction(LibraryIconGraphic.More, "本地音乐更多操作", onMore, Modifier.align(Alignment.CenterEnd))

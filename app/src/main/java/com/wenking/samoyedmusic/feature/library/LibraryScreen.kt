@@ -1308,6 +1308,7 @@ private fun PlaylistAction(
             shape = RoundedCornerShape(999.dp),
             level = SoftMaterialLevel.ControlPill,
             interactionSource = interactionSource,
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .then(if (iconOnly) Modifier.size(38.dp) else Modifier.heightIn(min = if (compact) 32.dp else 40.dp))
                 .clickable(
@@ -1323,8 +1324,8 @@ private fun PlaylistAction(
         ) {
             Row(
                 modifier = Modifier.padding(
-                    horizontal = if (iconOnly) 10.dp else if (compact) 10.dp else 12.dp,
-                    vertical = if (iconOnly) 10.dp else if (compact) 8.dp else 10.dp,
+                    horizontal = if (iconOnly) 0.dp else if (compact) 10.dp else 12.dp,
+                    vertical = if (iconOnly) 0.dp else if (compact) 8.dp else 10.dp,
                 ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
@@ -1332,7 +1333,7 @@ private fun PlaylistAction(
                 MyGraphicIcon(
                     graphic = graphic,
                     tint = if (compact) Color(0xFF00A8FF) else Color(0xFF0088FF),
-                    modifier = Modifier.size(if (compact) 14.dp else 15.dp),
+                    modifier = Modifier.size(if (iconOnly) 17.5.dp else if (compact) 17.dp else 18.dp),
                 )
                 if (!iconOnly) {
                     Text(
@@ -1735,7 +1736,7 @@ private fun MyGraphicIcon(
         val h = size.height
         when (graphic) {
             MyGraphic.Add -> {
-                drawCircle(tint, radius = w * 0.34f, center = Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
+                drawCircle(tint, radius = w * 0.36f, center = Offset(w * 0.5f, h * 0.5f), style = Stroke(stroke))
                 drawLine(tint, Offset(w * 0.5f, h * 0.33f), Offset(w * 0.5f, h * 0.67f), stroke, StrokeCap.Round)
                 drawLine(tint, Offset(w * 0.33f, h * 0.5f), Offset(w * 0.67f, h * 0.5f), stroke, StrokeCap.Round)
             }
@@ -1747,14 +1748,14 @@ private fun MyGraphicIcon(
                     size = Size(w * 0.64f, h * 0.64f),
                     style = Stroke(width = stroke, cap = StrokeCap.Round),
                 )
-                drawLine(tint, Offset(w * 0.75f, h * 0.22f), Offset(w * 0.85f, h * 0.43f), stroke, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.75f, h * 0.22f), Offset(w * 0.57f, h * 0.25f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.77f, h * 0.33f), Offset(w * 0.81f, h * 0.19f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.77f, h * 0.33f), Offset(w * 0.63f, h * 0.29f), stroke, StrokeCap.Round)
             }
 
             MyGraphic.Sort -> {
-                drawLine(tint, Offset(w * 0.18f, h * 0.30f), Offset(w * 0.78f, h * 0.30f), stroke, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.30f, h * 0.50f), Offset(w * 0.78f, h * 0.50f), stroke, StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.46f, h * 0.70f), Offset(w * 0.78f, h * 0.70f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.20f, h * 0.30f), Offset(w * 0.78f, h * 0.30f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.28f, h * 0.50f), Offset(w * 0.74f, h * 0.50f), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.36f, h * 0.70f), Offset(w * 0.70f, h * 0.70f), stroke, StrokeCap.Round)
             }
 
             MyGraphic.Lock -> {

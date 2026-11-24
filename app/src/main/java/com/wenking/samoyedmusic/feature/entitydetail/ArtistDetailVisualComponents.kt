@@ -33,7 +33,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
@@ -47,6 +46,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
+import com.wenking.samoyedmusic.core.design.ComposePolishRole
+import com.wenking.samoyedmusic.core.design.ComposePolishSurface
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.core.model.VideoEntity
@@ -91,20 +92,9 @@ internal fun ArtistHeroIdentityHeader(
                     LibraryCircleAction(LibraryIconGraphic.More, "歌手更多操作", onMoreClick, glass = false)
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color(0xCCFFFFFF),
-                    border = BorderStroke(1.5.dp, Color(0xA6D9EDFF)),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .shadow(
-                            elevation = 2.dp,
-                            shape = RoundedCornerShape(18.dp),
-                            spotColor = Color(0x140AA3ED),
-                            ambientColor = Color(0x080F1A2E),
-                        ),
+                ComposePolishSurface(
+                    role = ComposePolishRole.EntityHero,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         modifier = Modifier
@@ -182,19 +172,8 @@ internal fun ArtistHeroIdentityHeader(
                     LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
 
                     // Hero Identity Card (Figma Node 396:3758)
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = Color(0x66FFFFFF), // #FFFFFF66 Milky Glass
-                        border = BorderStroke(1.5.dp, Color(0xA6D9EDFF)), // #D9EDFFA6
-                        shadowElevation = 0.dp,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier
-                            .shadow(
-                                elevation = 2.dp,
-                                shape = RoundedCornerShape(24.dp),
-                                spotColor = Color(0x140AA3ED),
-                                ambientColor = Color(0x080F1A2E),
-                            ),
+                    ComposePolishSurface(
+                        role = ComposePolishRole.EntityHero,
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),

@@ -57,6 +57,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
+import com.wenking.samoyedmusic.core.design.ComposePolishRole
+import com.wenking.samoyedmusic.core.design.ComposePolishSurface
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
@@ -779,7 +781,7 @@ private fun SearchRemotePlaylistStatus(
 }
 
 @Composable
-private fun SearchInitialContent(
+internal fun SearchInitialContent(
     recentSearches: List<RecentSearch>,
     onClearHistory: () -> Unit,
     onRecentSearchClick: (String) -> Unit,
@@ -787,26 +789,18 @@ private fun SearchInitialContent(
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
-        val cardShape = RoundedCornerShape(if (isPhone) 16.dp else 20.dp)
 
-        Column(
+        ComposePolishSurface(
+            role = ComposePolishRole.SearchHistory,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
                     start = if (isPhone) 16.dp else 0.dp,
                     end = if (isPhone) 16.dp else 0.dp,
                     top = if (isPhone) 10.dp else 12.dp,
-                )
-                .shadow(
-                    elevation = 6.dp,
-                    shape = cardShape,
-                    ambientColor = Color(0x0A0D1A33),
-                    spotColor = Color(0x1400CCD1),
-                )
-                .clip(cardShape)
-                .background(Color(0xD9FFFFFF))
-                .border(1.2.dp, Color(0xBFE0E8F2), cardShape),
+                ),
         ) {
+            Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -890,11 +884,13 @@ private fun SearchInitialContent(
                             isPhone = isPhone,
                         )
                         HorizontalDivider(
-                            color = Color(0x66E2E8F0),
+                            modifier = Modifier.padding(horizontal = if (isPhone) 16.dp else 24.dp),
+                            color = Color(0x52E2E8F0),
                             thickness = 1.dp,
                         )
                     }
                 }
+            }
             }
         }
     }

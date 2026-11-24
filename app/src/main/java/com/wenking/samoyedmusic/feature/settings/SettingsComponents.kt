@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
@@ -72,10 +73,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.core.design.ComposePolishRole
+import com.wenking.samoyedmusic.core.design.ComposePolishSurface
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.feature.player.PlayerAppearanceAvailability
@@ -380,34 +384,6 @@ internal fun SettingsContentPanel(
     modifier: Modifier = Modifier,
     isPhone: Boolean = false,
 ) {
-    val containerShape = RoundedCornerShape(if (isPhone) 20.dp else 24.dp)
-    val surfaceColor = if (isPhone) Color(0xA6FFFFFF) else Color(0x9EFFFFFF)
-    val borderStroke = if (isPhone) {
-        BorderStroke(1.2.dp, Color(0x99FFFFFF))
-    } else {
-        BorderStroke(1.dp, Color(0x8CFFFFFF))
-    }
-    val surfaceModifier = if (isPhone) {
-        modifier
-            .fillMaxWidth()
-            .shadow(
-                elevation = 2.dp,
-                shape = containerShape,
-                clip = false,
-                spotColor = Color(0x1400A8FF),
-                ambientColor = Color(0x0A0A142E),
-            )
-    } else {
-        modifier
-            .fillMaxHeight()
-            .shadow(
-                elevation = 1.dp,
-                shape = containerShape,
-                clip = false,
-                spotColor = Color(0x060D1729),
-                ambientColor = Color(0x060D1729),
-            )
-    }
     val contentModifier = if (isPhone) {
         Modifier
             .fillMaxWidth()
@@ -426,13 +402,13 @@ internal fun SettingsContentPanel(
     }
     val dividerColor = if (isPhone) Color(0x80E2E8F0) else Color(0xB2E2E8F0)
 
-    Surface(
-        shape = containerShape,
-        color = surfaceColor,
-        border = borderStroke,
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
-        modifier = surfaceModifier,
+    ComposePolishSurface(
+        role = ComposePolishRole.SettingsGroup,
+        modifier = if (isPhone) {
+            modifier.fillMaxWidth()
+        } else {
+            modifier.fillMaxHeight()
+        },
     ) {
         Column(modifier = contentModifier) {
             when (val content = settingsContentFor(state)) {
@@ -567,8 +543,9 @@ private fun SettingsRow(
     }
 
     val minHeight = if (isPhone) 54.dp else 52.dp
+    val gapDp = if (isPhone) 12.dp else 16.dp
 
-    Row(
+    Layout(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = minHeight)
@@ -577,14 +554,7 @@ private fun SettingsRow(
                 horizontal = if (isPhone) 0.dp else 12.dp,
                 vertical = if (isPhone) 10.dp else 8.dp,
             ),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = if (isPhone) 12.dp else 16.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
+        content = {
             Text(
                 text = row.title,
                 fontSize = if (isPhone) 15.sp else 17.sp,
@@ -593,63 +563,102 @@ private fun SettingsRow(
                 maxLines = if (isPhone) 3 else Int.MAX_VALUE,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        Box(contentAlignment = Alignment.CenterEnd) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (isPhone) 6.dp else 8.dp),
-            ) {
-                if (row.value != null) {
-                    Text(
-                        text = row.value,
-                        fontSize = if (isPhone) 14.sp else 15.sp,
-                        color = if (row.interaction == SettingsControlInteraction.Passive) {
-                            Color(0xFF94A3B8)
-                        } else {
-                            Color(0xFF64748B)
-                        },
-                        textAlign = TextAlign.End,
-                        maxLines = if (isPhone) 2 else Int.MAX_VALUE,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = if (isPhone) Modifier.widthIn(max = 152.dp) else Modifier,
-                    )
+            Box(contentAlignment = Alignment.CenterEnd) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (isPhone) 6.dp else 8.dp),
+                ) {
+                    if (row.value != null) {
+                        Text(
+                            text = row.value,
+                            fontSize = if (isPhone) 14.sp else 15.sp,
+                            color = if (row.interaction == SettingsControlInteraction.Passive) {
+                                Color(0xFF94A3B8)
+                            } else {
+                                Color(0xFF64748B)
+                            },
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    when (row.interaction) {
+                        SettingsControlInteraction.Toggle -> SettingsToggleIndicator(
+                            checked = row.toggleValue == true,
+                            isPhone = isPhone,
+                        )
+
+                        SettingsControlInteraction.Choice -> KcpIcon(
+                            graphic = KcpIconGraphic.ChevronRight,
+                            tint = Color(0xFF94A3B8),
+                            modifier = Modifier.size(if (isPhone) 16.dp else 18.dp),
+                        )
+
+                        SettingsControlInteraction.Action -> Text(
+                            text = "清除",
+                            fontSize = if (isPhone) 14.sp else 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF00A8F5),
+                        )
+
+                        SettingsControlInteraction.Navigation -> KcpIcon(
+                            graphic = KcpIconGraphic.ChevronRight,
+                            tint = Color(0xFF94A3B8),
+                            modifier = Modifier.size(if (isPhone) 16.dp else 18.dp),
+                        )
+
+                        SettingsControlInteraction.Passive -> Unit
+                    }
                 }
-                when (row.interaction) {
-                    SettingsControlInteraction.Toggle -> SettingsToggleIndicator(
-                        checked = row.toggleValue == true,
+                if (row.interaction == SettingsControlInteraction.Choice) {
+                    SettingsChoiceCard(
+                        expanded = choiceExpanded,
+                        options = choiceOptions,
+                        selectedOptionId = selectedChoiceId,
+                        onSelect = onChoiceSelected,
+                        onDismiss = onChoiceDismissed,
                         isPhone = isPhone,
                     )
-
-                    SettingsControlInteraction.Choice -> KcpIcon(
-                        graphic = KcpIconGraphic.ChevronRight,
-                        tint = Color(0xFF94A3B8),
-                        modifier = Modifier.size(if (isPhone) 16.dp else 18.dp),
-                    )
-
-                    SettingsControlInteraction.Action -> Text(
-                        text = "清除",
-                        fontSize = if (isPhone) 14.sp else 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color(0xFF00A8F5),
-                    )
-
-                    SettingsControlInteraction.Navigation -> KcpIcon(
-                        graphic = KcpIconGraphic.ChevronRight,
-                        tint = Color(0xFF94A3B8),
-                        modifier = Modifier.size(if (isPhone) 16.dp else 18.dp),
-                    )
-
-                    SettingsControlInteraction.Passive -> Unit
                 }
             }
-            if (row.interaction == SettingsControlInteraction.Choice) {
-                SettingsChoiceCard(
-                    expanded = choiceExpanded,
-                    options = choiceOptions,
-                    selectedOptionId = selectedChoiceId,
-                    onSelect = onChoiceSelected,
-                    onDismiss = onChoiceDismissed,
-                    isPhone = isPhone,
+        },
+    ) { measurables, constraints ->
+        val gapPx = gapDp.roundToPx()
+        val verticalRowGapPx = 4.dp.roundToPx()
+        val maxWidth = constraints.maxWidth
+        val trailingPlaceable = measurables[1].measure(Constraints(maxWidth = maxWidth))
+        val titleNatural = measurables[0].measure(Constraints(maxWidth = maxWidth))
+
+        if (titleNatural.width + gapPx + trailingPlaceable.width <= maxWidth) {
+            val layoutHeight = maxOf(titleNatural.height, trailingPlaceable.height, constraints.minHeight)
+            layout(maxWidth, layoutHeight) {
+                titleNatural.placeRelative(0, (layoutHeight - titleNatural.height) / 2)
+                trailingPlaceable.placeRelative(
+                    maxWidth - trailingPlaceable.width,
+                    (layoutHeight - trailingPlaceable.height) / 2,
+                )
+            }
+        } else if (row.value == null || trailingPlaceable.width <= (maxWidth * 0.42f).toInt()) {
+            val availableTitleWidth = (maxWidth - trailingPlaceable.width - gapPx).coerceAtLeast(0)
+            val wrappedTitle = measurables[0].measure(Constraints(maxWidth = availableTitleWidth))
+            val layoutHeight = maxOf(wrappedTitle.height, trailingPlaceable.height, constraints.minHeight)
+            layout(maxWidth, layoutHeight) {
+                wrappedTitle.placeRelative(0, (layoutHeight - wrappedTitle.height) / 2)
+                trailingPlaceable.placeRelative(
+                    maxWidth - trailingPlaceable.width,
+                    (layoutHeight - trailingPlaceable.height) / 2,
+                )
+            }
+        } else {
+            val stackedHeight = titleNatural.height + verticalRowGapPx + trailingPlaceable.height
+            val layoutHeight = maxOf(stackedHeight, constraints.minHeight)
+            val topOffset = (layoutHeight - stackedHeight) / 2
+            layout(maxWidth, layoutHeight) {
+                titleNatural.placeRelative(0, topOffset)
+                trailingPlaceable.placeRelative(
+                    maxWidth - trailingPlaceable.width,
+                    topOffset + titleNatural.height + verticalRowGapPx,
                 )
             }
         }

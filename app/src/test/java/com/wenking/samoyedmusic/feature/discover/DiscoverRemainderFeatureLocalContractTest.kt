@@ -65,26 +65,27 @@ class DiscoverRemainderFeatureLocalContractTest {
     @Test
     fun landingLoadsBothExistingOwners() {
         val navHost = navigationProductionFile("KcpNavHost.kt").readText()
-        val navHostSetup = navHost.substring(
-            navHost.indexOf("val remotePlaylistArtworkHints"),
-            navHost.indexOf("    NavHost("),
-        )
-        val landingRoute = navHost.substring(
-            navHost.indexOf("composable(AppDestination.Discover.route)"),
-            navHost.indexOf("composable(AppDestination.DiscoverMore.route)"),
+        // Top-level Discover/My now share a root-owned pager. Both Discover data
+        // owners are created once outside NavHost and loaded only when Discover settles.
+        val landingSetup = navHost.substring(
+            navHost.indexOf("val landingOwner: DiscoverLandingProviderStateOwner"),
+            navHost.indexOf("    val libraryPage: @Composable"),
         )
         val dedicatedRoute = navHost.substring(
             navHost.indexOf("composable(AppDestination.DiscoverPlaylistRecommendations.route)"),
             navHost.indexOf("composable(AppDestination.DiscoverAlbumRecommendations.route)"),
         )
 
-        assertFalse(navHostSetup.contains("DiscoverPlaylistRecommendationStateOwner"))
-        assertFalse(navHostSetup.contains("ensureLoaded()"))
-        assertTrue(landingRoute.contains("DiscoverLandingProviderStateOwner"))
-        assertTrue(landingRoute.contains("DiscoverPlaylistRecommendationStateOwner"))
-        assertEquals(2, Regex("ensureLoaded\\(\\)").findAll(landingRoute).count())
-        assertFalse(landingRoute.contains("FakeDiscoverData"))
-        assertFalse(landingRoute.contains("FakeMusicData"))
+        assertTrue(landingSetup.contains("val landingOwner: DiscoverLandingProviderStateOwner = viewModel()"))
+        assertTrue(landingSetup.contains("val playlistOwner: DiscoverPlaylistRecommendationStateOwner = viewModel()"))
+        assertTrue(landingSetup.contains("topLevelPagerState.settledPage == 0"))
+        assertTrue(landingSetup.contains("landingOwner.ensureLoaded()"))
+        assertTrue(landingSetup.contains("playlistOwner.ensureLoaded()"))
+        assertEquals(2, Regex("ensureLoaded\\(\\)").findAll(landingSetup).count())
+        assertTrue(landingSetup.contains("discoverLandingPresentation(landingOwner.state, playlistOwner.state)"))
+        assertTrue(landingSetup.contains("DiscoverScreen("))
+        assertFalse(landingSetup.contains("FakeDiscoverData"))
+        assertFalse(landingSetup.contains("FakeMusicData"))
         assertTrue(dedicatedRoute.contains("DiscoverPlaylistRecommendationStateOwner"))
         assertTrue(dedicatedRoute.contains("ensureLoaded()"))
     }

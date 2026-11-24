@@ -261,7 +261,9 @@ class DiscoverStage1ContractTest {
 
         assertTrue(collectionScreen.contains("downloadLibrary.planDownloads"))
         assertTrue(collectionScreen.contains("downloadLibrary.confirmDownloads"))
-        assertTrue(collectionScreen.contains("ManagedBatchDownloadConfirmation"))
+        assertTrue(collectionScreen.contains("StandardManagedBatchDownloadQualitySurface"))
+        assertTrue(collectionScreen.contains("repository = downloadLibrary.standardDownloadCapabilities"))
+        assertTrue(collectionScreen.contains("onDismiss = { pendingDownloadPlan = null }"))
         assertTrue(collectionScreen.contains("PlaylistAddRequest.of(selectedSongs)?.let(onAddToPlaylist)"))
         assertTrue(navHost.contains("onAddToPlaylist = onAddToPlaylist"))
         assertFalse(collectionScreen.contains("onRemoveFromPlaylist"))

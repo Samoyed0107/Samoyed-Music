@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.ComposePolishRole
+import com.wenking.samoyedmusic.core.design.ComposePolishSurface
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
@@ -526,7 +528,6 @@ internal fun SharedAlbumHeader(
             compact -> 96.dp
             else -> 108.dp
         }
-        val cardRadius = 14.dp
         val cardPadding = if (isPhone) 12.dp else 16.dp
         val heroGap = if (isPhone) 12.dp else 16.dp
         val contentSpacing = if (isPhone) 4.dp else 6.dp
@@ -550,20 +551,14 @@ internal fun SharedAlbumHeader(
             Spacer(modifier = Modifier.height(6.dp))
 
             // 2. Large Milky Glass Hero Section (G09 visual language)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(cardRadius))
-                    .background(Color.White.copy(alpha = 0.96f))
-                    .border(
-                        width = 1.dp,
-                        color = Color(0xFF00A8FF).copy(alpha = 0.20f),
-                        shape = RoundedCornerShape(cardRadius),
-                    )
-                    .padding(cardPadding),
+            ComposePolishSurface(
+                role = ComposePolishRole.EntityHero,
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(cardPadding),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(heroGap),
                 ) {

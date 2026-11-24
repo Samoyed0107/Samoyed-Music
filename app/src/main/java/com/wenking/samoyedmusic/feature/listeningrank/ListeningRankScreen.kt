@@ -1,8 +1,4 @@
 package com.wenking.samoyedmusic.feature.listeningrank
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.ui.semantics.Role
-import com.wenking.samoyedmusic.core.design.MeasuredSelection
-import com.wenking.samoyedmusic.core.design.selectionLabelColor
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 
@@ -47,7 +43,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -85,6 +80,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryQualityVipCell
 import com.wenking.samoyedmusic.feature.library.components.LibrarySegmentedControl
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowPresentation
+import com.wenking.samoyedmusic.feature.library.components.PadLibrarySegmentedControl
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
@@ -307,53 +303,17 @@ private fun ListeningRankHeader(
 private fun ListeningRankSegmentedPill(
     selectedPeriod: ListeningRankPeriod,
     onPeriodSelected: (ListeningRankPeriod) -> Unit,
-    isPhone: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") isPhone: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val configuration = LocalConfiguration.current
-    val compactPhone = isPhone && (configuration.screenWidthDp < 380 || configuration.fontScale > 1.2f)
-    val itemHorizontalPadding = when {
-        compactPhone -> 14.dp
-        isPhone -> 18.dp
-        else -> 20.dp
-    }
-    MeasuredSelection(
-        selectedPeriod,
-        modifier
-            .clip(CircleShape)
-            .background(Color(0xCCF8FCFF))
-            .border(1.dp, Color(0x3300A8FF), CircleShape)
-            .padding(3.dp),
-        indicatorColor = Color(0xF5FFFFFF),
-        indicatorShape = CircleShape,
-        indicatorHeight = null,
-        indicatorBorder = androidx.compose.foundation.BorderStroke(1.dp, Color(0x4200A8FF)),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            ListeningRankPeriod.entries.forEach { period ->
-                val selected = period == selectedPeriod
-                Box(
-                    Modifier
-                        .selectionTarget(period)
-                        .clip(CircleShape)
-                        .selectable(selected, role = Role.Tab) { onPeriodSelected(period) }
-                        .padding(horizontal = itemHorizontalPadding, vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        period.label,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontSize = 13.sp,
-                            fontWeight = if (isPhone && selected) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        maxLines = 1,
-                        softWrap = false,
-                        color = selectionLabelColor(selected, Color(0xFF00A8FF), Color(0xFF64748B)),
-                    )
-                }
-            }
-        }
-    }
+    PadLibrarySegmentedControl(
+        items = ListeningRankPeriod.entries,
+        selected = selectedPeriod,
+        label = ListeningRankPeriod::label,
+        onSelected = onPeriodSelected,
+        modifier = modifier,
+        raisedMaterial = true,
+    )
 }
 
 @Composable

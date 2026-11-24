@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.ComposePolishRole
+import com.wenking.samoyedmusic.core.design.ComposePolishSurface
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -218,7 +220,7 @@ internal fun SearchHeader(
 }
 
 @Composable
-private fun SearchInput(
+internal fun SearchInput(
     query: String,
     onQueryChange: (String) -> Unit,
     onClearQuery: () -> Unit,
@@ -228,9 +230,9 @@ private fun SearchInput(
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
-    val pillShape = RoundedCornerShape(KcpRadii.pill)
 
-    Box(
+    ComposePolishSurface(
+        role = ComposePolishRole.SearchInput,
         modifier = modifier
             .then(
                 if (isPhone) {
@@ -238,16 +240,7 @@ private fun SearchInput(
                 } else {
                     Modifier.height(if (compact) 48.dp else 52.dp)
                 },
-            )
-            .shadow(
-                elevation = 3.dp,
-                shape = pillShape,
-                ambientColor = Color(0x0D0D1F38),
-                spotColor = Color(0x1F00D1EB),
-            )
-            .clip(pillShape)
-            .background(Color(0xE5FAFCFF))
-            .border(1.2.dp, Color(0xE5D1E8FA), pillShape),
+            ),
     ) {
         BasicTextField(
             value = query,
