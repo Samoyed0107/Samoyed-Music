@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.core.design.LocalMiniPlayerClearance
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -154,7 +155,7 @@ fun LibrarySelectionActionBar(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().padding(bottom = LocalMiniPlayerClearance.current),
         contentAlignment = Alignment.Center,
     ) {
         KcpGlassSurface(

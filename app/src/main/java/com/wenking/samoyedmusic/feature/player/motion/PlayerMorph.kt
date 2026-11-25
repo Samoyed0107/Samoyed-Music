@@ -61,6 +61,13 @@ internal class PlayerMotion(
     private val scope: CoroutineScope,
 ) {
     var fullFrameReady by mutableStateOf(false)
+    var miniFrameReady by mutableStateOf(false)
+    var miniImage by mutableStateOf<ImageBitmap?>(null)
+        private set
+    var miniArtImage by mutableStateOf<ImageBitmap?>(null)
+        private set
+    var miniArtImageIdentity by mutableStateOf<String?>(null)
+        private set
     var miniArtIdentity by mutableStateOf<String?>(null)
     var fullArtIdentity by mutableStateOf<String?>(null)
     var fullImageIdentity by mutableStateOf<String?>(null)
@@ -86,10 +93,22 @@ internal class PlayerMotion(
         state.open()
         val version = ++backgroundCapture
         val window = state.window
-        // Start the GPU copy before the caller navigates; never await it to submit Navigation.
+        miniImage = null
+        miniArtImage = null
+        miniArtImageIdentity = miniArtIdentity
+        // Start all copies while the Mini and its recorded drawing nodes still exist.
+        // The caller submits navigation without waiting for the captures.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val image = snapshot(background)
             if (version == backgroundCapture && state.window == window) backgroundImage = image
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val image = snapshot(mini)
+            if (version == backgroundCapture && state.window == window) miniImage = image
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val image = snapshot(miniArt)
+            if (version == backgroundCapture && state.window == window) miniArtImage = image
         }
     }
 
@@ -108,6 +127,9 @@ internal class PlayerMotion(
         fullCapture++
         backgroundImage = null
         fullImage = null
+        miniImage = null
+        miniArtImage = null
+        miniArtImageIdentity = null
     }
 
     private suspend fun snapshot(layer: GraphicsLayer): ImageBitmap? = try {
@@ -214,9 +236,13 @@ internal fun PlayerMotionScene(
 @Composable
 internal fun Modifier.miniMotionCard(): Modifier {
     val motion = LocalPlayerMotion.current ?: return this
+    DisposableEffect(motion) {
+        onDispose { motion.miniFrameReady = false }
+    }
     return onGloballyPositioned { motion.state.miniBounds = it.boundsInWindow() }
         .drawWithContent {
             motion.mini.record { this@drawWithContent.drawContent() }
+            motion.miniFrameReady = true
             drawLayer(motion.mini)
         }
 }
@@ -279,7 +305,13 @@ internal fun PlayerMorphOverlay(motion: PlayerMotion, fullRoute: Boolean, artwor
                 val hole = Path().apply { addRect(sourceArt) }
                 clipPath(hole, ClipOp.Difference) {
                     withAlpha((1f - state.progress / 0.24f).coerceIn(0f, 1f), paint) {
-                        withTransform({ translate(source.left, source.top) }) { drawLayer(motion.mini) }
+                        withTransform({ translate(source.left, source.top) }) {
+                            val frame = motion.miniImage
+                            if (motion.miniFrameReady) drawLayer(motion.mini)
+                            else if (frame != null && motion.miniArtImageIdentity == artworkIdentity) {
+                                drawImage(frame)
+                            }
+                        }
                     }
                 }
             }
@@ -287,17 +319,26 @@ internal fun PlayerMorphOverlay(motion: PlayerMotion, fullRoute: Boolean, artwor
             val layer = when {
                 motion.fullArtIdentity == artworkIdentity &&
                     (!motion.fullArtNeedsImage || motion.fullImageIdentity == artworkIdentity) -> motion.fullArt
-                motion.miniArtIdentity == artworkIdentity -> motion.miniArt
-                else -> null // A changed occurrence must never fly a stale cover.
+                motion.miniFrameReady && motion.miniArtIdentity == artworkIdentity -> motion.miniArt
+                else -> null
             }
-            if (art != null && layer != null && layer.size.width > 0 && layer.size.height > 0) {
+            // A changed occurrence must never fly a stale cover.
+            val frame = motion.miniArtImage?.takeIf {
+                layer == null && motion.miniArtImageIdentity == artworkIdentity
+            }
+            val artWidth = frame?.width ?: layer?.size?.width ?: 0
+            val artHeight = frame?.height ?: layer?.size?.height ?: 0
+            if (art != null && artWidth > 0 && artHeight > 0) {
                 val artRadius = motion.miniRadius.toPx() * (1f - state.progress) + motion.fullRadius.toPx() * state.progress
                 val artPath = Path().apply { addRoundRect(RoundRect(art, CornerRadius(artRadius))) }
                 clipPath(artPath) {
                     withTransform({
                         translate(art.left, art.top)
-                        scale(art.width / layer.size.width, art.height / layer.size.height, Offset.Zero)
-                    }) { drawLayer(layer) }
+                        scale(art.width / artWidth, art.height / artHeight, Offset.Zero)
+                    }) {
+                        if (frame != null) drawImage(frame)
+                        else if (layer != null) drawLayer(layer)
+                    }
                 }
             }
         }

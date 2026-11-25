@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,6 +58,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -69,6 +71,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.R
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
@@ -484,41 +487,14 @@ fun AppleTrackInfoRow(
             buttonSize = 44.dp,
             contentDescription = if (isFav) "取消收藏" else "添加收藏",
         ) {
-            // Star icon
-            Canvas(modifier = Modifier.size(20.dp)) {
-                val w = size.width
-                val h = size.height
-                val starPath = Path().apply {
-                    val cx = w / 2f
-                    val cy = h / 2f
-                    val outerR = w * 0.48f
-                    val innerR = outerR * 0.45f
-                    for (i in 0 until 10) {
-                        val angle = (i * 36.0 - 90.0) * (Math.PI / 180.0)
-                        val r = if (i % 2 == 0) outerR else innerR
-                        val px = cx + (r * Math.cos(angle)).toFloat()
-                        val py = cy + (r * Math.sin(angle)).toFloat()
-                        if (i == 0) moveTo(px, py) else lineTo(px, py)
-                    }
-                    close()
-                }
-                if (isFav) {
-                    drawPath(
-                        path = starPath,
-                        color = Color(0xFFFFD54F),
-                    )
-                } else {
-                    drawPath(
-                        path = starPath,
-                        color = Color(0xEBFFFFFF),
-                        style = Stroke(
-                            width = 1.6.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                        ),
-                    )
-                }
-            }
+            Icon(
+                painter = painterResource(
+                    if (isFav) R.drawable.ic_apple_star_filled else R.drawable.ic_apple_star_outline,
+                ),
+                contentDescription = null,
+                tint = if (isFav) Color(0xFFFFD54F) else Color(0xEBFFFFFF),
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }
@@ -798,24 +774,18 @@ fun AppleBottomActionsRow(
             buttonSize = 44.dp,
             contentDescription = "播放模式：${playbackMode.displayLabel}",
         ) {
-            Canvas(modifier = Modifier.size(22.dp, 18.dp)) {
-                val w = size.width
-                val h = size.height
-                val strokeW = 1.8.dp.toPx()
-                val iconColor = if (repeatActive) Color(0xFFFFD54F) else Color(0xCCFFFFFF)
-
-                if (playbackMode == PlaybackMode.Shuffle) {
-                    // Shuffle crossed arrows
-                    drawLine(iconColor, Offset(w * 0.1f, h * 0.25f), Offset(w * 0.9f, h * 0.75f), strokeW, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.1f, h * 0.75f), Offset(w * 0.9f, h * 0.25f), strokeW, StrokeCap.Round)
-                } else {
-                    // Loop arrows
-                    drawLine(iconColor, Offset(w * 0.2f, h * 0.25f), Offset(w * 0.8f, h * 0.25f), strokeW, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.8f, h * 0.25f), Offset(w * 0.65f, h * 0.05f), strokeW, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.8f, h * 0.75f), Offset(w * 0.2f, h * 0.75f), strokeW, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.2f, h * 0.75f), Offset(w * 0.35f, h * 0.95f), strokeW, StrokeCap.Round)
-                }
+            val modeDrawable = when (playbackMode) {
+                PlaybackMode.SingleRepeat -> R.drawable.ic_native_single_repeat
+                PlaybackMode.Shuffle -> R.drawable.ic_native_shuffle
+                PlaybackMode.Sequential -> R.drawable.ic_native_sequential
             }
+            val iconColor = if (repeatActive) Color(0xFFFFD54F) else Color(0xCCFFFFFF)
+            Icon(
+                painter = painterResource(modeDrawable),
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(24.dp),
+            )
         }
 
         // Comment Affordance Pill

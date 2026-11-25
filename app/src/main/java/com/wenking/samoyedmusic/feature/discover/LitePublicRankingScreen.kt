@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.LocalMiniPlayerClearance
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
@@ -300,7 +302,9 @@ private fun PublicRankContent(
         }
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(bottom = KcpSpacing.xs),
+            contentPadding = PaddingValues(
+                bottom = if (selection.isActive) KcpSpacing.xs else miniPlayerScrollClearance(KcpSpacing.xs),
+            ),
         ) {
             stickyHeader("rank-toolbar") {
                 Column(Modifier.background(KcpTheme.colors.background)) {
@@ -503,7 +507,7 @@ private fun publicRankSongInformation(song: KugouLitePublicRankSong): SongInform
 
 @Composable
 private fun PublicRankStatus(text: String, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    Box(modifier.fillMaxWidth().padding(bottom = LocalMiniPlayerClearance.current), contentAlignment = Alignment.Center) {
         Text(text, color = KcpTheme.colors.textSecondary, style = MaterialTheme.typography.bodyLarge)
     }
 }

@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.feature.favorite.PlaylistGridCard
 import com.wenking.samoyedmusic.feature.favorite.AlbumGridCard
@@ -53,7 +54,7 @@ internal fun RecentBrowseContent(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
-                bottom = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp,
+                bottom = miniPlayerScrollClearance(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 16.dp),
         ) {

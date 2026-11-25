@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
@@ -60,7 +61,9 @@ fun MoreRecommendationsScreen(
             }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = KcpSpacing.xl),
+                contentPadding = PaddingValues(
+                    bottom = miniPlayerScrollClearance(KcpSpacing.xl),
+                ),
                 verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
             ) {
                 item("more-header") {

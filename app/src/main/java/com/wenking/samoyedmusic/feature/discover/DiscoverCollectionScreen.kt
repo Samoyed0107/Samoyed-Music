@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpRadii
@@ -223,7 +224,9 @@ private fun DiscoverReadOnlyCollectionScreen(
         Column(Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = KcpSpacing.xs),
+                contentPadding = PaddingValues(
+                    bottom = if (selection.isActive) KcpSpacing.xs else miniPlayerScrollClearance(KcpSpacing.xs),
+                ),
             ) {
                 item("collection-hero") {
                     DiscoverCollectionHeader(

@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.ComposePolishRole
 import com.wenking.samoyedmusic.core.design.ComposePolishSurface
 import com.wenking.samoyedmusic.core.design.KcpDimensions
@@ -220,11 +221,9 @@ fun DiscoverScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = DiscoverDensity.PageTopPadding,
-                    bottom = if (isPhone) {
-                        CompactPageVisualPolicy.PhoneBottomContentInset
-                    } else {
-                        DiscoverDensity.PageBottomPadding
-                    },
+                    bottom = miniPlayerScrollClearance(
+                        if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else DiscoverDensity.PageBottomPadding,
+                    ),
                 ),
             ) {
                 item(key = "discover-header") { DiscoverHeader() }

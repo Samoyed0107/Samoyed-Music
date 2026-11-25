@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
@@ -179,7 +179,15 @@ internal fun PadFavoritesSongsView(
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 state = listState,
-                contentPadding = PaddingValues(horizontal = if (isPhone) 12.dp else 24.dp),
+                contentPadding = PaddingValues(
+                    start = if (isPhone) 12.dp else 24.dp,
+                    end = if (isPhone) 12.dp else 24.dp,
+                    bottom = if (allowActions && songsState.selection.isActive) KcpSpacing.sm else {
+                        miniPlayerScrollClearance(
+                            if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp,
+                        )
+                    },
+                ),
             ) {
                 // Toolbar or Search or Selection
                 item("g03-toolbar") {
@@ -382,10 +390,6 @@ internal fun PadFavoritesSongsView(
                     }
                 }
 
-                // Resident Mini Player coordinate bottom spacer
-                item("g03-bottom-spacer") {
-                    Spacer(Modifier.height(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp))
-                }
             }
 
             if (allowActions && songsState.selection.isActive) {

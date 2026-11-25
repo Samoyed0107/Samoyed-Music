@@ -59,10 +59,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.wenking.samoyedmusic.core.design.GlassLevel
+import com.wenking.samoyedmusic.core.design.KcpConfirmActionRow
+import com.wenking.samoyedmusic.core.design.KcpConfirmDialog
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.feature.library.components.LibraryIcon
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
@@ -791,22 +795,15 @@ internal fun PlaylistRemovalConfirmationSurface(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    PlaylistAdaptivePanel(windowWidthDp, onDismiss) {
-        PanelHeader("从此歌单移除", onDismiss)
-        Text(
-            "确定从当前歌单移除已选 $trackCount 首歌曲吗？不会改动全局播放队列。",
-            modifier = Modifier.padding(KcpSpacing.lg),
-            style = MaterialTheme.typography.bodyLarge,
-            color = KcpTheme.colors.textPrimary,
-        )
-        PanelActions(
-            confirmLabel = "确认移除",
-            confirmEnabled = trackCount > 0,
-            destructive = true,
-            onConfirm = onConfirm,
-            onDismiss = onDismiss,
-        )
-    }
+    KcpConfirmDialog(
+        title = "从此歌单移除",
+        message = "确定从当前歌单移除已选 $trackCount 首歌曲吗？不会改动全局播放队列。",
+        confirmLabel = "确认移除",
+        destructive = true,
+        confirmEnabled = trackCount > 0,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable
@@ -817,22 +814,15 @@ internal fun PlaylistDeleteConfirmationSurface(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    PlaylistAdaptivePanel(windowWidthDp, onDismiss) {
-        PanelHeader("删除歌单", onDismiss)
-        Text(
-            "确定删除“$playlistTitle”吗？此操作会从当前账号删除该歌单。",
-            modifier = Modifier.padding(KcpSpacing.lg),
-            style = MaterialTheme.typography.bodyLarge,
-            color = KcpTheme.colors.textPrimary,
-        )
-        PanelActions(
-            confirmLabel = "确认删除",
-            confirmEnabled = confirmEnabled,
-            destructive = true,
-            onConfirm = onConfirm,
-            onDismiss = onDismiss,
-        )
-    }
+    KcpConfirmDialog(
+        title = "删除歌单",
+        message = "确定删除“$playlistTitle”吗？此操作会从当前账号删除该歌单。",
+        confirmLabel = "确认删除",
+        destructive = true,
+        confirmEnabled = confirmEnabled,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable
@@ -945,44 +935,16 @@ private fun PanelActions(
     onDismiss: () -> Unit,
     destructive: Boolean = false,
 ) {
-    Row(
+    KcpConfirmActionRow(
+        confirmLabel = confirmLabel,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        destructive = destructive,
+        confirmEnabled = confirmEnabled,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 24.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        OutlinedButton(
-            onClick = onDismiss,
-            shape = RoundedCornerShape(percent = 50),
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = Color(0xFF64748B),
-            ),
-            border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-        ) {
-            Text("取消", style = MaterialTheme.typography.labelLarge)
-        }
-        Button(
-            enabled = confirmEnabled,
-            onClick = onConfirm,
-            shape = RoundedCornerShape(percent = 50),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (destructive) Color(0xFFEF4444) else Color(0xFF00A8FF),
-                disabledContainerColor = Color(0xFFE2E8F0),
-                contentColor = Color.White,
-                disabledContentColor = Color(0xFF94A3B8),
-            ),
-            elevation = ButtonDefaults.buttonElevation(
-                defaultElevation = if (confirmEnabled) 4.dp else 0.dp,
-            ),
-        ) {
-            Text(
-                confirmLabel,
-                fontWeight = FontWeight.SemiBold,
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-    }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -993,11 +955,9 @@ private fun PlaylistAdaptivePanel(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val panelContent: @Composable () -> Unit = {
-        Surface(
+        SoftRaisedBox(
             shape = RoundedCornerShape(28.dp),
-            color = Color(0xF5FFFFFF),
-            border = BorderStroke(1.dp, Color(0xE5D1E5F7)),
-            shadowElevation = 24.dp,
+            level = SoftMaterialLevel.MyCardProminent,
             modifier = Modifier
                 .widthIn(min = 480.dp, max = 560.dp)
                 .fillMaxWidth()
@@ -1005,14 +965,7 @@ private fun PlaylistAdaptivePanel(
         ) {
             Column(
                 modifier = Modifier
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color(0xFFFFFFFF),
-                                Color(0xF8F9FDFF),
-                            )
-                        )
-                    )
+                    .fillMaxWidth()
                     .padding(bottom = 12.dp),
                 content = content,
             )
@@ -1027,7 +980,10 @@ private fun PlaylistAdaptivePanel(
             Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), content = content)
         }
     } else {
-        Dialog(onDismissRequest = onDismiss) { panelContent() }
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) { panelContent() }
     }
 }
 

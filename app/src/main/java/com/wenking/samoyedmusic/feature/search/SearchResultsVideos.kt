@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.search
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,6 +50,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
+import com.wenking.samoyedmusic.core.design.LocalMiniPlayerClearance
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.feature.video.VideoCatalogCard
@@ -131,10 +135,10 @@ internal fun SearchResultsVideos(
                     start = 16.dp,
                     end = 16.dp,
                     top = 2.dp,
-                    bottom = CompactPageVisualPolicy.PhoneBottomContentInset,
+                    bottom = miniPlayerScrollClearance(CompactPageVisualPolicy.PhoneBottomContentInset),
                 )
             } else {
-                PaddingValues(bottom = KcpSpacing.xl)
+                PaddingValues(bottom = miniPlayerScrollClearance(KcpSpacing.xl))
             },
             horizontalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 20.dp),
@@ -219,6 +223,8 @@ internal fun SearchRemoteVideoStatus(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .padding(bottom = LocalMiniPlayerClearance.current)
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(top = KcpSpacing.giant),
         contentAlignment = Alignment.TopCenter,

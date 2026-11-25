@@ -3,18 +3,11 @@ package com.wenking.samoyedmusic
 import android.app.Application
 import android.app.Activity
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -32,6 +25,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
@@ -45,6 +40,8 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.feature.player.usesMiniPlayerScrollBehind
+import com.wenking.samoyedmusic.feature.player.FloatingMiniPlayerLayout
 import com.wenking.samoyedmusic.feature.player.PlayerAppearance
 import com.wenking.samoyedmusic.feature.player.motion.PlayerMotionScene
 import com.wenking.samoyedmusic.feature.player.motion.PlayerMorphOverlay
@@ -1528,22 +1525,47 @@ fun SamoyedMusicApp(
         }
     }
     val miniVideoMotion = inVideoRoute || returningFromVideo
-
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = if (applePlayerChrome) Color(0xFF21363D) else KcpTheme.colors.background,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             PlayerMotionScene(playerMotion, fullPlayerRoute, immersivePlayerRoute) {
+            FloatingMiniPlayerLayout(
+                visible = showMiniPlayer,
+                videoMotion = miniVideoMotion,
+                edgeToEdge = shouldDrawContentEdgeToEdge(currentRoute),
+                commentsAboveMini = playerSidePane == PlayerSidePane.Comments,
+                scrollBehind = usesMiniPlayerScrollBehind(
+                    if (currentRoute == null) AppDestination.Discover else currentDestination,
+                ),
+                mini = {
+                    CanonicalMiniPlayer(
+                        state = playerState,
+                        onOpenFullPlayer = {
+                            playerMotion.open()
+                            navController.navigateToFullPlayer()
+                        },
+                        onPlayPause = playerController::togglePlayPause,
+                        onPrevious = {
+                            playbackSelectionGate.accept()
+                            playerController.playPrevious()
+                        },
+                        onNext = {
+                            playbackSelectionGate.accept()
+                            playerController.playNext()
+                        },
+                        onRepeat = playerController::cyclePlaybackMode,
+                        onQueue = openQueue,
+                    )
+                },
+            ) { miniFootprint, viewportClearance ->
             Scaffold(
-                // Player artwork/ambient background must draw behind the transparent
-                // system status bar. Each player presentation protects its own
-                // interactive controls with safeDrawingPadding instead; all other
-                // destinations retain the existing conservative root insets.
-                modifier = if (shouldDrawContentEdgeToEdge(currentRoute)) Modifier.fillMaxSize()
-                    else Modifier.safeDrawingPadding(),
+                modifier = Modifier.fillMaxSize(),
                 containerColor = if (applePlayerChrome) Color.Transparent else KcpTheme.colors.background,
-                snackbarHost = { SnackbarHost(snackbarHostState) },
+                snackbarHost = {
+                    SnackbarHost(snackbarHostState, Modifier.padding(bottom = miniFootprint))
+                },
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 topBar = {
                     if (showTopLevelNavigation) {
@@ -1556,34 +1578,6 @@ fun SamoyedMusicApp(
                             onSearch = navController::navigateToSearch,
                             onRecognition = navController::navigateToRecognition,
                             onSettings = navController::navigateToSettings,
-                        )
-                    }
-                },
-                bottomBar = {
-                    AnimatedVisibility(
-                        visible = showMiniPlayer,
-                        enter = if (miniVideoMotion) slideInVertically(animationSpec = tween(200)) { it }
-                            else EnterTransition.None,
-                        exit = if (miniVideoMotion) slideOutVertically(animationSpec = tween(180)) { it }
-                            else ExitTransition.None,
-                    ) {
-                        CanonicalMiniPlayer(
-                            state = playerState,
-                            onOpenFullPlayer = {
-                                playerMotion.open()
-                                navController.navigateToFullPlayer()
-                            },
-                            onPlayPause = playerController::togglePlayPause,
-                            onPrevious = {
-                                playbackSelectionGate.accept()
-                                playerController.playPrevious()
-                            },
-                            onNext = {
-                                playbackSelectionGate.accept()
-                                playerController.playNext()
-                            },
-                            onRepeat = playerController::cyclePlaybackMode,
-                            onQueue = openQueue,
                         )
                     }
                 },
@@ -1980,11 +1974,13 @@ fun SamoyedMusicApp(
                     },
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(contentPadding),
+                        .padding(contentPadding)
+                        .padding(bottom = viewportClearance),
                 )
             }
 
-            }
+            } // FloatingMiniPlayerLayout
+            } // PlayerMotionScene
             PlayerMorphOverlay(
                 motion = playerMotion,
                 fullRoute = fullPlayerRoute,

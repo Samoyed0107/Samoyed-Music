@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,6 +60,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -72,6 +74,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.R
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
@@ -453,7 +456,8 @@ fun PhoneAppleTrackInfoRow(
         }
 
         // Star Favorite Button (Figma 1273:6380)
-        val isFavorite = favoriteMembership == AccountFavoriteMembership.Favorite
+        val isFavorite = favoriteMembership == AccountFavoriteMembership.Favorite ||
+            favoriteMembership == AccountFavoriteMembership.PendingFavorite
         PhoneAppleGlassCircleButton(
             onClick = {
                 if (favEnabled && canonicalSong != null) {
@@ -463,34 +467,14 @@ fun PhoneAppleTrackInfoRow(
             contentDescription = if (isFavorite) "取消收藏" else "收藏",
             size = 38.dp,
         ) {
-            Canvas(modifier = Modifier.size(18.dp)) {
-                val w = this.size.width
-                val h = this.size.height
-                val starPath = Path().apply {
-                    val cx = w / 2f
-                    val cy = h / 2f
-                    val outerRadius = w * 0.44f
-                    val innerRadius = outerRadius * 0.42f
-                    for (i in 0 until 10) {
-                        val angle = (i * 36 - 90) * (Math.PI / 180.0)
-                        val r = if (i % 2 == 0) outerRadius else innerRadius
-                        val x = cx + (r * Math.cos(angle)).toFloat()
-                        val y = cy + (r * Math.sin(angle)).toFloat()
-                        if (i == 0) moveTo(x, y) else lineTo(x, y)
-                    }
-                    close()
-                }
-
-                if (isFavorite) {
-                    drawPath(path = starPath, color = PhoneAppleTokens.AccentGold)
-                } else {
-                    drawPath(
-                        path = starPath,
-                        color = Color.White.copy(alpha = 0.90f),
-                        style = Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round),
-                    )
-                }
-            }
+            Icon(
+                painter = painterResource(
+                    if (isFavorite) R.drawable.ic_apple_star_filled else R.drawable.ic_apple_star_outline,
+                ),
+                contentDescription = null,
+                tint = if (isFavorite) PhoneAppleTokens.AccentGold else Color.White.copy(alpha = if (favEnabled) 0.90f else 0.45f),
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -894,44 +878,22 @@ fun PhoneAppleBottomActionsRow(
             contentDescription = playbackMode.displayLabel,
             size = 40.dp,
         ) {
-            Canvas(modifier = Modifier.size(20.dp)) {
-                val w = this.size.width
-                val h = this.size.height
-                val color = Color.White.copy(alpha = 0.80f)
-                val stroke = 1.8.dp.toPx()
-
-                when (playbackMode) {
-                    PlaybackMode.SingleRepeat -> {
-                        // Loop arrow with "1" in center
-                        drawArc(
-                            color = color,
-                            startAngle = 45f,
-                            sweepAngle = 270f,
-                            useCenter = false,
-                            style = Stroke(stroke, cap = StrokeCap.Round),
-                            topLeft = Offset(w * 0.15f, h * 0.15f),
-                            size = Size(w * 0.70f, h * 0.70f),
-                        )
-                    }
-                    PlaybackMode.Shuffle -> {
-                        // Crossed arrows
-                        drawLine(color, Offset(w * 0.2f, h * 0.3f), Offset(w * 0.8f, h * 0.7f), stroke, StrokeCap.Round)
-                        drawLine(color, Offset(w * 0.2f, h * 0.7f), Offset(w * 0.8f, h * 0.3f), stroke, StrokeCap.Round)
-                    }
-                    PlaybackMode.Sequential -> {
-                        // Normal repeat loop
-                        drawArc(
-                            color = color,
-                            startAngle = 30f,
-                            sweepAngle = 300f,
-                            useCenter = false,
-                            style = Stroke(stroke, cap = StrokeCap.Round),
-                            topLeft = Offset(w * 0.15f, h * 0.15f),
-                            size = Size(w * 0.70f, h * 0.70f),
-                        )
-                    }
-                }
+            val modeDrawable = when (playbackMode) {
+                PlaybackMode.SingleRepeat -> R.drawable.ic_native_single_repeat
+                PlaybackMode.Shuffle -> R.drawable.ic_native_shuffle
+                PlaybackMode.Sequential -> R.drawable.ic_native_sequential
             }
+            val modeTint = if (playbackMode != PlaybackMode.Sequential) {
+                PhoneAppleTokens.AccentGold
+            } else {
+                Color.White.copy(alpha = 0.88f)
+            }
+            Icon(
+                painter = painterResource(modeDrawable),
+                contentDescription = null,
+                tint = modeTint,
+                modifier = Modifier.size(20.dp),
+            )
         }
 
         // Comment Affordance Pill (Figma 1273:6400: 92x34dp rounded 17dp)

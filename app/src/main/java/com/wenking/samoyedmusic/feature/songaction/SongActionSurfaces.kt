@@ -367,34 +367,13 @@ fun SongActionConfirmationSurface(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val message = songActionConfirmationMessage(action, songTitle)
-    Dialog(onDismissRequest = onDismiss) {
-        KcpGlassSurface(
-            level = GlassLevel.Level2,
-            shape = RoundedCornerShape(KcpRadii.lg),
-            modifier = Modifier.widthIn(min = 420.dp, max = 520.dp),
-        ) {
-            Column(
-                Modifier.fillMaxWidth().padding(KcpSpacing.xl),
-                verticalArrangement = Arrangement.spacedBy(KcpSpacing.md),
-            ) {
-                Text(
-                    text = action.label,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = KcpTheme.colors.textPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(message, style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onDismiss) { Text("取消") }
-                    TextButton(onClick = onConfirm) {
-                        Text(
-                            songActionConfirmationLabel(action),
-                            color = if (action.destructive) Color(0xFFD94B55) else KcpTheme.colors.accent,
-                        )
-                    }
-                }
-            }
-        }
-    }
+    // Existing dispatch decides reachability; Favorite is a direct toggle.
+    com.wenking.samoyedmusic.core.design.KcpConfirmDialog(
+        title = action.label,
+        message = songActionConfirmationMessage(action, songTitle),
+        confirmLabel = songActionConfirmationLabel(action),
+        destructive = action.destructive,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
 }

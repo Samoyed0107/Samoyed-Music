@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
@@ -255,11 +256,9 @@ fun PlaylistDetailScreen(
                     state = listState,
                     contentPadding = PaddingValues(
                         top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
-                        bottom = when {
-                            selectionState.isActive -> KcpSpacing.sm
-                            isPhone -> CompactPageVisualPolicy.PhoneBottomContentInset
-                            else -> 84.dp
-                        },
+                        bottom = if (selectionState.isActive) KcpSpacing.sm else miniPlayerScrollClearance(
+                            if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp,
+                        ),
                     ),
                 ) {
                 item("playlist-hero") {

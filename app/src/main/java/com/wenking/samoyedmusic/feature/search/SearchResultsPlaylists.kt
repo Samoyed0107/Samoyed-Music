@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState
@@ -95,10 +96,10 @@ internal fun SearchResultsPlaylists(
                     start = 16.dp,
                     end = 16.dp,
                     top = 2.dp,
-                    bottom = CompactPageVisualPolicy.PhoneBottomContentInset,
+                    bottom = miniPlayerScrollClearance(CompactPageVisualPolicy.PhoneBottomContentInset),
                 )
             } else {
-                PaddingValues(bottom = KcpSpacing.xl)
+                PaddingValues(bottom = miniPlayerScrollClearance(KcpSpacing.xl))
             },
             horizontalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 16.dp),

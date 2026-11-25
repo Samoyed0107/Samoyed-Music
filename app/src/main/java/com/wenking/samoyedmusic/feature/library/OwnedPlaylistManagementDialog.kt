@@ -36,7 +36,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.core.design.KcpConfirmDialog
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistRelationship
 import com.wenking.samoyedmusic.feature.account.library.AccountPlaylistSystemKind
 import com.wenking.samoyedmusic.feature.account.library.presentation.AccountLibraryPresentationState
@@ -187,7 +190,12 @@ internal fun OwnedPlaylistManagementDialog(
     val listState = rememberLazyListState()
     val dragScope = rememberCoroutineScope()
     var autoScrollJob by remember { mutableStateOf<Job?>(null) }
-    val itemSlotPx = with(density) { 76.dp.toPx() } // 68dp row + 8dp LazyColumn spacing
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isPhone = configuration.screenWidthDp < 600
+    val compactPhone = isPhone && (configuration.screenWidthDp < 380 || configuration.fontScale > 1.25f)
+    val rowHeightDp = if (configuration.fontScale > 1.35f) 76.dp else 68.dp
+    val rowSpacingDp = 8.dp
+    val itemSlotPx = with(density) { (rowHeightDp + rowSpacingDp).toPx() } // 68dp row + 8dp LazyColumn spacing (or 76dp + 8dp at large fontScale)
     var submitted by remember(authority) { mutableStateOf(false) }
     var lastAvailable by remember(authority) { mutableStateOf(available) }
     val current = remember(order, available) { orderedOwnedIds(available, order) }
@@ -205,16 +213,17 @@ internal fun OwnedPlaylistManagementDialog(
             onDismiss()
         }
     }
-    val isPhone = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
+        SoftRaisedBox(
+            shape = RoundedCornerShape(if (isPhone) 26.dp else 32.dp),
+            level = SoftMaterialLevel.MyCardProminent,
             modifier = Modifier
                 .then(
                     if (isPhone) {
                         Modifier
-                            .fillMaxWidth(0.92f)
-                            .widthIn(max = 420.dp)
-                            .padding(horizontal = 8.dp, vertical = 16.dp)
+                            .fillMaxWidth(0.95f)
+                            .widthIn(max = 440.dp)
+                            .padding(horizontal = 4.dp, vertical = 12.dp)
                     } else {
                         Modifier
                             .widthIn(min = 520.dp, max = 640.dp)
@@ -223,22 +232,13 @@ internal fun OwnedPlaylistManagementDialog(
                     },
                 )
                 .heightIn(max = 760.dp),
-            shape = RoundedCornerShape(if (isPhone) 24.dp else 32.dp),
-            color = Color(0xF5FFFFFF),
-            border = BorderStroke(1.2.dp, Color(0xD9D7EBFF)),
-            shadowElevation = 24.dp,
         ) {
             Column(
                 modifier = Modifier
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color(0xFFFFFFFF),
-                                Color(0xF5F8FCFF),
-                            )
-                        )
-                    )
-                    .padding(horizontal = 28.dp, vertical = 24.dp),
+                    .padding(
+                        horizontal = if (isPhone) 16.dp else 28.dp,
+                        vertical = if (isPhone) 18.dp else 24.dp,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 // Header Row (Figma 1333:6302)
@@ -372,7 +372,7 @@ internal fun OwnedPlaylistManagementDialog(
                     modifier = Modifier
                         .weight(1f, fill = false)
                         .heightIn(min = 120.dp, max = 460.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(rowSpacingDp),
                 ) {
                     items(current, key = { it }) { id ->
                         val row = owned.firstOrNull { it.routeRef.providerListId == id } ?: return@items
@@ -397,7 +397,7 @@ internal fun OwnedPlaylistManagementDialog(
                                     shape = RoundedCornerShape(16.dp)
                                 }
                                 .fillMaxWidth()
-                                .height(68.dp)
+                                .height(rowHeightDp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(
                                     when {
@@ -417,13 +417,13 @@ internal fun OwnedPlaylistManagementDialog(
                                     ),
                                     RoundedCornerShape(16.dp),
                                 )
-                                .padding(horizontal = 16.dp),
+                                .padding(horizontal = if (isPhone) 10.dp else 16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             // Selection Checkbox (Figma 1333:6428 / 1333:6464)
                             Box(
                                 modifier = Modifier
-                                    .size(26.dp)
+                                    .size(if (isPhone) 22.dp else 26.dp)
                                     .clip(CircleShape)
                                     .background(if (isSelected) Color(0xFF00A8FF) else Color(0xE5FFFFFF))
                                     .then(
@@ -449,12 +449,12 @@ internal fun OwnedPlaylistManagementDialog(
                                 }
                             }
 
-                            Spacer(Modifier.width(14.dp))
+                            Spacer(Modifier.width(if (isPhone) 8.dp else 14.dp))
 
                             // Artwork cover box (Figma 1333:6431)
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(if (isPhone) 40.dp else 44.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(
                                         Brush.linearGradient(
@@ -480,7 +480,7 @@ internal fun OwnedPlaylistManagementDialog(
                                 }
                             }
 
-                            Spacer(Modifier.width(14.dp))
+                            Spacer(Modifier.width(if (isPhone) 10.dp else 14.dp))
 
                             // Title and count (Figma 1333:6433)
                             Column(
@@ -489,38 +489,58 @@ internal fun OwnedPlaylistManagementDialog(
                             ) {
                                 Text(
                                     text = row.summary.title,
+                                    modifier = Modifier.fillMaxWidth(),
                                     style = MaterialTheme.typography.bodyLarge.copy(
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        fontSize = if (compactPhone) 14.sp else 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
                                     ),
                                     color = Color(0xFF101829),
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     text = "${row.summary.songCount ?: 0} 首",
+                                    modifier = Modifier.fillMaxWidth(),
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                                     color = Color(0xFF66758C),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip,
                                 )
                             }
+
+                            Spacer(Modifier.width(if (isPhone) 6.dp else 10.dp))
 
                             // Rename Action (Preserved production capability)
-                            TextButton(
-                                onClick = {
-                                    renameTargetId = id
-                                    renameText = row.summary.title
-                                },
-                                enabled = canRename && !writePending && !submitted,
+                            val renameEnabled = canRename && !writePending && !submitted
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(
+                                        enabled = renameEnabled,
+                                        role = Role.Button,
+                                        onClick = {
+                                            renameTargetId = id
+                                            renameText = row.summary.title
+                                        },
+                                    )
+                                    .padding(horizontal = if (isPhone) 6.dp else 10.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Text(
-                                    text = "重命名",
-                                    color = if (canRename && !writePending && !submitted) Color(0xFF00A8FF) else Color(0xFF94A3B8),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
+                                CompositionLocalProvider(
+                                    LocalContentColor provides if (renameEnabled) Color(0xFF00A8FF) else Color(0xFF94A3B8),
+                                    LocalTextStyle provides MaterialTheme.typography.labelLarge.copy(
+                                        fontSize = if (compactPhone) 12.sp else 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                ) {
+                                    Text("重命名")
+                                }
                             }
 
-                            Spacer(Modifier.width(4.dp))
+                            Spacer(Modifier.width(if (isPhone) 2.dp else 4.dp))
 
                             // Drag Handle (Figma 1333:6424)
                             OwnedPlaylistDragHandle(
@@ -664,63 +684,55 @@ internal fun OwnedPlaylistManagementDialog(
             }
         }
     }
-    if (confirm) AlertDialog(
-        onDismissRequest = { if (!writePending) confirm = false },
-        title = { Text("确认删除歌单") },
-        text = { Text("即将删除 ${selected.size} 个自建歌单，此操作会修改真实账号且不可在此恢复。") },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val targets = current.filter { it in selected }
-                    if (canDelete && !writePending && !submitted && targets.isNotEmpty()) {
-                        confirm = false
-                        submitted = true
-                        submittedRename = false
-                        onDelete(targets)
-                    }
-                },
-                enabled = canDelete && !writePending && !submitted,
-            ) { Text("确认删除") }
+    if (confirm) KcpConfirmDialog(
+        title = "确认删除歌单",
+        message = "即将删除 ${selected.size} 个自建歌单，此操作会修改真实账号且不可在此恢复。",
+        confirmLabel = "确认删除",
+        destructive = true,
+        confirmEnabled = canDelete && !writePending && !submitted,
+        onConfirm = {
+            val targets = current.filter { it in selected }
+            if (canDelete && !writePending && !submitted && targets.isNotEmpty()) {
+                confirm = false
+                submitted = true
+                submittedRename = false
+                onDelete(targets)
+            }
         },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text("取消") } },
+        onDismiss = { confirm = false },
+        onOutsideDismiss = { if (!writePending) confirm = false },
     )
     val renameId = renameTargetId
     if (renameId != null) {
         val currentRow = owned.singleOrNull { it.routeRef.providerListId == renameId }
         val normalizedName = renameText.trim()
-        AlertDialog(
-            onDismissRequest = { if (!writePending && !submitted) renameTargetId = null },
-            title = { Text("重命名歌单") },
-            text = {
-                OutlinedTextField(
-                    value = renameText,
-                    onValueChange = { renameText = it },
-                    label = { Text("歌单名称") },
-                    singleLine = true,
-                )
+        KcpConfirmDialog(
+            title = "重命名歌单",
+            message = "",
+            confirmLabel = "确认重命名",
+            destructive = false,
+            confirmEnabled = currentRow != null && canRename && !writePending && !submitted &&
+                normalizedName.isNotBlank() && normalizedName != currentRow.summary.title,
+            dismissEnabled = !writePending && !submitted,
+            onConfirm = {
+                if (currentRow != null && canRename && !writePending && !submitted &&
+                    normalizedName.isNotBlank() && normalizedName != currentRow.summary.title
+                ) {
+                    renameTargetId = null
+                    submitted = true
+                    submittedRename = true
+                    onRename(renameId, normalizedName)
+                }
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (currentRow != null && canRename && !writePending && !submitted &&
-                            normalizedName.isNotBlank() && normalizedName != currentRow.summary.title
-                        ) {
-                            renameTargetId = null
-                            submitted = true
-                            submittedRename = true
-                            onRename(renameId, normalizedName)
-                        }
-                    },
-                    enabled = currentRow != null && canRename && !writePending && !submitted &&
-                        normalizedName.isNotBlank() && normalizedName != currentRow.summary.title,
-                ) { Text("确认重命名") }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { renameTargetId = null },
-                    enabled = !writePending && !submitted,
-                ) { Text("取消") }
-            },
-        )
+            onDismiss = { if (!writePending && !submitted) renameTargetId = null },
+        ) {
+            OutlinedTextField(
+                value = renameText,
+                onValueChange = { renameText = it },
+                label = { Text("歌单名称") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }

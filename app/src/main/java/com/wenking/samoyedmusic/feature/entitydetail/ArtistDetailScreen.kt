@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.*
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
@@ -260,7 +261,7 @@ fun ArtistDetailScreen(
                             Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
                                 top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else KcpSpacing.xs,
-                                bottom = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 96.dp,
+                                bottom = miniPlayerScrollClearance(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 96.dp),
                             ),
                         ) {
                             when (ArtistDetailTab.entries[page]) {

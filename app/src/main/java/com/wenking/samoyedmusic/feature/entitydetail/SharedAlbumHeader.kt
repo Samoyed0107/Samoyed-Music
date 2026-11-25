@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.ComposePolishRole
 import com.wenking.samoyedmusic.core.design.ComposePolishSurface
 import com.wenking.samoyedmusic.core.design.KcpContentLane
@@ -137,11 +138,9 @@ internal fun SharedAlbumPresentation(
                     Modifier.fillMaxWidth().weight(1f),
                     contentPadding = PaddingValues(
                         top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else KcpSpacing.xs,
-                        bottom = when {
-                            selection != null -> KcpSpacing.sm
-                            isPhone -> CompactPageVisualPolicy.PhoneBottomContentInset
-                            else -> 84.dp
-                        },
+                        bottom = if (selection != null) KcpSpacing.sm else miniPlayerScrollClearance(
+                            if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp,
+                        ),
                     ),
                 ) {
                     item("album-header") {

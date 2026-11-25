@@ -1,5 +1,9 @@
 package com.wenking.samoyedmusic.feature.search
+import com.wenking.samoyedmusic.core.design.LocalMiniPlayerClearance
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.tabContentMotion
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.pager.HorizontalPager
@@ -705,11 +709,11 @@ private fun SearchRemoteSongStatus(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().padding(bottom = LocalMiniPlayerClearance.current),
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp),
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -731,11 +735,11 @@ private fun SearchRemoteAlbumStatus(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().padding(bottom = LocalMiniPlayerClearance.current),
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp),
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -759,11 +763,11 @@ private fun SearchRemotePlaylistStatus(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().padding(bottom = LocalMiniPlayerClearance.current),
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp),
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -871,7 +875,7 @@ internal fun SearchInitialContent(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        bottom = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else KcpSpacing.sm,
+                        bottom = miniPlayerScrollClearance(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else KcpSpacing.sm),
                     ),
                 ) {
                     items(
@@ -967,6 +971,8 @@ private fun SearchSuggestionsContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(bottom = LocalMiniPlayerClearance.current)
+                        .verticalScroll(rememberScrollState())
                         .padding(
                             start = if (isPhone) 16.dp else 0.dp,
                             end = if (isPhone) 16.dp else 0.dp,
@@ -1033,7 +1039,7 @@ private fun SearchSuggestionsContent(
                     .background(Color(0xD9FFFFFF))
                     .border(1.2.dp, Color(0xBFE0E8F2), cardShape),
                 contentPadding = PaddingValues(
-                    bottom = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else KcpSpacing.sm,
+                    bottom = miniPlayerScrollClearance(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else KcpSpacing.sm),
                 ),
             ) {
                 items(

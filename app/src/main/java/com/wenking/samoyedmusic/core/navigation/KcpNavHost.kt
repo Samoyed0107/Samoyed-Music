@@ -178,6 +178,7 @@ import com.wenking.samoyedmusic.feature.library.MyCapabilityAccess
 import com.wenking.samoyedmusic.feature.library.MyMusicSummaryProjection
 import com.wenking.samoyedmusic.feature.library.MyMusicSource
 import com.wenking.samoyedmusic.feature.library.MySecondaryPlaceholderScreen
+import com.wenking.samoyedmusic.feature.library.SecondaryPlaceholderRole
 import com.wenking.samoyedmusic.feature.library.accountProjectionStatusMessage
 import com.wenking.samoyedmusic.feature.library.loginRequestOrNull
 import com.wenking.samoyedmusic.feature.library.presentationLabel
@@ -1397,6 +1398,7 @@ fun KcpNavHost(
                     onBack = navController::navigateUp,
                     actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
                     onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
+                    presentationRole = access.toSecondaryPlaceholderRole(),
                 )
             } else {
                 var selectedCollection by rememberSaveable {
@@ -1558,6 +1560,16 @@ fun KcpNavHost(
                                         is AccountLibraryPresentationState.Content -> "账号未返回可用的收藏歌单。"
                                     },
                                     onBack = navController::navigateUp,
+                                    presentationRole = when (accountLibraryPresentation) {
+                                        AccountLibraryPresentationState.Idle,
+                                        AccountLibraryPresentationState.Loading,
+                                        -> SecondaryPlaceholderRole.Loading
+                                        AccountLibraryPresentationState.Empty -> SecondaryPlaceholderRole.Empty
+                                        is AccountLibraryPresentationState.Error,
+                                        AccountLibraryPresentationState.InvalidSnapshot,
+                                        -> SecondaryPlaceholderRole.Error
+                                        is AccountLibraryPresentationState.Content -> SecondaryPlaceholderRole.Unavailable
+                                    },
                                 )
                             } else {
                                 val membershipState = accountLibraryContent.membership(favorites.routeRef.providerListId)
@@ -1600,6 +1612,7 @@ fun KcpNavHost(
                                         title = AppDestination.Favorites.label,
                                         message = "账号收藏为空。",
                                         onBack = navController::navigateUp,
+                                        presentationRole = SecondaryPlaceholderRole.Empty,
                                     )
                                     is AccountPlaylistMembershipPresentationState.Error -> MySecondaryPlaceholderScreen(
                                         title = AppDestination.Favorites.label,
@@ -1607,6 +1620,7 @@ fun KcpNavHost(
                                         onBack = navController::navigateUp,
                                         actionLabel = "重试",
                                         onAction = { onAccountMembershipRetry(favorites.routeRef.providerListId) },
+                                        presentationRole = SecondaryPlaceholderRole.Error,
                                     )
                                     AccountPlaylistMembershipPresentationState.Loading,
                                     AccountPlaylistMembershipPresentationState.NotLoaded,
@@ -1615,6 +1629,7 @@ fun KcpNavHost(
                                         title = AppDestination.Favorites.label,
                                         message = "正在加载账号收藏…",
                                         onBack = navController::navigateUp,
+                                        presentationRole = SecondaryPlaceholderRole.Loading,
                                     )
                                 }
                             }
@@ -1935,6 +1950,7 @@ fun KcpNavHost(
                     onBack = navController::navigateUp,
                     actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
                     onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
+                    presentationRole = access.toSecondaryPlaceholderRole(),
                 )
             } else {
                 ListeningRankScreen(
@@ -1986,6 +2002,7 @@ fun KcpNavHost(
                     onBack = navController::navigateUp,
                     actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
                     onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
+                    presentationRole = access.toSecondaryPlaceholderRole(),
                 )
             } else {
                 PrivateMusicCloudScreen(
@@ -2031,6 +2048,7 @@ fun KcpNavHost(
                     onBack = navController::navigateUp,
                     actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
                     onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
+                    presentationRole = access.toSecondaryPlaceholderRole(),
                 )
             } else {
                 CloudSearchScreen(
@@ -2065,6 +2083,7 @@ fun KcpNavHost(
                     onBack = navController::navigateUp,
                     actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
                     onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
+                    presentationRole = access.toSecondaryPlaceholderRole(),
                 )
             } else {
                 CloudUploadPickerScreen(
@@ -2332,6 +2351,7 @@ fun KcpNavHost(
                                 onBack = navController::navigateUp,
                                 actionLabel = "重试",
                                 onAction = { onAccountMembershipRetry(providerListId) },
+                                presentationRole = SecondaryPlaceholderRole.Error,
                             )
                             AccountPlaylistMembershipPresentationState.Loading,
                             AccountPlaylistMembershipPresentationState.NotLoaded,
@@ -2340,6 +2360,7 @@ fun KcpNavHost(
                                 title = presentation.summary.title,
                                 message = "正在加载歌单。",
                                 onBack = navController::navigateUp,
+                                presentationRole = SecondaryPlaceholderRole.Loading,
                             )
                             else -> Unit
                         }
@@ -2559,12 +2580,14 @@ fun KcpNavHost(
                         title = AppDestination.PlaylistDetail.label,
                         message = "歌单不存在或暂时无法访问。",
                         onBack = navController::navigateUp,
+                        presentationRole = SecondaryPlaceholderRole.Unavailable,
                     )
                 }
                 PlaylistRouteAuthority.Missing -> MySecondaryPlaceholderScreen(
                     title = AppDestination.PlaylistDetail.label,
                     message = "歌单不存在或当前账号无权访问。",
                     onBack = navController::navigateUp,
+                    presentationRole = SecondaryPlaceholderRole.Unavailable,
                 )
             }
         }
@@ -3266,9 +3289,26 @@ private fun Context.findActivity(): Activity? {
     return current as? Activity
 }
 
+private fun MyCapabilityAccess.toSecondaryPlaceholderRole(): SecondaryPlaceholderRole = when (this) {
+    is MyCapabilityAccess.LoginRequired,
+    is MyCapabilityAccess.ReAuthRequired,
+    -> SecondaryPlaceholderRole.LoggedOut
+    MyCapabilityAccess.ValidationPending -> SecondaryPlaceholderRole.Loading
+    is MyCapabilityAccess.TemporarilyUnavailable,
+    MyCapabilityAccess.Unavailable,
+    -> SecondaryPlaceholderRole.Unavailable
+    MyCapabilityAccess.NotSupported -> SecondaryPlaceholderRole.Unsupported
+    MyCapabilityAccess.Available -> SecondaryPlaceholderRole.Existing
+}
+
 @Composable
 private fun EntityNotFound(title: String, onBack: () -> Unit) {
-    MySecondaryPlaceholderScreen(title = title, message = "该条目不存在或暂时无法访问。", onBack = onBack)
+    MySecondaryPlaceholderScreen(
+        title = title,
+        message = "该条目不存在或暂时无法访问。",
+        onBack = onBack,
+        presentationRole = SecondaryPlaceholderRole.Unavailable,
+    )
 }
 
 fun NavHostController.navigateToFullPlayer() {

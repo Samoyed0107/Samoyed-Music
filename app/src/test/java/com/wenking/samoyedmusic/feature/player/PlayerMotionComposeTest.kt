@@ -84,35 +84,44 @@ class PlayerMotionComposeTest {
             val song = requireNotNull(state.currentPresentation)
             Box(Modifier.size(390.dp, 740.dp)) {
                 PlayerMotionScene(motion, full, false) {
-                    NavHost(nav, "library", enterTransition = { EnterTransition.None },
-                        exitTransition = { ExitTransition.None }) {
-                        composable("library") {
-                            Box(Modifier.fillMaxSize().background(Color(0xFFCA3456))) {
-                                CanonicalMiniPlayer(state, {
-                                    motion.open()
-                                    capturedSourcePixel = motion.backgroundImage?.toPixelMap()?.get(4, 4)?.toArgb()
-                                    nav.navigate("full") { launchSingleTop = true }
-                                }, {}, {}, {}, {}, {}, Modifier.align(Alignment.BottomCenter).testTag("mini"))
+                    FloatingMiniPlayerLayout(
+                        visible = !full,
+                        videoMotion = false,
+                        edgeToEdge = full,
+                        commentsAboveMini = false,
+                        scrollBehind = true,
+                        mini = {
+                            CanonicalMiniPlayer(state, {
+                                motion.open()
+                                capturedSourcePixel = motion.backgroundImage?.toPixelMap()?.get(4, 4)?.toArgb()
+                                nav.navigate("full") { launchSingleTop = true }
+                            }, {}, {}, {}, {}, {}, Modifier.testTag("mini"))
+                        },
+                    ) { _, _ ->
+                        NavHost(nav, "library", enterTransition = { EnterTransition.None },
+                            exitTransition = { ExitTransition.None }) {
+                            composable("library") {
+                                Box(Modifier.fillMaxSize().background(Color(0xFFCA3456)))
                             }
-                        }
-                        composable("full") {
-                            PlayerMotionDestination {
-                                Box(Modifier.fillMaxSize().background(Color(0xFF123456))
-                                    .broadPlayerDismissGesture { nav.popBackStack() }.testTag("full")) {
-                                    Box(Modifier.align(Alignment.Center)) {
-                                        when (variant.intValue) {
-                                            0 -> StandardPlayerArtwork(song, 200.dp)
-                                            1 -> PhoneNativeArtwork(song, 210.dp)
-                                            2 -> AppleArtworkCover(song, 220.dp)
-                                            else -> PhoneAppleArtworkCover(song, size = 230.dp)
+                            composable("full") {
+                                PlayerMotionDestination {
+                                    Box(Modifier.fillMaxSize().background(Color(0xFF123456))
+                                        .broadPlayerDismissGesture { nav.popBackStack() }.testTag("full")) {
+                                        Box(Modifier.align(Alignment.Center)) {
+                                            when (variant.intValue) {
+                                                0 -> StandardPlayerArtwork(song, 200.dp)
+                                                1 -> PhoneNativeArtwork(song, 210.dp)
+                                                2 -> AppleArtworkCover(song, 220.dp)
+                                                else -> PhoneAppleArtworkCover(song, size = 230.dp)
+                                            }
                                         }
-                                    }
-                                    StandardPlayerProgress(state, { seeks += it },
-                                        Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp))
-                                    if (scrollChild.value) {
-                                        Column(Modifier.align(Alignment.TopStart).width(150.dp).height(300.dp)
-                                            .testTag("lyrics-child").verticalScroll(rememberScrollState())) {
-                                            Spacer(Modifier.height(2000.dp))
+                                        StandardPlayerProgress(state, { seeks += it },
+                                            Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp))
+                                        if (scrollChild.value) {
+                                            Column(Modifier.align(Alignment.TopStart).width(150.dp).height(300.dp)
+                                                .testTag("lyrics-child").verticalScroll(rememberScrollState())) {
+                                                Spacer(Modifier.height(2000.dp))
+                                            }
                                         }
                                     }
                                 }

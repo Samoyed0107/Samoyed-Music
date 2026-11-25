@@ -15,6 +15,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.*
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadDeleteSummary
@@ -229,11 +230,9 @@ private fun LocalGroupedSongsScreen(
                     start = if (isPhone) 12.dp else 0.dp,
                     end = if (isPhone) 12.dp else 0.dp,
                     top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
-                    bottom = when {
-                        selection.isActive -> KcpSpacing.sm
-                        isPhone -> CompactPageVisualPolicy.PhoneBottomContentInset
-                        else -> KcpSpacing.xs
-                    },
+                    bottom = if (selection.isActive) KcpSpacing.sm else miniPlayerScrollClearance(
+                        if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else KcpSpacing.xs,
+                    ),
                 ),
             ) {
                 item("local-grouped-hero") {

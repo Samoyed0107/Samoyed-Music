@@ -3,13 +3,10 @@ package com.wenking.samoyedmusic.feature.favorite
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.CircularProgressIndicator
@@ -23,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.PlaybackAccess
@@ -87,8 +85,8 @@ internal fun PadPurchasedContent(
 ) {
     val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
     val horizontalPadding = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else 24.dp
+    val bottomMinimum = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp
     val gridSpacing = if (isPhone) 12.dp else 16.dp
-    val bottomSpacerHeight = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp
 
     if (context == null) {
         LibraryEmptyState(
@@ -129,7 +127,12 @@ internal fun PadPurchasedContent(
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(if (isPhone) 2 else 5),
                             modifier = modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 12.dp),
+                            contentPadding = PaddingValues(
+                                start = horizontalPadding,
+                                end = horizontalPadding,
+                                top = 12.dp,
+                                bottom = miniPlayerScrollClearance(bottomMinimum),
+                            ),
                             horizontalArrangement = Arrangement.spacedBy(gridSpacing),
                             verticalArrangement = Arrangement.spacedBy(gridSpacing),
                         ) {
@@ -140,9 +143,6 @@ internal fun PadPurchasedContent(
                                     artworkUrl = album.artworkUri,
                                     onClick = { onAlbumClick(album.identity.albumId.toString()) },
                                 )
-                            }
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Spacer(Modifier.height(bottomSpacerHeight))
                             }
                         }
                     }

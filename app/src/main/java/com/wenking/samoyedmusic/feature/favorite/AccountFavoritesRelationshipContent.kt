@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -58,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
 import com.wenking.samoyedmusic.core.design.SoftRaisedBox
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
@@ -694,12 +694,14 @@ internal fun AccountFavoritesRelationshipContent(
 
     val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
     val horizontalMargin = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else 24.dp
+    val bottomMinimum = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp
     val gridPadding = PaddingValues(
-        horizontal = horizontalMargin,
-        vertical = 12.dp,
+        start = horizontalMargin,
+        end = horizontalMargin,
+        top = 12.dp,
+        bottom = miniPlayerScrollClearance(bottomMinimum),
     )
     val gridSpacing = if (isPhone) 12.dp else 16.dp
-    val bottomSpacerHeight = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp
     val emptyStateModifier = Modifier.fillMaxWidth().padding(start = horizontalMargin, end = horizontalMargin, top = 48.dp)
 
     Column(Modifier.fillMaxSize()) {
@@ -747,9 +749,6 @@ internal fun AccountFavoritesRelationshipContent(
                                 artworkUrl = item.artworkUrl,
                                 onClick = { onPlaylistClick(item.summary.id) },
                             )
-                        }
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Spacer(Modifier.height(bottomSpacerHeight))
                         }
                     }
                 }
@@ -801,9 +800,6 @@ internal fun AccountFavoritesRelationshipContent(
                                         artworkUrl = detail?.artworkUrl,
                                         onClick = { onArtistClick(artist.catalogRef) },
                                     )
-                                }
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Spacer(Modifier.height(bottomSpacerHeight))
                                 }
                             }
                         }
@@ -861,9 +857,6 @@ internal fun AccountFavoritesRelationshipContent(
                                         onClick = matched?.let { m -> { onMvClick(m) } },
                                     )
                                 }
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Spacer(Modifier.height(bottomSpacerHeight))
-                                }
                             }
                         }
                     }
@@ -904,9 +897,6 @@ internal fun AccountFavoritesRelationshipContent(
                                 artworkUrl = row.artworkUrl,
                                 onClick = originalAlbumId?.let { id -> { onAlbumClick(id) } },
                             )
-                        }
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Spacer(Modifier.height(bottomSpacerHeight))
                         }
                     }
                 }

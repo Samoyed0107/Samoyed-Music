@@ -127,10 +127,10 @@ fun CanonicalMiniPlayer(
         val outerPadding = when {
             maxWidth >= KcpDimensions.expandedWindowWidth -> 50.dp
             maxWidth >= KcpDimensions.mediumWindowWidth -> 24.dp
-            else -> 12.dp
+            else -> 16.dp
         }
         val useSingleRow = maxWidth >= 1_050.dp
-        val shape = RoundedCornerShape(14.dp)
+        val shape = RoundedCornerShape(if (useSingleRow) 28.dp else 20.dp)
         val playerSurfaceAction = if (presentation.hasCurrentSong) {
             Modifier
                 .clickable(
@@ -148,15 +148,13 @@ fun CanonicalMiniPlayer(
             }
         }
 
-        KcpGlassSurface(
-            level = GlassLevel.Level2,
+        com.wenking.samoyedmusic.core.design.SoftRaisedBox(
+            level = com.wenking.samoyedmusic.core.design.SoftMaterialLevel.MyBarModerate,
             shape = shape,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = outerPadding, vertical = 6.dp)
                 .miniMotionCard()
-                .shadow(12.dp, shape)
-                .clip(shape)
                 .then(playerSurfaceAction),
         ) {
             if (useSingleRow) {
@@ -462,20 +460,7 @@ private fun PlayerControlButton(
                 stateDescription?.let { this.stateDescription = it }
             },
     ) {
-        if (prominent) {
-            Surface(
-                modifier = Modifier.size(44.dp),
-                shape = CircleShape,
-                color = Color.White.copy(alpha = 0.94f),
-                shadowElevation = 2.dp,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    PlayerIconGraphic(icon = icon, playbackMode = playbackMode)
-                }
-            }
-        } else {
-            PlayerIconGraphic(icon = icon, playbackMode = playbackMode)
-        }
+        PlayerIconGraphic(icon = icon, playbackMode = playbackMode)
     }
 }
 

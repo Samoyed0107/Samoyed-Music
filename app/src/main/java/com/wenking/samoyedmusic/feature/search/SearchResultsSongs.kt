@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.search
 import androidx.compose.foundation.selection.selectable
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.MeasuredSelection
 import com.wenking.samoyedmusic.core.design.selectionLabelColor
 
@@ -237,10 +238,10 @@ internal fun SearchResultsSongs(
                 PaddingValues(
                     start = 12.dp,
                     end = 12.dp,
-                    bottom = CompactPageVisualPolicy.PhoneBottomContentInset,
+                    bottom = miniPlayerScrollClearance(CompactPageVisualPolicy.PhoneBottomContentInset),
                 )
             } else {
-                PaddingValues(0.dp)
+                PaddingValues(bottom = miniPlayerScrollClearance())
             },
         ) {
             item(key = "search-results-scrollable-header") {

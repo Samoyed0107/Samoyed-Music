@@ -1,4 +1,6 @@
 package com.wenking.samoyedmusic.feature.listeningrank
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 
@@ -51,6 +53,8 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.LocalMiniPlayerClearance
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -199,14 +203,15 @@ fun ListeningRankScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .padding(horizontal = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else 0.dp),
+                            .padding(horizontal = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else 0.dp)
+                            .padding(bottom = LocalMiniPlayerClearance.current),
                         contentAlignment = Alignment.Center,
                     ) {
                         AccountCapabilityGate(
                             title = "登录后查看我的听歌排行",
                             message = "听歌排行是账号关联的音乐统计，不是本设备最近播放。",
                             onLogin = { onLoginRequested(access.request) },
-                            modifier = Modifier.widthIn(max = 620.dp),
+                            modifier = Modifier.widthIn(max = 620.dp).verticalScroll(rememberScrollState()),
                         )
                     }
                 }
@@ -404,7 +409,7 @@ private fun ListeningRankContent(
             start = if (isPhone) 12.dp else 16.dp,
             end = if (isPhone) 12.dp else 16.dp,
             top = if (isPhone) 2.dp else 0.dp,
-            bottom = CompactPageVisualPolicy.PhoneBottomContentInset,
+            bottom = miniPlayerScrollClearance(CompactPageVisualPolicy.PhoneBottomContentInset),
         ),
     ) {
         item("listening-rank-summary") {

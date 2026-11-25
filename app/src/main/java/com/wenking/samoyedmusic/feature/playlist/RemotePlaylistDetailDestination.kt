@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.playlist
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.LocalMiniPlayerClearance
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 
@@ -104,7 +107,11 @@ private fun RemotePlaylistStatus(
 ) {
     KcpPage(modifier = modifier) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xl),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = LocalMiniPlayerClearance.current)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = KcpSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {

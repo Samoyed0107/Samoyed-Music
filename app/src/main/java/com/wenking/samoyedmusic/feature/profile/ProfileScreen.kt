@@ -52,6 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.LocalMiniPlayerClearance
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -214,7 +216,8 @@ fun ProfileScreen(
                 -> Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .padding(bottom = LocalMiniPlayerClearance.current),
                     contentAlignment = Alignment.Center,
                 ) {
                     AccountCapabilityGate(
@@ -228,7 +231,7 @@ fun ProfileScreen(
                             }
                             onLoginRequested(request)
                         },
-                        modifier = Modifier.widthIn(max = 620.dp),
+                        modifier = Modifier.widthIn(max = 620.dp).verticalScroll(rememberScrollState()),
                     )
                 }
             }
@@ -388,7 +391,7 @@ private fun ProfileMusicContent(
                 .verticalScroll(scrollState)
                 .padding(
                     top = KcpSpacing.xs,
-                    bottom = CompactPageVisualPolicy.PhoneBottomContentInset,
+                    bottom = miniPlayerScrollClearance(CompactPageVisualPolicy.PhoneBottomContentInset),
                 ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -412,7 +415,7 @@ private fun ProfileMusicContent(
             modifier = modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
-                .padding(top = KcpSpacing.sm, bottom = 88.dp),
+                .padding(top = KcpSpacing.sm, bottom = miniPlayerScrollClearance(88.dp)),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -600,7 +603,7 @@ private fun ProfileInformationContent(
                 .verticalScroll(scrollState)
                 .padding(
                     top = KcpSpacing.sm,
-                    bottom = CompactPageVisualPolicy.PhoneBottomContentInset,
+                    bottom = miniPlayerScrollClearance(CompactPageVisualPolicy.PhoneBottomContentInset),
                 ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -618,7 +621,7 @@ private fun ProfileInformationContent(
             modifier = modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState)
-                .padding(top = KcpSpacing.sm, bottom = 96.dp),
+                .padding(top = KcpSpacing.sm, bottom = miniPlayerScrollClearance(96.dp)),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

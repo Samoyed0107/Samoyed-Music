@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
@@ -388,16 +389,7 @@ fun LocalDownloadScreen(
                 )
                 if (!isPhone) Spacer(Modifier.height(KcpSpacing.xs))
             }
-            val footer: (@Composable () -> Unit)? = if (selectedSection == LocalDownloadSection.Local) {
-                {
-                    Spacer(Modifier.height(KcpSpacing.xs))
-                    Box(Modifier.fillMaxWidth().padding(horizontal = if (isPhone) 4.dp else 0.dp)) {
-                        LocalScanEntry(::startScan, isPhone = isPhone)
-                    }
-                }
-            } else {
-                null
-            }
+            val footer: (@Composable () -> Unit)? = null
             Column(Modifier.fillMaxSize()) {
                 header()
                 categoryTabs()
@@ -597,11 +589,9 @@ private fun LocalSongsContent(
                 start = if (isPhone) 12.dp else 0.dp,
                 end = if (isPhone) 12.dp else 0.dp,
                 top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
-                bottom = when {
-                    selectionState.isActive -> KcpSpacing.sm
-                    isPhone -> CompactPageVisualPolicy.PhoneBottomContentInset
-                    else -> 84.dp
-                },
+                bottom = if (selectionState.isActive) KcpSpacing.sm else miniPlayerScrollClearance(
+                    if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp,
+                ),
             ),
         ) {
             item("local-header") { header() }
@@ -901,7 +891,7 @@ private fun DownloadedVideosContent(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(
             top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
-            bottom = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp,
+            bottom = miniPlayerScrollClearance(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp),
         ),
         verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
     ) {
@@ -1211,7 +1201,7 @@ private fun LocalBrowseGrid(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(
             top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
-            bottom = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp,
+            bottom = miniPlayerScrollClearance(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp),
         ),
         verticalArrangement = Arrangement.spacedBy(gridSpacing),
     ) {

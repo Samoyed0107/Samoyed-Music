@@ -1,7 +1,11 @@
 package com.wenking.samoyedmusic.feature.cloud
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import com.wenking.samoyedmusic.core.design.LocalMiniPlayerClearance
+import com.wenking.samoyedmusic.core.design.BottomOverlayLayout
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.MeasuredSelection
 import com.wenking.samoyedmusic.core.design.selectionLabelColor
 import com.wenking.samoyedmusic.core.design.tabContentMotion
@@ -263,11 +267,9 @@ fun PrivateMusicCloudScreen(
                     start = if (isPhone) 12.dp else 0.dp,
                     end = if (isPhone) 12.dp else 0.dp,
                     top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
-                    bottom = when {
-                        selection.isActive -> KcpSpacing.sm
-                        isPhone -> CompactPageVisualPolicy.PhoneBottomContentInset
-                        else -> 84.dp
-                    },
+                    bottom = if (selection.isActive && content != null) KcpSpacing.sm else miniPlayerScrollClearance(
+                        if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp,
+                    ),
                 ),
             ) {
                 item("cloud-header") {
@@ -444,7 +446,7 @@ fun PrivateMusicCloudScreen(
                     }
                 }
             }
-            if (selection.isActive && state is CloudReadState.Content) {
+            if (selection.isActive && content != null) {
                 LibrarySelectionActionBar(
                     policy = CollectionSelectionPolicies.cloud,
                     selectedCount = selection.selectedCount,
@@ -524,7 +526,11 @@ fun CloudSearchScreen(
             if (writeState !is CloudWriteState.Idle) Spacer(Modifier.height(KcpSpacing.sm))
             when (state) {
                 CloudReadState.LoginRequired -> {
-                    CloudLoggedOutGate(onLogin, Modifier.weight(1f))
+                    CloudLoggedOutGate(
+                        onLogin,
+                        Modifier.weight(1f).padding(bottom = LocalMiniPlayerClearance.current)
+                            .verticalScroll(rememberScrollState()),
+                    )
                     return@Column
                 }
                 CloudReadState.Idle,
@@ -541,7 +547,11 @@ fun CloudSearchScreen(
                     return@Column
                 }
                 is CloudReadState.ReAuthRequired -> {
-                    CloudLoggedOutGate(onLogin, Modifier.weight(1f))
+                    CloudLoggedOutGate(
+                        onLogin,
+                        Modifier.weight(1f).padding(bottom = LocalMiniPlayerClearance.current)
+                            .verticalScroll(rememberScrollState()),
+                    )
                     return@Column
                 }
                 is CloudReadState.Empty -> {
@@ -632,6 +642,7 @@ fun CloudUploadPickerScreen(
     modifier: Modifier = Modifier,
 ) {
     val picker = pickerStateOwner.pickerState
+    val miniClearance = LocalMiniPlayerClearance.current
     var submissionError by remember { mutableStateOf<String?>(null) }
     BackHandler {
         pickerStateOwner.cancelUploadPicker()
@@ -646,7 +657,7 @@ fun CloudUploadPickerScreen(
             null
         },
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFFF8FCFF)),
@@ -663,9 +674,13 @@ fun CloudUploadPickerScreen(
                         onSearch = null,
                         backContentDescription = "返回云盘",
                     )
-                    CloudLoggedOutGate(onLogin, Modifier.weight(1f))
+                    CloudLoggedOutGate(
+                        onLogin,
+                        Modifier.weight(1f).padding(bottom = miniClearance)
+                            .verticalScroll(rememberScrollState()),
+                    )
                 }
-                return@Box
+                return@BoxWithConstraints
             }
             if (picker == null) {
                 Column(Modifier.fillMaxSize().padding(vertical = KcpSpacing.xs)) {
@@ -681,78 +696,83 @@ fun CloudUploadPickerScreen(
                     )
                     CloudCenteredMessage("没有可上传候选", "请返回云盘后重新选择本地歌曲。", Modifier.weight(1f))
                 }
-                return@Box
+                return@BoxWithConstraints
             }
 
-            // CRITICAL P2 USER MANDATE:
-            // Single LazyColumn containing CloudHeader, UploadPickerSummary, CloudSongTableHeader,
-            // and all song rows. Zero sticky/fixed headers — everything scrolls away together!
-            LazyColumn(
+            // In short windows, give the last row room above both bottom controls.
+            val compactFooter = maxHeight < 400.dp
+            val narrowFooter = maxWidth < 440.dp
+            val footerGap = if (compactFooter) 2.dp else KcpSpacing.sm
+            val miniGap = if (compactFooter) 4.dp else 20.dp
+            BottomOverlayLayout(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    top = KcpSpacing.xs,
-                    bottom = 140.dp, // Fully clear the floating bottom confirm bar
-                ),
-            ) {
-                item("picker-header") {
-                    CloudHeader(
-                        title = "选择歌曲上传",
-                        subtitle = "选择真实本地音频并加入上传队列",
-                        onBack = {
-                            pickerStateOwner.cancelUploadPicker()
-                            onCancel()
-                        },
-                        onSearch = null,
-                        backContentDescription = "返回云盘",
-                    )
-                }
-                item("picker-header-gap") { Spacer(Modifier.height(KcpSpacing.md)) }
-                item("picker-summary") {
-                    UploadPickerSummary(
-                        picker = picker,
-                        onToggleAll = pickerStateOwner::toggleSelectAllEligible,
-                        onCancel = {
-                            pickerStateOwner.cancelUploadPicker()
-                            onCancel()
-                        },
-                    )
-                }
-                item("picker-summary-gap") { Spacer(Modifier.height(KcpSpacing.md)) }
-                item("picker-table-header") {
-                    CloudSongTableHeader()
-                }
-                items(picker.candidates, key = CloudUploadCandidate::sourceAssetId) { candidate ->
-                    UploadCandidateRow(
-                        candidate = candidate,
-                        selected = candidate.sourceAssetId in picker.selectedAssetIds,
-                        onToggle = { pickerStateOwner.toggleUploadCandidate(candidate.sourceAssetId) },
-                    )
-                }
-            }
-
-            // Floating bottom confirm pill, positioned above the App-root Mini Player
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 20.dp),
-            ) {
-                UploadPickerConfirmBar(
-                    picker = picker,
-                    onCancel = {
-                        pickerStateOwner.cancelUploadPicker()
-                        onCancel()
-                    },
-                    onConfirm = {
-                        submissionError = null
-                        when (val result = onSubmit(picker.selectedCandidates)) {
-                            is CloudUploadAdmissionResult.Admitted -> {
+                overlay = {
+                    Box(Modifier.padding(top = footerGap, bottom = miniClearance + miniGap)) {
+                        UploadPickerConfirmBar(
+                            picker = picker,
+                            compactHeight = compactFooter,
+                            compactWidth = narrowFooter,
+                            onCancel = {
                                 pickerStateOwner.cancelUploadPicker()
-                                onAdmitted()
-                            }
-                            is CloudUploadAdmissionResult.Rejected -> submissionError = result.message
-                        }
-                    },
-                )
+                                onCancel()
+                            },
+                            onConfirm = {
+                                submissionError = null
+                                when (val result = onSubmit(picker.selectedCandidates)) {
+                                    is CloudUploadAdmissionResult.Admitted -> {
+                                        pickerStateOwner.cancelUploadPicker()
+                                        onAdmitted()
+                                    }
+                                    is CloudUploadAdmissionResult.Rejected -> submissionError = result.message
+                                }
+                            },
+                        )
+                    }
+                },
+            ) { footerFootprint ->
+                // The header and song rows scroll together underneath the fixed confirmation bar.
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        top = KcpSpacing.xs,
+                        bottom = footerFootprint,
+                    ),
+                ) {
+                    item("picker-header") {
+                        CloudHeader(
+                            title = "选择歌曲上传",
+                            subtitle = "选择真实本地音频并加入上传队列",
+                            onBack = {
+                                pickerStateOwner.cancelUploadPicker()
+                                onCancel()
+                            },
+                            onSearch = null,
+                            backContentDescription = "返回云盘",
+                        )
+                    }
+                    item("picker-header-gap") { Spacer(Modifier.height(KcpSpacing.md)) }
+                    item("picker-summary") {
+                        UploadPickerSummary(
+                            picker = picker,
+                            onToggleAll = pickerStateOwner::toggleSelectAllEligible,
+                            onCancel = {
+                                pickerStateOwner.cancelUploadPicker()
+                                onCancel()
+                            },
+                        )
+                    }
+                    item("picker-summary-gap") { Spacer(Modifier.height(KcpSpacing.md)) }
+                    item("picker-table-header") {
+                        CloudSongTableHeader()
+                    }
+                    items(picker.candidates, key = CloudUploadCandidate::sourceAssetId) { candidate ->
+                        UploadCandidateRow(
+                            candidate = candidate,
+                            selected = candidate.sourceAssetId in picker.selectedAssetIds,
+                            onToggle = { pickerStateOwner.toggleUploadCandidate(candidate.sourceAssetId) },
+                        )
+                    }
+                }
             }
 
             submissionError?.let { error ->
@@ -907,7 +927,7 @@ fun CloudUploadManagerScreen(
                 LazyColumn(
                     Modifier.fillMaxWidth().weight(1f).then(contentMotion),
                     verticalArrangement = Arrangement.spacedBy(KcpSpacing.md),
-                    contentPadding = PaddingValues(bottom = 80.dp),
+                    contentPadding = PaddingValues(bottom = miniPlayerScrollClearance(80.dp)),
                 ) {
                     items(visibleTasks, key = CloudUploadTask::taskId) { task ->
                         CloudUploadTaskRow(task, onCancel, onDismiss, onRetry, onRecheck)
@@ -1516,7 +1536,10 @@ private fun CloudReadSearchResults(
 ) {
     val queue = results.mapNotNull(CloudProviderItem::toCloudPlaybackQueueEntryOrNull)
     KcpGlassSurface(GlassLevel.Level1, RoundedCornerShape(KcpRadii.xl), modifier.fillMaxWidth()) {
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = KcpSpacing.sm)) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = KcpSpacing.sm),
+            contentPadding = PaddingValues(bottom = miniPlayerScrollClearance()),
+        ) {
             item { if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) CloudSongTableHeader() }
             itemsIndexed(results, key = { _, item -> cloudMembershipPresentationKey(item.membershipId) }) { index, item ->
                 val song = item.canonicalSong
@@ -1970,6 +1993,8 @@ private fun UploadPickerConfirmBar(
     picker: CloudUploadPickerState,
     onCancel: () -> Unit,
     onConfirm: () -> Unit,
+    compactHeight: Boolean,
+    compactWidth: Boolean,
     confirmEnabled: Boolean = picker.confirmEnabled,
 ) {
     val pillShape = CircleShape
@@ -1984,13 +2009,18 @@ private fun UploadPickerConfirmBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 10.dp),
+                .padding(
+                        horizontal = if (compactWidth) 12.dp else 24.dp,
+                        vertical = if (compactHeight) 2.dp else 10.dp,
+                    ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 val sizeText = picker.selectedKnownSizeBytes?.let { " · 共 ${formatCloudBytes(it)}" } ?: ""
                 Text(
+                    maxLines = if (compactHeight) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
                     text = "已选择 ${picker.selectedCount} 首歌曲$sizeText",
                     style = MaterialTheme.typography.bodyLarge.copy(
                         fontWeight = FontWeight.Bold,
@@ -1999,6 +2029,8 @@ private fun UploadPickerConfirmBar(
                 )
                 if (picker.selectedUnknownSizeCount > 0) {
                     Text(
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         text = "${picker.selectedUnknownSizeCount} 首大小未知",
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = Color(0xFF64748B),
@@ -2006,17 +2038,21 @@ private fun UploadPickerConfirmBar(
                     )
                 }
             }
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(if (compactWidth) 8.dp else 16.dp))
             val canSubmit = confirmEnabled && picker.confirmEnabled && picker.selectedCount > 0
             Button(
                 onClick = onConfirm,
                 enabled = canSubmit,
+                modifier = Modifier.heightIn(min = 48.dp),
                 shape = CircleShape,
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                     containerColor = Color(0xFF00A8FF),
                     disabledContainerColor = Color(0x4D00A8FF),
                 ),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                contentPadding = PaddingValues(
+                    horizontal = if (compactWidth) 12.dp else 24.dp,
+                    vertical = if (compactHeight) 4.dp else 12.dp,
+                ),
             ) {
                 Text(
                     text = if (picker.selectedCount > 0) "上传到云盘 (${picker.selectedCount})" else "上传到云盘",

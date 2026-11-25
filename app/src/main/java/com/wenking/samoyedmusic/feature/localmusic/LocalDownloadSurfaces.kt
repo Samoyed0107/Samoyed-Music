@@ -13,7 +13,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.wenking.samoyedmusic.core.design.GlassLevel
+import com.wenking.samoyedmusic.core.design.KcpConfirmDialog
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
+import com.wenking.samoyedmusic.core.design.KcpNoticeDialog
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
@@ -53,7 +55,6 @@ internal fun LocalPageMoreSurface(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LocalConfirmationSurface(
     request: LocalConfirmationRequest,
@@ -61,31 +62,23 @@ internal fun LocalConfirmationSurface(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    val content: @Composable () -> Unit = {
-        Column(Modifier.padding(KcpSpacing.lg), verticalArrangement = Arrangement.spacedBy(KcpSpacing.md)) {
-            Text(request.title, style = MaterialTheme.typography.titleLarge, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
-            Text(request.message, style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textSecondary)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onDismiss) { Text("取消") }
-                TextButton(onClick = onConfirm) { Text(request.confirmLabel, color = Color(0xFFD94B55)) }
-            }
-        }
-    }
-    if (presentation == CollectionPickerPresentation.CompactBottomSheet) {
-        ModalBottomSheet(onDismissRequest = onDismiss, containerColor = KcpTheme.colors.glassStrong) { content() }
-    } else {
-        LocalModal(onDismiss, if (presentation == CollectionPickerPresentation.AnchoredPopover) 480.dp else 520.dp, content)
-    }
+    KcpConfirmDialog(
+        title = request.title,
+        message = request.message,
+        confirmLabel = request.confirmLabel,
+        destructive = true,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable
 internal fun LocalNoticeSurface(notice: String, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("操作结果") },
-        text = { Text(notice) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("知道了") } },
-        containerColor = KcpTheme.colors.glassStrong,
+    KcpNoticeDialog(
+        title = "操作结果",
+        message = notice,
+        confirmLabel = "知道了",
+        onDismiss = onDismiss,
     )
 }
 

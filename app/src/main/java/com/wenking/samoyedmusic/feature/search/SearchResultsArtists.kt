@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.feature.favorite.ArtistGridCard
@@ -33,7 +34,7 @@ internal fun SearchResultsArtists(
             start = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else 24.dp,
             end = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else 24.dp,
             top = 12.dp,
-            bottom = if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp,
+            bottom = miniPlayerScrollClearance(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp),
         ),
         horizontalArrangement = Arrangement.spacedBy(spacing),
         verticalArrangement = Arrangement.spacedBy(spacing),

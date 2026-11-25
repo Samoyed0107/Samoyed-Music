@@ -11,6 +11,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -62,6 +65,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -74,6 +78,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.core.design.playerPaneFromBottom
+import com.wenking.samoyedmusic.feature.library.components.PadLibrarySegmentedControl
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
@@ -207,6 +213,7 @@ fun PlaybackQueueOverlay(
             val interactionSource = remember { MutableInteractionSource() }
             val isWidePad = maxWidth >= KcpDimensions.expandedWindowWidth
             val isMediumPad = maxWidth >= KcpDimensions.mediumWindowWidth
+            val bottomSheet = playerPaneFromBottom(maxWidth, maxHeight)
 
             val drawerWidth = when {
                 isWidePad -> (maxWidth * 0.41f).coerceIn(440.dp, 560.dp)
@@ -232,32 +239,44 @@ fun PlaybackQueueOverlay(
                     },
             )
 
-            // Animated Drawer from right
+            // Compact portrait opens from the bottom. Wide windows retain the side pane.
+            // Both render exactly one existing queue content owner.
             AnimatedVisibility(
                 visible = isOpen,
-                enter = slideInHorizontally(
+                enter = (if (bottomSheet) slideInVertically(
+                    animationSpec = tween(300),
+                    initialOffsetY = { it },
+                ) else slideInHorizontally(
                     initialOffsetX = { it },
-                    animationSpec = tween(durationMillis = 300, easing = LinearEasing),
-                ) + fadeIn(tween(300)),
-                exit = slideOutHorizontally(
+                    animationSpec = tween(300, easing = LinearEasing),
+                )) + fadeIn(tween(300)),
+                exit = (if (bottomSheet) slideOutVertically(
+                    animationSpec = tween(240),
+                    targetOffsetY = { it },
+                ) else slideOutHorizontally(
                     targetOffsetX = { it },
-                    animationSpec = tween(durationMillis = 240, easing = LinearEasing),
-                ) + fadeOut(tween(200)),
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(drawerWidth)
-                    .fillMaxHeight()
-                    .safeDrawingPadding()
-                    .padding(
-                        top = if (isWidePad) 24.dp else 16.dp,
-                        bottom = if (isWidePad) 24.dp else 16.dp,
-                        end = if (isWidePad) 24.dp else 16.dp,
-                        start = if (isWidePad) 0.dp else 12.dp,
-                    ),
+                    animationSpec = tween(240, easing = LinearEasing),
+                )) + fadeOut(tween(200)),
+                modifier = if (bottomSheet) {
+                    Modifier.align(Alignment.BottomCenter)
+                        .fillMaxWidth().fillMaxHeight(0.85f)
+                        .safeDrawingPadding().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+                } else {
+                    Modifier.align(Alignment.CenterEnd).width(drawerWidth)
+                        .fillMaxHeight().safeDrawingPadding()
+                        .padding(
+                            top = if (isWidePad) 24.dp else 16.dp,
+                            bottom = if (isWidePad) 24.dp else 16.dp,
+                            end = if (isWidePad) 24.dp else 16.dp,
+                            start = if (isWidePad) 0.dp else 12.dp,
+                        )
+                },
             ) {
                 PlaybackQueueDrawer(
                     state = state,
                     tokens = tokens,
+                    bottomSheet = bottomSheet,
+                    darkSurface = appearance == PlayerAppearance.AppleMusic,
                     onDismiss = onDismiss,
                     onPlayIndex = onPlayIndex,
                     onRemoveIndex = onRemoveIndex,
@@ -274,6 +293,8 @@ fun PlaybackQueueOverlay(
 private fun PlaybackQueueDrawer(
     state: PlayerUiState,
     tokens: QueueTokens,
+    bottomSheet: Boolean,
+    darkSurface: Boolean,
     onDismiss: () -> Unit,
     onPlayIndex: (Int) -> Unit,
     onRemoveIndex: (Int) -> Unit,
@@ -298,10 +319,28 @@ private fun PlaybackQueueDrawer(
             ),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            if (bottomSheet) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 10.dp)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(tokens.subtitleColor.copy(alpha = 0.28f))
+                        .align(Alignment.CenterHorizontally),
+                )
+            }
             QueueHeader(
                 songCount = state.queueEntries.size,
                 tokens = tokens,
                 onDismiss = onDismiss,
+                canClear = state.queueEntries.isNotEmpty(),
+                onRequestClear = { showClearConfirmDialog = true },
+            )
+            QueueModeTabs(
+                playbackMode = state.playbackMode,
+                darkSurface = darkSurface,
+                onPlaybackModeSelected = onPlaybackModeSelected,
             )
 
             if (state.queueEntries.isEmpty()) {
@@ -334,13 +373,6 @@ private fun PlaybackQueueDrawer(
                 }
             }
 
-            QueueFooter(
-                playbackMode = state.playbackMode,
-                canClear = state.queueEntries.isNotEmpty(),
-                tokens = tokens,
-                onPlaybackModeSelected = onPlaybackModeSelected,
-                onRequestClear = { showClearConfirmDialog = true },
-            )
         }
     }
 
@@ -360,17 +392,26 @@ private fun QueueHeader(
     songCount: Int,
     tokens: QueueTokens,
     onDismiss: () -> Unit,
+    canClear: Boolean,
+    onRequestClear: () -> Unit,
 ) {
+    val configuration = LocalConfiguration.current
+    val compact = configuration.screenWidthDp < 600
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 24.dp, end = 20.dp, top = 24.dp, bottom = 12.dp),
+            .padding(
+                start = if (compact) 18.dp else 24.dp,
+                end = if (compact) 16.dp else 20.dp,
+                top = if (compact) 14.dp else 24.dp,
+                bottom = if (compact) 8.dp else 12.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "播放队列",
-                fontSize = 24.sp,
+                fontSize = if (compact) 20.sp else 24.sp,
                 fontWeight = FontWeight.Bold,
                 color = tokens.titleColor,
             )
@@ -382,6 +423,37 @@ private fun QueueHeader(
                 color = tokens.subtitleColor,
             )
         }
+        val clearTint = if (canClear) tokens.clearQueueColor else tokens.clearQueueColor.copy(alpha = 0.38f)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .heightIn(min = 38.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .clickable(
+                    enabled = canClear,
+                    role = Role.Button,
+                    onClick = onRequestClear,
+                )
+                .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = 6.dp)
+                .semantics {
+                    contentDescription = "清空播放队列"
+                },
+        ) {
+            DeleteGraphic(
+                tint = clearTint,
+                modifier = Modifier.size(16.dp),
+            )
+            if (!compact || configuration.fontScale <= 1.25f) {
+                Text(
+                    text = "清空队列",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = clearTint,
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(6.dp))
         Surface(
             shape = CircleShape,
             color = tokens.closeButtonBackground,
@@ -417,12 +489,14 @@ private fun QueueRow(
     onRemove: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val configuration = LocalConfiguration.current
+    val compact = configuration.screenWidthDp < 600
     val rowShape = RoundedCornerShape(if (isCurrent) 20.dp else 16.dp)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (isCurrent) 72.dp else 62.dp)
+            .heightIn(min = if (isCurrent) (if (compact) 64.dp else 72.dp) else (if (compact) 56.dp else 62.dp))
             .clip(rowShape)
             .background(
                 if (isCurrent) tokens.activeRowBackground else tokens.inactiveRowBackground,
@@ -436,13 +510,16 @@ private fun QueueRow(
                 onClickLabel = "播放 ${song.title}",
                 onClick = onPlay,
             )
-            .padding(horizontal = 16.dp),
+            .padding(
+                horizontal = if (compact) 10.dp else 16.dp,
+                vertical = if (compact) 6.dp else 8.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 14.dp),
     ) {
         // Leading indicator: Waveform for active, Index for others
         Box(
-            modifier = Modifier.width(28.dp),
+            modifier = Modifier.width(if (compact) 18.dp else 28.dp),
             contentAlignment = Alignment.Center,
         ) {
             if (isCurrent) {
@@ -464,7 +541,7 @@ private fun QueueRow(
         // Cover artwork (48dp x 48dp, 10dp rounded corners)
         QueueArtwork(
             song = song,
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier.size(if (compact) 38.dp else 48.dp),
             cornerRadius = 10.dp,
         )
 
@@ -489,12 +566,15 @@ private fun QueueRow(
             )
         }
 
-        // Duration
-        Text(
-            text = formatQueueDuration(song.durationMs),
-            fontSize = 13.sp,
-            color = tokens.rowDurationColor,
-        )
+        // Duration is secondary on compact windows at large font scales; keep title/artist legible.
+        if (!compact || configuration.fontScale <= 1.2f) {
+            Text(
+                text = formatQueueDuration(song.durationMs),
+                fontSize = if (compact) 12.sp else 13.sp,
+                maxLines = 1,
+                color = tokens.rowDurationColor,
+            )
+        }
 
         // More options
         Box {
@@ -528,134 +608,31 @@ private fun QueueRow(
     }
 }
 
+/** Shared raised library-style pill visual, backed by the real PlaybackMode owner. */
 @Composable
-private fun QueueFooter(
+private fun QueueModeTabs(
     playbackMode: PlaybackMode,
-    canClear: Boolean,
-    tokens: QueueTokens,
+    darkSurface: Boolean,
     onPlaybackModeSelected: (PlaybackMode) -> Unit,
-    onRequestClear: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 18.dp),
-    ) {
-        Text(
-            text = "播放模式",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = tokens.modeTitleColor,
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            // Segmented Mode Control
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = tokens.modeSurfaceBackground,
-                modifier = Modifier.height(44.dp),
-            ) {
-                Row(
-                    modifier = Modifier.padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PlaybackMode.entries.forEach { mode ->
-                        val isSelected = mode == playbackMode
-                        val itemShape = RoundedCornerShape(19.dp)
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .height(38.dp)
-                                .clip(itemShape)
-                                .background(
-                                    if (isSelected) tokens.modeSelectedBackground else Color.Transparent,
-                                )
-                                .then(
-                                    if (isSelected) Modifier.border(BorderStroke(1.dp, tokens.modeSelectedBorder), itemShape)
-                                    else Modifier,
-                                )
-                                .clickable(
-                                    role = Role.Tab,
-                                    onClickLabel = "选择 ${mode.displayLabel}",
-                                    onClick = { onPlaybackModeSelected(mode) },
-                                )
-                                .semantics {
-                                    selected = isSelected
-                                    role = Role.Tab
-                                }
-                                .padding(horizontal = 14.dp),
-                        ) {
-                            Text(
-                                text = mode.displayLabel,
-                                fontSize = 13.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (isSelected) tokens.modeSelectedTextColor else tokens.modeUnselectedTextColor,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Clear Queue Button
-            TextButton(
-                onClick = onRequestClear,
-                enabled = canClear,
-                modifier = Modifier.semantics {
-                    contentDescription = "清空播放队列"
-                    role = Role.Button
-                },
-            ) {
-                DeleteGraphic(
-                    tint = if (canClear) tokens.clearQueueColor else tokens.clearQueueColor.copy(alpha = 0.38f),
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "清空队列",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (canClear) tokens.clearQueueColor else tokens.clearQueueColor.copy(alpha = 0.38f),
-                )
-            }
-        }
-    }
+    val compact = LocalConfiguration.current.screenWidthDp < 600
+    PadLibrarySegmentedControl(
+        items = PlaybackMode.entries,
+        selected = playbackMode,
+        label = { it.displayLabel },
+        onSelected = onPlaybackModeSelected,
+        darkSurface = darkSurface,
+        modifier = Modifier.padding(horizontal = if (compact) 16.dp else 24.dp, vertical = 4.dp),
+    )
 }
 
 @Composable
-private fun ClearQueueConfirmDialog(
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "清空播放队列",
-                fontWeight = FontWeight.Bold,
-            )
-        },
-        text = {
-            Text(text = "确定要清空当前的播放队列吗？清空后将停止播放。")
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(
-                    text = "清空",
-                    color = MaterialTheme.colorScheme.error,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        },
+private fun ClearQueueConfirmDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    com.wenking.samoyedmusic.core.design.KcpConfirmDialog(
+        title = "清空播放队列",
+        message = "确定要清空当前的播放队列吗？清空后将停止播放。",
+        confirmLabel = "清空", destructive = true,
+        onConfirm = onConfirm, onDismiss = onDismiss,
     )
 }
 

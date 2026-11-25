@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -219,6 +220,7 @@ fun AppleTimedLyricRow(
     modifier: Modifier = Modifier,
     textAlign: TextAlign = TextAlign.Start,
     isLandscape: Boolean = false,
+    compactPhoneViewport: Boolean = false,
 ) {
     // Cascading opacity & color
     val targetColor = when {
@@ -238,11 +240,17 @@ fun AppleTimedLyricRow(
 
     // Preserve identical glyph metrics as the lyric gains/loses focus:
     // previously each focus change remeasured 18..36sp Text + per-row Blur.
-    val baseFontSize = 26.sp
+    val baseFontSize = if (compactPhoneViewport) {
+        if (LocalConfiguration.current.screenWidthDp < 380) 20.5.sp else 22.sp
+    } else {
+        26.sp
+    }
+    val lineHeightScale = if (compactPhoneViewport) 1.32f else 1.35f
+    val auxScale = if (compactPhoneViewport) 0.62f else 0.58f
 
     val lyricStyle = TextStyle(
         fontSize = baseFontSize,
-        lineHeight = (baseFontSize.value * 1.35f).sp,
+        lineHeight = (baseFontSize.value * lineHeightScale).sp,
         fontWeight = FontWeight.SemiBold,
     ).withPageLyricsTypography(lyricTypography)
 
@@ -253,7 +261,7 @@ fun AppleTimedLyricRow(
         accentColor = Color(0xFFFFD54F),
         contentColor = Color.White,
         compact = !isLandscape,
-        modifier = modifier.fillMaxWidth().padding(vertical = 12.dp),
+        modifier = modifier.fillMaxWidth().padding(vertical = if (compactPhoneViewport) 9.dp else 12.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -284,7 +292,7 @@ fun AppleTimedLyricRow(
             Text(
                 text = romanization,
                 color = if (isActive) Color(0xD9FFFFFF) else Color(0x80FFFFFF),
-                fontSize = (baseFontSize.value * 0.58f).sp,
+                fontSize = (baseFontSize.value * auxScale).sp,
                 fontWeight = FontWeight.Normal,
                 textAlign = textAlign,
                 modifier = Modifier.fillMaxWidth(),
@@ -297,7 +305,7 @@ fun AppleTimedLyricRow(
             Text(
                 text = translation,
                 color = if (isActive) Color(0xD9FFFFFF) else Color(0x80FFFFFF),
-                fontSize = (baseFontSize.value * 0.58f).sp,
+                fontSize = (baseFontSize.value * auxScale).sp,
                 fontWeight = FontWeight.Normal,
                 textAlign = textAlign,
                 modifier = Modifier.fillMaxWidth(),
@@ -321,6 +329,7 @@ fun AppleImmersiveLyricsView(
     textAlign: TextAlign = TextAlign.Start,
     isLandscape: Boolean = false,
     onLyricPlay: (Long) -> Unit = onSeek,
+    compactPhoneViewport: Boolean = false,
 ) {
     val lyricsContent = (lyricsState as? PlayerLyricsLoadState.Content)?.lyrics
 
@@ -335,19 +344,24 @@ fun AppleImmersiveLyricsView(
                 modifier = modifier,
                 textAlign = textAlign,
                 isLandscape = isLandscape,
+                compactPhoneViewport = compactPhoneViewport,
             )
         }
         is LyricsContent.PlainText -> {
             LazyColumn(
                 modifier = modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 32.dp, vertical = 64.dp),
+                contentPadding = if (compactPhoneViewport) {
+                    PaddingValues(start = 16.dp, end = 20.dp, top = 48.dp, bottom = 144.dp)
+                } else {
+                    PaddingValues(horizontal = 32.dp, vertical = 64.dp)
+                },
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 itemsIndexed(lyricsContent.lines) { _, line ->
                     Text(
                         text = line,
                         color = Color(0xB3FFFFFF),
-                        fontSize = 22.sp,
+                        fontSize = if (compactPhoneViewport) 19.sp else 22.sp,
                         fontWeight = FontWeight.Medium,
                         textAlign = textAlign,
                         modifier = Modifier.fillMaxWidth(),
@@ -382,6 +396,7 @@ private fun AppleTimedLyricsViewport(
     modifier: Modifier = Modifier,
     textAlign: TextAlign = TextAlign.Start,
     isLandscape: Boolean = false,
+    compactPhoneViewport: Boolean = false,
 ) {
     val listState = rememberLazyListState()
     val framePosition = rememberKaraokeFramePosition(playbackPositionMs, playbackIsPlaying, lyrics)
@@ -444,10 +459,14 @@ private fun AppleTimedLyricsViewport(
             modifier = Modifier
                 .fillMaxSize()
                 .nestedScroll(scrollConnection),
-            contentPadding = PaddingValues(
-                horizontal = if (isLandscape) 40.dp else 24.dp,
-                vertical = 120.dp,
-            ),
+            contentPadding = if (compactPhoneViewport) {
+                PaddingValues(start = 16.dp, end = 20.dp, top = 72.dp, bottom = 144.dp)
+            } else {
+                PaddingValues(
+                    horizontal = if (isLandscape) 40.dp else 24.dp,
+                    vertical = 120.dp,
+                )
+            },
         ) {
             itemsIndexed(
                 items = lyrics.lines,
@@ -465,6 +484,7 @@ private fun AppleTimedLyricsViewport(
                     lyricTypography = lyricTypography,
                     textAlign = textAlign,
                     isLandscape = isLandscape,
+                    compactPhoneViewport = compactPhoneViewport,
                     onSeekCandidate = {
                         val request = browseSession.activateCandidate(lyrics) ?: return@AppleTimedLyricRow
                         onSeek(request.positionMs)

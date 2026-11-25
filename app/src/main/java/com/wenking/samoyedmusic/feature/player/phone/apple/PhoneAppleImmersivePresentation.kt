@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +36,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -43,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.R
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
@@ -239,9 +242,10 @@ fun PhoneAppleImmersivePresentation(
                     onLyricPlay = onLyricPlay,
                     textAlign = TextAlign.Start,
                     isLandscape = false,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(end = 56.dp), // Leaves clearance for right floating stack
+                    compactPhoneViewport = true,
+                    // Figma 1297:6588 reserves only a bottom-right local control stack;
+                    // never reduce the full lyrics viewport by a permanent 56dp column.
+                    modifier = Modifier.fillMaxSize(),
                 )
 
                 // Right Floating Stack (Figma 1297:6588: Lyrics Capsule + Star Favorite)
@@ -260,7 +264,8 @@ fun PhoneAppleImmersivePresentation(
                     )
 
                     // Star Favorite Button
-                    val isFavorite = membership == AccountFavoriteMembership.Favorite
+                    val isFavorite = membership == AccountFavoriteMembership.Favorite ||
+                        membership == AccountFavoriteMembership.PendingFavorite
                     PhoneAppleGlassCircleButton(
                         onClick = {
                             if (canonicalSong != null && favEnabled) {
@@ -270,37 +275,14 @@ fun PhoneAppleImmersivePresentation(
                         contentDescription = if (isFavorite) "取消收藏" else "收藏",
                         size = 38.dp,
                     ) {
-                        Canvas(modifier = Modifier.size(18.dp)) {
-                            val w = this.size.width
-                            val h = this.size.height
-                            val starPath = androidx.compose.ui.graphics.Path().apply {
-                                val cx = w / 2f
-                                val cy = h / 2f
-                                val outerRadius = w * 0.44f
-                                val innerRadius = outerRadius * 0.42f
-                                for (i in 0 until 10) {
-                                    val angle = (i * 36 - 90) * (Math.PI / 180.0)
-                                    val r = if (i % 2 == 0) outerRadius else innerRadius
-                                    val x = cx + (r * Math.cos(angle)).toFloat()
-                                    val y = cy + (r * Math.sin(angle)).toFloat()
-                                    if (i == 0) moveTo(x, y) else lineTo(x, y)
-                                }
-                                close()
-                            }
-
-                            if (isFavorite) {
-                                drawPath(path = starPath, color = PhoneAppleTokens.AccentGold)
-                            } else {
-                                drawPath(
-                                    path = starPath,
-                                    color = Color.White.copy(alpha = 0.90f),
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                        width = 1.5.dp.toPx(),
-                                        join = androidx.compose.ui.graphics.StrokeJoin.Round,
-                                    ),
-                                )
-                            }
-                        }
+                        Icon(
+                            painter = painterResource(
+                                if (isFavorite) R.drawable.ic_apple_star_filled else R.drawable.ic_apple_star_outline,
+                            ),
+                            contentDescription = null,
+                            tint = if (isFavorite) PhoneAppleTokens.AccentGold else Color.White.copy(alpha = if (favEnabled) 0.90f else 0.45f),
+                            modifier = Modifier.size(20.dp),
+                        )
                     }
                 }
             }

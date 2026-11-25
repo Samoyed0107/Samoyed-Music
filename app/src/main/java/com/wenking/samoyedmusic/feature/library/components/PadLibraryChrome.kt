@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.core.design.softRaisedRelief
 import com.wenking.samoyedmusic.core.design.softRecessedChannel
 
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -112,18 +113,28 @@ internal fun <T> PadLibrarySegmentedControl(
     items: List<T>, selected: T, label: (T) -> String, onSelected: (T) -> Unit,
     modifier: Modifier = Modifier,
     raisedMaterial: Boolean = true,
+    darkSurface: Boolean = false,
 ) {
     val configuration = LocalConfiguration.current
     val isPhone = configuration.screenWidthDp.dp < 600.dp
     val compactPhone = isPhone && (configuration.screenWidthDp < 380 || configuration.fontScale > 1.2f)
     val controlHeight = if (isPhone) 36.dp else 44.dp
     val itemHeight = if (isPhone) 30.dp else 36.dp
-    val horizontalPadding = if (isPhone) {
-        if (compactPhone) 12.dp else 16.dp
-    } else {
-        24.dp
+    val horizontalPadding = when {
+        !isPhone -> 24.dp
+        items.size >= 3 && configuration.fontScale >= 1.4f -> 7.dp
+        items.size >= 3 && compactPhone -> 10.dp
+        items.size >= 3 -> 13.dp
+        compactPhone -> 12.dp
+        else -> 16.dp
     }
-    val itemFontSize = if (isPhone) 14.sp else 15.sp
+    val itemFontSize = when {
+        !isPhone -> 15.sp
+        items.size >= 3 && configuration.fontScale >= 1.4f -> 12.sp
+        items.size >= 3 && compactPhone -> 13.sp
+        items.size >= 3 -> 13.5.sp
+        else -> 14.sp
+    }
     val capsuleShape = RoundedCornerShape(100.dp)
     val interactionSources = remember(items) {
         items.associateWith { MutableInteractionSource() }
@@ -132,12 +143,16 @@ internal fun <T> PadLibrarySegmentedControl(
     val containerModifier = modifier
         .then(if (isPhone) Modifier.heightIn(min = controlHeight) else Modifier.height(controlHeight))
         .then(
-            if (raisedMaterial) {
-                Modifier
+            when {
+                darkSurface -> Modifier
+                    .clip(capsuleShape)
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), capsuleShape)
+                    .padding(if (isPhone) 3.dp else 4.dp)
+                raisedMaterial -> Modifier
                     .softRecessedChannel(shape = capsuleShape)
                     .padding(if (isPhone) 3.dp else 4.dp)
-            } else {
-                Modifier
+                else -> Modifier
                     .clip(capsuleShape)
                     .background(Color(0xFFF8FCFF).copy(alpha = if (isPhone) 0.80f else 0.85f))
                     .border(1.dp, Color(0xFFEAF8FF).copy(alpha = if (isPhone) 0.95f else 1f), capsuleShape)
@@ -147,14 +162,18 @@ internal fun <T> PadLibrarySegmentedControl(
     MeasuredSelection(
         selected = selected,
         modifier = containerModifier,
-        indicatorColor = if (raisedMaterial) Color.Transparent else Color.White.copy(alpha = .96f),
-        indicatorHeight = null,
-        indicatorBorder = if (raisedMaterial) {
-            null
-        } else {
-            androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF00A8FF).copy(alpha = .26f))
+        indicatorColor = when {
+            darkSurface -> Color.White.copy(alpha = 0.24f)
+            raisedMaterial -> Color.Transparent
+            else -> Color.White.copy(alpha = .96f)
         },
-        indicatorModifier = if (raisedMaterial) {
+        indicatorHeight = null,
+        indicatorBorder = when {
+            darkSurface -> BorderStroke(1.dp, Color.White.copy(alpha = 0.36f))
+            raisedMaterial -> null
+            else -> BorderStroke(1.dp, Color(0xFF00A8FF).copy(alpha = .26f))
+        },
+        indicatorModifier = if (!darkSurface && raisedMaterial) {
             Modifier.softRaisedRelief(
                 shape = capsuleShape,
                 level = SoftMaterialLevel.ControlPill,
@@ -164,7 +183,7 @@ internal fun <T> PadLibrarySegmentedControl(
         } else {
             Modifier
         },
-        clipIndicatorToBounds = !raisedMaterial,
+        clipIndicatorToBounds = darkSurface || !raisedMaterial,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             items.forEach { item ->
@@ -190,7 +209,11 @@ internal fun <T> PadLibrarySegmentedControl(
                         fontWeight = if (isPhone && active) FontWeight.Bold else FontWeight.Medium,
                         maxLines = if (isPhone) 1 else Int.MAX_VALUE,
                         softWrap = !isPhone,
-                        color = selectionLabelColor(active, Color(0xFF00A8FF), Color(0xFF64748B)),
+                        color = if (darkSurface) {
+                            if (active) Color.White else Color.White.copy(alpha = 0.65f)
+                        } else {
+                            selectionLabelColor(active, Color(0xFF00A8FF), Color(0xFF64748B))
+                        },
                     )
                 }
             }

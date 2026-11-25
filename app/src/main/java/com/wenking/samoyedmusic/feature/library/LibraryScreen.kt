@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.R
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
@@ -232,11 +233,9 @@ fun LibraryScreen(
                     .fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else MyDensity.PageTopPadding,
-                    bottom = if (isPhone) {
-                        CompactPageVisualPolicy.PhoneBottomContentInset
-                    } else {
-                        MyDensity.PageBottomPadding
-                    },
+                    bottom = miniPlayerScrollClearance(
+                        if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else MyDensity.PageBottomPadding,
+                    ),
                 ),
             ) {
                 if (sessionState == AccountSessionState.LoggedIn) {
