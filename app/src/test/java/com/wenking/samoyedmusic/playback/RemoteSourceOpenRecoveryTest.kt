@@ -31,6 +31,321 @@ import org.junit.Test
 
 class RemoteSourceOpenRecoveryTest {
     @Test
+    fun playAfterMidstreamErrorRestoresResolvedOccurrences() = runBlocking {
+        for (backend in listOf(KugouBackend.STANDARD, KugouBackend.LITE)) {
+            Harness().use { h ->
+                val engine = RecoveryEngine()
+                val registry = DeferredRemoteMediaSourceRegistry()
+                val coordinator = ServicePlaybackCoordinator(
+                    engine = engine,
+                    remoteSourceStateMachine = h.owner,
+                    remoteMaterializationRegistry = registry,
+                )
+                try {
+                    val entry = liteEntry("interrupted-$backend").let {
+                        it.copy(remoteBinding = checkNotNull(it.remoteBinding).copy(provenance = KugouBackendProvenance.Known(backend)))
+                    }
+                    assertTrue(coordinator.replaceQueue(listOf(entry, liteEntry("next")), 0, true))
+                    val playingQueue = coordinator.snapshot.queueEntries
+                    val id = playingQueue.first().occurrenceId
+                    val source = if (backend == KugouBackend.LITE) guardedSuccess("interrupted")
+                    else RemotePlaybackSourceResult.Success(RemotePlayableSource("https://media.test/interrupted.mp3", AudioQuality.HighQuality))
+                    h.repository.calls.single().result.complete(source)
+                    yield()
+                    engine.reportPosition(24_000L)
+                    engine.reportMidstreamError()
+                    assertTrue(h.owner.stateFor(id) is RemotePlaybackSourceState.Resolved)
+
+                    coordinator.onPlayRequested()
+
+                    assertEquals(1L, registry.generationFor(id))
+                    assertEquals(playingQueue, coordinator.snapshot.queueEntries)
+                    assertEquals(id, coordinator.snapshot.currentOccurrence?.occurrenceId)
+                    assertEquals(24_000L, engine.positionMs)
+                    assertTrue(engine.playIntent)
+                    assertEquals(if (backend == KugouBackend.LITE) 2 else 1, h.repository.calls.size)
+                } finally {
+                    coordinator.release()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun automaticRecoveryUsesOneBudgetUntilPlaybackProgressAndManualPlayStillWorks() = runBlocking {
+        withInterruptedLite { h, coordinator, engine, registry, id, post ->
+            assertEquals(1, h.repository.calls.size)
+            assertEquals(1, post.size)
+            post.single().invoke() // Network became usable before the failed state was published.
+            assertEquals(2, h.repository.calls.size)
+            assertEquals(1L, registry.generationFor(id))
+            h.repository.calls[1].result.complete(guardedSuccess("automatic"))
+            yield()
+
+            engine.reportMidstreamError()
+            repeat(5) { coordinator.onValidatedNetworkAvailable() }
+            assertEquals(2, h.repository.calls.size)
+            assertEquals(1, post.size)
+
+            repeat(5) { coordinator.onPlayRequested() }
+            assertEquals(3, h.repository.calls.size)
+            assertEquals(2L, registry.generationFor(id))
+            h.repository.calls[2].result.complete(guardedSuccess("manual"))
+            yield()
+            engine.reportPosition(26_000L)
+            engine.reportMidstreamError()
+            coordinator.onValidatedNetworkAvailable()
+            assertEquals(4, h.repository.calls.size)
+            assertEquals(26_000L, engine.positionMs)
+        }
+    }
+
+    @Test
+    fun explicitPausePreventsRegainAndStaysPausedAfterManualRefreshCompletes() = runBlocking {
+        withInterruptedLite { h, coordinator, engine, registry, id, post ->
+            engine.setPlayIntent(false)
+            coordinator.onPauseRequested()
+            post.single().invoke()
+            coordinator.onValidatedNetworkAvailable()
+            assertEquals(1, h.repository.calls.size)
+
+            coordinator.onPlayRequested()
+            assertEquals(2, h.repository.calls.size)
+            assertEquals(24_000L, engine.positionMs)
+            engine.setPlayIntent(false)
+            coordinator.onPauseRequested()
+            h.repository.calls[1].result.complete(guardedSuccess("paused"))
+            yield()
+            assertEquals(2L, registry.acceptedSourceAttemptIdFor(id))
+            assertFalse(engine.playIntent)
+            assertEquals(24_000L, engine.positionMs)
+        }
+    }
+
+    @Test
+    fun nextAndClearFenceTheDelayedRecoveryAndResolverResult() = runBlocking {
+        for (clear in listOf(false, true)) {
+            withInterruptedLite { h, coordinator, engine, registry, id, post ->
+                coordinator.onPlayRequested()
+                assertEquals(2, h.repository.calls.size)
+                if (clear) assertTrue(coordinator.clearQueue())
+                else assertTrue(coordinator.playOccurrence(coordinator.snapshot.queueEntries[1].occurrenceId))
+
+                post.single().invoke()
+                coordinator.onValidatedNetworkAvailable()
+                h.repository.calls[1].result.complete(guardedSuccess("retired"))
+                yield()
+                assertEquals(if (clear) 2 else 3, h.repository.calls.size)
+                assertEquals(null, registry.acceptedSourceAttemptIdFor(id))
+                assertTrue(engine.currentMediaId != id.value)
+            }
+        }
+    }
+
+    @Test
+    fun expiredUrlAndStaleGuardRefreshOnlyOnPlayAndKeepTheOriginalQualityRequest() = runBlocking {
+        for (failure in listOf(
+            RemoteMediaLoadFailure.ExpiredUrl, RemoteMediaLoadFailure.StaleGuard, RemoteMediaLoadFailure.HttpAccessRejected,
+        )) {
+            withInterruptedLite(failure) { h, coordinator, engine, registry, id, post ->
+                h.preferredQuality = AudioQuality.Standard
+                coordinator.onValidatedNetworkAvailable()
+                assertTrue(post.isEmpty())
+                assertEquals(1, h.repository.calls.size)
+
+                assertTrue(coordinator.playOccurrence(id))
+                assertEquals(2, h.repository.calls.size)
+                assertEquals(h.repository.calls[0].request, h.repository.calls[1].request)
+                assertEquals(24_000L, engine.positionMs)
+                assertEquals(1L, registry.generationFor(id))
+            }
+        }
+    }
+
+    @Test
+    fun explicitPlayOnlyNeedsOneClickWhenAReopenedUrlProvesExpired() = runBlocking {
+        Harness().use { h ->
+            val engine = RecoveryEngine()
+            val registry = DeferredRemoteMediaSourceRegistry()
+            val post = mutableListOf<() -> Unit>()
+            val coordinator = ServicePlaybackCoordinator(
+                engine, remoteSourceStateMachine = h.owner, remoteMaterializationRegistry = registry,
+                postRemoteRecovery = { post += it },
+            )
+            try {
+                val entry = liteEntry("expired-reopen").let {
+                    it.copy(remoteBinding = checkNotNull(it.remoteBinding).copy(
+                        provenance = KugouBackendProvenance.Known(KugouBackend.STANDARD),
+                    ))
+                }
+                assertTrue(coordinator.replaceQueue(listOf(entry), 0, true))
+                h.repository.calls.single().result.complete(
+                    RemotePlaybackSourceResult.Success(RemotePlayableSource("https://media.test/original.mp3", AudioQuality.Standard)),
+                )
+                yield()
+                val id = checkNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
+                engine.reportPosition(24_000L)
+                engine.reportMidstreamError()
+                post.removeFirst().invoke() // No Android validation.
+                coordinator.onPlayRequested()
+                assertEquals(1, h.repository.calls.size)
+                assertEquals(1L, registry.generationFor(id))
+
+                engine.reportMidstreamError(RemoteMediaLoadFailure.ExpiredUrl)
+                post.removeFirst().invoke()
+                assertEquals(2, h.repository.calls.size)
+                assertEquals(AudioQuality.Standard, h.repository.calls[1].request.requestedQuality)
+                assertEquals(2L, registry.generationFor(id))
+                assertEquals(24_000L, engine.positionMs)
+                h.repository.calls[1].result.complete(
+                    RemotePlaybackSourceResult.Success(RemotePlayableSource("https://media.test/fresh.mp3", AudioQuality.Standard)),
+                )
+                yield()
+                engine.reportMidstreamError(RemoteMediaLoadFailure.ExpiredUrl)
+                assertTrue(post.isEmpty())
+                assertEquals(2, h.repository.calls.size)
+
+                assertTrue(coordinator.requestPlaybackQuality(id, AudioQuality.HighQuality))
+                h.repository.calls[2].result.complete(
+                    RemotePlaybackSourceResult.Success(RemotePlayableSource("https://media.test/hq.mp3", AudioQuality.HighQuality)),
+                )
+                yield()
+                assertEquals(3L, registry.generationFor(id))
+            } finally {
+                coordinator.release()
+            }
+        }
+    }
+
+    @Test
+    fun permanentMediaErrorKeepsErrorWithoutPreparingTheRetiredSource() = runBlocking {
+        withInterruptedLite(null) { h, coordinator, engine, registry, id, post ->
+            assertTrue(coordinator.shouldDeferNativePrepare())
+            repeat(3) {
+                coordinator.onValidatedNetworkAvailable()
+                coordinator.onPlayRequested()
+            }
+            assertTrue(post.isEmpty())
+            assertEquals(1, h.repository.calls.size)
+            assertEquals(0L, registry.generationFor(id))
+            assertEquals(PlaybackPhase.Error, engine.phase)
+        }
+    }
+
+    @Test
+    fun expirySamplingDoesNotStealTheTerminalErrorWhenThePlaybackThreadReleasesItsGuard() = runBlocking {
+        Harness().use { h ->
+            val engine = RecoveryEngine()
+            val registry = DeferredRemoteMediaSourceRegistry()
+            val coordinator = ServicePlaybackCoordinator(
+                engine, remoteSourceStateMachine = h.owner, remoteMaterializationRegistry = registry,
+            )
+            try {
+                assertTrue(coordinator.replaceQueue(listOf(liteEntry("guard-release")), 0, true))
+                val id = checkNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
+                val handle = object : DeferredRemoteMediaSourceHandle {
+                    override val occurrenceId = id
+                    override fun invalidate() = Unit
+                    override fun materialize(source: RemotePlayableSource) = true
+                }
+                registry.register(handle)
+                var releaseOnGuardCheck = false
+                val uri = "https://media.test/guarded.mp3"
+                val guard = object : RemotePlaybackSourceGuard {
+                    override val exactUri = uri
+                    override fun isCurrent(): Boolean {
+                        if (releaseOnGuardCheck) registry.unregister(handle)
+                        return !releaseOnGuardCheck
+                    }
+                }
+                h.repository.calls[0].result.complete(
+                    RemotePlaybackSourceResult.Success(RemotePlayableSource(uri, AudioQuality.HiRes, guard = guard)),
+                )
+                yield()
+                engine.reportPosition(24_000L)
+                releaseOnGuardCheck = true
+
+                coordinator.sampleAndExpireRemoteSources()
+                assertTrue(h.owner.stateFor(id) is RemotePlaybackSourceState.Resolved)
+                assertEquals(0L, registry.generationFor(id))
+                assertTrue(engine.playIntent)
+
+                engine.reportMidstreamError()
+                coordinator.onValidatedNetworkAvailable()
+                assertEquals(2, h.repository.calls.size)
+                assertEquals(24_000L, engine.positionMs)
+            } finally {
+                coordinator.release()
+            }
+        }
+    }
+
+    @Test
+    fun nativeStopLeavesGuardedPlaybackPausedUntilExplicitPlayCreatesAFreshGeneration() = runBlocking {
+        Harness().use { h ->
+            val engine = RecoveryEngine()
+            val registry = DeferredRemoteMediaSourceRegistry()
+            val coordinator = ServicePlaybackCoordinator(
+                engine, remoteSourceStateMachine = h.owner, remoteMaterializationRegistry = registry,
+            )
+            try {
+                assertTrue(coordinator.replaceQueue(listOf(liteEntry("stopped")), 0, true))
+                h.repository.calls[0].result.complete(guardedSuccess("before-stop"))
+                yield()
+                val id = checkNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
+                engine.reportStopped()
+                coordinator.onValidatedNetworkAvailable()
+                assertEquals(1, h.repository.calls.size)
+                assertFalse(engine.playIntent)
+                assertTrue(coordinator.shouldDeferNativePrepare())
+
+                coordinator.onPlayRequested()
+                assertEquals(2, h.repository.calls.size)
+                assertEquals(1L, registry.generationFor(id))
+                assertTrue(engine.playIntent)
+            } finally {
+                coordinator.release()
+            }
+        }
+    }
+
+    private suspend fun withInterruptedLite(
+        failure: RemoteMediaLoadFailure? = RemoteMediaLoadFailure.Network,
+        test: suspend (
+            Harness,
+            ServicePlaybackCoordinator,
+            RecoveryEngine,
+            DeferredRemoteMediaSourceRegistry,
+            PlaybackQueueEntryId,
+            List<() -> Unit>,
+        ) -> Unit,
+    ) {
+        Harness().use { h ->
+            val engine = RecoveryEngine()
+            val registry = DeferredRemoteMediaSourceRegistry()
+            val post = mutableListOf<() -> Unit>()
+            val coordinator = ServicePlaybackCoordinator(
+                engine = engine,
+                remoteSourceStateMachine = h.owner,
+                remoteMaterializationRegistry = registry,
+                postRemoteRecovery = { post += it },
+                hasValidatedNetwork = { true },
+            )
+            try {
+                assertTrue(coordinator.replaceQueue(listOf(liteEntry("current"), liteEntry("other")), 0, true))
+                h.repository.calls.single().result.complete(guardedSuccess("initial"))
+                yield()
+                val id = checkNotNull(coordinator.snapshot.currentOccurrence).occurrenceId
+                engine.reportPosition(24_000L)
+                engine.reportMidstreamError(failure)
+                test(h, coordinator, engine, registry, id, post)
+            } finally {
+                coordinator.release()
+            }
+        }
+    }
+
+    @Test
     fun primaryPreResponseEofConsumesExactlyOneFreshResolutionBudget() = runBlocking {
         Harness().use { h ->
             val entry = liteEntry("primary")
@@ -400,7 +715,8 @@ class RemoteSourceOpenRecoveryTest {
     private class Harness : AutoCloseable {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val repository = ControlledRepository()
-        val owner = RemotePlaybackSourceStateMachine(scope, repository) { AudioQuality.HiRes }
+        var preferredQuality = AudioQuality.HiRes
+        val owner = RemotePlaybackSourceStateMachine(scope, repository) { preferredQuality }
         override fun close() {
             owner.release()
             scope.cancel()
@@ -489,11 +805,45 @@ class RemoteSourceOpenRecoveryTest {
                 check(onApplicationThread) { "Player accessed off application thread" }
                 return playIntent
             }
-        override val positionMs: Long = 0L
+        override var positionMs: Long = 0L
+            private set
         override val durationMs: Long = 60_000L
         override val bufferedPositionMs: Long = 0L
-        override val phase: PlaybackPhase get() = if (items.isEmpty()) PlaybackPhase.Idle else PlaybackPhase.Ready
-        override val error: PlaybackError.EngineFailure? = null
+        private var stopped = false
+        override val phase: PlaybackPhase
+            get() = when {
+                error != null -> PlaybackPhase.Error
+                stopped || items.isEmpty() -> PlaybackPhase.Idle
+                else -> PlaybackPhase.Ready
+            }
+        override var error: PlaybackError.EngineFailure? = null
+            private set
+        override val errorDeferredGeneration: Long? get() =
+            items.getOrNull(currentIndex)?.deferredGeneration?.takeIf { error != null }
+        override var remoteMediaLoadFailure: RemoteMediaLoadFailure? = null
+            private set
+
+        fun reportPosition(positionMs: Long) {
+            this.positionMs = positionMs
+            observer?.invoke()
+        }
+
+        fun reportMidstreamError(failure: RemoteMediaLoadFailure? = RemoteMediaLoadFailure.Network) {
+            positionMs = 0L
+            remoteMediaLoadFailure = failure
+            error = PlaybackError.EngineFailure("Synthetic source failure")
+            observer?.invoke()
+        }
+
+        fun setPlayIntent(playWhenReady: Boolean) {
+            playIntent = playWhenReady
+            observer?.invoke()
+        }
+
+        fun reportStopped() {
+            stopped = true
+            setPlayIntent(false)
+        }
 
         override fun setObserver(observer: (() -> Unit)?) { this.observer = observer }
         override fun executeOnApplicationThread(action: () -> Unit) {
@@ -555,12 +905,20 @@ class RemoteSourceOpenRecoveryTest {
         override fun prepare(playWhenReady: Boolean) {
             prepareCallCount += 1
             playIntent = playWhenReady
+            error = null
+            remoteMediaLoadFailure = null
+            stopped = false
             observer?.invoke()
         }
         override fun seekToItem(index: Int, playWhenReady: Boolean) {
             currentIndex = index
             playIntent = playWhenReady
             observer?.invoke()
+        }
+
+        override fun seekToItem(index: Int, positionMs: Long, playWhenReady: Boolean) {
+            this.positionMs = positionMs
+            seekToItem(index, playWhenReady)
         }
     }
 }

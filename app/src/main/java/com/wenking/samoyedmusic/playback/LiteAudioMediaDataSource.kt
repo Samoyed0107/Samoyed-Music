@@ -11,7 +11,9 @@ import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.net.ConnectException
+import java.net.ProtocolException
 import java.net.Proxy
 import java.net.SocketException
 import java.net.SocketTimeoutException
@@ -97,7 +99,7 @@ internal class LiteAudioMediaDataSource(
         }
         if (reply.code !in setOf(200, 206)) {
             close()
-            throw IOException("Lite source HTTP admission rejected")
+            throw RemoteMediaHttpException(reply.code)
         }
         val body = reply.body ?: run {
             trace(LiteAudioPlaybackDiagnostics.Stage.BODY_MISSING, httpStatus = reply.code)
@@ -159,22 +161,36 @@ internal class LiteAudioMediaDataSource(
         val count = try {
             source.read(buffer, offset, amount)
         } catch (e: IOException) {
-            val category = if (e is java.net.ProtocolException && remaining != C.LENGTH_UNSET.toLong() && remaining > 0L) {
+            val truncatedRange = e is ProtocolException && e.message == "unexpected end of stream" &&
+                remaining != C.LENGTH_UNSET.toLong() && remaining > 0L
+            val category = if (truncatedRange) {
                 LiteAudioPlaybackDiagnostics.Stage.PREMATURE_EOF
             } else {
                 classifyNetwork(e)
             }
             trace(category)
             if (!firstByteReported) trace(LiteAudioPlaybackDiagnostics.Stage.FIRST_BYTE_FAILURE, category.name)
-            throw e
+            val failure = when {
+                activeCall?.isCanceled() != false -> null
+                e is SocketTimeoutException -> RemoteMediaLoadFailure.Timeout
+                truncatedRange -> RemoteMediaLoadFailure.Network
+                e is ProtocolException || e is SSLException || e is InterruptedIOException -> null
+                else -> RemoteMediaLoadFailure.Network
+            }
+            throw if (failure == null) e else RemoteMediaLoadException(failure, "Remote audio read interrupted", e)
         }
         requireCurrent(GuardCheck.READ)
         if (count == -1) {
             if (remaining != C.LENGTH_UNSET.toLong() && remaining > 0L) {
                 trace(LiteAudioPlaybackDiagnostics.Stage.PREMATURE_EOF)
                 if (!firstByteReported) trace(LiteAudioPlaybackDiagnostics.Stage.FIRST_BYTE_FAILURE, "PREMATURE_EOF")
+                val canceled = activeCall?.isCanceled() != false
                 close()
-                throw IOException("Lite source premature EOF: declared media range was truncated")
+                if (canceled) throw InterruptedIOException("Remote audio read canceled")
+                throw RemoteMediaLoadException(
+                    RemoteMediaLoadFailure.Network,
+                    "Lite source premature EOF: declared media range was truncated",
+                )
             }
             return C.RESULT_END_OF_INPUT
         }
@@ -215,7 +231,7 @@ internal class LiteAudioMediaDataSource(
         }
         if (!current) {
             close()
-            throw IOException("Lite source authority expired")
+            throw RemoteMediaLoadException(RemoteMediaLoadFailure.StaleGuard, "Lite source authority expired")
         }
     }
 

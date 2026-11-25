@@ -2,12 +2,32 @@ package com.wenking.samoyedmusic.playback
 
 import android.net.Uri
 import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.ExoPlaybackException
+import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.model.PlaybackAccess
+import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
+import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
+import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentity
+import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
+import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
+import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
 import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
+import com.wenking.samoyedmusic.playback.oem.ColorOsSessionMetadataPlayer
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
@@ -16,6 +36,9 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -23,6 +46,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -33,12 +60,205 @@ import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [33])
 @UnstableApi
 class LiteAudioMediaDataSourceRepairTest {
+    @Test
+    fun standardAndLiteResumeTheSameOccurrenceAfterARealInterruptedHttpBody() {
+        assertSharedPlayerRecovers(KugouBackend.STANDARD, guarded = false)
+        assertSharedPlayerRecovers(KugouBackend.STANDARD, guarded = true)
+        assertSharedPlayerRecovers(KugouBackend.LITE, guarded = true)
+    }
+
+    @Test
+    fun mediaErrorRecoveryDistinguishesTimeoutExpiryAndTerminalFailures() {
+        fun sourceError(exception: IOException, code: Int = PlaybackException.ERROR_CODE_IO_UNSPECIFIED) =
+            ExoPlaybackException.createForSource(exception, code).remoteMediaLoadFailure()
+
+        assertEquals(RemoteMediaLoadFailure.Timeout, sourceError(SocketTimeoutException()))
+        assertEquals(RemoteMediaLoadFailure.Network, sourceError(SocketException()))
+        assertEquals(RemoteMediaLoadFailure.ExpiredUrl, sourceError(RemoteMediaHttpException(410)))
+        for (status in listOf(401, 403)) {
+            assertEquals(RemoteMediaLoadFailure.HttpAccessRejected, sourceError(RemoteMediaHttpException(status)))
+        }
+        for (status in listOf(404, 416, 429)) {
+            assertEquals(null, sourceError(RemoteMediaHttpException(status)))
+        }
+        assertEquals(null, sourceError(java.io.InterruptedIOException()))
+        assertEquals(null, sourceError(java.net.ProtocolException()))
+        assertEquals(null, sourceError(IOException(), PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED))
+        assertEquals(null, sourceError(IOException(), PlaybackException.ERROR_CODE_REMOTE_ERROR))
+    }
+
+    private fun assertSharedPlayerRecovers(backend: KugouBackend, guarded: Boolean) {
+        val wave = silentWave()
+        val breakFirstBody = CountDownLatch(1)
+        val firstResponse = AtomicBoolean(true)
+        val networkRestored = AtomicBoolean(false)
+        TestServer { socket, _, headers ->
+            when {
+                firstResponse.getAndSet(false) -> {
+                    socket.getOutputStream().apply {
+                        write("HTTP/1.1 200 OK\r\nContent-Length: ${wave.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                        write(wave, 0, 192_044)
+                        flush()
+                    }
+                    breakFirstBody.await(20, TimeUnit.SECONDS)
+                    if (guarded) socket.setSoLinger(true, 0)
+                }
+                !networkRestored.get() -> reply(socket, 503, "", "")
+                else -> {
+                    val start = headers["range"]?.substringAfter("bytes=")?.substringBefore('-')?.toIntOrNull() ?: 0
+                    val range = if (start > 0) "Content-Range: bytes $start-${wave.lastIndex}/${wave.size}\r\n" else ""
+                    val status = if (start > 0) "206 Partial Content" else "200 OK"
+                    socket.getOutputStream().apply {
+                        write(("HTTP/1.1 $status\r\nContent-Length: ${wave.size - start}\r\n" +
+                            "Connection: close\r\n$range\r\n").toByteArray())
+                        write(wave, start, wave.size - start)
+                        flush()
+                    }
+                }
+            }
+        }.use { server ->
+            val context = RuntimeEnvironment.getApplication()
+            val registry = DeferredRemoteMediaSourceRegistry()
+            val player = ExoPlayer.Builder(context).setMediaSourceFactory(
+                createPlaybackMediaSourceFactory(DefaultDataSource.Factory(context), registry),
+            ).build()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+            val requests = mutableListOf<RemotePlaybackSourceRequest>()
+            val guards = mutableListOf<CurrentGuard>()
+            val owner = RemotePlaybackSourceStateMachine(scope, repository = { request ->
+                requests += request
+                val uri = server.uri.replace("synthetic.mp3", "source-${requests.size}.wav")
+                val guard = if (guarded) CurrentGuard(uri).also(guards::add) else null
+                RemotePlaybackSourceResult.Success(RemotePlayableSource(uri, AudioQuality.Standard, guard = guard))
+            })
+            val engine = Media3PlaybackEngine(player)
+            val coordinator = ServicePlaybackCoordinator(
+                engine,
+                shuffleOrderGenerator = ShuffleOrderGenerator { ids -> listOf(ids[3], ids[0], ids[2], ids[1]) },
+                remoteSourceStateMachine = owner,
+                remoteMaterializationRegistry = registry,
+            )
+            val sessionPlayer = ColorOsSessionMetadataPlayer(
+                player, deferPrepare = coordinator::shouldDeferNativePrepare, onPauseRequested = coordinator::onPauseRequested,
+                pauseBeforeStop = coordinator::isOrdinaryRemotePlayback,
+            )
+            val session = PlaybackMediaSessionCallback(
+                "network-recovery-test", 1, PlaybackDomainCommandDispatcher(coordinator),
+                { coordinator.snapshot }, coordinator::onPlayRequested,
+            )
+            try {
+                val song = Song(
+                    id = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "test-$backend")
+                        .canonicalId(),
+                    hash = "0123456789abcdef0123456789abcdef",
+                    title = "Interrupted audio",
+                    artist = "Test",
+                    album = null,
+                    artworkUrl = null,
+                    durationMs = 60_000,
+                    quality = AudioQuality.Standard,
+                    playbackAccess = PlaybackAccess.Free,
+                )
+                val entry = PlaybackQueueEntry(
+                    occurrenceId = PlaybackQueueEntryId("test-$backend"),
+                    song = song,
+                    source = PlaybackQueueSource.RemoteCatalog,
+                    sourceContext = PlaybackSourceContext.RemoteResolution,
+                    remoteBinding = KugouRemoteBinding(
+                        KugouBackendProvenance.Known(backend),
+                        KugouNativeIdentity(KugouNativeIdentityRole.MIX_SONG_ID, "test-$backend"),
+                    ),
+                )
+                assertTrue(coordinator.replaceQueue(List(4) { entry }, startIndex = 0, playWhenReady = false))
+                assertTrue(coordinator.setPlaybackMode(PlaybackMode.Shuffle))
+                val queue = coordinator.snapshot.queueEntries
+                val occurrence = queue.first().occurrenceId
+                fun await(label: String, condition: () -> Boolean) {
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(14)
+                    while (!condition()) {
+                        assertTrue("$backend guarded=$guarded $label state=${player.playbackState} error=${player.playerError} " +
+                            "position=${player.currentPosition} requests=${requests.size} hits=${server.hits}",
+                            System.nanoTime() < deadline)
+                        ShadowLooper.getAllLoopers().forEach {
+                            runCatching { Shadows.shadowOf(it).idleFor(java.time.Duration.ofMillis(10)) }
+                        }
+                        coordinator.sampleAndExpireRemoteSources()
+                        Thread.sleep(5)
+                    }
+                }
+                await("initial preparation") { player.playbackState == Player.STATE_READY }
+                fun nativeShuffleOrder(): List<Int> {
+                    val timeline = player.currentTimeline
+                    return generateSequence(timeline.getFirstWindowIndex(true)) { window ->
+                        timeline.getNextWindowIndex(window, Player.REPEAT_MODE_OFF, true)
+                            .takeUnless { it == C.INDEX_UNSET }
+                    }.toList()
+                }
+                val shuffleOrder = nativeShuffleOrder()
+                assertEquals(listOf(0, 2, 1, 3), shuffleOrder)
+                player.seekTo(5_000)
+                await("valid checkpoint") { player.playbackState == Player.STATE_READY && player.currentPosition >= 5_000 }
+                coordinator.sampleAndExpireRemoteSources()
+                player.play()
+                await("initial playback") { player.isPlaying }
+                breakFirstBody.countDown()
+                await("terminal network failure") { player.playerError != null }
+                assertEquals(RemoteMediaLoadFailure.Network, engine.remoteMediaLoadFailure)
+                assertEquals(1, requests.size)
+                assertTrue(guards.none(CurrentGuard::isCurrent))
+
+                if (guarded && backend == KugouBackend.STANDARD) {
+                    assertTrue(player.playWhenReady)
+                    sessionPlayer.stop()
+                    assertFalse(player.playWhenReady)
+                    assertNotNull(player.playerError)
+                    coordinator.onValidatedNetworkAvailable()
+                    assertEquals(1, requests.size)
+                }
+                networkRestored.set(true)
+                // The app controller and the MediaSession play button both prepare before Play.
+                sessionPlayer.prepare()
+                assertNotNull(player.playerError)
+                sessionPlayer.play()
+                session.onPlayerInteractionFinished(setOf(Player.COMMAND_PLAY_PAUSE), sessionPlayer.playWhenReady)
+                await("resumed audio") { player.isPlaying && player.currentPosition >= 5_000 }
+                assertEquals(queue, coordinator.snapshot.queueEntries)
+                assertEquals(PlaybackMode.Shuffle, coordinator.snapshot.playbackMode)
+                assertTrue(player.shuffleModeEnabled)
+                assertEquals(shuffleOrder, nativeShuffleOrder())
+                assertEquals(occurrence.value, player.currentMediaItem?.mediaId)
+                assertEquals(1L, registry.generationFor(occurrence))
+                assertEquals(if (guarded) 2 else 1, requests.size)
+                assertTrue(requests.all { it.remoteBinding?.provenance == KugouBackendProvenance.Known(backend) })
+            } finally {
+                breakFirstBody.countDown()
+                session.release()
+                coordinator.release()
+                owner.release()
+                scope.cancel()
+                player.release()
+            }
+        }
+    }
+
+    private fun silentWave(): ByteArray {
+        val sampleRate = 8_000
+        val pcmBytes = 60 * sampleRate * 2
+        return ByteBuffer.allocate(44 + pcmBytes).order(ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray()).putInt(36 + pcmBytes).put("WAVEfmt ".toByteArray())
+            .putInt(16).putShort(1).putShort(1).putInt(sampleRate).putInt(sampleRate * 2)
+            .putShort(2).putShort(16).put("data".toByteArray()).putInt(pcmBytes).array()
+    }
+
     @Test
     fun d01CurrentGuardActivatesAndOpensWithoutChangingSuccessSemantics() {
         TestServer { socket, _, _ -> reply(socket, 200, "", "abc") }.use { server ->

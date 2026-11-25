@@ -10,6 +10,8 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -22,6 +24,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouCloudFallbackCandidateRep
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
+import com.wenking.samoyedmusic.feature.account.auth.AndroidValidatedNetworkMonitor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
@@ -42,21 +45,29 @@ import kotlinx.coroutines.delay
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.*
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 @UnstableApi
 internal fun createPlaybackMediaSourceFactory(
     defaultDataSourceFactory: DataSource.Factory,
     registry: DeferredRemoteMediaSourceRegistry,
     explicitlyUnsupportedProtectedVariant: (android.net.Uri) -> Boolean = { false },
-): MediaSource.Factory = DeferredRemoteMediaSourceFactory(
-    delegate = DefaultMediaSourceFactory(
-        LocalPlaybackDataSourceFactory(
-            delegate = defaultDataSourceFactory,
-            explicitlyUnsupportedProtectedVariant = explicitlyUnsupportedProtectedVariant,
-        ),
-    ),
-    registry = registry,
-)
+): MediaSource.Factory {
+    val playbackDataSource = LocalPlaybackDataSourceFactory(
+        delegate = defaultDataSourceFactory,
+        explicitlyUnsupportedProtectedVariant = explicitlyUnsupportedProtectedVariant,
+    )
+    val catalogFactory = DefaultMediaSourceFactory(
+        DataSource.Factory { RemoteHttpBodyDataSource(playbackDataSource.createDataSource()) },
+    ).setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy() {
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+            when (loadErrorInfo.exception.remoteMediaHttpStatus()) {
+                401, 403, 404, 410 -> C.TIME_UNSET
+                else -> super.getRetryDelayMsFor(loadErrorInfo)
+            }
+    })
+    return DeferredRemoteMediaSourceFactory(DefaultMediaSourceFactory(playbackDataSource), registry, catalogFactory)
+}
 
 /** Executable production assembly seam: a Lite source may never receive Standard authority. */
 internal data class PlaybackServiceAuthRuntimes(
@@ -273,6 +284,7 @@ class PlaybackService : MediaSessionService() {
     private var remoteSourceStateMachine: RemotePlaybackSourceStateMachine? = null
     private var cloudSourceStateMachine: CloudPlaybackSourceStateMachine? = null
     private var oemLyricsPublisher: MultiOemLyricsPublisher? = null
+    private var networkMonitor: AndroidValidatedNetworkMonitor? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -418,12 +430,6 @@ class PlaybackService : MediaSessionService() {
             ),
             requestedQualityProvider = { playbackQualityPreferenceOwner.currentPreference.audioQuality },
         )
-        serviceScope.launch {
-            while (true) {
-                delay(250)
-                remoteSourceStateMachine.expireInvalidSources()
-            }
-        }
         val cloudSourceStateMachine = CloudPlaybackSourceStateMachine(
             scope = serviceScope,
             repository = com.wenking.samoyedmusic.data.remote.kugou.BackendCloudPlaybackSourceRepository(
@@ -472,6 +478,10 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         }
+        val playbackNetworkMonitor = if (providerNetworkAllowed &&
+            checkSelfPermission(android.Manifest.permission.ACCESS_NETWORK_STATE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) AndroidValidatedNetworkMonitor(application, includeValidatedHandoffs = true) else null
         val serviceCoordinator = ServicePlaybackCoordinator(
             engine = Media3PlaybackEngine(servicePlayer),
             remoteSourceStateMachine = remoteSourceStateMachine,
@@ -479,7 +489,25 @@ class PlaybackService : MediaSessionService() {
             cloudSourceStateMachine = cloudSourceStateMachine,
             remoteCloudFallbackOrchestrator = remoteCloudFallbackOrchestrator,
             publishDestructiveAuthority = PlaybackServiceOccurrenceAuthority::publish,
+            postRemoteRecovery = { recover ->
+                serviceScope.launch {
+                    yield() // Let Media3 finish delivering the failed state and releasing the old source.
+                    recover()
+                }
+            },
+            hasValidatedNetwork = { playbackNetworkMonitor?.hasValidatedNetwork() == true },
         )
+        playbackNetworkMonitor?.start {
+            serviceScope.launch {
+                if (playbackNetworkMonitor.hasValidatedNetwork()) serviceCoordinator.onValidatedNetworkAvailable()
+            }
+        }
+        serviceScope.launch {
+            while (true) {
+                delay(250)
+                serviceCoordinator.sampleAndExpireRemoteSources()
+            }
+        }
         val sessionCallback = PlaybackMediaSessionCallback(
             ownPackageName = packageName,
             ownUid = applicationInfo.uid,
@@ -489,7 +517,12 @@ class PlaybackService : MediaSessionService() {
         )
         // A single presentation wrapper exposes whole-document lyrics through MediaSession
         // on every build/device without replacing the real ExoPlayer's deferred media sources.
-        val colorOsPresentation = com.wenking.samoyedmusic.playback.oem.ColorOsSessionMetadataPlayer(servicePlayer)
+        val colorOsPresentation = com.wenking.samoyedmusic.playback.oem.ColorOsSessionMetadataPlayer(
+            servicePlayer,
+            deferPrepare = serviceCoordinator::shouldDeferNativePrepare,
+            onPauseRequested = serviceCoordinator::onPauseRequested,
+            pauseBeforeStop = serviceCoordinator::isOrdinaryRemotePlayback,
+        )
         val serviceSession = MediaSession.Builder(this, colorOsPresentation)
             .setCallback(sessionCallback)
             .build()
@@ -521,11 +554,14 @@ class PlaybackService : MediaSessionService() {
         this.remoteSourceStateMachine = remoteSourceStateMachine
         this.cloudSourceStateMachine = cloudSourceStateMachine
         this.oemLyricsPublisher = oemLyricsPublisher
+        networkMonitor = playbackNetworkMonitor
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
+        networkMonitor?.stop()
+        networkMonitor = null
         oemLyricsPublisher?.close()
         oemLyricsPublisher = null
         cloudSourceStateMachine?.release()

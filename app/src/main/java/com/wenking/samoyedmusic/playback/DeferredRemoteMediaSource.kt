@@ -78,6 +78,7 @@ internal class DeferredRemoteMediaSourceRegistry {
         val generation: Long,
         val sourceAttemptId: Long?,
         val source: RemotePlayableSource,
+        val catalogTransport: Boolean,
     )
     private data class InvalidatedHandle(
         val handle: DeferredRemoteMediaSourceHandle,
@@ -230,6 +231,7 @@ internal class DeferredRemoteMediaSourceRegistry {
         generation: Long,
         sourceAttemptId: Long?,
         source: RemotePlayableSource,
+        catalogTransport: Boolean = false,
     ): Boolean {
         val handle: DeferredRemoteMediaSourceHandle?
         synchronized(lock) {
@@ -246,14 +248,15 @@ internal class DeferredRemoteMediaSourceRegistry {
             val existing = acceptedDeliveries[occurrenceId]
             if (
                 existing != null &&
-                (existing.generation != generation || existing.sourceAttemptId != sourceAttemptId || existing.source != source)
+                (existing.generation != generation || existing.sourceAttemptId != sourceAttemptId ||
+                    existing.source != source || existing.catalogTransport != catalogTransport)
             ) {
                 CloudABTrace.emit("REGISTRY_REJECT_DELIVERY", occurrenceId,
                     attempt = sourceAttemptId, generation = generation)
                 return false
             }
             if (existing == null) {
-                acceptedDeliveries[occurrenceId] = AcceptedDelivery(generation, sourceAttemptId, source)
+                acceptedDeliveries[occurrenceId] = AcceptedDelivery(generation, sourceAttemptId, source, catalogTransport)
             }
             handle = handles[occurrenceId]?.takeIf { it.generation == generation }
         }
@@ -316,6 +319,14 @@ internal class DeferredRemoteMediaSourceRegistry {
     fun isAttached(occurrenceId: PlaybackQueueEntryId): Boolean =
         synchronized(lock) { handles[occurrenceId]?.isAttached == true }
 
+    fun hasActiveHandle(occurrenceId: PlaybackQueueEntryId): Boolean =
+        synchronized(lock) { handles.containsKey(occurrenceId) }
+
+    fun usesCatalogTransport(occurrenceId: PlaybackQueueEntryId, generation: Long): Boolean =
+        synchronized(lock) {
+            acceptedDeliveries[occurrenceId]?.let { it.generation == generation && it.catalogTransport } == true
+        }
+
     fun release() {
         val invalidatedHandles: List<DeferredRemoteMediaSourceHandle>
         synchronized(lock) {
@@ -352,6 +363,7 @@ private fun DeferredRemoteMediaSourceHandle.invalidateWithReason(reason: Deferre
 internal class DeferredRemoteMediaSourceFactory(
     private val delegate: MediaSource.Factory,
     private val registry: DeferredRemoteMediaSourceRegistry,
+    private val catalogChildFactory: MediaSource.Factory = delegate,
 ) : ForwardingMediaSourceFactory(delegate) {
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         if (!mediaItem.isDeferredRemote()) {
@@ -370,6 +382,7 @@ internal class DeferredRemoteMediaSourceFactory(
             originalMediaItem = mediaItem,
             childFactory = delegate,
             registry = registry,
+            catalogChildFactory = catalogChildFactory,
         )
     }
 }
@@ -394,6 +407,7 @@ internal class DeferredRemoteMediaSource private constructor(
         originalMediaItem: MediaItem,
         childFactory: MediaSource.Factory,
         registry: DeferredRemoteMediaSourceRegistry,
+        catalogChildFactory: MediaSource.Factory = childFactory,
     ) : this(
         occurrenceId = occurrenceId,
         generation = generation,
@@ -403,6 +417,8 @@ internal class DeferredRemoteMediaSource private constructor(
             generation = generation,
             originalMediaItem = originalMediaItem,
             childFactory = childFactory,
+            catalogChildFactory = catalogChildFactory,
+            usesCatalogTransport = { registry.usesCatalogTransport(occurrenceId, generation) },
             sourceOpenFailureReporter = registry::reportSourceOpenFailure,
         ),
     )
@@ -436,8 +452,8 @@ internal class DeferredRemoteMediaSource private constructor(
     }
 
     override fun releaseSourceInternal() {
-        deferredChild.invalidate(DeferredGuardRetireReason.MEDIA_SOURCE_RELEASE)
         registry.unregister(this)
+        deferredChild.invalidate(DeferredGuardRetireReason.MEDIA_SOURCE_RELEASE)
         unresolvedPeriods.clear()
         super.releaseSourceInternal()
     }
@@ -463,6 +479,8 @@ private class DeferredChildMediaSource(
     private val generation: Long,
     private val originalMediaItem: MediaItem,
     private val childFactory: MediaSource.Factory,
+    private val catalogChildFactory: MediaSource.Factory,
+    private val usesCatalogTransport: () -> Boolean,
     private val sourceOpenFailureReporter: (RemoteSourceOpenFailureEvent) -> Unit,
 ) : CompositeMediaSource<Unit>() {
     private val stateLock = Any()
@@ -562,13 +580,18 @@ private class DeferredChildMediaSource(
             LiteAudioPlaybackDiagnostics.emit(attempt, LiteAudioPlaybackDiagnostics.Stage.GUARD_ACTIVATE_START)
             if (guard.exactUri != source.uri || !guard.activateForPlayback()) {
                 LiteAudioPlaybackDiagnostics.emit(attempt, LiteAudioPlaybackDiagnostics.Stage.GUARD_ACTIVATE_REJECTED)
-                sourceInfoError = IOException("Remote source authority expired before attachment")
+                sourceInfoError = RemoteMediaLoadException(
+                    RemoteMediaLoadFailure.StaleGuard,
+                    "Remote source authority expired before attachment",
+                )
                 return
             }
             LiteAudioPlaybackDiagnostics.emit(attempt, LiteAudioPlaybackDiagnostics.Stage.GUARD_ACTIVATE_SUCCESS)
         }
-        val createdChild = if (guard == null) childFactory.createMediaSource(resolvedItem)
-        else androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory {
+        val createdChild = if (guard == null) {
+            val factory = if (usesCatalogTransport()) catalogChildFactory else childFactory
+            factory.createMediaSource(resolvedItem)
+        } else androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory {
             val failureContext = sourceAttemptId?.let {
                 RemoteSourceOpenAttemptContext(
                     occurrenceId = occurrenceId,
@@ -589,9 +612,18 @@ private class DeferredChildMediaSource(
                     }
                 },
             )
-        }.setLoadErrorHandlingPolicy(object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(0) {
-            override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long =
-                androidx.media3.common.C.TIME_UNSET
+        }.setLoadErrorHandlingPolicy(object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(1) {
+            private var retriedLoadTaskId: Long? = null
+
+            override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                val loadTaskId = loadErrorInfo.loadEventInfo.loadTaskId
+                if (retriedLoadTaskId == loadTaskId || !guard.isCurrent() ||
+                    classifyRemoteMediaLoadFailure(loadErrorInfo.exception)?.isTransient != true
+                ) return androidx.media3.common.C.TIME_UNSET
+
+                retriedLoadTaskId = loadTaskId
+                return 500L
+            }
         }).createMediaSource(resolvedItem)
         synchronized(stateLock) {
             if (invalidated) {

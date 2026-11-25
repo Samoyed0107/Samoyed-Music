@@ -66,6 +66,7 @@ internal class RemotePlaybackSourceStateMachine(
         var favoriteWriteMetadataFenced: Boolean = false,
         var automaticFreshSourceRetryCount: Int = 0,
         var pendingFreshSourceRetryFromAttemptId: Long? = null,
+        var lastRequest: RemotePlaybackSourceRequest? = null,
     )
 
     private data class ActiveJob(
@@ -153,6 +154,27 @@ internal class RemotePlaybackSourceStateMachine(
         return if (slot.state.isRetryable()) startResolution(entry.occurrenceId, slot) else false
     }
 
+    fun onMediaRetryRequested(occurrenceId: PlaybackQueueEntryId, refreshSource: Boolean): Boolean {
+        if (occurrenceId != currentOccurrenceId) return false
+        val slot = sourceSlots[occurrenceId] ?: return false
+        val state = slot.state
+        if (state !is RemotePlaybackSourceState.Resolved && state !is RemotePlaybackSourceState.Failed) return false
+        pendingQualitySwitches[occurrenceId]?.let { rollbackQualitySwitch(occurrenceId, it.attemptId) }
+        if (!refreshSource) return true
+
+        if (state is RemotePlaybackSourceState.Failed) {
+            slot.automaticFreshSourceRetryCount = 0
+            slot.pendingFreshSourceRetryFromAttemptId = null
+        }
+        val previousRequest = slot.lastRequest?.let { request ->
+            val playingQuality = (state as? RemotePlaybackSourceState.Resolved)?.source?.resolvedQuality
+                ?.takeIf { it in AudioQuality.providerRequestable }
+            if (playingQuality == null) request else request.copy(requestedQuality = playingQuality)
+        }
+        slot.state = RemotePlaybackSourceState.Unresolved
+        return startResolution(occurrenceId, slot, previousRequest = previousRequest)
+    }
+
     fun admitFreshSourceOpenFailure(
         occurrenceId: PlaybackQueueEntryId,
         expectedAttemptId: Long,
@@ -228,11 +250,11 @@ internal class RemotePlaybackSourceStateMachine(
     fun automaticFreshSourceRetryCountFor(occurrenceId: PlaybackQueueEntryId): Int =
         sourceSlots[occurrenceId]?.automaticFreshSourceRetryCount ?: 0
 
-    fun expireInvalidSources() {
+    fun expireInvalidSources(shouldInspect: (PlaybackQueueEntryId) -> Boolean = { true }) {
         var changed = false
         sourceSlots.forEach { (id, slot) ->
             val resolved = slot.state as? RemotePlaybackSourceState.Resolved
-            if (resolved?.source?.guard?.isCurrent() == false) {
+            if (resolved?.source?.guard?.isCurrent() == false && shouldInspect(id)) {
                 slot.state = RemotePlaybackSourceState.Failed(RemotePlaybackSourceFailure.AccessDenied)
                 slot.favoriteWriteMetadataFenced = true
                 retiredSourceOccurrences += id
@@ -250,7 +272,9 @@ internal class RemotePlaybackSourceStateMachine(
     fun favoriteWriteMetadataFor(occurrenceId: PlaybackQueueEntryId): RemoteFavoriteWriteMetadata? {
         if (occurrenceId != currentOccurrenceId) return null
         val slot = sourceSlots[occurrenceId]?.takeUnless { it.favoriteWriteMetadataFenced } ?: return null
-        return (slot.state as? RemotePlaybackSourceState.Resolved)?.source?.favoriteWriteMetadata
+        return (slot.state as? RemotePlaybackSourceState.Resolved)?.source
+            ?.takeUnless { it.guard?.isCurrent() == false }
+            ?.favoriteWriteMetadata
     }
 
     fun attemptIdFor(occurrenceId: PlaybackQueueEntryId): Long? = sourceSlots[occurrenceId]?.lastAttemptId
@@ -321,6 +345,7 @@ internal class RemotePlaybackSourceStateMachine(
             return false
         }
         slot.state = RemotePlaybackSourceState.Resolved(candidate.source)
+        slot.lastRequest = requestFor(entry, pending.requestedQuality, RemotePlaybackQualityIntent.EXACT_MANUAL)
         slot.favoriteWriteMetadataFenced = false
         occurrenceOverrides[occurrenceId] = OccurrencePlaybackQualityOverride(occurrenceId, pending.requestedQuality)
         pendingQualitySwitches.remove(occurrenceId)
@@ -362,7 +387,11 @@ internal class RemotePlaybackSourceStateMachine(
         stateObserver = null
     }
 
-    private fun startResolution(occurrenceId: PlaybackQueueEntryId, slot: SourceSlot): Boolean {
+    private fun startResolution(
+        occurrenceId: PlaybackQueueEntryId,
+        slot: SourceSlot,
+        previousRequest: RemotePlaybackSourceRequest? = null,
+    ): Boolean {
         if (slot.state is RemotePlaybackSourceState.Resolving || slot.state is RemotePlaybackSourceState.Resolved) return false
         val entry = queueByOccurrence[occurrenceId]
             ?.takeIf(PlaybackQueueEntry::requiresRemoteSourceResolution)
@@ -389,10 +418,15 @@ internal class RemotePlaybackSourceStateMachine(
         } else {
             RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK
         }
-        val request = requestFor(entry, effectiveQuality, qualityIntent)
+        val request = previousRequest ?: requestFor(entry, effectiveQuality, qualityIntent)
+        slot.lastRequest = request
         val diagnosticAttempt = beginDiagnosticAttempt(occurrenceId, entry, request)
         if (entry.remoteBinding?.provenance == KugouBackendProvenance.Known(KugouBackend.LITE)) {
-            LiteAudioPlaybackDiagnostics.emitQualityNegotiation(diagnosticAttempt, preferredQuality, effectiveQuality)
+            LiteAudioPlaybackDiagnostics.emitQualityNegotiation(
+                diagnosticAttempt,
+                preferredQuality,
+                request?.requestedQuality ?: effectiveQuality,
+            )
         }
         if (request == null) {
             slot.state = RemotePlaybackSourceState.Failed(

@@ -6,14 +6,39 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 
 /** Single-session lyrics presentation. Never mutates the wrapped ExoPlayer playlist or sources. */
 @UnstableApi
-internal class ColorOsSessionMetadataPlayer(player: Player) : ForwardingSimpleBasePlayer(player) {
+internal class ColorOsSessionMetadataPlayer(
+    player: Player,
+    private val deferPrepare: () -> Boolean = { false },
+    private val onPauseRequested: () -> Unit = {},
+    private val pauseBeforeStop: () -> Boolean = { false },
+) : ForwardingSimpleBasePlayer(player) {
     private data class Line(val occurrenceId: String, val text: String)
     private data class Document(val occurrenceId: String, val lyricInfo: String)
     private var currentLine: Line? = null
     private var currentDocument: Document? = null
+
+    // The session's Play callback will prepare the current deferred generation when needed.
+    override fun handlePrepare(): ListenableFuture<*> =
+        if (deferPrepare()) Futures.immediateVoidFuture() else super.handlePrepare()
+
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+        if (!playWhenReady) onPauseRequested()
+        return super.handleSetPlayWhenReady(playWhenReady)
+    }
+
+    override fun handleStop(): ListenableFuture<*> {
+        // Native stop can retain both playWhenReady and the previous terminal error.
+        if (pauseBeforeStop()) {
+            onPauseRequested()
+            getPlayer().pause()
+        }
+        return super.handleStop()
+    }
 
     fun updateLyricDocument(occurrenceId: String?, lyricInfo: String?) {
         val next = if (occurrenceId.isNullOrBlank() || lyricInfo.isNullOrBlank()) null

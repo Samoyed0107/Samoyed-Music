@@ -9,6 +9,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
 import com.wenking.samoyedmusic.core.model.AudioQuality
@@ -225,6 +226,7 @@ internal interface PlaybackEngine {
     val errorMediaId: String? get() = currentMediaId.takeIf { error != null }
     /** Deferred generation captured with [errorMediaId], when the engine can attribute it exactly. */
     val errorDeferredGeneration: Long? get() = null
+    val remoteMediaLoadFailure: RemoteMediaLoadFailure? get() = null
     val diagnosticErrorCodeName: String? get() = null
     /** Incremented by the native engine on a position discontinuity (seek, skip, timeline change). */
     val diagnosticDiscontinuityGeneration: Long get() = 0L
@@ -255,6 +257,7 @@ internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEng
     private var discontinuityGeneration = 0L
     private var failedMediaId: String? = null
     private var failedDeferredGeneration: Long? = null
+    private var failedRemoteMediaLoad: RemoteMediaLoadFailure? = null
     private val applicationHandler = Handler(player.applicationLooper)
     override val diagnosticDiscontinuityGeneration: Long get() = discontinuityGeneration
 
@@ -267,11 +270,17 @@ internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEng
     override val bufferedPositionMs: Long get() = player.bufferedPosition
     override val phase: PlaybackPhase get() = Media3PlaybackStateMapper.phase(player.playbackState, player.playerError)
     override val error: PlaybackError.EngineFailure?
-        get() = player.playerError?.let(Media3PlaybackStateMapper::engineError)
+        get() = player.playerError?.let { error ->
+            val httpStatus = error.remoteMediaHttpStatus().takeIf { failedDeferredGeneration != null }
+            if (httpStatus == null) Media3PlaybackStateMapper.engineError(error)
+            else PlaybackError.EngineFailure("${error.errorCodeName}: Remote audio HTTP $httpStatus")
+        }
     override val errorMediaId: String?
         get() = failedMediaId.takeIf { player.playerError != null }
     override val errorDeferredGeneration: Long?
         get() = failedDeferredGeneration.takeIf { player.playerError != null }
+    override val remoteMediaLoadFailure: RemoteMediaLoadFailure?
+        get() = failedRemoteMediaLoad.takeIf { player.playerError != null }
     override val diagnosticErrorCodeName: String?
         get() = player.playerError?.errorCodeName
 
@@ -351,6 +360,7 @@ internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEng
         if (player.playerError == null) {
             failedMediaId = null
             failedDeferredGeneration = null
+            failedRemoteMediaLoad = null
         }
         if (events.contains(Player.EVENT_POSITION_DISCONTINUITY) ||
             events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
@@ -368,6 +378,12 @@ internal class Media3PlaybackEngine(private val player: ExoPlayer) : PlaybackEng
         failedDeferredGeneration = failedItem
             ?.takeIf(MediaItem::isDeferredRemote)
             ?.deferredRemoteGeneration()
+        val failedPeriod = (error as? ExoPlaybackException)?.mediaPeriodId
+        val periodIndex = player.currentPeriodIndex
+        val timeline = player.currentTimeline
+        failedRemoteMediaLoad = if (failedPeriod == null || periodIndex !in 0 until timeline.periodCount ||
+            timeline.getUidOfPeriod(periodIndex) == failedPeriod.periodUid
+        ) error.remoteMediaLoadFailure() else null
         observer?.invoke()
     }
 }
@@ -382,6 +398,8 @@ internal class ServicePlaybackCoordinator(
     private val cloudSourceStateMachine: CloudPlaybackSourceStateMachine? = null,
     private val remoteCloudFallbackOrchestrator: RemoteCloudFallbackOrchestrator? = null,
     private val publishDestructiveAuthority: (PlaybackEngineSnapshot?) -> Unit = {},
+    private val postRemoteRecovery: (() -> Unit) -> Unit = {},
+    private val hasValidatedNetwork: () -> Boolean = { false },
 ) {
     private val diagnosticPlayerInstanceId = FourIssuePadDiagnostics.nextPlayerInstanceId()
     private sealed interface DescriptorPreparation {
@@ -409,9 +427,22 @@ internal class ServicePlaybackCoordinator(
 
     private data class PendingPositionRestore(
         val occurrenceId: PlaybackQueueEntryId,
-        val attemptId: Long,
+        val generation: Long,
         val targetPositionMs: Long,
         val playWhenReady: Boolean,
+    )
+
+    private data class RemotePlaybackPosition(
+        val occurrenceId: PlaybackQueueEntryId,
+        val positionMs: Long,
+    )
+
+    private data class RemoteMediaInterruption(
+        val occurrenceId: PlaybackQueueEntryId,
+        val failedGeneration: Long,
+        val positionMs: Long,
+        val automaticAttempted: Boolean,
+        val reopenedGeneration: Long? = null,
     )
 
     private data class PendingFreshSourceRecovery(
@@ -447,6 +478,8 @@ internal class ServicePlaybackCoordinator(
         }
     private var pendingPositionRestore: PendingPositionRestore? = null
     private var pendingFreshSourceRecovery: PendingFreshSourceRecovery? = null
+    private var remotePlaybackPosition: RemotePlaybackPosition? = null
+    private var remoteMediaInterruption: RemoteMediaInterruption? = null
     private var pendingCloudSourceRecovery: PendingCloudSourceRecovery? = null
     private var cloudRecoveryIntent: CloudRecoveryIntent? = null
     private var lastObservedPlayWhenReady = engine.playWhenReady
@@ -585,7 +618,9 @@ internal class ServicePlaybackCoordinator(
     fun playOccurrence(occurrenceId: PlaybackQueueEntryId): Boolean {
         val index = queueEntries.indexOfFirst { it.occurrenceId == occurrenceId }
         if (index < 0) return false
-        if (occurrenceId == currentOccurrenceId && isCloudRecoveryRetryCandidate(occurrenceId)) {
+        if (occurrenceId == currentOccurrenceId &&
+            (shouldDeferNativePrepare() || isCloudRecoveryRetryCandidate(occurrenceId))
+        ) {
             onPlayRequested()
             return true
         }
@@ -698,10 +733,11 @@ internal class ServicePlaybackCoordinator(
     }
 
     fun onPlayRequested() {
+        pendingFreshSourceRecovery = pendingFreshSourceRecovery?.copy(playWhenReady = true)
+        if (retryCurrentRemoteMedia(manual = true)) return
+
         val remoteOwner = remoteSourceStateMachine
         val remoteId = currentOccurrenceId
-        val manualRemoteRetry = remoteId != null && remoteOwner?.stateFor(remoteId) is RemotePlaybackSourceState.Failed
-        val remotePrepared = if (manualRemoteRetry) prepareFreshRemoteGenerationForManualRetry(remoteId) else false
         val cloudOwner = cloudSourceStateMachine
         val cloudId = currentOccurrenceId
         val standaloneCloud = cloudId != null &&
@@ -732,13 +768,157 @@ internal class ServicePlaybackCoordinator(
         } else {
             cloudOwner?.onPlayRequested() == true
         }
-        if (catalogStarted && manualRemoteRetry && remotePrepared) {
-            stableError = null
-            engine.prepare(true)
-        }
         if (cloudStarted && manualCloudRetry && cloudPrepared) stableError = null
         if (manualCloudRetry) discardStalePendingCloudSourceRecovery()
-        if (catalogStarted || cloudStarted || manualRemoteRetry || manualCloudRetry) publishSnapshot()
+        if (catalogStarted || cloudStarted) publishSnapshot()
+    }
+
+    fun onPauseRequested() {
+        pendingFreshSourceRecovery = pendingFreshSourceRecovery?.copy(playWhenReady = false)
+    }
+
+    fun isOrdinaryRemotePlayback(): Boolean = currentOrdinaryRemoteEntry() != null
+
+    fun shouldDeferNativePrepare(): Boolean {
+        val entry = currentOrdinaryRemoteEntry() ?: return false
+        val id = entry.occurrenceId
+        val sourceState = remoteSourceStateMachine?.stateFor(id)
+        return isCurrentRemoteEngineError(id) ||
+            sourceState is RemotePlaybackSourceState.Failed ||
+            (engine.phase == PlaybackPhase.Idle && sourceState is RemotePlaybackSourceState.Resolved)
+    }
+
+    fun onValidatedNetworkAvailable() {
+        retryCurrentRemoteMedia(manual = false)
+    }
+
+    fun sampleAndExpireRemoteSources() {
+        sampleRemotePlaybackPosition()
+        val currentRemoteId = currentOrdinaryRemoteEntry()?.occurrenceId
+        remoteSourceStateMachine?.expireInvalidSources { id ->
+            // Media3 releases a failed source before posting onPlayerError. Let the error
+            // keep its generation and play intent when that release retired its guard.
+            id != currentRemoteId || engine.phase == PlaybackPhase.Idle ||
+                remoteMaterializationRegistry?.hasActiveHandle(id) != false
+        }
+    }
+
+    private fun currentOrdinaryRemoteEntry(): PlaybackQueueEntry? {
+        val id = currentOccurrenceId ?: return null
+        if (engine.currentMediaId != id.value ||
+            remoteCloudFallbackOrchestrator?.isFallbackAttemptActive(id) == true ||
+            remoteCloudFallbackOrchestrator?.isCloudPhysicalSource(id) == true
+        ) return null
+        return queueEntries.getOrNull(currentQueueIndex())?.takeIf(PlaybackQueueEntry::requiresRemoteSourceResolution)
+    }
+
+    private fun isCurrentRemoteEngineError(id: PlaybackQueueEntryId): Boolean {
+        val generation = remoteMaterializationRegistry?.generationFor(id) ?: return false
+        return engine.error != null && engine.errorMediaId == id.value && engine.errorDeferredGeneration == generation
+    }
+
+    private fun sampleRemotePlaybackPosition() {
+        val entry = currentOrdinaryRemoteEntry() ?: return
+        val id = entry.occurrenceId
+        if (engine.phase != PlaybackPhase.Ready) return
+        if (remoteSourceStateMachine?.stateFor(id) !is RemotePlaybackSourceState.Resolved) return
+        val positionMs = engine.positionMs
+        if (positionMs < 0L || positionMs == C.TIME_UNSET) return
+        val durationMs = engine.durationMs.takeUnless { it.isUnknownMediaDuration() }
+            ?: entry.presentation.durationMs ?: C.TIME_UNSET
+        val clamped = positionMs.clampToKnownDuration(durationMs)
+        remotePlaybackPosition = RemotePlaybackPosition(id, clamped)
+        val interruption = remoteMediaInterruption
+        if (engine.isPlaying && interruption?.occurrenceId == id && clamped - interruption.positionMs >= 1_000L) {
+            remoteMediaInterruption = null
+        }
+    }
+
+    private fun recordRemoteMediaInterruption() {
+        val id = currentOrdinaryRemoteEntry()?.occurrenceId ?: return
+        if (!isCurrentRemoteEngineError(id)) return
+        val failure = engine.remoteMediaLoadFailure ?: return
+        val generation = checkNotNull(engine.errorDeferredGeneration)
+        val previous = remoteMediaInterruption?.takeIf { it.occurrenceId == id }
+        if (previous?.failedGeneration == generation) return
+        val expiredAfterReopen = failure == RemoteMediaLoadFailure.ExpiredUrl && previous?.reopenedGeneration == generation
+        val interruption = RemoteMediaInterruption(
+            occurrenceId = id,
+            failedGeneration = generation,
+            positionMs = remotePlaybackPosition?.takeIf { it.occurrenceId == id }?.positionMs ?: 0L,
+            automaticAttempted = previous?.automaticAttempted == true,
+        )
+        remoteMediaInterruption = interruption
+        if (engine.playWhenReady && (expiredAfterReopen || (failure.isTransient && !interruption.automaticAttempted))) {
+            postRemoteRecovery {
+                if (remoteMediaInterruption !== interruption) return@postRemoteRecovery
+                if (expiredAfterReopen) {
+                    retryCurrentRemoteMedia(manual = false, refreshExpiredReopen = true)
+                } else if (hasValidatedNetwork()) {
+                    onValidatedNetworkAvailable()
+                }
+            }
+        }
+    }
+
+    private fun retryCurrentRemoteMedia(manual: Boolean, refreshExpiredReopen: Boolean = false): Boolean {
+        val entry = currentOrdinaryRemoteEntry() ?: return false
+        val id = entry.occurrenceId
+        val owner = remoteSourceStateMachine ?: return false
+        val registry = remoteMaterializationRegistry ?: return false
+        val generation = registry.generationFor(id) ?: return false
+        val state = owner.stateFor(id)
+        val resolved = state as? RemotePlaybackSourceState.Resolved
+        val failure = engine.remoteMediaLoadFailure?.takeIf { isCurrentRemoteEngineError(id) }
+        val interruption = remoteMediaInterruption?.takeIf { it.occurrenceId == id }
+        val stoppedWithResolvedSource = engine.phase == PlaybackPhase.Idle && resolved != null
+        if (manual) {
+            if (state !is RemotePlaybackSourceState.Failed &&
+                !stoppedWithResolvedSource && (resolved == null || failure == null)
+            ) return false
+        } else {
+            if (resolved == null || interruption?.failedGeneration != generation || !engine.playWhenReady
+            ) return false
+            if (refreshExpiredReopen) {
+                if (failure != RemoteMediaLoadFailure.ExpiredUrl) return false
+            } else if (failure?.isTransient != true || interruption.automaticAttempted) return false
+            remoteMediaInterruption = interruption.copy(automaticAttempted = true)
+        }
+
+        val refreshSource = resolved == null || resolved.source.guard != null || failure?.isTransient == false
+        val positionMs = interruption?.positionMs
+            ?: remotePlaybackPosition?.takeIf { it.occurrenceId == id }?.positionMs ?: 0L
+        val index = currentQueueIndex()
+        val wasMutating = coordinatorMutationInProgress
+        coordinatorMutationInProgress = true
+        try {
+            val nextGeneration = Math.addExact(generation, 1L)
+            val descriptor = sourceAdapter.describeDeferredRemote(entry, nextGeneration)
+            engine.preflightItems(listOf(descriptor))
+            check(registry.resetGeneration(id, nextGeneration) == generation)
+            engine.replaceItem(index, descriptor)
+            engine.applyTimelinePolicy(media3TimelinePolicy(playbackMode, queueEntries, traversalSession))
+            check(owner.onMediaRetryRequested(id, refreshSource))
+            deliverAcceptedRemoteSource()
+            if (!refreshSource) {
+                remoteMediaInterruption = remoteMediaInterruption?.copy(reopenedGeneration = nextGeneration)
+            }
+
+            pendingPositionRestore = null
+            // The checkpoint is already bounded by the interrupted item's duration. After
+            // replacement, Media3 can briefly report a different current window and duration.
+            engine.seekToItem(index, positionMs, playWhenReady = true)
+            // Prepare the deferred item now. A later resolver result only materializes it,
+            // so a Pause received while resolving remains in force.
+            stableError = null
+            engine.prepare(true)
+        } catch (_: Exception) {
+            stableError = PlaybackError.EngineFailure("Remote audio recovery preparation failed")
+        } finally {
+            coordinatorMutationInProgress = wasMutating
+        }
+        publishSnapshot()
+        return true
     }
 
     private fun isCloudRecoveryRetryCandidate(occurrenceId: PlaybackQueueEntryId): Boolean {
@@ -815,35 +995,9 @@ internal class ServicePlaybackCoordinator(
         }
     }
 
-    private fun prepareFreshRemoteGenerationForManualRetry(occurrenceId: PlaybackQueueEntryId): Boolean {
-        val registry = remoteMaterializationRegistry ?: return false
-        val index = queueEntries.indexOfFirst { it.occurrenceId == occurrenceId }
-        val entry = queueEntries.getOrNull(index)
-            ?.takeIf { it.requiresRemoteSourceResolution() }
-            ?: return false
-        val generation = registry.generationFor(occurrenceId) ?: return false
-        if (generation == Long.MAX_VALUE) {
-            stableError = PlaybackError.EngineFailure("Deferred remote generation exhausted")
-            return false
-        }
-        val nextGeneration = generation + 1L
-        val wasMutating = coordinatorMutationInProgress
-        coordinatorMutationInProgress = true
-        return try {
-            val previousGeneration = registry.resetGeneration(occurrenceId, nextGeneration)
-            check(previousGeneration == generation) { "Remote source generation changed during manual recovery" }
-            engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, nextGeneration))
-            true
-        } catch (_: Exception) {
-            stableError = PlaybackError.EngineFailure("Manual remote source recovery preparation failed")
-            false
-        } finally {
-            coordinatorMutationInProgress = wasMutating
-        }
-    }
-
     fun release() {
         publishDestructiveAuthority(null)
+        remoteMediaInterruption = null
         snapshotObserver = null
         remoteSourceStateMachine?.setStateObserver(null)
         cloudSourceStateMachine?.setStateObserver(null)
@@ -1032,7 +1186,8 @@ internal class ServicePlaybackCoordinator(
             return
         }
         val previousSourceAttemptId = registry.acceptedSourceAttemptIdFor(occurrenceId)
-        val candidateDescriptor = sourceAdapter.describeDeferredRemote(entry, candidate.attemptId)
+        val candidateGeneration = maxOf(candidate.attemptId, Math.addExact(previousGeneration, 1L))
+        val candidateDescriptor = sourceAdapter.describeDeferredRemote(entry, candidateGeneration)
         try {
             engine.preflightItems(listOf(candidateDescriptor))
         } catch (_: Exception) {
@@ -1049,7 +1204,7 @@ internal class ServicePlaybackCoordinator(
 
         coordinatorMutationInProgress = true
         try {
-            check(registry.resetGeneration(occurrenceId, candidate.attemptId) != null) {
+            check(registry.resetGeneration(occurrenceId, candidateGeneration) != null) {
                 "Remote deferred generation is no longer active"
             }
             engine.replaceItem(index, candidateDescriptor)
@@ -1057,7 +1212,7 @@ internal class ServicePlaybackCoordinator(
             check(replacedOccurrence.occurrenceId == occurrenceId) {
                 "Quality replacement changed occurrence identity"
             }
-            check(registry.materialize(occurrenceId, candidate.attemptId, candidate.attemptId, candidate.source)) {
+            check(registry.materialize(occurrenceId, candidateGeneration, candidate.attemptId, candidate.source, catalogTransport = true)) {
                 "Candidate remote source was rejected by deferred generation fencing"
             }
 
@@ -1074,7 +1229,7 @@ internal class ServicePlaybackCoordinator(
             pendingPositionRestore = if (candidateDurationMs.isUnknownMediaDuration()) {
                 PendingPositionRestore(
                     occurrenceId = occurrenceId,
-                    attemptId = candidate.attemptId,
+                    generation = candidateGeneration,
                     targetPositionMs = latestPositionMs,
                     playWhenReady = intendedPlayWhenReady,
                 )
@@ -1098,6 +1253,7 @@ internal class ServicePlaybackCoordinator(
                         previousGeneration,
                         previousSourceAttemptId,
                         previousResolved.source,
+                        catalogTransport = true,
                     ),
                 ) {
                     "Previous resolved source could not be restored"
@@ -1132,7 +1288,7 @@ internal class ServicePlaybackCoordinator(
             pendingPositionRestore = null
             return
         }
-        if (remoteMaterializationRegistry?.generationFor(pending.occurrenceId) != pending.attemptId) {
+        if (remoteMaterializationRegistry?.generationFor(pending.occurrenceId) != pending.generation) {
             pendingPositionRestore = null
             return
         }
@@ -1173,6 +1329,8 @@ internal class ServicePlaybackCoordinator(
                 is EngineOccurrenceResolution.Invalid -> stableError = PlaybackError.EngineFailure(resolution.detail)
             }
         }
+        recordRemoteMediaInterruption()
+        sampleRemotePlaybackPosition()
         invalidateCloudSourceAfterEngineFailure()
         settlePendingPositionRestore()
         reconcileRemoteSources()
@@ -1200,6 +1358,8 @@ internal class ServicePlaybackCoordinator(
     }
 
     private fun reconcileRemoteSources() {
+        if (remotePlaybackPosition?.occurrenceId != currentOccurrenceId) remotePlaybackPosition = null
+        if (remoteMediaInterruption?.occurrenceId != currentOccurrenceId) remoteMediaInterruption = null
         RankPlaybackDiagnosticRegistry.retainOccurrences(queueEntries.mapTo(mutableSetOf()) { it.occurrenceId.value })
         val playWhenReady = engine.playWhenReady
         // Manual recovery can start while the engine is idle. Clear it only after playback intent drops.
@@ -1293,7 +1453,7 @@ internal class ServicePlaybackCoordinator(
         val resolved = owner.stateFor(occurrenceId) as? RemotePlaybackSourceState.Resolved ?: return
         val attemptId = owner.attemptIdFor(occurrenceId) ?: return
         val generation = registry.generationFor(occurrenceId) ?: return
-        if (!registry.materialize(occurrenceId, generation, attemptId, resolved.source)) return
+        if (!registry.materialize(occurrenceId, generation, attemptId, resolved.source, catalogTransport = true)) return
 
         val pending = pendingFreshSourceRecovery
             ?.takeIf {
@@ -1522,10 +1682,12 @@ internal class ServicePlaybackCoordinator(
         val fallbackPhysicalSource = currentId?.let { remoteCloudFallbackOrchestrator?.isCloudPhysicalSource(it) } == true
         val standaloneCloud = currentId != null &&
             queueEntries.getOrNull(index)?.requiresPrivateMusicCloudResolution() == true
+        val resolvedRemote = (remoteSourceState as? RemotePlaybackSourceState.Resolved)?.source
+        val hasRemoteAuthority = !fallbackPhysicalSource && resolvedRemote != null && resolvedRemote.guard?.isCurrent() != false
         val resolvedPlaybackQuality = if (fallbackPhysicalSource) {
             null
         } else {
-            (remoteSourceState as? RemotePlaybackSourceState.Resolved)?.source?.resolvedQuality
+            resolvedRemote?.resolvedQuality
         }
         val favoriteWriteMetadata = if (fallbackPhysicalSource) {
             null
@@ -1550,14 +1712,13 @@ internal class ServicePlaybackCoordinator(
             queueEntries = queueEntries,
             currentQueueIndex = index,
             resolvedPlaybackQuality = resolvedPlaybackQuality,
-            hasResolvedRemoteSourceAuthority = !fallbackPhysicalSource &&
-                remoteSourceState is RemotePlaybackSourceState.Resolved,
+            hasResolvedRemoteSourceAuthority = hasRemoteAuthority,
             favoriteWriteMetadata = favoriteWriteMetadata,
             qualitySwitchAvailable = currentId != null &&
                 !fallbackPhysicalSource &&
                 queueEntries.getOrNull(index)?.requiresRemoteSourceResolution() == true &&
                 queueEntries.getOrNull(index)?.isEligibleForCurrentRemoteQualitySwitch() == true &&
-                remoteSourceState is RemotePlaybackSourceState.Resolved,
+                hasRemoteAuthority,
             isPlaying = if (remoteSourceState.isRemoteSourcePreparing() || cloudPreparing || sourceError != null) false else engine.isPlaying,
             positionMs = engine.positionMs.nonNegativeTime(),
             durationMs = engine.durationMs.nonNegativeTime(),
