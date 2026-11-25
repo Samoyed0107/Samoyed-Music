@@ -2,16 +2,17 @@ package com.wenking.samoyedmusic.feature.settings
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -24,14 +25,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
-import com.wenking.samoyedmusic.core.design.GlassLevel
+import com.wenking.samoyedmusic.core.design.ComposePolishRole
+import com.wenking.samoyedmusic.core.design.ComposePolishSurface
 import com.wenking.samoyedmusic.core.design.KcpDimensions
-import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
-import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
@@ -116,9 +118,8 @@ fun SettingsDocumentScreen(
     modifier: Modifier = Modifier,
 ) {
     SettingsSecondaryScaffold(document.title, onBack, modifier) {
-        KcpGlassSurface(
-            level = GlassLevel.Level1,
-            shape = RoundedCornerShape(KcpRadii.xxl),
+        ComposePolishSurface(
+            role = ComposePolishRole.SettingsGroup,
             modifier = Modifier.widthIn(max = 880.dp).fillMaxWidth(),
         ) {
             Column(
@@ -146,9 +147,8 @@ fun AccountBindingScreen(
     modifier: Modifier = Modifier,
 ) {
     SettingsSecondaryScaffold("账号和绑定设置", onBack, modifier) {
-        KcpGlassSurface(
-            level = GlassLevel.Level1,
-            shape = RoundedCornerShape(KcpRadii.xxl),
+        ComposePolishSurface(
+            role = ComposePolishRole.SettingsGroup,
             modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth(),
         ) {
             Column(
@@ -180,24 +180,45 @@ internal fun SettingsSecondaryScaffold(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    KcpPage(modifier = modifier) {
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = KcpSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xl),
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
+        SettingsAmbientBackground(modifier = Modifier.fillMaxSize())
+        KcpPage(
+            compactHorizontalPadding = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else null,
         ) {
-            Row(
-                modifier = Modifier.heightIn(min = KcpDimensions.minimumTouchTarget)
-                    .clickable(role = Role.Button, onClick = onBack)
-                    .semantics { contentDescription = "返回设置" }
-                    .padding(horizontal = KcpSpacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(
+                        top = if (isPhone) KcpSpacing.sm else KcpSpacing.md,
+                        bottom = KcpSpacing.xl,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(if (isPhone) KcpSpacing.md else KcpSpacing.xl),
             ) {
-                KcpIcon(KcpIconGraphic.Back, KcpTheme.colors.textPrimary, Modifier.size(22.dp))
-                Text(title, style = MaterialTheme.typography.headlineMedium,
-                    color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = KcpDimensions.minimumTouchTarget)
+                        .clickable(role = Role.Button, onClick = onBack)
+                        .semantics { contentDescription = "返回设置" }
+                        .padding(horizontal = if (isPhone) KcpSpacing.xs else KcpSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+                ) {
+                    KcpIcon(KcpIconGraphic.Back, KcpTheme.colors.textPrimary, Modifier.size(22.dp))
+                    Text(
+                        text = title,
+                        style = if (isPhone) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                        color = KcpTheme.colors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                content()
             }
-            content()
         }
     }
 }

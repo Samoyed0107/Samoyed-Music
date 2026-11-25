@@ -2017,7 +2017,7 @@ fun KcpNavHost(
                         onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
                     },
                     onBack = navController::navigateUp,
-                    onSearch = { navController.navigate(AppDestination.PrivateMusicCloudSearch.route) },
+                    onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                     onRetry = onCloudRefresh,
                     onDelete = { id -> if (cloudWriteAuthorityAvailable) onCloudDelete(id) else CloudWriteSubmitResult.LoginRequired },
                     deleteAuthBinding = cloudDeleteAuthBinding.takeIf { cloudWriteAuthorityAvailable },

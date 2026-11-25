@@ -54,6 +54,25 @@ import com.wenking.samoyedmusic.core.model.VideoEntity
 import com.wenking.samoyedmusic.feature.favorite.AlbumGridCard
 import com.wenking.samoyedmusic.feature.favorite.MvGridCard
 
+@Composable
+internal fun ArtistPhoneTopActionBar(
+    onBack: () -> Unit,
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 8.dp)
+            .height(40.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
+        LibraryCircleAction(LibraryIconGraphic.More, "歌手更多操作", onMoreClick, glass = false)
+    }
+}
+
 /**
  * Shared Artist Hero Identity Header matching Figma E01-E04 (Node 396:3758).
  */
@@ -66,6 +85,7 @@ internal fun ArtistHeroIdentityHeader(
     onBack: () -> Unit,
     onMoreClick: () -> Unit,
     modifier: Modifier = Modifier,
+    showPhoneTopBar: Boolean = true,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
@@ -78,18 +98,13 @@ internal fun ArtistHeroIdentityHeader(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp, bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(bottom = 10.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(40.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
-                    LibraryCircleAction(LibraryIconGraphic.More, "歌手更多操作", onMoreClick, glass = false)
+                if (showPhoneTopBar) {
+                    ArtistPhoneTopActionBar(
+                        onBack = onBack,
+                        onMoreClick = onMoreClick,
+                    )
                 }
 
                 ComposePolishSurface(

@@ -26,6 +26,7 @@ import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,11 +61,45 @@ class PhoneSettingsScreenTest {
         setScreenContent(width = 1280.dp, height = 800.dp, stateProvider = { state }) { action ->
             if (action is SettingsAction.SelectCategory) state = state.copy(selectedCategory = action.category)
         }
-        compose.onNodeWithContentDescription("设置分类内容分页").performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        // Pad uses vertical AnimatedContent driven by the left rail rather than HorizontalPager.
+        compose.onNodeWithContentDescription("设置分类内容分页").assertDoesNotExist()
+        compose.onNodeWithContentDescription("播放设置内容").performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        assertEquals(SettingsCategory.Playback, state.selectedCategory)
+        compose.onNodeWithText("与其它应用同时播放").assertIsDisplayed()
+
+        // Switch downward via the left rail: Playback -> SoundEffects -> LyricsAndSystem -> About.
+        compose.onNodeWithContentDescription("设置分类：音效").performClick()
         compose.waitForIdle()
         assertEquals(SettingsCategory.SoundEffects, state.selectedCategory)
         compose.onNodeWithText("音效功能将在后续版本提供").assertIsDisplayed()
         compose.onNodeWithContentDescription("设置分类：音效")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+
+        compose.onNodeWithContentDescription("设置分类：歌词与系统").performClick()
+        compose.waitForIdle()
+        assertEquals(SettingsCategory.LyricsAndSystem, state.selectedCategory)
+        compose.onNodeWithContentDescription("设置分类：歌词与系统")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+        compose.onNodeWithContentDescription("歌词与系统设置内容").performTouchInput { swipeUp() }
+        compose.waitForIdle()
+        assertEquals(SettingsCategory.LyricsAndSystem, state.selectedCategory)
+        compose.onNodeWithText("桌面歌词字号").performScrollTo().assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("设置分类：关于").performClick()
+        compose.waitForIdle()
+        assertEquals(SettingsCategory.About, state.selectedCategory)
+        compose.onNodeWithText("版本信息").assertIsDisplayed()
+        compose.onNodeWithContentDescription("设置分类：关于")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
+
+        // Switch upward via the left rail: About -> Playback.
+        compose.onNodeWithContentDescription("设置分类：播放").performClick()
+        compose.waitForIdle()
+        assertEquals(SettingsCategory.Playback, state.selectedCategory)
+        compose.onNodeWithText("与其它应用同时播放").assertIsDisplayed()
+        compose.onNodeWithContentDescription("设置分类：播放")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
     }
 

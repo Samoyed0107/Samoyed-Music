@@ -1,5 +1,14 @@
 package com.wenking.samoyedmusic.feature.settings
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -11,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -66,25 +76,6 @@ fun SettingsScreen(
         SettingsControl.entries.firstOrNull { it.name == name }
     }
     val categories = SettingsCategory.frozenOrder
-    val pagerState = rememberPagerState(
-        initialPage = categories.indexOf(state.selectedCategory).coerceAtLeast(0),
-        pageCount = { categories.size },
-    )
-    // SettingsUiState remains the committed category. The pager may preview neighbors
-    // without changing persisted settings or dispatching any provider work.
-    LaunchedEffect(state.selectedCategory) {
-        val requestedIndex = categories.indexOf(state.selectedCategory)
-        if (requestedIndex >= 0 && pagerState.settledPage != requestedIndex) {
-            pagerState.animateScrollToPage(requestedIndex)
-        }
-    }
-    LaunchedEffect(pagerState.settledPage) {
-        val category = categories[pagerState.settledPage]
-        if (category != state.selectedCategory) {
-            activeChoiceName = null
-            onAction(SettingsAction.SelectCategory(category))
-        }
-    }
     val selectCategory: (SettingsCategory) -> Unit = { category ->
         if (category != state.selectedCategory) {
             activeChoiceName = null
@@ -96,6 +87,27 @@ fun SettingsScreen(
         val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
         SettingsAmbientBackground(modifier = Modifier.fillMaxSize())
         if (isPhone) {
+            val pagerState = rememberPagerState(
+                initialPage = categories.indexOf(state.selectedCategory).coerceAtLeast(0),
+                pageCount = { categories.size },
+            )
+            // SettingsUiState remains the committed category. The pager may preview neighbors
+            // without changing persisted settings or dispatching any provider work.
+            LaunchedEffect(isPhone, state.selectedCategory) {
+                if (!isPhone) return@LaunchedEffect
+                val requestedIndex = categories.indexOf(state.selectedCategory)
+                if (requestedIndex >= 0 && pagerState.settledPage != requestedIndex) {
+                    pagerState.animateScrollToPage(requestedIndex)
+                }
+            }
+            LaunchedEffect(isPhone, pagerState.settledPage) {
+                if (!isPhone) return@LaunchedEffect
+                val category = categories[pagerState.settledPage]
+                if (category != state.selectedCategory) {
+                    activeChoiceName = null
+                    onAction(SettingsAction.SelectCategory(category))
+                }
+            }
             Column(modifier = Modifier.fillMaxSize()) {
                 Column(
                     modifier = Modifier
@@ -183,15 +195,34 @@ fun SettingsScreen(
                             onCategorySelected = selectCategory,
                             modifier = Modifier.width(240.dp),
                         )
-                        HorizontalPager(
-                            state = pagerState,
-                            key = { categories[it].name },
+                        AnimatedContent(
+                            targetState = state.selectedCategory,
+                            transitionSpec = {
+                                val targetIndex = categories.indexOf(targetState)
+                                val initialIndex = categories.indexOf(initialState)
+                                val transition = when {
+                                    targetIndex > initialIndex -> {
+                                        (slideInVertically(tween(240, easing = FastOutSlowInEasing)) { (it * 0.18f).toInt() } +
+                                            fadeIn(tween(220))) togetherWith
+                                            (slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { -(it * 0.14f).toInt() } +
+                                                fadeOut(tween(180)))
+                                    }
+                                    targetIndex < initialIndex -> {
+                                        (slideInVertically(tween(240, easing = FastOutSlowInEasing)) { -(it * 0.18f).toInt() } +
+                                            fadeIn(tween(220))) togetherWith
+                                            (slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { (it * 0.14f).toInt() } +
+                                                fadeOut(tween(180)))
+                                    }
+                                    else -> fadeIn(tween(120)) togetherWith fadeOut(tween(120))
+                                }
+                                transition using SizeTransform(clip = true)
+                            },
+                            label = "PadSettingsCategoryContent",
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(start = KcpSpacing.lg)
-                                .semantics { contentDescription = "设置分类内容分页" },
-                        ) { page ->
-                            val category = categories[page]
+                                .fillMaxHeight()
+                                .padding(start = KcpSpacing.lg),
+                        ) { category ->
                             categoryScrollStates.SaveableStateProvider(category) {
                                 SettingsContentPanel(
                                     state = state.copy(selectedCategory = category),
@@ -211,9 +242,7 @@ fun SettingsScreen(
                                         activeChoiceName = null
                                     },
                                     onChoiceDismissed = { activeChoiceName = null },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(settingsPageCardMotion(pagerState, page, isPhone = false)),
+                                    modifier = Modifier.fillMaxSize(),
                                 )
                             }
                         }

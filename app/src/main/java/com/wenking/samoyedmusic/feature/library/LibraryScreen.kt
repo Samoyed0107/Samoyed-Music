@@ -33,6 +33,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +72,9 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.R
+import com.wenking.samoyedmusic.BuildConfig
+import android.security.NetworkSecurityPolicy
+import android.util.Log
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
@@ -97,6 +101,9 @@ import com.wenking.samoyedmusic.feature.library.components.collectionPickerPrese
 import com.wenking.samoyedmusic.feature.playlist.OwnedPlaylistSort
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileProviderSnapshot
 import com.wenking.samoyedmusic.feature.profile.ProfileBackgroundLayer
+import com.wenking.samoyedmusic.feature.profile.resolveProfileBackgroundImageSource
+import com.wenking.samoyedmusic.feature.profile.chooseProfileBackgroundTransport
+import com.wenking.samoyedmusic.feature.profile.classifyProfileBackgroundLoadFailure
 import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 
@@ -660,12 +667,39 @@ internal fun MyIdentityAvatar(
                 size = Size(size.width * 0.54f, size.height * 0.42f),
             )
         }
-        avatarUrl?.takeIf(String::isNotBlank)?.let { url ->
+        // Reuse the profile background's established URL and Android transport handling.
+        // Avatar requests are still allowed to attempt GIF decoding; do not invent a new gate.
+        val source = remember(avatarUrl) {
+            resolveProfileBackgroundImageSource(avatarUrl, allowAnimatedGif = true)
+        }
+        val transport = remember(source) {
+            chooseProfileBackgroundTransport(source.url) { host ->
+                NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted(host)
+            }
+        }
+        LaunchedEffect(source, transport) {
+            if (BuildConfig.DEBUG) {
+                Log.d("SamoyedProfileAvatar", "source_kind=" + source.kind +
+                    " requestable=" + (transport.url != null) +
+                    " http_allowed=" + transport.cleartextAllowed +
+                    " https_probe=" + transport.httpsUpgradeAttempted)
+            }
+        }
+        transport.url?.let { url ->
             AsyncImage(
                 model = url,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
+                onSuccess = {
+                    if (BuildConfig.DEBUG) Log.d("SamoyedProfileAvatar", "image_loaded")
+                },
+                onError = { state ->
+                    if (BuildConfig.DEBUG) {
+                        Log.d("SamoyedProfileAvatar", "image_failed reason=" +
+                            classifyProfileBackgroundLoadFailure(state.result.throwable))
+                    }
+                },
             )
         }
     }

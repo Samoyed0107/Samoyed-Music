@@ -1,13 +1,17 @@
 package com.wenking.samoyedmusic.feature.entitydetail
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -95,6 +99,11 @@ fun ArtistDetailScreen(
     val pagerState = rememberPagerState(pageCount = { ArtistDetailTab.entries.size })
     val tab = ArtistDetailTab.entries[pagerState.settledPage]
     val pagerScope = rememberCoroutineScope()
+    val tabListStates = ArtistDetailTab.entries.associateWith { tabEntry ->
+        rememberSaveable(detail.id, tabEntry.name, saver = LazyListState.Saver) {
+            LazyListState()
+        }
+    }
     var introductionExpanded by rememberSaveable(detail.id) { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     val providerTruthState = rememberProviderSongTruthForSongs(detail.songs)
@@ -189,300 +198,339 @@ fun ArtistDetailScreen(
                 } else {
                     videoCatalogGridColumns((maxWidth - phoneChromeInset * 2).coerceAtLeast(0.dp))
                 }
-                Column(Modifier.fillMaxSize()) {
-                    ArtistHeroIdentityHeader(
-                        detail = detail,
-                        isFavorite = isFavorite,
-                        onFavoriteToggle = onFavoriteToggle,
-                        favoriteStatusLabel = favoriteStatusLabel,
-                        onBack = onBack,
-                        onMoreClick = { notice = "暂无更多可用操作" },
-                        modifier = Modifier.padding(horizontal = phoneChromeInset),
-                    )
-                    Box(Modifier.padding(horizontal = phoneChromeInset)) {
-                        DetailNotice(notice)
-                    }
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .then(if (isPhone) Modifier else Modifier.background(KcpTheme.colors.background)),
+                val activeListState = tabListStates.getValue(ArtistDetailTab.entries[pagerState.currentPage])
+                val showFloatingBack by remember(activeListState) {
+                    derivedStateOf { activeListState.firstVisibleItemIndex > 0 }
+                }
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    key = { ArtistDetailTab.entries[it].name },
+                ) { page ->
+                    val pageTab = ArtistDetailTab.entries[page]
+                    val listState = tabListStates.getValue(pageTab)
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else KcpSpacing.xs,
+                            bottom = miniPlayerScrollClearance(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 96.dp),
+                        ),
                     ) {
-                        ArtistDetailTabsBar(
-                            selectedTab = ArtistDetailTab.entries[pagerState.currentPage],
-                            onTabSelected = { target ->
-                                pagerScope.launch { pagerState.animateScrollToPage(target.ordinal) }
-                            },
-                            modifier = Modifier.padding(horizontal = phoneChromeInset),
-                        )
-                        if (tab == ArtistDetailTab.Songs) {
-                            val playAllPreparing = playAllStatus is ArtistPlayAllStatus.Preparing
-                            val playAllFailed = playAllStatus is ArtistPlayAllStatus.Error
-                            LibraryListToolbar(
-                                songCount = songTotal,
-                                onPlayAll = {
-                                    if (onPlayAllRequest != null) onPlayAllRequest()
-                                    else if (detail.songs.isNotEmpty()) onPlayQueue(detail.songs, 0)
-                                },
-                                actions = emptyList(),
-                                modifier = Modifier.padding(horizontal = phoneChromeInset),
-                                playAllContentDescription = if (playAllPreparing) "正在准备完整歌曲列表" else "播放全部歌曲",
-                                playAllEnabled = songTotal > 0 && !playAllPreparing && !songsLoadingMore,
-                                playAllLabel = when {
-                                    playAllPreparing -> "准备中"
-                                    playAllFailed -> "重试播放全部"
-                                    else -> "播放全部"
-                                },
-                                raisedMaterial = isPhone,
-                            )
-                            when (playAllStatus) {
-                                ArtistPlayAllStatus.Idle -> Unit
-                                ArtistPlayAllStatus.Preparing -> Text(
-                                    "正在准备完整歌曲列表，完成后开始播放。",
-                                    color = KcpTheme.colors.textSecondary,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    modifier = Modifier.padding(horizontal = phoneChromeInset),
-                                )
-                                is ArtistPlayAllStatus.Error -> Text(
-                                    "完整歌曲列表加载失败，未开始播放。",
-                                    color = KcpTheme.colors.textSecondary,
-                                    style = MaterialTheme.typography.labelLarge,
+                        if (isPhone) {
+                            item("artist-top-bar") {
+                                ArtistPhoneTopActionBar(
+                                    onBack = onBack,
+                                    onMoreClick = { notice = "暂无更多可用操作" },
                                     modifier = Modifier.padding(horizontal = phoneChromeInset),
                                 )
                             }
-                            if (!isPhone) DetailSongTableHeader()
                         }
-                    }
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                        key = { ArtistDetailTab.entries[it].name },
-                    ) { page ->
-                        LazyColumn(
-                            Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else KcpSpacing.xs,
-                                bottom = miniPlayerScrollClearance(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 96.dp),
-                            ),
-                        ) {
-                            when (ArtistDetailTab.entries[page]) {
-                                ArtistDetailTab.Songs -> {
-                                    // Base songs stay visible during optional row enrichment.
-                                    itemsIndexed(detail.songs, key = { index, song -> "${song.id}#$index" }) { index, song ->
-                                        val current = playerState.currentSong?.id == song.id
-                                        val providerTruth = providerTruthState.rows[song.id]
-                                        val truthfulSong = song.copy(
-                                            quality = providerTruth?.highestKnownQuality ?: song.quality,
-                                            playbackAccess = providerTruth?.playbackAccess ?: song.playbackAccess,
+                        item("artist-hero-card") {
+                            ArtistHeroIdentityHeader(
+                                detail = detail,
+                                isFavorite = isFavorite,
+                                onFavoriteToggle = onFavoriteToggle,
+                                favoriteStatusLabel = favoriteStatusLabel,
+                                onBack = onBack,
+                                onMoreClick = { notice = "暂无更多可用操作" },
+                                modifier = Modifier.padding(horizontal = phoneChromeInset),
+                                showPhoneTopBar = !isPhone,
+                            )
+                        }
+                        if (notice != null) {
+                            item("artist-notice") {
+                                Box(Modifier.padding(horizontal = phoneChromeInset)) {
+                                    DetailNotice(notice)
+                                }
+                            }
+                        }
+                        item("artist-tabs-bar") {
+                            ArtistDetailTabsBar(
+                                selectedTab = ArtistDetailTab.entries[pagerState.currentPage],
+                                onTabSelected = { target ->
+                                    pagerScope.launch { pagerState.animateScrollToPage(target.ordinal) }
+                                },
+                                modifier = Modifier.padding(horizontal = phoneChromeInset),
+                            )
+                        }
+                        if (pageTab == ArtistDetailTab.Songs) {
+                            item("artist-songs-toolbar") {
+                                Column(Modifier.fillMaxWidth()) {
+                                    val playAllPreparing = playAllStatus is ArtistPlayAllStatus.Preparing
+                                    val playAllFailed = playAllStatus is ArtistPlayAllStatus.Error
+                                    LibraryListToolbar(
+                                        songCount = songTotal,
+                                        onPlayAll = {
+                                            if (onPlayAllRequest != null) onPlayAllRequest()
+                                            else if (detail.songs.isNotEmpty()) onPlayQueue(detail.songs, 0)
+                                        },
+                                        actions = emptyList(),
+                                        modifier = Modifier.padding(horizontal = phoneChromeInset),
+                                        playAllContentDescription = if (playAllPreparing) "正在准备完整歌曲列表" else "播放全部歌曲",
+                                        playAllEnabled = songTotal > 0 && !playAllPreparing && !songsLoadingMore,
+                                        playAllLabel = when {
+                                            playAllPreparing -> "准备中"
+                                            playAllFailed -> "重试播放全部"
+                                            else -> "播放全部"
+                                        },
+                                        raisedMaterial = isPhone,
+                                    )
+                                    when (playAllStatus) {
+                                        ArtistPlayAllStatus.Idle -> Unit
+                                        ArtistPlayAllStatus.Preparing -> Text(
+                                            "正在准备完整歌曲列表，完成后开始播放。",
+                                            color = KcpTheme.colors.textSecondary,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            modifier = Modifier.padding(horizontal = phoneChromeInset),
                                         )
-                                        val presentation = songMetadataPresentation(
-                                            truthfulSong,
-                                            MetadataQualityEvidence.CatalogWithoutDefaultStandard,
-                                        )
-                                        LibrarySongRow(
-                                            index + 1, presentation.title, current, current && playerState.isPlaying,
-                                            { dispatchCollectionSongRowPlayback(detail.songs, index, playerState, onPlayQueue, onPlayPause) },
-                                            { anchor ->
-                                                onSongActionRequest(
-                                                    remoteSongActionRequest(
-                                                        song = song,
-                                                        context = SongActionContext.RemoteCatalog,
-                                                        anchor = anchor,
-                                                    ),
-                                                )
-                                            },
-                                            {
-                                                EntityArtwork(
-                                                    song.id,
-                                                    presentation.title,
-                                                    if (isPhone) 48.dp else LibraryDensity.songArtworkSize,
-                                                    cornerRadius = KcpRadii.sm,
-                                                    artworkUrl = presentation.artworkUrl,
-                                                )
-                                            },
-                                            presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
-                                            onMv = providerTruth?.mvTarget
-                                                ?.takeIf { it.video != null && onRemoteVideoClick != null }
-                                                ?.let { target -> { onRemoteVideoClick?.invoke(target) } },
-                                            compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
-                                                artist = presentation.artist,
-                                                highestKnownQuality = presentation.highestKnownQuality,
-                                                vipLabel = presentation.vipLabel,
-                                                durationLabel = presentation.durationLabel,
-                                            ),
-                                            metadata = {
-                                                LibraryMetadataCell(presentation.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
-                                                LibraryQualityVipCell(
-                                                    quality = presentation.highestKnownQuality,
-                                                    vipLabel = presentation.vipLabel,
-                                                    modifier = Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
-                                                    showStandard = false,
-                                                )
-                                                LibraryMetadataCell(
-                                                    presentation.durationLabel,
-                                                    Modifier.weight(CanonicalSongColumnMetrics.durationWeight),
-                                                )
-                                            },
+                                        is ArtistPlayAllStatus.Error -> Text(
+                                            "完整歌曲列表加载失败，未开始播放。",
+                                            color = KcpTheme.colors.textSecondary,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            modifier = Modifier.padding(horizontal = phoneChromeInset),
                                         )
                                     }
-                                    if (songsHasMore || songLoadMoreError != null) {
-                                        item("artist-songs-pagination") {
-                                            ArtistPaginationFooter(
-                                                loading = songsLoadingMore,
-                                                error = songLoadMoreError,
-                                                onLoadMore = onLoadMoreSongs,
-                                                noun = "歌曲",
+                                    if (!isPhone) DetailSongTableHeader()
+                                }
+                            }
+                        }
+                        when (pageTab) {
+                            ArtistDetailTab.Songs -> {
+                                // Base songs stay visible during optional row enrichment.
+                                itemsIndexed(detail.songs, key = { index, song -> "${song.id}#$index" }) { index, song ->
+                                    val current = playerState.currentSong?.id == song.id
+                                    val providerTruth = providerTruthState.rows[song.id]
+                                    val truthfulSong = song.copy(
+                                        quality = providerTruth?.highestKnownQuality ?: song.quality,
+                                        playbackAccess = providerTruth?.playbackAccess ?: song.playbackAccess,
+                                    )
+                                    val presentation = songMetadataPresentation(
+                                        truthfulSong,
+                                        MetadataQualityEvidence.CatalogWithoutDefaultStandard,
+                                    )
+                                    LibrarySongRow(
+                                        index + 1, presentation.title, current, current && playerState.isPlaying,
+                                        { dispatchCollectionSongRowPlayback(detail.songs, index, playerState, onPlayQueue, onPlayPause) },
+                                        { anchor ->
+                                            onSongActionRequest(
+                                                remoteSongActionRequest(
+                                                    song = song,
+                                                    context = SongActionContext.RemoteCatalog,
+                                                    anchor = anchor,
+                                                ),
                                             )
-                                        }
+                                        },
+                                        {
+                                            EntityArtwork(
+                                                song.id,
+                                                presentation.title,
+                                                if (isPhone) 48.dp else LibraryDensity.songArtworkSize,
+                                                cornerRadius = KcpRadii.sm,
+                                                artworkUrl = presentation.artworkUrl,
+                                            )
+                                        },
+                                        presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
+                                        onMv = providerTruth?.mvTarget
+                                            ?.takeIf { it.video != null && onRemoteVideoClick != null }
+                                            ?.let { target -> { onRemoteVideoClick?.invoke(target) } },
+                                        compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                                            artist = presentation.artist,
+                                            highestKnownQuality = presentation.highestKnownQuality,
+                                            vipLabel = presentation.vipLabel,
+                                            durationLabel = presentation.durationLabel,
+                                        ),
+                                        metadata = {
+                                            LibraryMetadataCell(presentation.artist, Modifier.weight(CanonicalSongColumnMetrics.artistWeight))
+                                            LibraryQualityVipCell(
+                                                quality = presentation.highestKnownQuality,
+                                                vipLabel = presentation.vipLabel,
+                                                modifier = Modifier.weight(CanonicalSongColumnMetrics.qualityWeight),
+                                                showStandard = false,
+                                            )
+                                            LibraryMetadataCell(
+                                                presentation.durationLabel,
+                                                Modifier.weight(CanonicalSongColumnMetrics.durationWeight),
+                                            )
+                                        },
+                                    )
+                                }
+                                if (songsHasMore || songLoadMoreError != null) {
+                                    item("artist-songs-pagination") {
+                                        ArtistPaginationFooter(
+                                            loading = songsLoadingMore,
+                                            error = songLoadMoreError,
+                                            onLoadMore = onLoadMoreSongs,
+                                            noun = "歌曲",
+                                        )
                                     }
                                 }
-                                ArtistDetailTab.Albums -> {
-                                    item("artist-albums-grid") {
-                                        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = phoneChromeInset)) {
-                                            val columns = when {
-                                                maxWidth >= 1100.dp -> 5
-                                                maxWidth >= 760.dp -> 4
-                                                maxWidth >= 600.dp -> 3
-                                                else -> 2
+                            }
+                            ArtistDetailTab.Albums -> {
+                                item("artist-albums-grid") {
+                                    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = phoneChromeInset)) {
+                                        val columns = when {
+                                            maxWidth >= 1100.dp -> 5
+                                            maxWidth >= 760.dp -> 4
+                                            maxWidth >= 600.dp -> 3
+                                            else -> 2
+                                        }
+                                        ArtistAlbumsResponsiveGrid(
+                                            albums = detail.albums,
+                                            onAlbumClick = onAlbumClick,
+                                            columns = columns,
+                                        )
+                                    }
+                                }
+                                if (albumsHasMore || albumLoadMoreError != null) {
+                                    item("artist-albums-pagination") {
+                                        ArtistPaginationFooter(
+                                            loading = albumsLoadingMore,
+                                            error = albumLoadMoreError,
+                                            onLoadMore = onLoadMoreAlbums,
+                                            noun = "专辑",
+                                        )
+                                    }
+                                }
+                            }
+                            ArtistDetailTab.Videos -> {
+                                if (isRealArtistVideo) {
+                                    item("artist-videos-provenance") {
+                                        Column(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = phoneChromeInset, vertical = KcpSpacing.md),
+                                        ) {
+                                            Text(
+                                                text = "关联视频 · " + catalogVideoRows.size + " 个已确认结果",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = KcpTheme.colors.textPrimary,
+                                            )
+                                            Text(
+                                                text = "优先匹配真实视频搜索中的歌手身份；缺少结果时补充已加载歌曲的 MV 关联。不是完整官方歌手视频目录。",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = KcpTheme.colors.textSecondary,
+                                            )
+                                            if (catalogLoading && catalogVideoRows.isEmpty()) {
+                                                Text(
+                                                    "正在加载真实视频搜索结果…",
+                                                    color = KcpTheme.colors.textSecondary,
+                                                    modifier = Modifier.padding(vertical = KcpSpacing.md),
+                                                )
                                             }
-                                            ArtistAlbumsResponsiveGrid(
-                                                albums = detail.albums,
-                                                onAlbumClick = onAlbumClick,
+                                            if (catalogError != null) {
+                                                Text("视频搜索暂时失败，可重试或使用歌曲关联结果。", color = KcpTheme.colors.textSecondary)
+                                                TextButton(onClick = { catalogRetry++ }) { Text("重试视频搜索") }
+                                            }
+                                            if (fallbackLoading && catalogVideoRows.isEmpty()) {
+                                                Text("正在补充已加载歌曲的 MV 关联…", color = KcpTheme.colors.textSecondary)
+                                            }
+                                            if (fallbackError != null) {
+                                                Text("歌曲关联查询失败。", color = KcpTheme.colors.textSecondary)
+                                                TextButton(onClick = { fallbackRetry++ }) { Text("重试关联查询") }
+                                            }
+                                            if (!catalogLoading && !fallbackLoading && catalogVideoRows.isEmpty() &&
+                                                catalogCompletedPage > 0 && catalogError == null
+                                            ) {
+                                                Text("当前已检索页面暂无确认匹配的歌手 MV，可继续搜索。", color = KcpTheme.colors.textSecondary)
+                                            }
+                                        }
+                                    }
+                                    itemsIndexed(
+                                        catalogVideoRows.chunked(videoColumns),
+                                        key = { _, row -> "artist-video-row-" + row.first().video.id },
+                                    ) { _, row ->
+                                        ArtistUnifiedVideoGridRow(
+                                            items = row,
+                                            columns = videoColumns,
+                                            onVideoClick = { result -> onCatalogVideoClick?.invoke(result) },
+                                            modifier = Modifier.padding(horizontal = phoneChromeInset),
+                                        )
+                                    }
+                                    item("artist-videos-pagination") {
+                                        Column(
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = phoneChromeInset),
+                                            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+                                        ) {
+                                            if (catalogHasMore && catalogCompletedPage > 0) {
+                                                TextButton(
+                                                    enabled = !catalogLoading,
+                                                    onClick = { catalogRequestedPage = catalogCompletedPage + 1 },
+                                                ) {
+                                                    Text(if (catalogLoading) "加载搜索结果中…" else "加载更多歌手相关视频")
+                                                }
+                                            }
+                                            if (catalogLoading && catalogVideoRows.isNotEmpty()) {
+                                                Text("正在加载更多视频…", color = KcpTheme.colors.textSecondary)
+                                            }
+                                            if (catalogVideoRows.isEmpty() && !fallbackLoading &&
+                                                detail.songs.any { it.id !in fallbackProcessedIds }
+                                            ) {
+                                                TextButton(onClick = { fallbackRetry++ }) { Text("继续查找歌曲关联 MV") }
+                                            }
+                                            if (songsHasMore && onLoadMoreSongs != null) {
+                                                TextButton(
+                                                    enabled = !songsLoadingMore,
+                                                    onClick = onLoadMoreSongs,
+                                                ) {
+                                                    Text(if (songsLoadingMore) "正在加载更多歌曲…" else "加载更多歌曲供关联查询")
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    item("artist-videos-grid") {
+                                        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = phoneChromeInset)) {
+                                            val columns = if (isPhone && fontScale >= 1.45f) {
+                                                1
+                                            } else {
+                                                videoCatalogGridColumns(maxWidth)
+                                            }
+                                            ArtistVideosResponsiveGrid(
+                                                videos = detail.videos,
+                                                isDeferred = detail.videosDeferred,
+                                                onVideoClick = onVideoClick,
                                                 columns = columns,
                                             )
                                         }
                                     }
-                                    if (albumsHasMore || albumLoadMoreError != null) {
-                                        item("artist-albums-pagination") {
-                                            ArtistPaginationFooter(
-                                                loading = albumsLoadingMore,
-                                                error = albumLoadMoreError,
-                                                onLoadMore = onLoadMoreAlbums,
-                                                noun = "专辑",
-                                            )
-                                        }
-                                    }
                                 }
-                                ArtistDetailTab.Videos -> {
-                                    if (isRealArtistVideo) {
-                                        item("artist-videos-provenance") {
-                                            Column(
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = phoneChromeInset, vertical = KcpSpacing.md),
-                                            ) {
-                                                Text(
-                                                    text = "关联视频 · " + catalogVideoRows.size + " 个已确认结果",
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    color = KcpTheme.colors.textPrimary,
-                                                )
-                                                Text(
-                                                    text = "优先匹配真实视频搜索中的歌手身份；缺少结果时补充已加载歌曲的 MV 关联。不是完整官方歌手视频目录。",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = KcpTheme.colors.textSecondary,
-                                                )
-                                                if (catalogLoading && catalogVideoRows.isEmpty()) {
-                                                    Text(
-                                                        "正在加载真实视频搜索结果…",
-                                                        color = KcpTheme.colors.textSecondary,
-                                                        modifier = Modifier.padding(vertical = KcpSpacing.md),
-                                                    )
-                                                }
-                                                if (catalogError != null) {
-                                                    Text("视频搜索暂时失败，可重试或使用歌曲关联结果。", color = KcpTheme.colors.textSecondary)
-                                                    TextButton(onClick = { catalogRetry++ }) { Text("重试视频搜索") }
-                                                }
-                                                if (fallbackLoading && catalogVideoRows.isEmpty()) {
-                                                    Text("正在补充已加载歌曲的 MV 关联…", color = KcpTheme.colors.textSecondary)
-                                                }
-                                                if (fallbackError != null) {
-                                                    Text("歌曲关联查询失败。", color = KcpTheme.colors.textSecondary)
-                                                    TextButton(onClick = { fallbackRetry++ }) { Text("重试关联查询") }
-                                                }
-                                                if (!catalogLoading && !fallbackLoading && catalogVideoRows.isEmpty() &&
-                                                    catalogCompletedPage > 0 && catalogError == null
-                                                ) {
-                                                    Text("当前已检索页面暂无确认匹配的歌手 MV，可继续搜索。", color = KcpTheme.colors.textSecondary)
-                                                }
-                                            }
-                                        }
-                                        itemsIndexed(
-                                            catalogVideoRows.chunked(videoColumns),
-                                            key = { _, row -> "artist-video-row-" + row.first().video.id },
-                                        ) { _, row ->
-                                            ArtistUnifiedVideoGridRow(
-                                                items = row,
-                                                columns = videoColumns,
-                                                onVideoClick = { result -> onCatalogVideoClick?.invoke(result) },
-                                                modifier = Modifier.padding(horizontal = phoneChromeInset),
-                                            )
-                                        }
-                                        item("artist-videos-pagination") {
-                                            Column(
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = phoneChromeInset),
-                                                verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
-                                            ) {
-                                                if (catalogHasMore && catalogCompletedPage > 0) {
-                                                    TextButton(
-                                                        enabled = !catalogLoading,
-                                                        onClick = { catalogRequestedPage = catalogCompletedPage + 1 },
-                                                    ) {
-                                                        Text(if (catalogLoading) "加载搜索结果中…" else "加载更多歌手相关视频")
-                                                    }
-                                                }
-                                                if (catalogLoading && catalogVideoRows.isNotEmpty()) {
-                                                    Text("正在加载更多视频…", color = KcpTheme.colors.textSecondary)
-                                                }
-                                                if (catalogVideoRows.isEmpty() && !fallbackLoading &&
-                                                    detail.songs.any { it.id !in fallbackProcessedIds }
-                                                ) {
-                                                    TextButton(onClick = { fallbackRetry++ }) { Text("继续查找歌曲关联 MV") }
-                                                }
-                                                if (songsHasMore && onLoadMoreSongs != null) {
-                                                    TextButton(
-                                                        enabled = !songsLoadingMore,
-                                                        onClick = onLoadMoreSongs,
-                                                    ) {
-                                                        Text(if (songsLoadingMore) "正在加载更多歌曲…" else "加载更多歌曲供关联查询")
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        item("artist-videos-grid") {
-                                            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = phoneChromeInset)) {
-                                                val columns = if (isPhone && fontScale >= 1.45f) {
-                                                    1
-                                                } else {
-                                                    videoCatalogGridColumns(maxWidth)
-                                                }
-                                                ArtistVideosResponsiveGrid(
-                                                    videos = detail.videos,
-                                                    isDeferred = detail.videosDeferred,
-                                                    onVideoClick = onVideoClick,
-                                                    columns = columns,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                ArtistDetailTab.Details -> item("artist-introduction") {
-                                    ArtistDetailsTabContent(
-                                        detail = detail,
-                                        state = ArtistIntroductionState(introductionExpanded),
-                                        neutralArtworkFallback = useNeutralDetailsArtworkFallback,
-                                        isPhone = isPhone,
-                                        onToggle = {
-                                            introductionExpanded = ArtistIntroductionState(introductionExpanded)
-                                                .toggle(!detail.introduction.isNullOrBlank())
-                                                .isExpanded
-                                        },
-                                    )
-                                }
+                            }
+                            ArtistDetailTab.Details -> item("artist-introduction") {
+                                ArtistDetailsTabContent(
+                                    detail = detail,
+                                    state = ArtistIntroductionState(introductionExpanded),
+                                    neutralArtworkFallback = useNeutralDetailsArtworkFallback,
+                                    isPhone = isPhone,
+                                    onToggle = {
+                                        introductionExpanded = ArtistIntroductionState(introductionExpanded)
+                                            .toggle(!detail.introduction.isNullOrBlank())
+                                            .isExpanded
+                                    },
+                                )
                             }
                         }
                     }
+                }
+                AnimatedVisibility(
+                    visible = showFloatingBack,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(150)),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(
+                            start = phoneChromeInset,
+                            top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset + 6.dp else KcpSpacing.sm,
+                        ),
+                ) {
+                    LibraryCircleAction(
+                        graphic = LibraryIconGraphic.Back,
+                        contentDescription = "返回",
+                        onClick = onBack,
+                        raisedMaterial = true,
+                    )
                 }
             }
         }

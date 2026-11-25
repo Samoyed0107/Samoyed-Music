@@ -44,6 +44,18 @@ class ProfileBackgroundSourceTest {
     }
 
     @Test
+    fun avatarModeReusesNetworkResolutionWithoutBlockingGifOrChangingSignedPath() {
+        val url = "//image.example.com/avatar.gif?sig=AA%2Fbc%3D"
+        val source = resolveProfileBackgroundImageSource(url, allowAnimatedGif = true)
+        assertEquals("https:$url", source.url)
+        assertEquals(ProfileBackgroundUrlKind.SchemeRelativeHttps, source.kind)
+        assertNull(resolveProfileBackgroundImageSource(url).url)
+        val http = resolveProfileBackgroundImageSource("http://image.example.com/avatar.png?sig=AA%2Fbc%3D", allowAnimatedGif = true)
+        val transport = chooseProfileBackgroundTransport(http.url) { false }
+        assertEquals("https://image.example.com/avatar.png?sig=AA%2Fbc%3D", transport.url)
+    }
+
+    @Test
     fun failuresReturnOnlySanitizedReasonClasses() {
         assertEquals(ProfileBackgroundLoadFailure.Network, classifyProfileBackgroundLoadFailure(IOException("secret-url")))
         assertEquals(ProfileBackgroundLoadFailure.Unknown, classifyProfileBackgroundLoadFailure(IllegalStateException("private")))

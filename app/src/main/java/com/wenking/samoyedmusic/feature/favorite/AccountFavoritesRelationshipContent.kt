@@ -3,11 +3,11 @@ package com.wenking.samoyedmusic.feature.favorite
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -48,18 +48,28 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
+import com.wenking.samoyedmusic.core.design.ComposePolishRole
+import com.wenking.samoyedmusic.core.design.ComposePolishSurface
 import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
 import com.wenking.samoyedmusic.core.design.SoftRaisedBox
+import java.util.Locale
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
@@ -360,6 +370,77 @@ internal fun AlbumGridCard(
     }
 }
 
+internal data class ArtistFollowerSubtitle(
+    val displayText: String,
+    val accessibleText: String,
+)
+
+internal fun formatArtistFollowerSubtitle(followerCount: Long): ArtistFollowerSubtitle {
+    val safeCount = followerCount.coerceAtLeast(0L)
+    val accessibleText = "$safeCount 粉丝"
+    val displayText = when {
+        safeCount >= 100_000_000L -> "${formatCompactUnit(safeCount / 100_000_000.0)}亿粉丝"
+        safeCount >= 10_000L -> "${formatCompactUnit(safeCount / 10_000.0)}万粉丝"
+        else -> "$safeCount 粉丝"
+    }
+    return ArtistFollowerSubtitle(
+        displayText = displayText,
+        accessibleText = accessibleText,
+    )
+}
+
+private fun formatCompactUnit(value: Double): String {
+    val formatted = String.format(Locale.ROOT, "%.1f", value)
+    return if (formatted.endsWith(".0")) formatted.dropLast(2) else formatted
+}
+
+private fun resolveFittingArtistSubtitle(
+    subtitle: String,
+    baseStyle: TextStyle,
+    maxWidthPx: Int,
+    textMeasurer: TextMeasurer,
+): Pair<String, TextUnit> {
+    val baseSizeSp = if (baseStyle.fontSize.isSp) baseStyle.fontSize.value else 12f
+    if (maxWidthPx <= 0) return subtitle to baseSizeSp.sp
+
+    fun fits(text: String, fontSizeSp: Float): Boolean {
+        val result = textMeasurer.measure(
+            text = text,
+            style = baseStyle.copy(fontSize = fontSizeSp.sp),
+            maxLines = 1,
+            softWrap = false,
+            constraints = Constraints(),
+        )
+        return result.size.width <= (maxWidthPx - 2).coerceAtLeast(1)
+    }
+
+    if (fits(subtitle, baseSizeSp)) return subtitle to baseSizeSp.sp
+
+    val primaryCandidates = listOf(11f, 10f, 9.5f).filter { it < baseSizeSp }
+    for (candidateSp in primaryCandidates) {
+        if (fits(subtitle, candidateSp)) return subtitle to candidateSp.sp
+    }
+
+    val compactSubtitle = if (subtitle.endsWith("万粉丝") || subtitle.endsWith("亿粉丝")) {
+        subtitle.removeSuffix("粉丝")
+    } else {
+        null
+    }
+    if (compactSubtitle != null) {
+        val compactCandidates = listOf(11.5f, 10.5f, 9.5f, 8.5f, 7.5f, 6.5f, 6f, 5.5f).filter { it <= baseSizeSp }
+        for (candidateSp in compactCandidates) {
+            if (fits(compactSubtitle, candidateSp)) return compactSubtitle to candidateSp.sp
+        }
+        return compactSubtitle to 5.5f.sp
+    }
+
+    val fallbackCandidates = listOf(8.5f, 7.5f, 6.5f, 6f, 5.5f).filter { it < baseSizeSp }
+    for (candidateSp in fallbackCandidates) {
+        if (fits(subtitle, candidateSp)) return subtitle to candidateSp.sp
+    }
+    return subtitle to 5.5f.sp
+}
+
 /**
  * Card for F03 Artist Grid (Figma 1354:9062)
  */
@@ -370,18 +451,21 @@ internal fun ArtistGridCard(
     artworkUrl: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    subtitleContentDescription: String? = null,
 ) {
     val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
-    val cardRadius = if (isPhone) 12.dp else 16.dp
-    Card(
+    val interactionSource = remember { MutableInteractionSource() }
+    ComposePolishSurface(
+        role = ComposePolishRole.SettingsGroup,
+        interactionSource = interactionSource,
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(cardRadius))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(cardRadius),
-        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.85f)),
-        border = BorderStroke(1.dp, Color(0xFFE0EBF5).copy(alpha = 0.9f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            ),
     ) {
         Column(
             modifier = Modifier
@@ -417,6 +501,7 @@ internal fun ArtistGridCard(
                 }
             }
             Column(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
@@ -427,14 +512,45 @@ internal fun ArtistGridCard(
                     color = Color(0xFF111827),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
                 )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF73859E),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                val baseSubtitleStyle = MaterialTheme.typography.bodySmall
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val textMeasurer = rememberTextMeasurer()
+                    val density = LocalDensity.current
+                    val maxWidthPx = constraints.maxWidth
+                    val (resolvedSubtitle, resolvedFontSize) = remember(
+                        subtitle,
+                        maxWidthPx,
+                        baseSubtitleStyle,
+                        density,
+                        textMeasurer,
+                    ) {
+                        resolveFittingArtistSubtitle(
+                            subtitle = subtitle,
+                            baseStyle = baseSubtitleStyle,
+                            maxWidthPx = maxWidthPx,
+                            textMeasurer = textMeasurer,
+                        )
+                    }
+                    Text(
+                        text = resolvedSubtitle,
+                        style = baseSubtitleStyle.copy(fontSize = resolvedFontSize),
+                        color = Color(0xFF73859E),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics {
+                                subtitleContentDescription?.let { contentDescription = it }
+                            },
+                    )
+                }
             }
         }
     }
@@ -792,13 +908,13 @@ internal fun AccountFavoritesRelationshipContent(
                                         ?: result.snapshot.displayNamesBySingerId[artist.providerSingerId]
                                         ?: if (artistDetailsReady) "歌手 ID ${artist.providerSingerId}"
                                         else "歌手资料加载中…"
-                                    val subtitle = detail?.followerCount?.let { "${it} 粉丝" }
-                                        ?: "已关注歌手"
+                                    val followerSubtitle = detail?.followerCount?.let(::formatArtistFollowerSubtitle)
                                     ArtistGridCard(
                                         name = name,
-                                        subtitle = subtitle,
+                                        subtitle = followerSubtitle?.displayText ?: "已关注歌手",
                                         artworkUrl = detail?.artworkUrl,
                                         onClick = { onArtistClick(artist.catalogRef) },
+                                        subtitleContentDescription = followerSubtitle?.accessibleText,
                                     )
                                 }
                             }

@@ -14,6 +14,7 @@ import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.feature.favorite.ArtistGridCard
+import com.wenking.samoyedmusic.feature.favorite.formatArtistFollowerSubtitle
 
 @Composable
 internal fun SearchResultsArtists(
@@ -40,11 +41,13 @@ internal fun SearchResultsArtists(
         verticalArrangement = Arrangement.spacedBy(spacing),
     ) {
         items(content.rows, key = RoutedSearchArtistResult::qualifiedRowKey) { row ->
+            val followerSubtitle = row.result.followerCount?.let(::formatArtistFollowerSubtitle)
             ArtistGridCard(
                 name = row.result.artist.name,
-                subtitle = row.result.followerCount?.let { "$it 粉丝" } ?: "歌手",
+                subtitle = followerSubtitle?.displayText ?: "歌手",
                 artworkUrl = row.result.artworkUrl,
                 onClick = { onArtistClick(row.result.artist) },
+                subtitleContentDescription = followerSubtitle?.accessibleText,
             )
         }
         item(span = { GridItemSpan(maxLineSpan) }) {

@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.player
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -41,10 +43,14 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -244,19 +250,20 @@ private fun StackedPlayer(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SongInfo(
                 song = song,
                 presentation = presentation,
                 artworkSize = 52.dp,
-                modifier = Modifier.weight(1f),
+                enableTitleMarquee = true,
+                modifier = Modifier.weight(1.55f),
             )
-            ProgressInfo(
+            StackedProgressInfo(
                 state = state,
                 modifier = Modifier
                     .weight(1f)
-                    .widthIn(min = 160.dp),
+                    .widthIn(min = 88.dp, max = 148.dp),
             )
         }
         PlayerControls(
@@ -280,6 +287,7 @@ private fun SongInfo(
     presentation: MiniPlayerPresentation,
     artworkSize: Dp,
     modifier: Modifier = Modifier,
+    enableTitleMarquee: Boolean = false,
 ) {
     Row(
         modifier = modifier,
@@ -300,7 +308,18 @@ private fun SongInfo(
                 fontWeight = FontWeight.Medium,
                 color = KcpTheme.colors.textPrimary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                softWrap = !enableTitleMarquee,
+                overflow = if (enableTitleMarquee) TextOverflow.Clip else TextOverflow.Ellipsis,
+                modifier = if (enableTitleMarquee) {
+                    Modifier.basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        repeatDelayMillis = 2_000,
+                        initialDelayMillis = 1_200,
+                        velocity = 30.dp,
+                    )
+                } else {
+                    Modifier
+                },
             )
             Text(
                 text = presentation.secondaryText,
@@ -465,6 +484,102 @@ private fun PlayerControlButton(
 }
 
 @Composable
+private fun StackedProgressInfo(
+    state: PlayerUiState,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        LinearProgressIndicator(
+            progress = { state.progress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp),
+            color = KcpTheme.colors.accent,
+            trackColor = KcpTheme.colors.divider,
+            strokeCap = StrokeCap.Round,
+        )
+        StackedProgressTimestamps(
+            elapsed = formatMiniPlayerTime(state.currentPositionMs),
+            total = formatMiniPlayerDuration(state.durationMs),
+        )
+    }
+}
+
+@Composable
+private fun StackedProgressTimestamps(
+    elapsed: String,
+    total: String,
+    modifier: Modifier = Modifier,
+) {
+    val baseStyle = MaterialTheme.typography.bodyMedium
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val textMeasurer = rememberTextMeasurer()
+        val maxWidthPx = constraints.maxWidth
+        val gapPx = with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.roundToPx() }
+        val resolvedFontSize: TextUnit = remember(elapsed, total, maxWidthPx, gapPx, baseStyle, textMeasurer) {
+            if (maxWidthPx <= 0) {
+                10.5.sp
+            } else {
+                var candidate = 10.5f
+                var fitted: TextUnit? = null
+                while (candidate >= 5.5f) {
+                    val style = baseStyle.copy(fontSize = candidate.sp)
+                    val elapsedWidth = textMeasurer.measure(
+                        text = elapsed,
+                        style = style,
+                        maxLines = 1,
+                        softWrap = false,
+                        constraints = Constraints(),
+                    ).size.width
+                    val totalWidth = textMeasurer.measure(
+                        text = total,
+                        style = style,
+                        maxLines = 1,
+                        softWrap = false,
+                        constraints = Constraints(),
+                    ).size.width
+                    if (elapsedWidth + gapPx + totalWidth <= maxWidthPx) {
+                        fitted = candidate.sp
+                        break
+                    }
+                    candidate -= 0.5f
+                }
+                fitted ?: 5.5.sp
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = elapsed,
+                style = baseStyle,
+                fontSize = resolvedFontSize,
+                lineHeight = 13.sp,
+                color = KcpTheme.colors.textSecondary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+            )
+            Text(
+                text = total,
+                style = baseStyle,
+                fontSize = resolvedFontSize,
+                lineHeight = 13.sp,
+                color = KcpTheme.colors.textSecondary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ProgressInfo(
     state: PlayerUiState,
     modifier: Modifier = Modifier,
@@ -504,6 +619,21 @@ private fun formatTime(milliseconds: Long): String {
     val totalSeconds = milliseconds.coerceAtLeast(0L) / 1_000L
     return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
 }
+
+private fun formatMiniPlayerTime(milliseconds: Long): String {
+    val totalSeconds = milliseconds.coerceAtLeast(0L) / 1_000L
+    val hours = totalSeconds / 3_600L
+    val minutes = (totalSeconds % 3_600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        "%d:%02d:%02d".format(Locale.US, hours, minutes, seconds)
+    } else {
+        "%d:%02d".format(Locale.US, minutes, seconds)
+    }
+}
+
+private fun formatMiniPlayerDuration(milliseconds: Long): String =
+    if (milliseconds <= 0L) "--:--" else formatMiniPlayerTime(milliseconds)
 
 private enum class PlayerIcon {
     Previous,

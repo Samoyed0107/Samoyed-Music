@@ -20,11 +20,14 @@ internal data class ProfileBackgroundImageSource(
     val kind: ProfileBackgroundUrlKind,
 )
 
-internal fun resolveProfileBackgroundImageSource(raw: String?): ProfileBackgroundImageSource {
+internal fun resolveProfileBackgroundImageSource(
+    raw: String?,
+    allowAnimatedGif: Boolean = false,
+): ProfileBackgroundImageSource {
     val input = raw?.trim().orEmpty()
     if (input.isEmpty()) return ProfileBackgroundImageSource(null, ProfileBackgroundUrlKind.Absent)
     // The current Coil configuration provides no confirmed animated GIF decoder.
-    if (input.substringBefore('?').endsWith(".gif", ignoreCase = true)) {
+    if (!allowAnimatedGif && input.substringBefore('?').endsWith(".gif", ignoreCase = true)) {
         return ProfileBackgroundImageSource(null, ProfileBackgroundUrlKind.AnimatedGifUnsupported)
     }
     // Never guess a CDN host or replace a provider template without verified API evidence.
