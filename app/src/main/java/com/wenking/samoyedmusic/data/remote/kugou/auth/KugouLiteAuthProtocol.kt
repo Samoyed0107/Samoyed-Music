@@ -989,6 +989,7 @@ internal class KugouLiteAuthProviderGateway(
             request.purpose != PURCHASED_READ_PURPOSE &&
             request.purpose != LISTENING_RANK_READ_AUTHENTICATED_PURPOSE &&
             request.purpose != CLOUD_SOURCE_RESOLVE_PURPOSE &&
+            request.purpose != LITE_DAILY_VIP_CLAIM_PURPOSE &&
             request.purpose != LITE_VIP_ENTITLEMENT_PURPOSE &&
             request.purpose != LITE_VIP_PRIVILEGE_PURPOSE &&
             request.purpose != LITE_VIP_IDENTITY_PURPOSE &&
@@ -1011,6 +1012,7 @@ internal class KugouLiteAuthProviderGateway(
                 PURCHASED_READ_PURPOSE -> requestFactory.purchasedRead(request, credential, device)
                 LISTENING_RANK_READ_AUTHENTICATED_PURPOSE -> requestFactory.listeningRankRead(request, credential, device)
                 CLOUD_SOURCE_RESOLVE_PURPOSE -> cloudPlaybackPolicy.prepare(request, credential, device).request
+                LITE_DAILY_VIP_CLAIM_PURPOSE,
                 LITE_VIP_ENTITLEMENT_PURPOSE,
                 LITE_VIP_PRIVILEGE_PURPOSE,
                 LITE_VIP_IDENTITY_PURPOSE,

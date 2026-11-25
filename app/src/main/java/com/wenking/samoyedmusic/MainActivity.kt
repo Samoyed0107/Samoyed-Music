@@ -48,7 +48,13 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         productionAuthRootViewModel.onAppForeground()
+        (application as SamoyedApplication).onAppForeground()
         productionDownloadRootViewModel.onAppForeground()
+    }
+
+    override fun onPause() {
+        (application as SamoyedApplication).onAppBackground()
+        super.onPause()
     }
 
     override fun onDestroy() {

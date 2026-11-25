@@ -7,4 +7,5 @@
 -->
 <full-backup-content>
     <exclude domain="file" path="local_import/" />
+    <exclude domain="sharedpref" path="lite_daily_vip_claim.xml" />
 </full-backup-content>

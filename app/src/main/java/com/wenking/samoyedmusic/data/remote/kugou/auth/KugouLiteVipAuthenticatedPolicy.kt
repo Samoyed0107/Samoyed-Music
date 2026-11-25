@@ -15,11 +15,14 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 import com.wenking.samoyedmusic.feature.account.auth.InstallDeviceIdentity
 import java.nio.charset.StandardCharsets
 import java.math.BigInteger
+import java.time.LocalDate
 import java.security.MessageDigest
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
 
 internal val LITE_VIP_ENTITLEMENT_PURPOSE = AuthenticatedRequestPurpose("lite-vip-entitlement")
 internal val LITE_VIP_PRIVILEGE_PURPOSE = AuthenticatedRequestPurpose("lite-vip-privilege")
@@ -41,6 +44,7 @@ internal const val LITE_VIP_SHORT_IDENTITY_ENDPOINT = "/openapi/kmr/v2/audio"
 
 private const val LITE_VIP_APP_ID = "3116"
 private const val LITE_VIP_CLIENT_VERSION = "11430"
+private const val LITE_DAILY_VIP_CLIENT_VERSION = "11440"
 private const val LITE_VIP_PRIVILEGE_CLIENT_VERSION = "11440"
 private const val LITE_VIP_SHORT_SONG_AUTH_CLIENT_VERSION = "11561"
 private const val LITE_VIP_SHORT_IDENTITY_CLIENT_VERSION = "11590"
@@ -380,6 +384,7 @@ internal class KugouLiteVipWireFactory(
         val mid = liteVipMid(device)
         val now = clockSeconds().also { require(it in 1_000_000_000L..9_999_999_999L) }.toString()
         return when (request.purpose) {
+            LITE_DAILY_VIP_CLAIM_PURPOSE -> dailyClaim(request, userId, token, mid, dfid, now)
             LITE_VIP_ENTITLEMENT_PURPOSE -> entitlement(request, userId, token, mid, dfid, device.uuid, now)
             LITE_VIP_PRIVILEGE_PURPOSE -> privilege(request, userId, token, mid, dfid, now)
             LITE_DOWNLOAD_PRIVILEGE_PURPOSE -> downloadPrivilege(request, userId, token, mid, dfid, now)
@@ -475,6 +480,48 @@ internal class KugouLiteVipWireFactory(
             .header("dfid", dfid)
             .header("clienttime", now)
             .header("mid", mid)
+            .header("kg-rc", "1")
+            .header("kg-thash", LITE_VIP_KG_THASH)
+            .header("kg-rec", "1")
+            .header("kg-rf", LITE_VIP_KG_RF)
+            .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+            .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(262_144L))
+            .build()
+    }
+
+    private fun dailyClaim(
+        request: AuthenticatedRequest,
+        userId: String,
+        token: String,
+        mid: String,
+        dfid: String,
+        now: String,
+    ): Request {
+        val day = LocalDate.parse(request.query.getValue("receive_day"))
+        require(request == liteDailyVipClaimRequest(day))
+        val params = linkedMapOf(
+            "source_id" to "90139",
+            "receive_day" to day.toString(),
+            "userid" to userId,
+            "token" to token,
+            "appid" to LITE_VIP_APP_ID,
+            "clientver" to LITE_DAILY_VIP_CLIENT_VERSION,
+            "clienttime" to now,
+            "mid" to mid,
+            "uuid" to "-",
+            "dfid" to dfid,
+        )
+        params["signature"] = KugouSigningProfile.LITE_ANDROID.sign(params)
+        val url = "https://gateway.kugou.com$LITE_DAILY_VIP_CLAIM_ENDPOINT".toHttpUrl().newBuilder()
+            .apply { params.forEach { (name, value) -> addQueryParameter(name, value) } }
+            .build()
+        return Request.Builder().url(url).post(LiteDailyVipClaimBody)
+            .header("Cookie", "token=$token; userid=$userId; dfid=$dfid; KUGOU_API_MID=$mid")
+            .header("User-Agent", LITE_VIP_USER_AGENT)
+            .header("Accept", "application/json")
+            .header("dfid", dfid)
+            .header("mid", mid)
+            .header("clienttime", now)
             .header("kg-rc", "1")
             .header("kg-thash", LITE_VIP_KG_THASH)
             .header("kg-rec", "1")
@@ -896,6 +943,13 @@ internal class KugouLiteVipWireFactory(
             .build()
     }
 
+}
+
+private object LiteDailyVipClaimBody : RequestBody() {
+    override fun contentType() = "application/x-www-form-urlencoded".toMediaType()
+    override fun contentLength() = 0L
+    override fun isOneShot() = true
+    override fun writeTo(sink: BufferedSink) = Unit
 }
 
 private fun String.requireLiteVipToken(): String = also {

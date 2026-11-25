@@ -6,8 +6,10 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="local_import/" />
+        <exclude domain="sharedpref" path="lite_daily_vip_claim.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="local_import/" />
+        <exclude domain="sharedpref" path="lite_daily_vip_claim.xml" />
     </device-transfer>
 </data-extraction-rules>
