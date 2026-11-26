@@ -5,6 +5,7 @@ import androidx.compose.runtime.saveable.listSaver
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.download.data.mediastore.MANAGED_DOWNLOAD_RELATIVE_PATH
+import com.wenking.samoyedmusic.playback.AudioEffectPreset
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
 import com.wenking.samoyedmusic.playback.PlaybackAudioPreference
 import com.wenking.samoyedmusic.feature.player.PlayerAppearance
@@ -26,6 +27,7 @@ enum class SettingsControlInteraction { Passive, Toggle, Choice, Action, Navigat
 enum class SettingsControl(val title: String, val interaction: SettingsControlInteraction) {
     PlayWithOtherApps("与其它应用同时播放", SettingsControlInteraction.Toggle),
     OnlinePlaybackQuality("在线播放音质", SettingsControlInteraction.Choice),
+    AudioEffectMode("音效模式", SettingsControlInteraction.Choice),
     SleepTimer("定时关闭", SettingsControlInteraction.Passive),
     DownloadQuality("下载音质", SettingsControlInteraction.Passive),
     DownloadLocation("下载位置", SettingsControlInteraction.Passive),
@@ -105,6 +107,7 @@ data class SettingsUiState(
     // Compatibility field: appearance-renderer availability for the current
     // device class, now including both Pad and Phone Apple implementations.
     val applePadRendererReady: Boolean = false,
+    val audioEffectPreset: AudioEffectPreset = AudioEffectPreset.OFF,
 )
 
 fun SettingsUiState.projectPlayerAppearance(
@@ -163,6 +166,11 @@ fun SettingsAction.globalPlaybackQualityPreferenceEditOrNull(): GlobalPlaybackQu
     (this as? SettingsAction.SelectChoice)
         ?.takeIf { it.control == SettingsControl.OnlinePlaybackQuality }
         ?.let { GlobalPlaybackQualityPreference.fromOptionId(it.optionId) }
+
+internal fun SettingsAction.audioEffectPresetEditOrNull(): AudioEffectPreset? =
+    (this as? SettingsAction.SelectChoice)
+        ?.takeIf { it.control == SettingsControl.AudioEffectMode }
+        ?.let { AudioEffectPreset.fromId(it.optionId) }
 
 internal fun SettingsAction.defaultMusicServiceBackendEditOrNull(): KugouBackend? =
     (this as? SettingsAction.SelectChoice)
@@ -258,6 +266,7 @@ fun choiceOptionsFor(
             },
         )
     }
+    SettingsControl.AudioEffectMode -> AudioEffectPreset.entries.map { SettingsChoiceOption(it.name, it.label) }
     SettingsControl.PageLyricsFont -> LyricFontChoice.entries.map { SettingsChoiceOption(it.name, it.label) }
     SettingsControl.PageLyricsSize -> LyricSizeLevel.entries.map { SettingsChoiceOption(it.name, it.label) }
     else -> emptyList()
@@ -267,6 +276,7 @@ fun selectedChoiceId(state: SettingsUiState, control: SettingsControl): String? 
     SettingsControl.PlayerAppearance -> state.playerAppearance.name
     SettingsControl.DefaultMusicService -> state.defaultMusicServiceBackend.name
     SettingsControl.OnlinePlaybackQuality -> state.playbackQualityPreference.name
+    SettingsControl.AudioEffectMode -> state.audioEffectPreset.name
     SettingsControl.PageLyricsFont -> state.pageLyricsFont.name
     SettingsControl.PageLyricsSize -> state.pageLyricsSize.name
     else -> null
@@ -285,7 +295,9 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
             ),
             unavailableRow(SettingsControl.SleepTimer),
         ))
-        SettingsCategory.SoundEffects -> SettingsPanelContent.Deferred("音效", "当前版本暂不支持")
+        SettingsCategory.SoundEffects -> SettingsPanelContent.Rows(listOf(
+            SettingsRowUiModel(SettingsControl.AudioEffectMode, value = state.audioEffectPreset.label),
+        ))
         SettingsCategory.DownloadsAndStorage -> SettingsPanelContent.Rows(listOf(
             SettingsRowUiModel(
                 SettingsControl.DownloadQuality,

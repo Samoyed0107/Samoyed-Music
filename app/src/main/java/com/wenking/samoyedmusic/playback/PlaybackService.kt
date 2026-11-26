@@ -303,7 +303,8 @@ class PlaybackService : MediaSessionService() {
             registry = remoteMaterializationRegistry,
             explicitlyUnsupportedProtectedVariant = contentResolver::isExplicitlyUnsupportedKgmPlaybackVariant,
         )
-        val servicePlayer = ExoPlayer.Builder(this)
+        val audioEffectPreference = AudioEffectPreferenceOwner.production(this)
+        val servicePlayer = ExoPlayer.Builder(this, AudioEffectRenderersFactory(this, audioEffectPreference.preset))
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
             .also { exoPlayer ->

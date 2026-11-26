@@ -275,6 +275,7 @@ import com.wenking.samoyedmusic.playback.PlaybackQueueDiagnosticSource
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackRecentContext
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
+import com.wenking.samoyedmusic.playback.AudioEffectPreferenceOwner
 import com.wenking.samoyedmusic.playback.PlaybackAudioPreferenceOwner
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreferenceOwner
 import kotlinx.coroutines.launch
@@ -1827,9 +1828,14 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.Settings.route) {
+            val audioEffectPreference = remember(context.applicationContext) {
+                AudioEffectPreferenceOwner.production(context.applicationContext)
+            }
+            val audioEffectPreset by audioEffectPreference.preset.collectAsState()
             SettingsScreen(
-                state = projectedSettingsUiState,
+                state = projectedSettingsUiState.copy(audioEffectPreset = audioEffectPreset),
                 onAction = { action ->
+                    val audioEffectEdit = action.audioEffectPresetEditOrNull()
                     val playbackQualityEdit = action.globalPlaybackQualityPreferenceEditOrNull()
                     val backendPreferenceEdit = action.defaultMusicServiceBackendEditOrNull()
                     val playbackAudioEdit = action.playbackAudioPreferenceEditOrNull(
@@ -1840,6 +1846,7 @@ fun KcpNavHost(
                     val playerAppearanceEdit = action.playerAppearanceEditOrNull(playerAppearanceAvailability)
                     val profileBackgroundEdit = action.profileBackgroundVisibilityEditOrNull(showProfileBackground)
                     when {
+                        audioEffectEdit != null -> audioEffectPreference.setPreset(audioEffectEdit)
                         backendPreferenceEdit != null -> kugouBackendPreferenceOwner.setBackend(backendPreferenceEdit)
                         playbackQualityEdit != null -> playbackQualityPreferenceOwner.setPreference(playbackQualityEdit)
                         playbackAudioEdit != null -> playbackAudioPreferenceOwner.setPlayWithOtherApps(

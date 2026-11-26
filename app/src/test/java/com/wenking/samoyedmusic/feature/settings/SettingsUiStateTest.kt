@@ -382,13 +382,10 @@ class SettingsUiStateTest {
         assertFalse(SettingsControl.entries.any { it.title in setOf("检查更新", "版本与更新", "应用内更新") })
     }
 
-    @Test fun passiveDeferredAndInteractiveRows_haveExplicitStage1Behavior() {
+    @Test fun passiveAndInteractiveRows_haveExplicitBehavior() {
         assertEquals(SettingsControlInteraction.Passive, SettingsControl.DownloadLocation.interaction)
         assertEquals(SettingsControlInteraction.Passive, SettingsControl.Language.interaction)
-        val sound = settingsContentFor(SettingsUiState(), SettingsCategory.SoundEffects)
-            as SettingsPanelContent.Deferred
-        assertEquals("当前版本暂不支持", sound.message)
-        SettingsCategory.entries.filterNot { it == SettingsCategory.SoundEffects }.forEach { category ->
+        SettingsCategory.entries.forEach { category ->
             val rows = (settingsContentFor(SettingsUiState(), category) as SettingsPanelContent.Rows).rows
             rows.filter { it.interaction != SettingsControlInteraction.Passive }.forEach {
                 assertTrue(it.interaction in setOf(

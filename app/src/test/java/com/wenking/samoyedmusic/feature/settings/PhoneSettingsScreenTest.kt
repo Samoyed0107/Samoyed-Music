@@ -14,6 +14,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -22,6 +24,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.wenking.samoyedmusic.playback.AudioEffectPreset
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -47,7 +50,7 @@ class PhoneSettingsScreenTest {
         content.performTouchInput { swipeLeft() }
         compose.waitForIdle()
         assertEquals(SettingsCategory.SoundEffects, state.selectedCategory)
-        compose.onNodeWithText("音效功能将在后续版本提供").assertIsDisplayed()
+        compose.onNodeWithText("音效模式").assertIsDisplayed()
         content.performTouchInput { swipeLeft() }
         compose.waitForIdle()
         assertEquals(SettingsCategory.DownloadsAndStorage, state.selectedCategory)
@@ -73,7 +76,7 @@ class PhoneSettingsScreenTest {
         compose.onNodeWithContentDescription("设置分类：音效").performClick()
         compose.waitForIdle()
         assertEquals(SettingsCategory.SoundEffects, state.selectedCategory)
-        compose.onNodeWithText("音效功能将在后续版本提供").assertIsDisplayed()
+        compose.onNodeWithText("音效模式").assertIsDisplayed()
         compose.onNodeWithContentDescription("设置分类：音效")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true))
 
@@ -158,17 +161,42 @@ class PhoneSettingsScreenTest {
 
     @Test
     @Config(qualifiers = "w393dp-h852dp")
-    fun phoneAudio_rendersTruthfulDeferredStateWithoutFakeControls() {
+    fun phoneAudio_usesSharedSingleChoicePickerAndClosesAfterSelection() {
+        verifyAudioChoice(393.dp, 852.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp")
+    fun padAudio_usesSharedSingleChoicePicker() {
+        verifyAudioChoice(1280.dp, 800.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w740dp-h290dp-land")
+    fun shortLandscapeAudio_canReachLastPreset() {
+        verifyAudioChoice(740.dp, 290.dp)
+    }
+
+    private fun verifyAudioChoice(width: Dp, height: Dp) {
         var state by mutableStateOf(SettingsUiState(selectedCategory = SettingsCategory.SoundEffects))
-        setScreenContent(width = 393.dp, height = 852.dp, stateProvider = { state }) { action ->
-            if (action is SettingsAction.SelectCategory) state = state.copy(selectedCategory = action.category)
+        val selections = mutableListOf<AudioEffectPreset>()
+        setScreenContent(width = width, height = height, stateProvider = { state }) { action ->
+            action.audioEffectPresetEditOrNull()?.let {
+                selections += it
+                state = state.copy(audioEffectPreset = it)
+            }
         }
 
-        compose.onNodeWithText("音效功能将在后续版本提供").assertIsDisplayed()
-        compose.onNodeWithText("当前版本专注基础播放体验（当前版本暂不支持）").assertIsDisplayed()
-        compose.onNodeWithText("均衡器调节").assertDoesNotExist()
-        compose.onNodeWithText("空间全景声").assertDoesNotExist()
-        compose.onNodeWithText("动态低音增强").assertDoesNotExist()
+        compose.onNodeWithText("关闭音效").assertIsDisplayed()
+        compose.onNodeWithText("音效模式").performClick()
+        val vinyl = compose.onNodeWithText("黑胶唱片")
+        vinyl.performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(listOf(AudioEffectPreset.VINYL), selections) }
+        compose.onNodeWithText("黑胶唱片").assertIsDisplayed()
+        compose.onNodeWithText("超重低音").assertDoesNotExist()
+
+        compose.onNodeWithText("音效模式").performClick()
+        compose.onAllNodesWithText("黑胶唱片").filterToOne(SemanticsMatcher.expectValue(SemanticsProperties.Selected, true)).performScrollTo().assertIsDisplayed()
     }
 
     @Test
