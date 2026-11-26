@@ -374,7 +374,8 @@ class SettingsUiStateTest {
 
     @Test fun versionAndMessagesArePassiveWhileGithubOpensExternally() {
         val interactive = setOf(SettingsControl.AccountBinding,
-            SettingsControl.Changelog, SettingsControl.Disclaimer, SettingsControl.ProjectSource)
+            SettingsControl.Changelog, SettingsControl.Disclaimer, SettingsControl.ProjectSource,
+            SettingsControl.PrivacyPolicy)
         interactive.forEach { assertEquals(SettingsControlInteraction.Navigation, it.interaction) }
         assertEquals(SettingsControlInteraction.Passive, SettingsControl.MessageCenter.interaction)
         assertEquals(SettingsControlInteraction.Passive, SettingsControl.VersionInformation.interaction)

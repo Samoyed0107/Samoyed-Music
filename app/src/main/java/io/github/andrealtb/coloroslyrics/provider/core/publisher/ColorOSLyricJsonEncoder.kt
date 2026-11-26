@@ -1,5 +1,6 @@
 /*
  * Copyright 2026 Proify, Tomakino, Andrea-TB
+ * Modified for Samoyed Music; upstream attribution is in THIRD_PARTY_NOTICES.md.
  * Licensed under the Apache License, Version 2.0
  * http://www.apache.org/licenses/LICENSE-2.0
  */

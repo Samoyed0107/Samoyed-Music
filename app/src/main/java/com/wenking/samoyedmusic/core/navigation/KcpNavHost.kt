@@ -1876,14 +1876,19 @@ fun KcpNavHost(
                     when (control) {
                         SettingsControl.AccountBinding -> navController.navigate(AppDestination.SettingsAccount.route)
                         SettingsControl.MessageCenter -> navController.navigate(AppDestination.MessageCenter.route)
-                        SettingsControl.ProjectSource -> {
+                        SettingsControl.ProjectSource, SettingsControl.PrivacyPolicy -> {
+                            val destination = if (control == SettingsControl.PrivacyPolicy) {
+                                "https://github.com/Samoyed0107/Samoyed-Music/blob/main/PRIVACY.md"
+                            } else {
+                                "https://github.com/Samoyed0107/Samoyed-Music"
+                            }
                             runCatching {
                                 context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Samoyed0107/Samoyed-Music"))
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(destination))
                                         .addCategory(Intent.CATEGORY_BROWSABLE),
                                 )
                             }.onFailure {
-                                android.widget.Toast.makeText(context, "无法打开 GitHub，请检查浏览器", android.widget.Toast.LENGTH_SHORT).show()
+                                android.widget.Toast.makeText(context, "无法打开浏览器，请检查网络", android.widget.Toast.LENGTH_SHORT).show()
                             }
                         }
                         else -> control.documentIdOrNull()?.let { documentId ->

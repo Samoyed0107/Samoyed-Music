@@ -1,0 +1,45 @@
+name: Android focused checks
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  focused-checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set up Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-36.1" "build-tools;36.0.0"
+      - name: Compile and run scoped local tests
+        run: |
+          bash ./gradlew --no-daemon :app:compileDebugKotlin :app:testDebugUnitTest \
+            --tests com.wenking.samoyedmusic.feature.account.auth.AuthDomainContractTest.authPersistence_usesNoBackupAtomicFiles_notAutoBackedSharedPreferences \
+            --tests com.wenking.samoyedmusic.feature.account.auth.AuthDomainContractTest.encryptedCredentialStore_failedReplacement_preservesPreviousCompleteEnvelope \
+            --tests com.wenking.samoyedmusic.feature.account.auth.AuthDomainContractTest.corruptOrUndecryptableCredentialEnvelope_failsClosed_withoutClearingRecoverableBlob \
+            --tests com.wenking.samoyedmusic.feature.account.auth.AuthDomainContractTest.logout_isLocal_preservesInstallIdentity_andRejectsStaleValidation \
+            --tests com.wenking.samoyedmusic.feature.account.auth.AuthDomainContractTest.authenticatedDownstreamResponseReturningAfterLogout_isRejectedByGenerationGuard \
+            --tests com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespaceStoreTest \
+            --tests com.wenking.samoyedmusic.feature.recognition.RecognitionCoreTest \
+            --tests com.wenking.samoyedmusic.feature.video.download.data.mediastore.MediaStoreVideoDownloadPublisherTest \
+            --tests com.wenking.samoyedmusic.feature.settings.SettingsUiStateTest \
+            --tests com.wenking.samoyedmusic.feature.settings.SettingsProductionizationContractTest \
+            --tests com.wenking.samoyedmusic.playback.AudioEffectPreferenceOwnerTest
+      - name: Assemble unsigned release candidate
+        run: bash ./gradlew --no-daemon :app:assembleRelease

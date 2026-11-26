@@ -8,4 +8,5 @@
 <full-backup-content>
     <exclude domain="file" path="local_import/" />
     <exclude domain="sharedpref" path="lite_daily_vip_claim.xml" />
+    <exclude domain="sharedpref" path="samoyed_lite_registration_v1.xml" />
 </full-backup-content>

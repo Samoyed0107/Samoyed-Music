@@ -55,6 +55,7 @@ enum class SettingsControl(val title: String, val interaction: SettingsControlIn
     VersionInformation("版本信息", SettingsControlInteraction.Passive),
     Changelog("更新日志", SettingsControlInteraction.Navigation),
     ProjectSource("项目源码（GitHub）", SettingsControlInteraction.Navigation),
+    PrivacyPolicy("隐私政策", SettingsControlInteraction.Navigation),
     Disclaimer("免责声明", SettingsControlInteraction.Navigation),
     SimplifiedPrivacy("简版隐私说明", SettingsControlInteraction.Navigation),
 }
@@ -354,6 +355,7 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
             SettingsRowUiModel(SettingsControl.VersionInformation, value = state.versionName),
             SettingsRowUiModel(SettingsControl.Changelog),
             SettingsRowUiModel(SettingsControl.ProjectSource, value = "GitHub"),
+            SettingsRowUiModel(SettingsControl.PrivacyPolicy),
             SettingsRowUiModel(SettingsControl.Disclaimer),
         ))
     }

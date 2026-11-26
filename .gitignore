@@ -15,3 +15,21 @@
 local.properties
 /.idea/
 /.kotlin/
+
+# Local signing material, private captures and generated packages
+**/build/
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties
+signing.properties
+*.apk
+*.aab
+*.har
+*.pcap
+*.pcapng
+*.log
