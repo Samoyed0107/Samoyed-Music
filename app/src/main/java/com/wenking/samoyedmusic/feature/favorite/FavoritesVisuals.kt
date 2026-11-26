@@ -16,9 +16,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.design.KcpDimensions
+import com.wenking.samoyedmusic.core.design.KcpRaisedBackButton
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.Song
@@ -34,37 +36,68 @@ internal fun FavoritesHeader(
     onCollectionSelected: (FavoriteCollectionSegment) -> Unit,
     onBack: () -> Unit,
 ) {
-    Box(Modifier.fillMaxWidth().height(LibraryDensity.topUtilityHeight)) {
-        LibraryCircleAction(
-            LibraryIconGraphic.Back,
-            "返回我的",
-            onBack,
-            Modifier.align(Alignment.CenterStart),
-            raisedMaterial = true,
-        )
-        LibrarySegmentedControl(
-            FavoriteCollectionSegment.entries,
-            selectedCollection,
-            FavoriteCollectionSegment::label,
-            onCollectionSelected,
-            Modifier.align(Alignment.Center).width(280.dp),
-            raisedMaterial = true,
-        )
-        Row(
-            Modifier.align(Alignment.CenterEnd).heightIn(min = KcpDimensions.minimumTouchTarget),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
+    if (isPhone) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .padding(horizontal = 16.dp, vertical = 2.dp),
         ) {
-            Box(
-                Modifier.size(32.dp).clip(CircleShape)
-                    .background(KcpTheme.colors.glassSubtle.copy(alpha = .7f)),
-                contentAlignment = Alignment.Center,
+            KcpRaisedBackButton(
+                onClick = onBack,
+                contentDescription = "返回我的",
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
+            PadLibrarySegmentedControl(
+                items = FavoriteCollectionSegment.entries,
+                selected = selectedCollection,
+                label = FavoriteCollectionSegment::label,
+                onSelected = onCollectionSelected,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 56.dp),
+                raisedMaterial = true,
+            )
+            Spacer(
+                Modifier
+                    .size(48.dp)
+                    .align(Alignment.CenterEnd),
+            )
+        }
+    } else {
+        Box(Modifier.fillMaxWidth().height(LibraryDensity.topUtilityHeight)) {
+            LibraryCircleAction(
+                LibraryIconGraphic.Back,
+                "返回我的",
+                onBack,
+                Modifier.align(Alignment.CenterStart),
+                raisedMaterial = true,
+            )
+            LibrarySegmentedControl(
+                FavoriteCollectionSegment.entries,
+                selectedCollection,
+                FavoriteCollectionSegment::label,
+                onCollectionSelected,
+                Modifier.align(Alignment.Center).width(280.dp),
+                raisedMaterial = true,
+            )
+            Row(
+                Modifier.align(Alignment.CenterEnd).heightIn(min = KcpDimensions.minimumTouchTarget),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
             ) {
-                LibraryIcon(LibraryIconGraphic.Refresh, KcpTheme.colors.textSecondary, Modifier.size(18.dp))
-            }
-            Column {
-                Text("已同步", style = MaterialTheme.typography.bodyMedium, color = KcpTheme.colors.textSecondary)
-                Text("刚刚", style = MaterialTheme.typography.labelMedium, color = KcpTheme.colors.textSecondary.copy(alpha = .74f))
+                Box(
+                    Modifier.size(32.dp).clip(CircleShape)
+                        .background(KcpTheme.colors.glassSubtle.copy(alpha = .7f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    LibraryIcon(LibraryIconGraphic.Refresh, KcpTheme.colors.textSecondary, Modifier.size(18.dp))
+                }
+                Column {
+                    Text("已同步", style = MaterialTheme.typography.bodyMedium, color = KcpTheme.colors.textSecondary)
+                    Text("刚刚", style = MaterialTheme.typography.labelMedium, color = KcpTheme.colors.textSecondary.copy(alpha = .74f))
+                }
             }
         }
     }

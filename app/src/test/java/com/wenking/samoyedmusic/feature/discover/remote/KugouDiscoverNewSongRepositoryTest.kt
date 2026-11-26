@@ -74,17 +74,26 @@ class KugouDiscoverNewSongRepositoryTest {
         val item = result.value.single()
 
         assertEquals(
-            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "album-audio-100").canonicalId(),
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "100").canonicalId(),
             item.song.id,
         )
         assertEquals("Song A", item.song.title)
         assertEquals("Artist A", item.song.artist)
         assertEquals("Album A", item.song.album)
         assertEquals("HASH-A", item.song.hash)
+        assertEquals("100", item.song.providerAlbumAudioId)
         assertEquals(213_000L, item.song.durationMs)
         assertEquals(AudioQuality.Unknown, item.song.quality)
         assertEquals("https://imge.kugou.com/stdmusic/400/cover.jpg", item.song.artworkUrl)
         assertEquals("2026-09-24", item.releaseLabel)
+    }
+
+    @Test
+    fun parser_doesNotTreatZeroOrOpaqueAlbumAudioIdAsLyricsEvidence() {
+        for (albumAudioId in listOf("0", "opaque-id")) {
+            val result = parser.parse(envelope(row(albumAudioId = albumAudioId))) as RemoteDataResult.Success
+            assertEquals(null, result.value.single().song.providerAlbumAudioId)
+        }
     }
 
     @Test
@@ -130,7 +139,7 @@ class KugouDiscoverNewSongRepositoryTest {
         """{"status":1,"error_code":0,"data":{"total":${if (row == null) 0 else 1},"info":[${row.orEmpty()}]}}"""
 
     private fun row(
-        albumAudioId: String = "album-audio-100",
+        albumAudioId: String = "100",
         title: String = "Song A",
     ): String = """{"album_audio_id":"$albumAudioId","audio_id":"low-level-999","songname":"$title","author_name":"Artist A","authors":[{"author_id":"artist-7","author_name":"Artist A"}],"album_id":"album-3","album_name":"Album A","album_sizable_cover":"http://imge.kugou.com/stdmusic/{size}/cover.jpg","timelength_128":213000,"hash":"HASH-A","publish_date":"2026-09-24"}"""
 }

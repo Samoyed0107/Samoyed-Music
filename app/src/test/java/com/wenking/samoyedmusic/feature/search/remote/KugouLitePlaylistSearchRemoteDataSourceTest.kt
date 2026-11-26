@@ -29,6 +29,18 @@ class KugouLitePlaylistSearchRemoteDataSourceTest {
         ).forEach { assertArtworkAndReadOnlyIdentity(it, null) }
     }
 
+    @Test fun realCustomPlaylistCdnHttpArtworkUpgradesWithoutChangingIdentity() {
+        val path = "/custom/150/20251228/20251228145344492162.jpg"
+        assertArtworkAndReadOnlyIdentity("http://c1.kgimg.com$path", "https://c1.kgimg.com$path")
+        assertArtworkAndReadOnlyIdentity("http://C1.KGIMG.COM:80$path", "https://c1.kgimg.com$path")
+        listOf(
+            "http://c1.kgimg.com.evil.test$path",
+            "http://user@c1.kgimg.com$path",
+            "http://c1.kgimg.com:8080$path",
+            "http://unverified.kgimg.com$path",
+        ).forEach { assertArtworkAndReadOnlyIdentity(it, null) }
+    }
+
     @Test fun verifiedHttpArtworkAllowsDefaultPortAndHostCanonicalization() {
         val path = "/soft/collection/150/20261105/20261105174305581202.jpg"
         val expected = "https://imge.kugou.com/soft/collection/150/20261105/20261105174305581202.jpg"

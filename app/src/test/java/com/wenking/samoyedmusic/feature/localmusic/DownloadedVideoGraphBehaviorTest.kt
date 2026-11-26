@@ -574,6 +574,7 @@ class DownloadedVideoGraphBehaviorTest {
             onVideoShare = {},
             onPlayerPlayQueue = { _, _ -> },
             onCloudPlayQueue = { _, _ -> },
+            onDiscoverPlayQueue = { _, _ -> },
             onCloudQueueNext = {},
             onPlayerQueueNext = {},
             onPlayerPlayQueueEntries = { _, _ -> },

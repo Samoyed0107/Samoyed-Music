@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+import com.wenking.samoyedmusic.R
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -651,6 +654,21 @@ private fun PlayerIconGraphic(
 ) {
     val iconColor = KcpTheme.colors.textPrimary
     val accentColor = KcpTheme.colors.accent
+    if (icon == PlayerIcon.Repeat) {
+        Icon(
+            painter = painterResource(
+                when (playbackMode) {
+                    PlaybackMode.Sequential -> R.drawable.ic_native_sequential
+                    PlaybackMode.SingleRepeat -> R.drawable.ic_native_single_repeat
+                    PlaybackMode.Shuffle -> R.drawable.ic_native_shuffle
+                },
+            ),
+            contentDescription = null,
+            tint = iconColor,
+            modifier = Modifier.size(24.dp),
+        )
+        return
+    }
     Box(
         modifier = Modifier.size(24.dp),
         contentAlignment = Alignment.Center,
@@ -702,21 +720,7 @@ private fun PlayerIconGraphic(
                     drawLine(iconColor, Offset(w * 0.77f, h * 0.24f), Offset(w * 0.77f, h * 0.76f), strokeWidth = 2.2.dp.toPx(), cap = StrokeCap.Round)
                 }
 
-                PlayerIcon.Repeat -> if (playbackMode == PlaybackMode.Shuffle) {
-                    drawLine(iconColor, Offset(w * 0.24f, h * 0.30f), Offset(w * 0.74f, h * 0.70f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.24f, h * 0.70f), Offset(w * 0.74f, h * 0.30f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.74f, h * 0.30f), Offset(w * 0.63f, h * 0.23f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.74f, h * 0.30f), Offset(w * 0.67f, h * 0.41f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.74f, h * 0.70f), Offset(w * 0.63f, h * 0.77f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.74f, h * 0.70f), Offset(w * 0.67f, h * 0.59f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                } else {
-                    drawLine(iconColor, Offset(w * 0.24f, h * 0.34f), Offset(w * 0.73f, h * 0.34f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.73f, h * 0.34f), Offset(w * 0.62f, h * 0.24f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.73f, h * 0.34f), Offset(w * 0.62f, h * 0.44f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.76f, h * 0.66f), Offset(w * 0.27f, h * 0.66f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.27f, h * 0.66f), Offset(w * 0.38f, h * 0.56f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.27f, h * 0.66f), Offset(w * 0.38f, h * 0.76f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                }
+                PlayerIcon.Repeat -> Unit // Drawn with the shared Native resource above.
 
                 PlayerIcon.Queue -> {
                     listOf(0.29f, 0.50f, 0.71f).forEach { y ->
@@ -725,15 +729,6 @@ private fun PlayerIconGraphic(
                     }
                 }
             }
-        }
-
-        if (icon == PlayerIcon.Repeat && playbackMode == PlaybackMode.SingleRepeat) {
-            Text(
-                text = "1",
-                style = MaterialTheme.typography.labelLarge,
-                color = KcpTheme.colors.textPrimary,
-                fontWeight = FontWeight.SemiBold,
-            )
         }
     }
 }

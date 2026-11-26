@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import com.wenking.samoyedmusic.core.model.ArtistRef
@@ -90,13 +91,36 @@ fun PhoneAppleStandardPresentation(
                 .fillMaxSize()
                 .safeDrawingPadding(),
         ) {
-            val contentWidth = min(maxWidth - 48.dp, 345.dp)
-            val artworkDimension = min(maxWidth - 68.dp, 325.dp)
+            val fontScale = LocalDensity.current.fontScale
+            val compactVertical = maxHeight < 760.dp || fontScale >= 1.35f
+            val extremeVertical = maxHeight < 680.dp || fontScale >= 1.8f
+            val sectionGap = when {
+                extremeVertical -> 6.dp
+                compactVertical -> 10.dp
+                else -> 14.dp
+            }
+            val lyricsBottomGap = when {
+                extremeVertical -> 8.dp
+                compactVertical -> 12.dp
+                else -> 18.dp
+            }
+            val bottomPad = if (extremeVertical) 2.dp else 8.dp
+            val reservedNonArtworkHeight = (
+                223f +
+                    sectionGap.value * 3f +
+                    lyricsBottomGap.value +
+                    bottomPad.value +
+                    142f * fontScale +
+                    20f
+                ).dp
+            val maxArtworkByWidth = (maxWidth - 68.dp).coerceAtLeast(88.dp)
+            val maxArtworkByHeight = (maxHeight - reservedNonArtworkHeight).coerceAtLeast(88.dp)
+            val artworkDimension = min(min(maxArtworkByWidth, maxArtworkByHeight), 325.dp)
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(vertical = 4.dp),
+                    .padding(vertical = if (extremeVertical) 2.dp else 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -113,14 +137,14 @@ fun PhoneAppleStandardPresentation(
                     cornerRadius = 20.dp,
                 )
 
-                // 2.3 Bottom Content Section (Track Info + Lyrics + Progress + Transport + Actions)
+                // 2.3 Bottom Content Section (Track Info + Lyrics/Favorite + Progress + Transport + Actions)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // Track Info & Favorite Star
+                    // Track Info (full-width; favorite star moved above progress bar)
                     PhoneAppleTrackInfoRow(
                         song = song,
                         canonicalSong = canonicalSong,
@@ -128,19 +152,37 @@ fun PhoneAppleStandardPresentation(
                         favEnabled = favEnabled,
                         onFavorite = onFavorite,
                         onArtistClick = onArtistClick,
+                        showFavoriteButton = false,
                     )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(sectionGap))
 
-                    // 3-Line Lyric Preview
-                    PhoneAppleLyricsPreview(
-                        lyricsState = lyricsState,
-                        playbackPositionMs = playerState.currentPositionMs,
-                        lyricTypography = lyricTypography,
-                        onLyrics = onLyrics,
-                    )
+                    // 3-Line Lyric Preview + Favorite Star above progress scrubber
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        PhoneAppleLyricsPreview(
+                            lyricsState = lyricsState,
+                            playbackPositionMs = playerState.currentPositionMs,
+                            lyricTypography = lyricTypography,
+                            onLyrics = onLyrics,
+                            compact = extremeVertical,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = 48.dp),
+                        )
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                        PhoneAppleFavoriteButton(
+                            favoriteMembership = membership,
+                            enabled = favEnabled,
+                            onFavorite = {
+                                if (canonicalSong != null) {
+                                    onFavorite(canonicalSong)
+                                }
+                            },
+                            modifier = Modifier.align(Alignment.BottomEnd),
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(lyricsBottomGap))
 
                     // Progress Scrubber
                     PhoneAppleProgressSection(
@@ -148,7 +190,7 @@ fun PhoneAppleStandardPresentation(
                         onSeek = onSeek,
                     )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(sectionGap))
 
                     // Main Playback Controls
                     PhoneApplePlaybackControls(
@@ -158,7 +200,7 @@ fun PhoneAppleStandardPresentation(
                         onNext = onNext,
                     )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(sectionGap))
 
                     // Bottom Action Bar (Repeat + Comment + Queue)
                     PhoneAppleBottomActionsRow(
@@ -169,7 +211,7 @@ fun PhoneAppleStandardPresentation(
                         onQueue = onQueue,
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(bottomPad))
                 }
             }
         }

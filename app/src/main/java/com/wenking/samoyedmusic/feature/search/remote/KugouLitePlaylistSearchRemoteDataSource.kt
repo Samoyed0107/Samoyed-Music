@@ -182,7 +182,7 @@ internal class KugouLitePlaylistSearchAdapter {
     )
 }
 
-/** Intact HTTPS URLs, plus the runtime-verified provider HTTP host upgraded through the shared helper. */
+/** Intact HTTPS URLs, plus runtime-verified provider HTTP hosts upgraded through the shared helper. */
 internal fun safeLitePlaylistArtwork(candidate: String?): String? {
     if (candidate.isNullOrEmpty() ||
         !Regex("(?i)^https?://[^/]").containsMatchIn(candidate) ||
@@ -203,7 +203,7 @@ internal fun safeLitePlaylistArtwork(candidate: String?): String? {
     if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return null
     // Preserve existing HTTPS bytes; safe HTTP upgrades may canonicalize host case and default :80.
     if (parsed.isHttps) return candidate.takeIf { parsed.toString() == it }
-    if (parsed.scheme != "http" || parsed.host != "imge.kugou.com" || parsed.port != 80) return null
+    if (parsed.scheme != "http" || parsed.host !in setOf("imge.kugou.com", "c1.kgimg.com") || parsed.port != 80) return null
     return normalizeKugouImageUrl(candidate)
 }
 

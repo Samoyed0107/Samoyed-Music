@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.player
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -155,6 +156,8 @@ fun StandardPlayerScreen(
                 val availableHeight = maxHeight
                 val layoutMode = playerLayoutMode(availableWidth.value)
                 val isNarrow = layoutMode == PlayerLayoutMode.Stacked
+                val isPortraitPad = configuration.orientation == Configuration.ORIENTATION_PORTRAIT ||
+                    (maxHeight > maxWidth && configuration.orientation != Configuration.ORIENTATION_LANDSCAPE)
                 val isCompactHeight = availableHeight < 720.dp
                 val verticalPadding = if (availableHeight < 640.dp) KcpSpacing.md else KcpSpacing.xl
 
@@ -210,6 +213,7 @@ fun StandardPlayerScreen(
                         StandardPlayerProgress(
                             state = playerState,
                             onSeek = onSeek,
+                            stackedTimeLabels = isPortraitPad,
                             modifier = Modifier.padding(top = KcpSpacing.sm),
                         )
                         Spacer(modifier = Modifier.height(if (isNarrow) KcpSpacing.xs else KcpSpacing.md))

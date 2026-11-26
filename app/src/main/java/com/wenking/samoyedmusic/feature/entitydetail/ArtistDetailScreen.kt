@@ -3,6 +3,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 
@@ -21,6 +24,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.roundToInt
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.shadow
@@ -198,62 +211,93 @@ fun ArtistDetailScreen(
                 } else {
                     videoCatalogGridColumns((maxWidth - phoneChromeInset * 2).coerceAtLeast(0.dp))
                 }
-                val activeListState = tabListStates.getValue(ArtistDetailTab.entries[pagerState.currentPage])
-                val showFloatingBack by remember(activeListState) {
-                    derivedStateOf { activeListState.firstVisibleItemIndex > 0 }
+                // Shared chrome belongs to the vertical screen, never to an individual pager page.
+                // Collapse only the hero on vertical deltas; horizontal deltas remain with the pager.
+                var collapsedFraction by rememberSaveable(detail.id) { mutableFloatStateOf(0f) }
+                var heroHeightPx by remember(detail.id) { mutableIntStateOf(0) }
+                fun consumeHeroDelta(deltaY: Float): Float {
+                    if (heroHeightPx <= 0) return 0f
+                    val previous = collapsedFraction * heroHeightPx
+                    val next = (previous - deltaY).coerceIn(0f, heroHeightPx.toFloat())
+                    collapsedFraction = next / heroHeightPx
+                    return previous - next
                 }
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxSize(),
-                    key = { ArtistDetailTab.entries[it].name },
-                ) { page ->
-                    val pageTab = ArtistDetailTab.entries[page]
-                    val listState = tabListStates.getValue(pageTab)
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else KcpSpacing.xs,
-                            bottom = miniPlayerScrollClearance(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 96.dp),
-                        ),
-                    ) {
-                        if (isPhone) {
-                            item("artist-top-bar") {
-                                ArtistPhoneTopActionBar(
-                                    onBack = onBack,
-                                    onMoreClick = { notice = "暂无更多可用操作" },
-                                    modifier = Modifier.padding(horizontal = phoneChromeInset),
+                val heroDrag = rememberScrollableState { consumeHeroDelta(it) }
+                val heroScroll = remember(detail.id) {
+                    object : NestedScrollConnection {
+                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
+                            if (available.y < 0f) Offset(0f, consumeHeroDelta(available.y)) else Offset.Zero
+
+                        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+                            if (available.y > 0f) Offset(0f, consumeHeroDelta(available.y)) else Offset.Zero
+                    }
+                }
+                Column(
+                    Modifier.fillMaxSize().padding(
+                        top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else KcpSpacing.xs,
+                    ),
+                ) {
+                    // Keep only navigation chrome available on Phone. The artist card itself scrolls away.
+                    if (isPhone) {
+                        ArtistPhoneTopActionBar(
+                            onBack = onBack,
+                            onMoreClick = { notice = "暂无更多可用操作" },
+                            modifier = Modifier.padding(horizontal = phoneChromeInset),
+                        )
+                    }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .scrollable(heroDrag, Orientation.Vertical)
+                            .clipToBounds()
+                            .layout { measurable, constraints ->
+                                val full = measurable.measure(
+                                    constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity),
                                 )
-                            }
-                        }
-                        item("artist-hero-card") {
-                            ArtistHeroIdentityHeader(
-                                detail = detail,
-                                isFavorite = isFavorite,
-                                onFavoriteToggle = onFavoriteToggle,
-                                favoriteStatusLabel = favoriteStatusLabel,
-                                onBack = onBack,
-                                onMoreClick = { notice = "暂无更多可用操作" },
-                                modifier = Modifier.padding(horizontal = phoneChromeInset),
-                                showPhoneTopBar = !isPhone,
-                            )
-                        }
-                        if (notice != null) {
-                            item("artist-notice") {
-                                Box(Modifier.padding(horizontal = phoneChromeInset)) {
-                                    DetailNotice(notice)
+                                val visible = (full.height * (1f - collapsedFraction)).roundToInt()
+                                    .coerceIn(0, constraints.maxHeight)
+                                layout(full.width, visible) {
+                                    full.placeRelative(0, visible - full.height)
                                 }
                             }
+                            .onSizeChanged { heroHeightPx = it.height }
+                            .testTag("artist-shared-hero"),
+                    ) {
+                        ArtistHeroIdentityHeader(
+                            detail = detail,
+                            isFavorite = isFavorite,
+                            onFavoriteToggle = onFavoriteToggle,
+                            favoriteStatusLabel = favoriteStatusLabel,
+                            onBack = onBack,
+                            onMoreClick = { notice = "暂无更多可用操作" },
+                            modifier = Modifier.padding(horizontal = phoneChromeInset),
+                            showPhoneTopBar = false,
+                        )
+                        if (notice != null) {
+                            Box(Modifier.padding(horizontal = phoneChromeInset)) { DetailNotice(notice) }
                         }
-                        item("artist-tabs-bar") {
-                            ArtistDetailTabsBar(
-                                selectedTab = ArtistDetailTab.entries[pagerState.currentPage],
-                                onTabSelected = { target ->
-                                    pagerScope.launch { pagerState.animateScrollToPage(target.ordinal) }
-                                },
-                                modifier = Modifier.padding(horizontal = phoneChromeInset),
-                            )
-                        }
+                    }
+                    ArtistDetailTabsBar(
+                        selectedTab = ArtistDetailTab.entries[pagerState.currentPage],
+                        onTabSelected = { target ->
+                            pagerScope.launch { pagerState.animateScrollToPage(target.ordinal) }
+                        },
+                        modifier = Modifier.padding(horizontal = phoneChromeInset).testTag("artist-shared-tabs"),
+                    )
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.weight(1f).fillMaxWidth().nestedScroll(heroScroll).testTag("artist-content-pager"),
+                        key = { ArtistDetailTab.entries[it].name },
+                    ) { page ->
+                        val pageTab = ArtistDetailTab.entries[page]
+                        val listState = tabListStates.getValue(pageTab)
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                bottom = miniPlayerScrollClearance(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 96.dp),
+                            ),
+                        ) {
                         if (pageTab == ArtistDetailTab.Songs) {
                             item("artist-songs-toolbar") {
                                 Column(Modifier.fillMaxWidth()) {
@@ -513,9 +557,10 @@ fun ArtistDetailScreen(
                             }
                         }
                     }
+                    }
                 }
                 AnimatedVisibility(
-                    visible = showFloatingBack,
+                    visible = !isPhone && collapsedFraction >= 0.999f,
                     enter = fadeIn(tween(150)),
                     exit = fadeOut(tween(150)),
                     modifier = Modifier

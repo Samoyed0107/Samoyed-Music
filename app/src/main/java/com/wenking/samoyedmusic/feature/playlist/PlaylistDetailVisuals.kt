@@ -54,6 +54,7 @@ import com.wenking.samoyedmusic.core.design.ComposePolishRole
 import com.wenking.samoyedmusic.core.design.ComposePolishSurface
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpRadii
+import com.wenking.samoyedmusic.core.design.KcpRaisedBackButton
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
@@ -99,14 +100,29 @@ internal fun PlaylistHeader(
                 .padding(bottom = if (isPhone) 6.dp else KcpSpacing.sm),
         ) {
             // 1. Separate Back Button Strip (G09 Header_Bar 826:5501)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(if (isPhone) 38.dp else 40.dp)
-                    .padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PlaylistBackButton(onClick = onBack)
+            if (isPhone) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    KcpRaisedBackButton(
+                        onClick = onBack,
+                        contentDescription = "返回",
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlaylistBackButton(onClick = onBack)
+                }
             }
 
             Spacer(modifier = Modifier.height(6.dp))

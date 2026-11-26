@@ -23,6 +23,7 @@ enum class LibraryIconGraphic {
     Sort,
     Manage,
     Download,
+    Upload,
     Share,
     Equalizer,
     Refresh,
@@ -74,6 +75,12 @@ fun LibraryIcon(
                 drawLine(tint, Offset(w * .5f, h * .16f), Offset(w * .5f, h * .67f), strokeWidth, StrokeCap.Round)
                 drawLine(tint, Offset(w * .3f, h * .48f), Offset(w * .5f, h * .69f), strokeWidth, StrokeCap.Round)
                 drawLine(tint, Offset(w * .7f, h * .48f), Offset(w * .5f, h * .69f), strokeWidth, StrokeCap.Round)
+                drawLine(tint, Offset(w * .2f, h * .84f), Offset(w * .8f, h * .84f), strokeWidth, StrokeCap.Round)
+            }
+            LibraryIconGraphic.Upload -> {
+                drawLine(tint, Offset(w * .5f, h * .67f), Offset(w * .5f, h * .18f), strokeWidth, StrokeCap.Round)
+                drawLine(tint, Offset(w * .3f, h * .37f), Offset(w * .5f, h * .16f), strokeWidth, StrokeCap.Round)
+                drawLine(tint, Offset(w * .7f, h * .37f), Offset(w * .5f, h * .16f), strokeWidth, StrokeCap.Round)
                 drawLine(tint, Offset(w * .2f, h * .84f), Offset(w * .8f, h * .84f), strokeWidth, StrokeCap.Round)
             }
             LibraryIconGraphic.Share -> {

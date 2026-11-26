@@ -67,6 +67,7 @@ fun PhoneApplePlayerScreen(
         if (effectiveLandscape) {
             // Stage C — PHONE-I: Single Authoritative Landscape Artboard (Figma 1295:6442)
             PhoneAppleLandscapePresentation(
+                surface = surface,
                 playerState = playerState,
                 palette = palette,
                 lyricsState = lyricsState,

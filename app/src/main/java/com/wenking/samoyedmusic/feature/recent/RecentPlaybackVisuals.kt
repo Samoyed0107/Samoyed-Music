@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.core.design.KcpRaisedBackButton
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
@@ -40,19 +41,17 @@ internal fun RecentHeader(
         Box(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
-                .padding(start = 6.dp, end = 16.dp, top = 4.dp, bottom = 2.dp),
+                .heightIn(min = 52.dp)
+                .padding(horizontal = 16.dp, vertical = 2.dp),
         ) {
-            LibraryCircleAction(
-                LibraryIconGraphic.Back,
-                "返回我的",
-                onBack,
-                Modifier.align(Alignment.CenterStart),
-                glass = false,
+            KcpRaisedBackButton(
+                onClick = onBack,
+                contentDescription = "返回我的",
+                modifier = Modifier.align(Alignment.CenterStart),
             )
             Text(
                 "最近播放",
-                Modifier.align(Alignment.Center).padding(horizontal = 44.dp),
+                Modifier.align(Alignment.Center).padding(horizontal = 56.dp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleLarge,

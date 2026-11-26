@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,10 +34,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -46,6 +46,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.R
+import com.wenking.samoyedmusic.core.design.KcpIcon
+import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
@@ -54,6 +57,7 @@ import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
 import com.wenking.samoyedmusic.feature.player.LyricsDisplayCapabilities
 import com.wenking.samoyedmusic.feature.player.LyricsDisplayMode
 import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
+import com.wenking.samoyedmusic.feature.player.PlayerSurface
 import com.wenking.samoyedmusic.feature.player.apple.ApplePalette
 import com.wenking.samoyedmusic.feature.player.broadPlayerDismissGesture
 import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
@@ -92,16 +96,17 @@ fun PhoneAppleLandscapePresentation(
     onDismissPlayer: () -> Unit,
     onMore: (SongOverflowAnchor) -> Unit,
     onArtistClick: (ArtistRef) -> Unit,
-    commentsEnabled: Boolean,
-    onComments: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") commentsEnabled: Boolean,
+    @Suppress("UNUSED_PARAMETER") onComments: () -> Unit,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
-    onRepeat: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onRepeat: () -> Unit,
     onSeek: (Long) -> Unit,
-    onLyricPlay: (Long) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onLyricPlay: (Long) -> Unit,
     onQueue: () -> Unit,
     modifier: Modifier = Modifier,
+    @Suppress("UNUSED_PARAMETER") surface: PlayerSurface = PlayerSurface.ImmersiveLyrics,
 ) {
     val song = playerState.currentPresentation
     val canonicalSong = playerState.currentSong
@@ -124,55 +129,60 @@ fun PhoneAppleLandscapePresentation(
             isLandscape = true,
         )
 
-        // 2. Content Row (Within Safe Insets)
-        BoxWithConstraints(
+        // 2. Interactive Foreground Layer (Within Safe Insets)
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .safeDrawingPadding()
-                .padding(horizontal = 24.dp, vertical = 12.dp),
+                .safeDrawingPadding(),
         ) {
-            val availableHeight = maxHeight
-            val coverDimension = min(288.dp, availableHeight - 16.dp)
-
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(28.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            // 2.1 Main Content Row (Reserves space for top-left Back and top-right More)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 64.dp, end = 20.dp, top = 10.dp, bottom = 10.dp),
             ) {
-                // 2.1 Left Artwork Cover Column
-                Box(
-                    modifier = Modifier
-                        .size(coverDimension),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    PhoneAppleArtworkCover(
-                        song = song,
-                        size = coverDimension,
-                        cornerRadius = 20.dp,
-                    )
-                }
+                val availableHeight = maxHeight
+                val availableWidth = maxWidth
+                val compactHeight = availableHeight < 340.dp
+                val coverDimension = min(
+                    min(288.dp, availableHeight - 16.dp),
+                    availableWidth * 0.36f,
+                ).coerceAtLeast(120.dp)
+                val columnSpacing = if (availableWidth < 600.dp) 20.dp else 28.dp
 
-                // 2.2 Right Content Column (Track Info + Lyrics Preview + Progress + Transport)
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.SpaceBetween,
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(columnSpacing),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Header: Track Info + Navigation Actions (Back / More)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                    // Left Artwork Cover Column
+                    Box(
+                        modifier = Modifier.size(coverDimension),
+                        contentAlignment = Alignment.Center,
                     ) {
+                        PhoneAppleArtworkCover(
+                            song = song,
+                            size = coverDimension,
+                            cornerRadius = 20.dp,
+                        )
+                    }
+
+                    // Right Content Column (Track Info + Lyrics Preview + Progress + Transport)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        // Header: Track Info (reserves trailing space so top-right More never overlaps)
                         Column(
                             modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp),
+                                .fillMaxWidth()
+                                .padding(end = 52.dp),
                         ) {
                             Text(
                                 text = metadataTitleLabel(song?.title),
-                                fontSize = 20.sp,
+                                fontSize = if (compactHeight) 18.sp else 20.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = PhoneAppleTokens.TextPrimary,
                                 maxLines = 1,
@@ -182,7 +192,7 @@ fun PhoneAppleLandscapePresentation(
                             val artistRef = song?.artistRef
                             Text(
                                 text = metadataArtistLabel(song?.artist),
-                                fontSize = 14.sp,
+                                fontSize = if (compactHeight) 13.sp else 14.sp,
                                 fontWeight = FontWeight.Normal,
                                 color = PhoneAppleTokens.TextSecondary,
                                 maxLines = 1,
@@ -197,295 +207,255 @@ fun PhoneAppleLandscapePresentation(
                             )
                         }
 
-                        // Top Action Buttons (Back + More)
+                        // Lyrics Section: 3-line preview with auxiliary "音" / "译" toggle capsule
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            PhoneAppleGlassCircleButton(
-                                onClick = onBack,
-                                contentDescription = "返回",
-                                size = 36.dp,
-                            ) {
-                                Canvas(modifier = Modifier.size(14.dp)) {
-                                    val w = this.size.width
-                                    val h = this.size.height
-                                    val stroke = 2.dp.toPx()
-                                    drawLine(
-                                        color = Color.White.copy(alpha = 0.92f),
-                                        start = Offset(w * 0.65f, h * 0.15f),
-                                        end = Offset(w * 0.35f, h * 0.50f),
-                                        strokeWidth = stroke,
-                                        cap = StrokeCap.Round,
-                                    )
-                                    drawLine(
-                                        color = Color.White.copy(alpha = 0.92f),
-                                        start = Offset(w * 0.35f, h * 0.50f),
-                                        end = Offset(w * 0.65f, h * 0.85f),
-                                        strokeWidth = stroke,
-                                        cap = StrokeCap.Round,
-                                    )
-                                }
+                            Box(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                                PhoneAppleLyricsPreview(
+                                    lyricsState = lyricsState,
+                                    playbackPositionMs = playerState.currentPositionMs,
+                                    lyricTypography = lyricTypography,
+                                    onLyrics = {}, // Stays in single landscape artboard
+                                    compact = compactHeight,
+                                )
                             }
 
-                            PhoneAppleGlassCircleButton(
-                                onClick = { moreAnchor?.let(onMore) },
-                                contentDescription = "更多",
-                                size = 36.dp,
-                                modifier = Modifier.onGloballyPositioned { coordinates ->
-                                    val bounds = coordinates.boundsInWindow()
-                                    moreAnchor = SongOverflowAnchor(
-                                        bounds.left.roundToInt(),
-                                        bounds.top.roundToInt(),
-                                        bounds.right.roundToInt(),
-                                        bounds.bottom.roundToInt(),
-                                    )
-                                },
-                            ) {
-                                Canvas(modifier = Modifier.size(18.dp)) {
-                                    val w = this.size.width
-                                    val h = this.size.height
-                                    val radius = 1.6.dp.toPx()
-                                    listOf(0.25f, 0.50f, 0.75f).forEach { xFraction ->
-                                        drawCircle(
-                                            color = Color.White.copy(alpha = 0.92f),
-                                            radius = radius,
-                                            center = Offset(w * xFraction, h * 0.50f),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Lyrics Section: 3-line preview with auxiliary "音" / "译" toggle capsule
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            PhoneAppleLyricsPreview(
-                                lyricsState = lyricsState,
-                                playbackPositionMs = playerState.currentPositionMs,
-                                lyricTypography = lyricTypography,
-                                onLyrics = {}, // Stays in single landscape artboard
+                            // Auxiliary "音" / "译" capsule
+                            PhoneAppleLyricsControlCapsule(
+                                capabilities = lyricsDisplayCapabilities,
+                                currentMode = lyricsDisplayMode,
+                                onToggle = onToggleLyricsDisplayMode,
                             )
                         }
 
-                        // Auxiliary "音" / "译" capsule
-                        PhoneAppleLyricsControlCapsule(
-                            capabilities = lyricsDisplayCapabilities,
-                            currentMode = lyricsDisplayMode,
-                            onToggle = onToggleLyricsDisplayMode,
+                        // Progress Section (Figma 1295:6453: 32dp height)
+                        PhoneAppleProgressSection(
+                            state = playerState,
+                            onSeek = onSeek,
                         )
-                    }
 
-                    // Progress Section (Figma 1295:6453: 32dp height)
-                    PhoneAppleProgressSection(
-                        state = playerState,
-                        onSeek = onSeek,
-                    )
-
-                    // Integrated Main Playback Transport Bar (Figma 1295:6459: 58dp height)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(58.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        // 1. Star Favorite Button (40dp)
-                        val isFavorite = membership == AccountFavoriteMembership.Favorite
-                        PhoneAppleGlassCircleButton(
-                            onClick = {
-                                if (canonicalSong != null && favEnabled) {
-                                    onFavorite(canonicalSong)
-                                }
-                            },
-                            contentDescription = if (isFavorite) "取消收藏" else "收藏",
-                            size = 40.dp,
+                        // Integrated Main Playback Transport Bar (Figma 1295:6459: 58dp height)
+                        val transportHeight = if (compactHeight) 48.dp else 58.dp
+                        val sideButtonSize = if (compactHeight) 36.dp else 40.dp
+                        val skipButtonSize = if (compactHeight) 40.dp else 44.dp
+                        val playPauseSize = if (compactHeight) 48.dp else 58.dp
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(transportHeight),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Canvas(modifier = Modifier.size(18.dp)) {
-                                val w = this.size.width
-                                val h = this.size.height
-                                val starPath = Path().apply {
-                                    val cx = w / 2f
-                                    val cy = h / 2f
-                                    val outerRadius = w * 0.44f
-                                    val innerRadius = outerRadius * 0.42f
-                                    for (i in 0 until 10) {
-                                        val angle = (i * 36 - 90) * (Math.PI / 180.0)
-                                        val r = if (i % 2 == 0) outerRadius else innerRadius
-                                        val x = cx + (r * Math.cos(angle)).toFloat()
-                                        val y = cy + (r * Math.sin(angle)).toFloat()
-                                        if (i == 0) moveTo(x, y) else lineTo(x, y)
+                            // 1. Star Favorite Button
+                            PhoneAppleFavoriteButton(
+                                favoriteMembership = membership,
+                                enabled = favEnabled,
+                                onFavorite = {
+                                    if (canonicalSong != null) {
+                                        onFavorite(canonicalSong)
                                     }
-                                    close()
-                                }
-
-                                if (isFavorite) {
-                                    drawPath(path = starPath, color = PhoneAppleTokens.AccentGold)
-                                } else {
-                                    drawPath(
-                                        path = starPath,
-                                        color = Color.White.copy(alpha = 0.90f),
-                                        style = Stroke(width = 1.5.dp.toPx(), join = StrokeJoin.Round),
-                                    )
-                                }
-                            }
-                        }
-
-                        // 2. Previous Button (44dp)
-                        IconButton(
-                            onClick = onPrevious,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .semantics {
-                                    contentDescription = "上一首"
-                                    role = Role.Button
                                 },
-                        ) {
-                            Canvas(modifier = Modifier.size(26.dp)) {
-                                val w = this.size.width
-                                val h = this.size.height
-                                val color = Color.White.copy(alpha = 0.88f)
-                                val stroke = 1.5.dp.toPx()
+                                size = sideButtonSize,
+                            )
 
-                                drawLine(
-                                    color = color,
-                                    start = Offset(w * 0.15f, h * 0.18f),
-                                    end = Offset(w * 0.15f, h * 0.82f),
-                                    strokeWidth = stroke * 1.8f,
-                                    cap = StrokeCap.Round,
-                                )
-
-                                val path = Path().apply {
-                                    moveTo(w * 0.55f, h * 0.18f)
-                                    lineTo(w * 0.18f, h * 0.50f)
-                                    lineTo(w * 0.55f, h * 0.82f)
-                                    close()
-                                    moveTo(w * 0.90f, h * 0.18f)
-                                    lineTo(w * 0.55f, h * 0.50f)
-                                    lineTo(w * 0.90f, h * 0.82f)
-                                    close()
-                                }
-                                drawPath(path = path, color = color)
-                            }
-                        }
-
-                        // 3. Play / Pause Button (58dp Prominent)
-                        Surface(
-                            onClick = onPlayPause,
-                            shape = CircleShape,
-                            color = Color.Transparent,
-                            modifier = Modifier
-                                .size(58.dp)
-                                .semantics {
-                                    contentDescription = if (playerState.isPlaying) "暂停" else "播放"
-                                    role = Role.Button
-                                },
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.fillMaxSize(),
+                            // 2. Previous Button
+                            IconButton(
+                                onClick = onPrevious,
+                                modifier = Modifier
+                                    .size(skipButtonSize)
+                                    .semantics {
+                                        contentDescription = "上一首"
+                                        role = Role.Button
+                                    },
                             ) {
-                                Canvas(modifier = Modifier.size(36.dp)) {
+                                Canvas(modifier = Modifier.size(if (compactHeight) 22.dp else 26.dp)) {
                                     val w = this.size.width
                                     val h = this.size.height
+                                    val color = Color.White.copy(alpha = 0.88f)
+                                    val stroke = 1.5.dp.toPx()
 
-                                    if (playerState.isPlaying) {
-                                        val barWidth = 7.dp.toPx()
-                                        val barHeight = 28.dp.toPx()
-                                        val barCorner = CornerRadius(3.5.dp.toPx(), 3.5.dp.toPx())
-                                        val spacing = 8.dp.toPx()
-                                        val totalWidth = barWidth * 2 + spacing
-                                        val startX = (w - totalWidth) / 2f
-                                        val startY = (h - barHeight) / 2f
+                                    drawLine(
+                                        color = color,
+                                        start = Offset(w * 0.15f, h * 0.18f),
+                                        end = Offset(w * 0.15f, h * 0.82f),
+                                        strokeWidth = stroke * 1.8f,
+                                        cap = StrokeCap.Round,
+                                    )
 
-                                        drawRoundRect(
-                                            color = Color.White,
-                                            topLeft = Offset(startX, startY),
-                                            size = Size(barWidth, barHeight),
-                                            cornerRadius = barCorner,
-                                        )
-                                        drawRoundRect(
-                                            color = Color.White,
-                                            topLeft = Offset(startX + barWidth + spacing, startY),
-                                            size = Size(barWidth, barHeight),
-                                            cornerRadius = barCorner,
-                                        )
-                                    } else {
-                                        val playPath = Path().apply {
-                                            val padX = w * 0.20f
-                                            val padY = h * 0.15f
-                                            moveTo(padX, padY)
-                                            lineTo(w * 0.88f, h * 0.50f)
-                                            lineTo(padX, h - padY)
-                                            close()
+                                    val path = Path().apply {
+                                        moveTo(w * 0.55f, h * 0.18f)
+                                        lineTo(w * 0.18f, h * 0.50f)
+                                        lineTo(w * 0.55f, h * 0.82f)
+                                        close()
+                                        moveTo(w * 0.90f, h * 0.18f)
+                                        lineTo(w * 0.55f, h * 0.50f)
+                                        lineTo(w * 0.90f, h * 0.82f)
+                                        close()
+                                    }
+                                    drawPath(path = path, color = color)
+                                }
+                            }
+
+                            // 3. Play / Pause Button
+                            Surface(
+                                onClick = onPlayPause,
+                                shape = CircleShape,
+                                color = Color.Transparent,
+                                modifier = Modifier
+                                    .size(playPauseSize)
+                                    .semantics {
+                                        contentDescription = if (playerState.isPlaying) "暂停" else "播放"
+                                        role = Role.Button
+                                    },
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.fillMaxSize(),
+                                ) {
+                                    Canvas(modifier = Modifier.size(if (compactHeight) 30.dp else 36.dp)) {
+                                        val w = this.size.width
+                                        val h = this.size.height
+
+                                        if (playerState.isPlaying) {
+                                            val barWidth = (if (compactHeight) 6.dp else 7.dp).toPx()
+                                            val barHeight = (if (compactHeight) 24.dp else 28.dp).toPx()
+                                            val barCorner = CornerRadius(barWidth / 2f, barWidth / 2f)
+                                            val spacing = (if (compactHeight) 7.dp else 8.dp).toPx()
+                                            val totalWidth = barWidth * 2 + spacing
+                                            val startX = (w - totalWidth) / 2f
+                                            val startY = (h - barHeight) / 2f
+
+                                            drawRoundRect(
+                                                color = Color.White,
+                                                topLeft = Offset(startX, startY),
+                                                size = Size(barWidth, barHeight),
+                                                cornerRadius = barCorner,
+                                            )
+                                            drawRoundRect(
+                                                color = Color.White,
+                                                topLeft = Offset(startX + barWidth + spacing, startY),
+                                                size = Size(barWidth, barHeight),
+                                                cornerRadius = barCorner,
+                                            )
+                                        } else {
+                                            val playPath = Path().apply {
+                                                val padX = w * 0.20f
+                                                val padY = h * 0.15f
+                                                moveTo(padX, padY)
+                                                lineTo(w * 0.88f, h * 0.50f)
+                                                lineTo(padX, h - padY)
+                                                close()
+                                            }
+                                            drawPath(path = playPath, color = Color.White)
                                         }
-                                        drawPath(path = playPath, color = Color.White)
                                     }
                                 }
                             }
-                        }
 
-                        // 4. Next Button (44dp)
-                        IconButton(
-                            onClick = onNext,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .semantics {
-                                    contentDescription = "下一首"
-                                    role = Role.Button
-                                },
-                        ) {
-                            Canvas(modifier = Modifier.size(26.dp)) {
-                                val w = this.size.width
-                                val h = this.size.height
-                                val color = Color.White.copy(alpha = 0.88f)
-                                val stroke = 1.5.dp.toPx()
+                            // 4. Next Button
+                            IconButton(
+                                onClick = onNext,
+                                modifier = Modifier
+                                    .size(skipButtonSize)
+                                    .semantics {
+                                        contentDescription = "下一首"
+                                        role = Role.Button
+                                    },
+                            ) {
+                                Canvas(modifier = Modifier.size(if (compactHeight) 22.dp else 26.dp)) {
+                                    val w = this.size.width
+                                    val h = this.size.height
+                                    val color = Color.White.copy(alpha = 0.88f)
+                                    val stroke = 1.5.dp.toPx()
 
-                                drawLine(
-                                    color = color,
-                                    start = Offset(w * 0.85f, h * 0.18f),
-                                    end = Offset(w * 0.85f, h * 0.82f),
-                                    strokeWidth = stroke * 1.8f,
-                                    cap = StrokeCap.Round,
-                                )
+                                    drawLine(
+                                        color = color,
+                                        start = Offset(w * 0.85f, h * 0.18f),
+                                        end = Offset(w * 0.85f, h * 0.82f),
+                                        strokeWidth = stroke * 1.8f,
+                                        cap = StrokeCap.Round,
+                                    )
 
-                                val path = Path().apply {
-                                    moveTo(w * 0.45f, h * 0.18f)
-                                    lineTo(w * 0.82f, h * 0.50f)
-                                    lineTo(w * 0.45f, h * 0.82f)
-                                    close()
-                                    moveTo(w * 0.10f, h * 0.18f)
-                                    lineTo(w * 0.45f, h * 0.50f)
-                                    lineTo(w * 0.10f, h * 0.82f)
-                                    close()
+                                    val path = Path().apply {
+                                        moveTo(w * 0.45f, h * 0.18f)
+                                        lineTo(w * 0.82f, h * 0.50f)
+                                        lineTo(w * 0.45f, h * 0.82f)
+                                        close()
+                                        moveTo(w * 0.10f, h * 0.18f)
+                                        lineTo(w * 0.45f, h * 0.50f)
+                                        lineTo(w * 0.10f, h * 0.82f)
+                                        close()
+                                    }
+                                    drawPath(path = path, color = color)
                                 }
-                                drawPath(path = path, color = color)
                             }
-                        }
 
-                        // 5. Queue Button (40dp)
-                        PhoneAppleGlassCircleButton(
-                            onClick = onQueue,
-                            contentDescription = "播放队列",
-                            size = 40.dp,
-                        ) {
-                            Canvas(modifier = Modifier.size(18.dp)) {
-                                val w = this.size.width
-                                val h = this.size.height
-                                val color = Color.White.copy(alpha = 0.80f)
-                                val stroke = 2.dp.toPx()
+                            // 5. Queue Button
+                            PhoneAppleGlassCircleButton(
+                                onClick = onQueue,
+                                contentDescription = "播放队列",
+                                size = sideButtonSize,
+                            ) {
+                                Canvas(modifier = Modifier.size(if (compactHeight) 16.dp else 18.dp)) {
+                                    val w = this.size.width
+                                    val h = this.size.height
+                                    val color = Color.White.copy(alpha = 0.80f)
+                                    val stroke = 2.dp.toPx()
 
-                                drawLine(color, Offset(w * 0.20f, h * 0.28f), Offset(w * 0.80f, h * 0.28f), stroke, StrokeCap.Round)
-                                drawLine(color, Offset(w * 0.20f, h * 0.50f), Offset(w * 0.80f, h * 0.50f), stroke, StrokeCap.Round)
-                                drawLine(color, Offset(w * 0.20f, h * 0.72f), Offset(w * 0.60f, h * 0.72f), stroke, StrokeCap.Round)
+                                    drawLine(color, Offset(w * 0.20f, h * 0.28f), Offset(w * 0.80f, h * 0.28f), stroke, StrokeCap.Round)
+                                    drawLine(color, Offset(w * 0.20f, h * 0.50f), Offset(w * 0.80f, h * 0.50f), stroke, StrokeCap.Round)
+                                    drawLine(color, Offset(w * 0.20f, h * 0.72f), Offset(w * 0.60f, h * 0.72f), stroke, StrokeCap.Round)
+                                }
                             }
                         }
                     }
+                }
+            }
+
+            // 2.2 Independent Top-Level Chrome Row (Top-left Back + Top-right More, shared center Y)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PhoneAppleGlassCircleButton(
+                    onClick = onBack,
+                    contentDescription = "返回",
+                    size = 40.dp,
+                ) {
+                    KcpIcon(
+                        graphic = KcpIconGraphic.Back,
+                        tint = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+
+                PhoneAppleGlassCircleButton(
+                    onClick = { moreAnchor?.let(onMore) },
+                    contentDescription = "更多",
+                    size = 40.dp,
+                    modifier = Modifier.onGloballyPositioned { coordinates ->
+                        val bounds = coordinates.boundsInWindow()
+                        moreAnchor = SongOverflowAnchor(
+                            bounds.left.roundToInt(),
+                            bounds.top.roundToInt(),
+                            bounds.right.roundToInt(),
+                            bounds.bottom.roundToInt(),
+                        )
+                    },
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_native_more),
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
         }

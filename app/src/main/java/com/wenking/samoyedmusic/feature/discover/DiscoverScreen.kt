@@ -226,7 +226,9 @@ fun DiscoverScreen(
                     ),
                 ),
             ) {
-                item(key = "discover-header") { DiscoverHeader() }
+                item(key = "discover-header") {
+                    DiscoverHeader()
+                }
                 item(key = "discover-header-gap") {
                     Spacer(modifier = Modifier.height(DiscoverDensity.HeaderToHeroGap))
                 }
@@ -308,23 +310,25 @@ private fun DiscoverAmbientBackground() {
 
 @Composable
 private fun DiscoverHeader() {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = "下午好",
-            style = MaterialTheme.typography.headlineMedium,
-            fontSize = 26.sp,
-            lineHeight = 32.sp,
-            color = Color(0xFF111827),
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            text = "今天想听点什么？",
-            style = MaterialTheme.typography.titleMedium,
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
-            color = Color(0xFF64748B),
-            fontWeight = FontWeight.Normal,
-        )
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = "下午好",
+                style = MaterialTheme.typography.headlineMedium,
+                fontSize = 26.sp,
+                lineHeight = 32.sp,
+                color = Color(0xFF111827),
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "今天想听点什么？",
+                style = MaterialTheme.typography.titleMedium,
+                fontSize = 13.sp,
+                lineHeight = 17.sp,
+                color = Color(0xFF64748B),
+                fontWeight = FontWeight.Normal,
+            )
+        }
     }
 }
 

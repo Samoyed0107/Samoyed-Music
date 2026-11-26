@@ -488,6 +488,52 @@ class RemoteSourceOpenRecoveryTest {
 
 
     @Test
+    fun acceptedHeaderEofDeliveryCannotActAfterSelectingAnotherOccurrenceOrLeavingTheQueue() = runBlocking {
+        for (departure in listOf("select", "remove", "clear")) {
+            Harness().use { h ->
+                val registry = DeferredRemoteMediaSourceRegistry()
+                val engine = RecoveryEngine().apply { deferTimelineUpdates = true }
+                val coordinator = ServicePlaybackCoordinator(
+                    engine = engine,
+                    remoteSourceStateMachine = h.owner,
+                    remoteMaterializationRegistry = registry,
+                )
+                try {
+                    assertTrue(coordinator.replaceQueue(listOf(liteEntry("current"), liteEntry("next")), 0, true))
+                    val (current, next) = coordinator.snapshot.queueEntries
+                    val id = current.occurrenceId
+                    h.repository.calls[0].result.complete(guardedSuccess("before"))
+                    yield()
+                    registry.reportSourceOpenFailure(
+                        RemoteSourceOpenFailureEvent(
+                            RemoteSourceOpenAttemptContext(id, 1L, 0L),
+                            RemoteSourceOpenFailureKind.PRE_RESPONSE_HEADER_EOF,
+                        ),
+                    )
+                    h.repository.calls[1].result.complete(guardedSuccess("late"))
+                    yield()
+                    assertEquals(1, engine.pendingTimelineUpdates.size)
+                    assertFalse(coordinator.snapshot.qualitySwitchAvailable)
+                    assertFalse(coordinator.requestPlaybackQuality(id, AudioQuality.HighQuality))
+                    assertTrue(when (departure) {
+                        "select" -> coordinator.playOccurrence(next.occurrenceId)
+                        "remove" -> coordinator.removeOccurrence(id)
+                        else -> coordinator.clearQueue()
+                    })
+                    val prepareCalls = engine.prepareCallCount
+                    engine.pendingTimelineUpdates.removeAt(0).invoke()
+                    val expected = next.occurrenceId.takeUnless { departure == "clear" }
+                    assertEquals(expected, coordinator.snapshot.currentOccurrence?.occurrenceId)
+                    assertEquals(null, registry.acceptedSourceAttemptIdFor(id))
+                    assertEquals(prepareCalls, engine.prepareCallCount)
+                } finally {
+                    coordinator.release()
+                }
+            }
+        }
+    }
+
+    @Test
     fun sourceOpenFailureIsMarshaledToEngineApplicationThreadBeforePlayerAccess() = runBlocking {
         Harness().use { h ->
             val entry = liteEntry("thread-handoff")
@@ -791,6 +837,8 @@ class RemoteSourceOpenRecoveryTest {
         var applicationDispatchCount = 0
             private set
         var deferApplicationDispatch = false
+        var deferTimelineUpdates = false
+        val pendingTimelineUpdates = mutableListOf<() -> Unit>()
         private val pendingApplicationActions = mutableListOf<() -> Unit>()
         val pendingApplicationActionCount: Int
             get() = pendingApplicationActions.size
@@ -835,6 +883,8 @@ class RemoteSourceOpenRecoveryTest {
             observer?.invoke()
         }
 
+        override fun applyPlayWhenReady(playWhenReady: Boolean) = setPlayIntent(playWhenReady)
+
         fun setPlayIntent(playWhenReady: Boolean) {
             playIntent = playWhenReady
             observer?.invoke()
@@ -846,6 +896,9 @@ class RemoteSourceOpenRecoveryTest {
         }
 
         override fun setObserver(observer: (() -> Unit)?) { this.observer = observer }
+        override fun afterTimelineUpdate(action: () -> Unit) {
+            if (deferTimelineUpdates) pendingTimelineUpdates += action else action()
+        }
         override fun executeOnApplicationThread(action: () -> Unit) {
             applicationDispatchCount += 1
             if (deferApplicationDispatch) {
@@ -871,7 +924,7 @@ class RemoteSourceOpenRecoveryTest {
             }
         }
         fun simulateLateSourceFailure() {
-            playIntent = false
+            error = PlaybackError.EngineFailure("Late failure from the replaced source")
             observer?.invoke()
         }
 

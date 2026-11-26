@@ -66,6 +66,7 @@ import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.design.ComposePolishRole
 import com.wenking.samoyedmusic.core.design.ComposePolishSurface
+import com.wenking.samoyedmusic.core.design.KcpRaisedBackButton
 import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
 import com.wenking.samoyedmusic.core.design.SoftRaisedBox
@@ -126,68 +127,92 @@ internal fun PadFavoritesHeader(
     modifier: Modifier = Modifier,
 ) {
     val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
-    val headerHeight = if (isPhone) 44.dp else 56.dp
-    val hPadding = if (isPhone) 16.dp else 24.dp
-    val backSize = if (isPhone) 36.dp else 44.dp
-    val iconSize = if (isPhone) 18.dp else 20.dp
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (isPhone) {
-                    Modifier
-                        .heightIn(min = headerHeight)
-                        .padding(start = hPadding, end = hPadding, top = 4.dp, bottom = 2.dp)
-                } else {
-                    Modifier
-                        .height(headerHeight)
-                        .padding(horizontal = hPadding)
-                },
-            ),
-    ) {
-        // Left: Circular Back Button with 3.0 soft porcelain relief
-        val backInteraction = remember { MutableInteractionSource() }
-        SoftRaisedBox(
-            shape = CircleShape,
-            level = SoftMaterialLevel.ControlCircle,
-            interactionSource = backInteraction,
-            modifier = Modifier
-                .size(backSize)
-                .align(Alignment.CenterStart)
-                .clickable(
-                    interactionSource = backInteraction,
-                    indication = LocalIndication.current,
-                    role = Role.Button,
-                    onClick = onBack,
-                )
-                .semantics { contentDescription = "返回" },
-            contentAlignment = Alignment.Center,
+    if (isPhone) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .padding(horizontal = 16.dp, vertical = 2.dp),
         ) {
-            LibraryIcon(
-                graphic = LibraryIconGraphic.Back,
-                tint = Color(0xFF111827),
-                modifier = Modifier.size(iconSize),
+            KcpRaisedBackButton(
+                onClick = onBack,
+                contentDescription = "返回",
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
+
+            PadLibrarySegmentedControl(
+                items = FavoriteCollectionSegment.entries,
+                selected = selectedCollection,
+                label = FavoriteCollectionSegment::label,
+                onSelected = onCollectionSelected,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 56.dp),
+                raisedMaterial = true,
+            )
+
+            // Right: Right_Spacer
+            Spacer(
+                modifier = Modifier
+                    .size(48.dp)
+                    .align(Alignment.CenterEnd),
             )
         }
+    } else {
+        val headerHeight = 56.dp
+        val hPadding = 24.dp
+        val backSize = 44.dp
+        val iconSize = 20.dp
 
-        PadLibrarySegmentedControl(
-            items = FavoriteCollectionSegment.entries,
-            selected = selectedCollection,
-            label = FavoriteCollectionSegment::label,
-            onSelected = onCollectionSelected,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .padding(horizontal = backSize + 8.dp),
-            raisedMaterial = true,
-        )
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(headerHeight)
+                .padding(horizontal = hPadding),
+        ) {
+            // Left: Circular Back Button with 3.0 soft porcelain relief
+            val backInteraction = remember { MutableInteractionSource() }
+            SoftRaisedBox(
+                shape = CircleShape,
+                level = SoftMaterialLevel.ControlCircle,
+                interactionSource = backInteraction,
+                modifier = Modifier
+                    .size(backSize)
+                    .align(Alignment.CenterStart)
+                    .clickable(
+                        interactionSource = backInteraction,
+                        indication = LocalIndication.current,
+                        role = Role.Button,
+                        onClick = onBack,
+                    )
+                    .semantics { contentDescription = "返回" },
+                contentAlignment = Alignment.Center,
+            ) {
+                LibraryIcon(
+                    graphic = LibraryIconGraphic.Back,
+                    tint = Color(0xFF111827),
+                    modifier = Modifier.size(iconSize),
+                )
+            }
 
-        // Right: Right_Spacer
-        Spacer(
-            modifier = Modifier
-                .size(backSize)
-                .align(Alignment.CenterEnd),
-        )
+            PadLibrarySegmentedControl(
+                items = FavoriteCollectionSegment.entries,
+                selected = selectedCollection,
+                label = FavoriteCollectionSegment::label,
+                onSelected = onCollectionSelected,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = backSize + 8.dp),
+                raisedMaterial = true,
+            )
+
+            // Right: Right_Spacer
+            Spacer(
+                modifier = Modifier
+                    .size(backSize)
+                    .align(Alignment.CenterEnd),
+            )
+        }
     }
 }
 
@@ -304,21 +329,13 @@ internal fun AlbumGridCard(
     artworkUrl: String?,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    useSettingsGroupSurface: Boolean = false,
 ) {
     var artworkLoaded by remember(artworkUrl) { mutableStateOf(false) }
     val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
     val cardRadius = if (isPhone) 12.dp else 16.dp
     val artRadius = if (isPhone) 9.dp else 12.dp
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(cardRadius))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = RoundedCornerShape(cardRadius),
-        colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.85f)),
-        border = BorderStroke(1.dp, Color(0xFFE0EBF5).copy(alpha = 0.9f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-    ) {
+    val cardContent: @Composable () -> Unit = {
         Column(
             modifier = Modifier.padding(if (isPhone) 10.dp else 12.dp),
             verticalArrangement = Arrangement.spacedBy(if (isPhone) 8.dp else 10.dp),
@@ -366,6 +383,42 @@ internal fun AlbumGridCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+    if (useSettingsGroupSurface) {
+        val interactionSource = remember { MutableInteractionSource() }
+        ComposePolishSurface(
+            role = ComposePolishRole.SettingsGroup,
+            interactionSource = interactionSource,
+            modifier = modifier
+                .fillMaxWidth()
+                .then(
+                    if (onClick != null) {
+                        Modifier.clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.Button,
+                            onClick = onClick,
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
+            cardContent()
+        }
+    } else {
+        Card(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(cardRadius))
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            shape = RoundedCornerShape(cardRadius),
+            colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.85f)),
+            border = BorderStroke(1.dp, Color(0xFFE0EBF5).copy(alpha = 0.9f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        ) {
+            cardContent()
         }
     }
 }

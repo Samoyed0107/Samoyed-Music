@@ -3,11 +3,14 @@ package com.wenking.samoyedmusic.feature.player
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -16,21 +19,31 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.R
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
+import com.wenking.samoyedmusic.feature.player.phone.apple.PhoneAppleGlassCircleButton
 import kotlin.math.abs
 
 /**
@@ -93,62 +106,178 @@ internal fun AnchoredLyricRow(
     lineStartMs: Long,
     onCandidateActivated: () -> Unit,
     accentColor: Color,
-    contentColor: Color,
+    appleGlass: Boolean = false,
     minimumHeight: Dp = 48.dp,
     compact: Boolean = false,
+    trailingOnlyCandidateRail: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
+    val density = LocalDensity.current
+    val fontScale = density.fontScale
+    val timestampStyle = remember {
+        TextStyle(
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+    val textMeasurer = rememberTextMeasurer()
+    val measuredTimestampDp = remember(fontScale, density.density, textMeasurer) {
+        with(density) {
+            textMeasurer.measure("59:59", style = timestampStyle).size.width.toDp()
+        }
+    }
+    val railGap = 8.dp
+    val trailingRailWidth = if (trailingOnlyCandidateRail) {
+        maxOf(54.dp, maxOf(38.dp, measuredTimestampDp) + railGap + 4.dp)
+    } else {
+        0.dp
+    }
+    val effectiveMinHeight = if (trailingOnlyCandidateRail) {
+        maxOf(minimumHeight, 42.dp + (18f * fontScale).dp)
+    } else {
+        minimumHeight
+    }
     val gutter = if (compact) 52.dp else 68.dp
-    Box(modifier = modifier.fillMaxWidth().heightIn(min = minimumHeight)) {
+
+    Box(modifier = modifier.fillMaxWidth().heightIn(min = effectiveMinHeight)) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = gutter),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (trailingOnlyCandidateRail) {
+                        Modifier.padding(start = 0.dp, end = trailingRailWidth)
+                    } else {
+                        Modifier.padding(horizontal = gutter)
+                    },
+                ),
         ) {
             content()
         }
         if (isCandidate) {
-            Canvas(Modifier.matchParentSize()) {
-                val y = size.height / 2f
-                val side = gutter.toPx()
-                val lineStart = 46.dp.toPx()
-                val lineEnd = (side - 7.dp.toPx()).coerceAtLeast(lineStart)
-                val rightStart = size.width - side + 7.dp.toPx()
-                val rightEnd = size.width - 43.dp.toPx()
-                val tone = accentColor.copy(alpha = .42f)
-                if (lineEnd > lineStart) {
-                    drawLine(tone, Offset(lineStart, y), Offset(lineEnd, y), 1.dp.toPx(), StrokeCap.Round)
+            if (trailingOnlyCandidateRail) {
+                Canvas(Modifier.matchParentSize()) {
+                    val railLeft = size.width - trailingRailWidth.toPx()
+                    val hairlineX = (railLeft + 2.dp.toPx()).coerceIn(0f, size.width)
+                    drawLine(
+                        color = accentColor.copy(alpha = 0.36f),
+                        start = Offset(hairlineX, size.height * 0.22f),
+                        end = Offset(hairlineX, size.height * 0.78f),
+                        strokeWidth = 1.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
                 }
-                if (rightEnd > rightStart) {
-                    drawLine(tone, Offset(rightStart, y), Offset(rightEnd, y), 1.dp.toPx(), StrokeCap.Round)
-                }
-            }
-            Row(
-                modifier = Modifier.matchParentSize(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = formatPlayerTime(lineStartMs),
-                    color = accentColor,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Start,
-                    maxLines = 1,
-                    modifier = Modifier.width(gutter),
-                )
-                Surface(
-                    onClick = onCandidateActivated,
-                    shape = CircleShape,
-                    color = contentColor.copy(alpha = .13f),
-                    shadowElevation = 1.dp,
-                    modifier = Modifier.size(38.dp).semantics {
-                        contentDescription = "从 ${formatPlayerTime(lineStartMs)} 播放"
-                    },
+                Box(
+                    modifier = Modifier.matchParentSize(),
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text("▶", color = accentColor, fontSize = 15.sp)
+                    Column(
+                        modifier = Modifier.width(trailingRailWidth - railGap),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                    ) {
+                        Text(
+                            text = formatPlayerTime(lineStartMs),
+                            color = accentColor,
+                            style = timestampStyle,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        AnchoredCandidatePlayButton(
+                            lineStartMs = lineStartMs,
+                            onCandidateActivated = onCandidateActivated,
+                            accentColor = accentColor,
+                            appleGlass = appleGlass,
+                        )
                     }
                 }
+            } else {
+                Canvas(Modifier.matchParentSize()) {
+                    val y = size.height / 2f
+                    val side = gutter.toPx()
+                    val lineStart = 46.dp.toPx()
+                    val lineEnd = (side - 7.dp.toPx()).coerceAtLeast(lineStart)
+                    val rightStart = size.width - side + 7.dp.toPx()
+                    val rightEnd = size.width - 43.dp.toPx()
+                    val tone = accentColor.copy(alpha = .42f)
+                    if (lineEnd > lineStart) {
+                        drawLine(tone, Offset(lineStart, y), Offset(lineEnd, y), 1.dp.toPx(), StrokeCap.Round)
+                    }
+                    if (rightEnd > rightStart) {
+                        drawLine(tone, Offset(rightStart, y), Offset(rightEnd, y), 1.dp.toPx(), StrokeCap.Round)
+                    }
+                }
+                Row(
+                    modifier = Modifier.matchParentSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = formatPlayerTime(lineStartMs),
+                        color = accentColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Start,
+                        maxLines = 1,
+                        modifier = Modifier.width(gutter),
+                    )
+                    AnchoredCandidatePlayButton(
+                        lineStartMs = lineStartMs,
+                        onCandidateActivated = onCandidateActivated,
+                        accentColor = accentColor,
+                        appleGlass = appleGlass,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnchoredCandidatePlayButton(
+    lineStartMs: Long,
+    onCandidateActivated: () -> Unit,
+    accentColor: Color,
+    appleGlass: Boolean,
+) {
+    val playDescription = "从 ${formatPlayerTime(lineStartMs)} 播放"
+    val playIcon: @Composable () -> Unit = {
+        Icon(
+            painter = painterResource(R.drawable.ic_native_play),
+            contentDescription = null,
+            tint = accentColor,
+            modifier = Modifier.size(19.dp),
+        )
+    }
+    if (appleGlass) {
+        PhoneAppleGlassCircleButton(
+            onClick = onCandidateActivated,
+            contentDescription = playDescription,
+            size = 38.dp,
+            content = playIcon,
+        )
+    } else {
+        val interactionSource = remember { MutableInteractionSource() }
+        SoftRaisedBox(
+            shape = CircleShape,
+            level = SoftMaterialLevel.ControlCircle,
+            interactionSource = interactionSource,
+            modifier = Modifier.size(38.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onCandidateActivated,
+                    )
+                    .semantics { contentDescription = playDescription },
+                contentAlignment = Alignment.Center,
+            ) {
+                playIcon()
             }
         }
     }

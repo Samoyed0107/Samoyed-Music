@@ -137,7 +137,7 @@ class CloudArchitectureContractTest {
         assertTrue(main.contains("stickyHeader(\"cloud-toolbar\")"))
         assertTrue(main.contains("CloudSongTableHeader()"))
         assertTrue(main.contains("LibrarySelectionActionBar("))
-        assertTrue(main.contains("LibraryToolbarAction(\"上传\", LibraryIconGraphic.Download, onClick = onUpload)"))
+        assertTrue(main.contains("LibraryToolbarAction(\"上传\", LibraryIconGraphic.Upload, onClick = onUpload, showLabel = !isPhone)"))
     }
 
     @Test

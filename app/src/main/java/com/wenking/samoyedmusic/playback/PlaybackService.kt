@@ -522,6 +522,7 @@ class PlaybackService : MediaSessionService() {
             deferPrepare = serviceCoordinator::shouldDeferNativePrepare,
             onPauseRequested = serviceCoordinator::onPauseRequested,
             pauseBeforeStop = serviceCoordinator::isOrdinaryRemotePlayback,
+            onStopRequested = serviceCoordinator::onStopRequested,
         )
         val serviceSession = MediaSession.Builder(this, colorOsPresentation)
             .setCallback(sessionCallback)
@@ -541,6 +542,10 @@ class PlaybackService : MediaSessionService() {
             colorOsDocumentObserver = colorOsPresentation::updateLyricDocument,
         )
         serviceCoordinator.setSnapshotObserver { snapshot ->
+            colorOsPresentation.updateRecoveringRemoteOccurrence(
+                serviceCoordinator.freshRemoteRecoveryOccurrenceId()?.value,
+                serviceCoordinator.isFreshRemoteRecoveryInProgress(),
+            )
             recentPlaybackRecorder.onSnapshot(snapshot)
             sessionCallback.publishSnapshot(serviceSession, snapshot)
             oemLyricsPublisher.onPlaybackSnapshot(snapshot)

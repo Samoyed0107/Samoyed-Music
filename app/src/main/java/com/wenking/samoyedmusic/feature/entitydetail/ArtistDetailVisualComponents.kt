@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.design.ComposePolishRole
 import com.wenking.samoyedmusic.core.design.ComposePolishSurface
+import com.wenking.samoyedmusic.core.design.KcpRaisedBackButton
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.core.model.VideoEntity
@@ -63,12 +64,12 @@ internal fun ArtistPhoneTopActionBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 6.dp, bottom = 8.dp)
-            .height(40.dp),
+            .padding(top = 0.dp, bottom = 4.dp)
+            .heightIn(min = 52.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LibraryCircleAction(LibraryIconGraphic.Back, "返回", onBack)
+        KcpRaisedBackButton(onClick = onBack, contentDescription = "返回")
         LibraryCircleAction(LibraryIconGraphic.More, "歌手更多操作", onMoreClick, glass = false)
     }
 }

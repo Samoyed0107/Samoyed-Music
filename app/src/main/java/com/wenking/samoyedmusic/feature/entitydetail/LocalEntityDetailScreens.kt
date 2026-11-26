@@ -244,7 +244,7 @@ private fun LocalGroupedSongsScreen(
                                 .padding(horizontal = 4.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            LibraryCircleAction(LibraryIconGraphic.Back, "返回本地音乐", onBack)
+                            KcpRaisedBackButton(onClick = onBack, contentDescription = "返回本地音乐")
                             Spacer(Modifier.width(12.dp))
                             if (model.heroArtwork) {
                                 EntityArtwork(model.title, model.title, 72.dp)

@@ -21,10 +21,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,6 +59,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -196,8 +199,8 @@ fun PhoneNativeTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(52.dp)
-            .padding(horizontal = 20.dp),
+            .heightIn(min = 52.dp)
+            .padding(horizontal = 20.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -356,9 +359,12 @@ fun PhoneNativeArtwork(
     val shape = RoundedCornerShape(cornerRadius)
     val palette = song?.let(::playerPaletteFor)
 
+    val artworkContentDescription = "${metadataTitleLabel(song?.title ?: "")} 封面"
+
     Box(
         modifier = modifier
             .size(size)
+            .semantics { contentDescription = artworkContentDescription }
             .playerMotionArtwork(artworkIdentity.orEmpty(), cornerRadius, needsImage = artworkModel != null)
             .shadow(
                 elevation = 14.dp,
@@ -391,7 +397,7 @@ fun PhoneNativeArtwork(
                 AsyncImage(
                     model = rememberPlayerArtworkRequest(artworkModel, artworkIdentity.orEmpty()),
                     onState = rememberPlayerArtworkObserver(artworkIdentity.orEmpty()),
-                    contentDescription = "${metadataTitleLabel(song?.title ?: "")} 封面",
+                    contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
                 )
@@ -418,6 +424,7 @@ fun PhoneNativeLyricsControlCapsule(
     val capsuleWidth = 36.dp
     val capsuleHeight = if (bothAvailable) 66.dp else 36.dp
     val shape = RoundedCornerShape(18.dp)
+    val capsuleGlyphFontSize = (13f / LocalDensity.current.fontScale.coerceAtLeast(1f)).sp
 
     SoftRaisedBox(
         shape = shape,
@@ -450,7 +457,7 @@ fun PhoneNativeLyricsControlCapsule(
                     Text(
                         text = "音",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
+                        fontSize = capsuleGlyphFontSize,
                         color = if (isRomActive) PhoneNativeTokens.AccentBlue else PhoneNativeTokens.TextSecondary,
                     )
                 }
@@ -486,7 +493,7 @@ fun PhoneNativeLyricsControlCapsule(
                     Text(
                         text = "译",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
+                        fontSize = capsuleGlyphFontSize,
                         color = if (isTransActive) PhoneNativeTokens.AccentBlue else PhoneNativeTokens.TextSecondary,
                     )
                 }
@@ -545,6 +552,10 @@ fun PhoneNativeFavoriteButton(
 
 /**
  * Phone Native Progress Bar with high-precision time formatting and styling.
+ *
+ * When [stackedTimeLabels] is true (portrait phone layouts), renders a full-width seek slider
+ * above a row containing the elapsed and total duration labels. When false (default, landscape
+ * and component baseline), renders the classic inline single-row layout.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -552,6 +563,7 @@ fun PhoneNativeProgressBar(
     state: PlayerUiState,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    stackedTimeLabels: Boolean = false,
 ) {
     val seekDraft = rememberPlayerSeekDraft(state)
     val displayPositionMs = seekDraft.displayedPositionMs(state)
@@ -566,74 +578,138 @@ fun PhoneNativeProgressBar(
     LaunchedEffect(seekInteraction) {
         seekInteraction.interactions.collect { if (it is DragInteraction.Cancel) seekDraft.cancel() }
     }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(24.dp)
-            .padding(horizontal = 24.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = formatPlayerTime(displayPositionMs),
-            style = androidx.compose.ui.text.TextStyle(
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = PhoneNativeTokens.TextSecondary,
-            ),
-        )
-        Slider(
-            interactionSource = seekInteraction,
-            value = progressFraction,
-            onValueChange = { progress ->
-                seekDraft.preview(state, progress)
-            },
-            onValueChangeFinished = { seekDraft.finish(state)?.let(onSeek) },
-            enabled = state.durationMs > 0L,
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = PhoneNativeTokens.AccentCyan,
-                inactiveTrackColor = PhoneNativeTokens.TrackInactive,
-            ),
-            thumb = {
-                Box(
-                    modifier = Modifier.size(20.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    SoftSeekOrbThumb(
-                        pressed = isDragged || isPressed,
-                        enabled = state.durationMs > 0L,
-                        orbSize = 14.dp,
-                        accentColor = PhoneNativeTokens.AccentCyan,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            },
-            track = {
-                SoftSeekTrack(
-                    fraction = progressFraction,
-                    enabled = state.durationMs > 0L,
-                    trackHeight = 3.5.dp,
-                    activeColor = PhoneNativeTokens.AccentCyan,
-                    inactiveColor = PhoneNativeTokens.TrackInactive,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(10.dp),
+    val timeTextStyle = androidx.compose.ui.text.TextStyle(
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        color = PhoneNativeTokens.TextSecondary,
+    )
+
+    if (stackedTimeLabels) {
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            PhoneNativeSeekSlider(
+                state = state,
+                progressFraction = progressFraction,
+                seekInteraction = seekInteraction,
+                isDragged = isDragged,
+                isPressed = isPressed,
+                onValueChange = { seekDraft.preview(state, it) },
+                onValueChangeFinished = { seekDraft.finish(state)?.let(onSeek) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatPlayerTime(displayPositionMs),
+                    style = timeTextStyle,
+                    maxLines = 1,
+                    softWrap = false,
                 )
-            },
-            modifier = Modifier
-                .weight(1f)
-                .height(24.dp),
-        )
-        Text(
-            text = formatPlayerDurationTime(state.durationMs),
-            style = androidx.compose.ui.text.TextStyle(
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = PhoneNativeTokens.TextSecondary,
-            ),
-        )
+                Text(
+                    text = formatPlayerDurationTime(state.durationMs),
+                    style = timeTextStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(24.dp)
+                .padding(horizontal = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = formatPlayerTime(displayPositionMs),
+                style = timeTextStyle,
+                maxLines = 1,
+                softWrap = false,
+            )
+            PhoneNativeSeekSlider(
+                state = state,
+                progressFraction = progressFraction,
+                seekInteraction = seekInteraction,
+                isDragged = isDragged,
+                isPressed = isPressed,
+                onValueChange = { seekDraft.preview(state, it) },
+                onValueChangeFinished = { seekDraft.finish(state)?.let(onSeek) },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(24.dp),
+            )
+            Text(
+                text = formatPlayerDurationTime(state.durationMs),
+                style = timeTextStyle,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PhoneNativeSeekSlider(
+    state: PlayerUiState,
+    progressFraction: Float,
+    seekInteraction: MutableInteractionSource,
+    isDragged: Boolean,
+    isPressed: Boolean,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Slider(
+        interactionSource = seekInteraction,
+        value = progressFraction,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        enabled = state.durationMs > 0L,
+        colors = SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = PhoneNativeTokens.AccentCyan,
+            inactiveTrackColor = PhoneNativeTokens.TrackInactive,
+        ),
+        thumb = {
+            Box(
+                modifier = Modifier.size(20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                SoftSeekOrbThumb(
+                    pressed = isDragged || isPressed,
+                    enabled = state.durationMs > 0L,
+                    orbSize = 14.dp,
+                    accentColor = PhoneNativeTokens.AccentCyan,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        },
+        track = {
+            SoftSeekTrack(
+                fraction = progressFraction,
+                enabled = state.durationMs > 0L,
+                trackHeight = 3.5.dp,
+                activeColor = PhoneNativeTokens.AccentCyan,
+                inactiveColor = PhoneNativeTokens.TrackInactive,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp),
+            )
+        },
+        modifier = modifier,
+    )
 }
 
 /**
@@ -839,13 +915,14 @@ fun PhoneNativeBottomActions(
             interactionSource = commentsInteraction,
             translucentOverlay = true,
             modifier = Modifier
-                .size(width = 84.dp, height = 32.dp)
+                .widthIn(min = 84.dp)
+                .height(32.dp)
                 .alpha(if (commentsEnabled) 1f else 0.42f),
             contentAlignment = Alignment.Center,
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .height(32.dp)
                     .clickable(
                         interactionSource = commentsInteraction,
                         indication = LocalIndication.current,

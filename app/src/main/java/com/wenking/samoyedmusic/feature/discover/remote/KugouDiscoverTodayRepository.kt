@@ -71,6 +71,7 @@ internal class KugouDiscoverTodayResponseParser(
             mapped += mapKugouDiscoverSong(
                 KugouDiscoverSongMappingInput(
                     nativeId = nativeId,
+                    albumAudioId = albumAudioId,
                     title = title,
                     artist = artist,
                     album = row.albumName,

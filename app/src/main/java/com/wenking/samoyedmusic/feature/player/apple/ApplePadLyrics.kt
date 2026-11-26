@@ -48,10 +48,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -259,8 +262,9 @@ fun AppleTimedLyricRow(
         lineStartMs = line.startPositionMs,
         onCandidateActivated = onSeekCandidate,
         accentColor = Color(0xFFFFD54F),
-        contentColor = Color.White,
+        appleGlass = true,
         compact = !isLandscape,
+        trailingOnlyCandidateRail = compactPhoneViewport,
         modifier = modifier.fillMaxWidth().padding(vertical = if (compactPhoneViewport) 9.dp else 12.dp),
     ) {
         Column(
@@ -349,9 +353,11 @@ fun AppleImmersiveLyricsView(
         }
         is LyricsContent.PlainText -> {
             LazyColumn(
-                modifier = modifier.fillMaxSize(),
+                modifier = modifier
+                    .fillMaxSize()
+                    .then(if (compactPhoneViewport) Modifier.applePhoneLyricsVerticalEdgeFadeMask() else Modifier),
                 contentPadding = if (compactPhoneViewport) {
-                    PaddingValues(start = 16.dp, end = 20.dp, top = 48.dp, bottom = 144.dp)
+                    PaddingValues(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 144.dp)
                 } else {
                     PaddingValues(horizontal = 32.dp, vertical = 64.dp)
                 },
@@ -458,9 +464,10 @@ private fun AppleTimedLyricsViewport(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .then(if (compactPhoneViewport) Modifier.applePhoneLyricsVerticalEdgeFadeMask() else Modifier)
                 .nestedScroll(scrollConnection),
             contentPadding = if (compactPhoneViewport) {
-                PaddingValues(start = 16.dp, end = 20.dp, top = 72.dp, bottom = 144.dp)
+                PaddingValues(start = 20.dp, end = 20.dp, top = 72.dp, bottom = 144.dp)
             } else {
                 PaddingValues(
                     horizontal = if (isLandscape) 40.dp else 24.dp,
@@ -517,3 +524,28 @@ private fun AppleTimedLyricsViewport(
         }
     }
 }
+
+private fun Modifier.applePhoneLyricsVerticalEdgeFadeMask(
+    topFadeHeight: Dp = 44.dp,
+    bottomFadeHeight: Dp = 44.dp,
+): Modifier = this
+    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    .drawWithContent {
+        drawContent()
+        val height = size.height
+        if (height > 0f) {
+            val topFraction = maxOf(topFadeHeight.toPx() / height, 0.10f).coerceIn(0.06f, 0.20f)
+            val bottomFraction = (1f - maxOf(bottomFadeHeight.toPx() / height, 0.10f)).coerceIn(0.80f, 0.94f)
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.02f to Color.Transparent,
+                    topFraction to Color.Black,
+                    bottomFraction to Color.Black,
+                    0.98f to Color.Transparent,
+                    1.0f to Color.Transparent,
+                ),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+    }

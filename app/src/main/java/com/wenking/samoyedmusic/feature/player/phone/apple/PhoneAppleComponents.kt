@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -24,10 +25,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -60,6 +63,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -75,6 +79,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.R
+import com.wenking.samoyedmusic.core.design.KcpIcon
+import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
@@ -257,27 +263,79 @@ fun PhoneAppleGlassCircleButton(
     contentDescription: String,
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
+    enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = PhoneAppleTokens.GlassBackground,
-        border = BorderStroke(1.dp, PhoneAppleTokens.GlassBorder),
-        shadowElevation = 4.dp,
+    Box(
         modifier = modifier
             .size(size)
-            .semantics {
-                this.contentDescription = contentDescription
-                this.role = Role.Button
-            },
+            .clip(CircleShape)
+            .background(PhoneAppleTokens.GlassBackground)
+            .border(1.dp, PhoneAppleTokens.GlassBorder, CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            content()
+        content()
+    }
+}
+
+/**
+ * Reusable Apple Glass Star Favorite Button for Phone Apple Player surfaces.
+ */
+@Composable
+fun PhoneAppleFavoriteButton(
+    favoriteMembership: AccountFavoriteMembership,
+    enabled: Boolean,
+    onFavorite: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 38.dp,
+) {
+    val isPending = favoriteMembership == AccountFavoriteMembership.PendingFavorite ||
+        favoriteMembership == AccountFavoriteMembership.PendingUnfavorite
+    val isFavorite = favoriteMembership == AccountFavoriteMembership.Favorite ||
+        favoriteMembership == AccountFavoriteMembership.PendingFavorite
+    val canClick = enabled && !isPending
+    val iconSize = if (size == 38.dp) 20.dp else (size * 0.52f)
+    val iconTint = if (isFavorite) {
+        val alpha = when {
+            isPending -> 0.55f
+            !enabled -> 0.45f
+            else -> 1f
         }
+        PhoneAppleTokens.AccentGold.copy(alpha = alpha)
+    } else {
+        Color.White.copy(alpha = if (canClick) 0.90f else 0.45f)
+    }
+
+    PhoneAppleGlassCircleButton(
+        onClick = {
+            if (canClick) {
+                onFavorite()
+            }
+        },
+        contentDescription = if (isFavorite) "取消收藏" else "收藏",
+        size = size,
+        enabled = canClick,
+        modifier = modifier.semantics {
+            selected = isFavorite
+            if (isPending) {
+                stateDescription = if (favoriteMembership == AccountFavoriteMembership.PendingFavorite) {
+                    "收藏中 · 待确认"
+                } else {
+                    "取消收藏中 · 待确认"
+                }
+            }
+        },
+    ) {
+        Icon(
+            painter = painterResource(
+                if (isFavorite) R.drawable.ic_apple_star_filled else R.drawable.ic_apple_star_outline,
+            ),
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(iconSize),
+        )
     }
 }
 
@@ -350,25 +408,11 @@ fun PhoneAppleTopBar(
             contentDescription = "返回",
             size = 40.dp,
         ) {
-            Canvas(modifier = Modifier.size(16.dp)) {
-                val w = this.size.width
-                val h = this.size.height
-                val stroke = 2.2.dp.toPx()
-                drawLine(
-                    color = Color.White.copy(alpha = 0.92f),
-                    start = Offset(w * 0.65f, h * 0.15f),
-                    end = Offset(w * 0.35f, h * 0.50f),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
-                )
-                drawLine(
-                    color = Color.White.copy(alpha = 0.92f),
-                    start = Offset(w * 0.35f, h * 0.50f),
-                    end = Offset(w * 0.65f, h * 0.85f),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
-                )
-            }
+            KcpIcon(
+                graphic = KcpIconGraphic.Back,
+                tint = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.size(16.dp),
+            )
         }
 
         // More Button
@@ -386,18 +430,12 @@ fun PhoneAppleTopBar(
                 )
             },
         ) {
-            Canvas(modifier = Modifier.size(20.dp)) {
-                val w = this.size.width
-                val h = this.size.height
-                val radius = 1.75.dp.toPx()
-                listOf(0.25f, 0.50f, 0.75f).forEach { xFraction ->
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.92f),
-                        radius = radius,
-                        center = Offset(w * xFraction, h * 0.50f),
-                    )
-                }
-            }
+            Icon(
+                painter = painterResource(R.drawable.ic_native_more),
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
@@ -417,6 +455,7 @@ fun PhoneAppleTrackInfoRow(
     onFavorite: (Song) -> Unit,
     onArtistClick: (ArtistRef) -> Unit,
     modifier: Modifier = Modifier,
+    showFavoriteButton: Boolean = true,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -426,7 +465,7 @@ fun PhoneAppleTrackInfoRow(
         Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 16.dp),
+                .then(if (showFavoriteButton) Modifier.padding(end = 16.dp) else Modifier),
         ) {
             Text(
                 text = metadataTitleLabel(song?.title),
@@ -455,25 +494,16 @@ fun PhoneAppleTrackInfoRow(
             )
         }
 
-        // Star Favorite Button (Figma 1273:6380)
-        val isFavorite = favoriteMembership == AccountFavoriteMembership.Favorite ||
-            favoriteMembership == AccountFavoriteMembership.PendingFavorite
-        PhoneAppleGlassCircleButton(
-            onClick = {
-                if (favEnabled && canonicalSong != null) {
-                    onFavorite(canonicalSong)
-                }
-            },
-            contentDescription = if (isFavorite) "取消收藏" else "收藏",
-            size = 38.dp,
-        ) {
-            Icon(
-                painter = painterResource(
-                    if (isFavorite) R.drawable.ic_apple_star_filled else R.drawable.ic_apple_star_outline,
-                ),
-                contentDescription = null,
-                tint = if (isFavorite) PhoneAppleTokens.AccentGold else Color.White.copy(alpha = if (favEnabled) 0.90f else 0.45f),
-                modifier = Modifier.size(20.dp),
+        if (showFavoriteButton) {
+            // Star Favorite Button (Figma 1273:6380)
+            PhoneAppleFavoriteButton(
+                favoriteMembership = favoriteMembership,
+                enabled = favEnabled && canonicalSong != null,
+                onFavorite = {
+                    if (canonicalSong != null) {
+                        onFavorite(canonicalSong)
+                    }
+                },
             )
         }
     }
@@ -495,6 +525,7 @@ fun PhoneAppleLyricsPreview(
     lyricTypography: PageLyricsTypographyPreference,
     onLyrics: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val preview = remember(lyricsState, playbackPositionMs) {
         val content = (lyricsState as? PlayerLyricsLoadState.Content)?.lyrics
@@ -522,6 +553,9 @@ fun PhoneAppleLyricsPreview(
             ),
         contentAlignment = Alignment.CenterStart,
     ) {
+        val secondarySize = if (compact) 14.sp else 16.sp
+        val activeSize = if (compact) 18.sp else 21.sp
+        val lineSpacing = if (compact) 4.dp else 8.dp
         if (preview != null && preview.lines.isNotEmpty()) {
             val lines = preview.lines
             val currentIndex = preview.currentLineIndex ?: 0
@@ -531,13 +565,13 @@ fun PhoneAppleLyricsPreview(
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(lineSpacing),
                 horizontalAlignment = Alignment.Start,
             ) {
                 // Line 1: Previous
                 Text(
                     text = prevLine?.text ?: " ",
-                    fontSize = 16.sp,
+                    fontSize = secondarySize,
                     fontWeight = FontWeight.Normal,
                     color = PhoneAppleTokens.TextSubtle,
                     maxLines = 1,
@@ -549,7 +583,7 @@ fun PhoneAppleLyricsPreview(
                 // Line 2: Active Line (21sp Bold with glow)
                 Text(
                     text = currentLine.text,
-                    fontSize = 21.sp,
+                    fontSize = activeSize,
                     fontWeight = FontWeight.Bold,
                     color = PhoneAppleTokens.TextPrimary,
                     maxLines = 1,
@@ -565,7 +599,7 @@ fun PhoneAppleLyricsPreview(
                 // Line 3: Next
                 Text(
                     text = nextLine?.text ?: " ",
-                    fontSize = 16.sp,
+                    fontSize = secondarySize,
                     fontWeight = FontWeight.Normal,
                     color = PhoneAppleTokens.TextSubtle,
                     maxLines = 1,
@@ -578,7 +612,7 @@ fun PhoneAppleLyricsPreview(
             val message = lyricsState.presentationMessage() ?: "暂无歌词"
             Text(
                 text = message,
-                fontSize = 16.sp,
+                fontSize = secondarySize,
                 fontWeight = FontWeight.Normal,
                 color = PhoneAppleTokens.TextSecondary,
                 textAlign = TextAlign.Start,
@@ -896,15 +930,16 @@ fun PhoneAppleBottomActionsRow(
             )
         }
 
-        // Comment Affordance Pill (Figma 1273:6400: 92x34dp rounded 17dp)
+        // Comment Affordance Pill (Figma 1273:6400: 92x34dp rounded 17dp; expands gracefully for large fonts)
         Surface(
             onClick = onComments,
-            shape = RoundedCornerShape(17.dp),
+            shape = RoundedCornerShape(percent = 50),
             color = PhoneAppleTokens.GlassBackground,
             border = BorderStroke(1.dp, PhoneAppleTokens.GlassBorder),
             shadowElevation = 4.dp,
             modifier = Modifier
-                .size(width = 92.dp, height = 34.dp)
+                .widthIn(min = 92.dp)
+                .heightIn(min = 34.dp)
                 .semantics {
                     contentDescription = "查看评论"
                     role = Role.Button
@@ -913,7 +948,7 @@ fun PhoneAppleBottomActionsRow(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
             ) {
                 // Comment speech bubble icon
                 Canvas(modifier = Modifier.size(16.dp)) {
@@ -946,6 +981,8 @@ fun PhoneAppleBottomActionsRow(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color.White.copy(alpha = 0.90f),
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -991,13 +1028,23 @@ fun PhoneAppleLyricsControlCapsule(
     val showRomanization = capabilities.romanization
     if (!showTranslation && !showRomanization) return
 
+    val fontScale = LocalDensity.current.fontScale
+    val capsuleWidth = maxOf(38.dp, (26f * fontScale).dp)
+    val segmentHeight = maxOf(32.dp, (22f * fontScale).dp)
+    val singleHeight = maxOf(38.dp, (24f * fontScale).dp)
+    val dualHeight = segmentHeight * 2 + 2.dp
+    val corner = capsuleWidth / 2
+
     Surface(
-        shape = RoundedCornerShape(19.dp),
+        shape = RoundedCornerShape(corner),
         color = PhoneAppleTokens.GlassBackground,
         border = BorderStroke(1.dp, PhoneAppleTokens.GlassBorder),
         shadowElevation = 4.dp,
         modifier = modifier
-            .size(width = 38.dp, height = if (showTranslation && showRomanization) 66.dp else 38.dp),
+            .size(
+                width = capsuleWidth,
+                height = if (showTranslation && showRomanization) dualHeight else singleHeight,
+            ),
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
@@ -1008,8 +1055,8 @@ fun PhoneAppleLyricsControlCapsule(
                 val isActive = currentMode == LyricsDisplayMode.ROMANIZATION
                 Box(
                     modifier = Modifier
-                        .size(width = 38.dp, height = if (showTranslation) 32.dp else 38.dp)
-                        .clip(if (showTranslation) RoundedCornerShape(topStart = 19.dp, topEnd = 19.dp) else CircleShape)
+                        .size(width = capsuleWidth, height = if (showTranslation) segmentHeight else singleHeight)
+                        .clip(if (showTranslation) RoundedCornerShape(topStart = corner, topEnd = corner) else CircleShape)
                         .background(if (isActive) Color(0x38FFFFFF) else Color.Transparent)
                         .clickable { onToggle(LyricsDisplayMode.ROMANIZATION) }
                         .semantics {
@@ -1024,6 +1071,8 @@ fun PhoneAppleLyricsControlCapsule(
                         color = if (isActive) Color.White else Color(0xB3FFFFFF),
                         fontSize = 13.sp,
                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -1032,7 +1081,7 @@ fun PhoneAppleLyricsControlCapsule(
                 // Divider
                 Box(
                     modifier = Modifier
-                        .width(22.dp)
+                        .width(capsuleWidth * 0.58f)
                         .height(1.dp)
                         .background(Color(0x26FFFFFF)),
                 )
@@ -1042,8 +1091,8 @@ fun PhoneAppleLyricsControlCapsule(
                 val isActive = currentMode == LyricsDisplayMode.TRANSLATION
                 Box(
                     modifier = Modifier
-                        .size(width = 38.dp, height = if (showRomanization) 32.dp else 38.dp)
-                        .clip(if (showRomanization) RoundedCornerShape(bottomStart = 19.dp, bottomEnd = 19.dp) else CircleShape)
+                        .size(width = capsuleWidth, height = if (showRomanization) segmentHeight else singleHeight)
+                        .clip(if (showRomanization) RoundedCornerShape(bottomStart = corner, bottomEnd = corner) else CircleShape)
                         .background(if (isActive) Color(0x38FFFFFF) else Color.Transparent)
                         .clickable { onToggle(LyricsDisplayMode.TRANSLATION) }
                         .semantics {
@@ -1058,6 +1107,8 @@ fun PhoneAppleLyricsControlCapsule(
                         color = if (isActive) Color.White else Color(0xB3FFFFFF),
                         fontSize = 13.sp,
                         fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }

@@ -37,9 +37,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -48,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.core.design.GlassLevel
@@ -158,7 +163,7 @@ fun PhoneNativeImmersivePresentation(
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                // Interactive Lyrics Viewport
+                // Interactive Lyrics Viewport (alpha-masked at top/bottom edges)
                 PhoneImmersiveLyricsBody(
                     lyricsState = lyricsState,
                     playbackPositionMs = playerState.currentPositionMs,
@@ -168,30 +173,6 @@ fun PhoneNativeImmersivePresentation(
                     lyricTypography = lyricTypography,
                     onLyricPlay = onLyricPlay,
                     modifier = Modifier.fillMaxSize(),
-                )
-
-                // Top & Bottom Gradient Fades
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(24.dp)
-                        .align(Alignment.TopCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(PhoneNativeTokens.BackgroundBase.copy(alpha = 0.9f), Color.Transparent),
-                            ),
-                        ),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(28.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, PhoneNativeTokens.BackgroundBase.copy(alpha = 0.95f)),
-                            ),
-                        ),
                 )
 
                 // Floating Action Stack (Right side: 音/译 Capsule + Favorite Button)
@@ -222,9 +203,8 @@ fun PhoneNativeImmersivePresentation(
             PhoneNativeProgressBar(
                 state = playerState,
                 onSeek = onSeek,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
+                stackedTimeLabels = true,
+                modifier = Modifier.fillMaxWidth(),
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -285,8 +265,10 @@ private fun PhoneImmersiveLyricsBody(
         }
         is LyricsContent.PlainText -> {
             LazyColumn(
-                modifier = modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 40.dp),
+                modifier = modifier
+                    .fillMaxSize()
+                    .verticalEdgeFadeMask(),
+                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 56.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 itemsIndexed(content.lines) { _, line ->
@@ -388,6 +370,7 @@ private fun PhoneTimedLyricsViewport(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .verticalEdgeFadeMask()
                 .nestedScroll(browseConnection)
                 .semantics { contentDescription = "沉浸歌词，可上下滚动浏览" },
             contentPadding = PaddingValues(
@@ -505,7 +488,6 @@ private fun PhoneTimedLyricRow(
         lineStartMs = line.startPositionMs,
         onCandidateActivated = onCandidateActivated,
         accentColor = PhoneNativeTokens.AccentCyan,
-        contentColor = PhoneNativeTokens.TextPrimary,
         minimumHeight = 44.dp,
         compact = true,
         modifier = modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -573,3 +555,32 @@ private fun PhoneTimedLyricRow(
         }
     }
 }
+
+/**
+ * True alpha-mask edge fade applied directly to scrolling lyrics lists so entering/exiting lines
+ * dissolve smoothly into the ambient gradient background without solid-color seams.
+ */
+private fun Modifier.verticalEdgeFadeMask(
+    topFadeHeight: Dp = 56.dp,
+    bottomFadeHeight: Dp = 56.dp,
+): Modifier = this
+    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    .drawWithContent {
+        drawContent()
+        val height = size.height
+        if (height > 0f) {
+            val topFraction = maxOf(topFadeHeight.toPx() / height, 0.14f).coerceIn(0.08f, 0.24f)
+            val bottomFraction = (1f - maxOf(bottomFadeHeight.toPx() / height, 0.14f)).coerceIn(0.76f, 0.92f)
+            drawRect(
+                brush = Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.02f to Color.Transparent,
+                    topFraction to Color.Black,
+                    bottomFraction to Color.Black,
+                    0.98f to Color.Transparent,
+                    1.0f to Color.Transparent,
+                ),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+    }

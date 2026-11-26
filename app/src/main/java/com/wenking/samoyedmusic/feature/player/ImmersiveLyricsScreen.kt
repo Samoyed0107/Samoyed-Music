@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.player
 
+import android.content.res.Configuration
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -170,6 +171,8 @@ fun ImmersiveLyricsScreen(
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val layoutMode = playerLayoutMode(maxWidth.value)
                 val isNarrow = layoutMode == PlayerLayoutMode.Stacked
+                val isPortraitPad = configuration.orientation == Configuration.ORIENTATION_PORTRAIT ||
+                    (maxHeight > maxWidth && configuration.orientation != Configuration.ORIENTATION_LANDSCAPE)
                 val isCompactHeight = maxHeight < 640.dp
                 val visibleLineCount = immersiveVisibleLyricLineCount(layoutMode, maxHeight.value)
                 val verticalPadding = if (isCompactHeight) KcpSpacing.sm else KcpSpacing.xl
@@ -208,7 +211,11 @@ fun ImmersiveLyricsScreen(
                             onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
-                        StandardPlayerProgress(state = playerState, onSeek = onSeek)
+                        StandardPlayerProgress(
+                            state = playerState,
+                            onSeek = onSeek,
+                            stackedTimeLabels = isPortraitPad,
+                        )
                         Spacer(
                             Modifier.height(if (isCompactHeight) KcpSpacing.xxs else KcpSpacing.md),
                         )
@@ -610,7 +617,6 @@ private fun TimedLyricRow(
         lineStartMs = line.startPositionMs,
         onCandidateActivated = onCandidateActivated,
         accentColor = KcpTheme.colors.accent,
-        contentColor = KcpTheme.colors.textPrimary,
         minimumHeight = minimumHeight,
         compact = isNarrow,
         modifier = Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.xs),

@@ -76,6 +76,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -88,6 +89,7 @@ import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
+import com.wenking.samoyedmusic.core.design.KcpRaisedBackButton
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
@@ -397,13 +399,14 @@ fun PrivateMusicCloudScreen(
                                         onPlayAll = { if (queue.isNotEmpty()) onPlayQueue(queue, 0) },
                                         actions = buildList {
                                             if (sessionState == AccountSessionState.LoggedIn) {
-                                                add(LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = { searchState = searchState.activate() }))
+                                                add(LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = { searchState = searchState.activate() }, showLabel = !isPhone))
                                             }
-                                            add(LibraryToolbarAction("上传", LibraryIconGraphic.Download, onClick = onUpload))
-                                            add(LibraryToolbarAction("多选", LibraryIconGraphic.Manage, onClick = { selection = selection.enter() }))
+                                            add(LibraryToolbarAction("上传", LibraryIconGraphic.Upload, onClick = onUpload, showLabel = !isPhone))
+                                            add(LibraryToolbarAction("多选", LibraryIconGraphic.Manage, onClick = { selection = selection.enter() }, showLabel = !isPhone))
                                         },
                                         playAllContentDescription = "播放全部云盘歌曲",
                                         playAllEnabled = queue.isNotEmpty(),
+                                        raisedMaterial = true,
                                     )
                                 }
                                 CloudSongTableHeader()
@@ -563,7 +566,14 @@ fun CloudSearchScreen(
         },
     ) {
         Column(Modifier.fillMaxSize().background(Color(0xFFF8FCFF)).padding(vertical = KcpSpacing.xs)) {
-            CloudHeader("云盘搜索", "搜索当前真实云盘内容", onBack, onSearch = null, backContentDescription = "返回云盘")
+            CloudHeader(
+                "云盘搜索",
+                "搜索当前真实云盘内容",
+                onBack,
+                onSearch = null,
+                backContentDescription = "返回云盘",
+                horizontalPadding = 0.dp,
+            )
             Spacer(Modifier.height(KcpSpacing.md))
             CloudDeleteStatus(writeState = writeState, onRefresh = onRetry)
             if (writeState !is CloudWriteState.Idle) Spacer(Modifier.height(KcpSpacing.sm))
@@ -716,6 +726,7 @@ fun CloudUploadPickerScreen(
                         },
                         onSearch = null,
                         backContentDescription = "返回云盘",
+                        horizontalPadding = 0.dp,
                     )
                     CloudLoggedOutGate(
                         onLogin,
@@ -736,6 +747,7 @@ fun CloudUploadPickerScreen(
                         },
                         onSearch = null,
                         backContentDescription = "返回云盘",
+                        horizontalPadding = 0.dp,
                     )
                     CloudCenteredMessage("没有可上传候选", "请返回云盘后重新选择本地歌曲。", Modifier.weight(1f))
                 }
@@ -792,6 +804,7 @@ fun CloudUploadPickerScreen(
                             },
                             onSearch = null,
                             backContentDescription = "返回云盘",
+                            horizontalPadding = 0.dp,
                         )
                     }
                     item("picker-header-gap") { Spacer(Modifier.height(KcpSpacing.md)) }
@@ -952,6 +965,7 @@ fun CloudUploadManagerScreen(
                 onBack,
                 null,
                 "返回私人音乐云盘",
+                horizontalPadding = 0.dp,
             )
             Spacer(Modifier.height(KcpSpacing.xs))
             CloudUploadFilterBar(
@@ -1229,18 +1243,22 @@ private fun CloudHeader(
     onBack: () -> Unit,
     onSearch: (() -> Unit)?,
     backContentDescription: String = "返回我的",
+    horizontalPadding: Dp = 4.dp,
 ) {
     val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
     if (isPhone) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .heightIn(min = 52.dp)
+                .padding(horizontal = horizontalPadding, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            LibraryCircleAction(LibraryIconGraphic.Back, backContentDescription, onBack)
+            KcpRaisedBackButton(
+                onClick = onBack,
+                contentDescription = backContentDescription,
+            )
             Column(Modifier.weight(1f)) {
                 Text(
                     title,
@@ -1259,7 +1277,13 @@ private fun CloudHeader(
                 )
             }
             onSearch?.let {
-                LibraryCircleAction(LibraryIconGraphic.Search, "搜索私人音乐云盘", it)
+                LibraryCircleAction(
+                    graphic = LibraryIconGraphic.Search,
+                    contentDescription = "搜索私人音乐云盘",
+                    onClick = it,
+                    raisedMaterial = true,
+                    compactRaisedFace = true,
+                )
             }
         }
     } else {

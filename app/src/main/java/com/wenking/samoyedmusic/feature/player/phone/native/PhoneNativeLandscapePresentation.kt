@@ -64,6 +64,7 @@ import com.wenking.samoyedmusic.feature.player.LyricsContent
 import com.wenking.samoyedmusic.feature.player.LyricsDisplayCapabilities
 import com.wenking.samoyedmusic.feature.player.LyricsDisplayMode
 import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
+import com.wenking.samoyedmusic.feature.player.PlayerSurface
 import com.wenking.samoyedmusic.feature.player.StableKaraokeText
 import com.wenking.samoyedmusic.feature.player.broadPlayerDismissGesture
 import com.wenking.samoyedmusic.feature.player.presentationMessage
@@ -72,7 +73,6 @@ import com.wenking.samoyedmusic.feature.player.withPageLyricsTypography
 import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.playback.PlayerUiState
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -115,6 +115,7 @@ fun PhoneNativeLandscapePresentation(
     onQueue: () -> Unit,
     modifier: Modifier = Modifier,
     onLyricPlay: (Long) -> Unit = onSeek,
+    surface: PlayerSurface = PlayerSurface.ImmersiveLyrics,
 ) {
     val song = playerState.currentPresentation
     val canonicalSong = playerState.currentSong
@@ -128,16 +129,21 @@ fun PhoneNativeLandscapePresentation(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .safeDrawingPadding()
-                .padding(horizontal = 24.dp, vertical = 12.dp),
+                .safeDrawingPadding(),
         ) {
+            val availableWidth = maxWidth
             val availableHeight = maxHeight
-            val coverSize = min(280f, (availableHeight.value - 32f).coerceAtLeast(160f)).dp
+            val maxCoverFromHeight = (availableHeight.value - 24f).coerceAtLeast(140f)
+            val maxCoverFromWidth = (availableWidth.value * 0.34f).coerceAtLeast(140f)
+            val coverSize = minOf(280f, maxCoverFromHeight, maxCoverFromWidth).dp
+            val horizontalGap = if (availableWidth < 720.dp) 20.dp else 28.dp
 
             Row(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 64.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                horizontalArrangement = Arrangement.spacedBy(horizontalGap),
             ) {
                 // 1. Left Artwork Cover (Figma 1259:6208)
                 Box(
@@ -158,109 +164,55 @@ fun PhoneNativeLandscapePresentation(
                         .fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    // 2.1 Track Info Header with Navigation Actions (Figma 1259:6211)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    // 2.1 Track Info Header (kept clear of top-right More chrome)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 48.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = metadataTitleLabel(song?.title),
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 18.sp,
-                                ),
-                                color = PhoneNativeTokens.TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            val artistRef = song?.artistRef
-                            Text(
-                                text = metadataArtistLabel(song?.artist),
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 13.sp,
-                                ),
-                                color = PhoneNativeTokens.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = if (artistRef != null) {
-                                    Modifier.clickable(role = Role.Button, onClickLabel = "查看歌手") {
-                                        onArtistClick(artistRef)
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                        }
-
-                        // Top Action Buttons (Back + More)
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            PhoneLandscapeTopButton(
-                                onClick = onBack,
-                                contentDescription = "返回",
-                            ) {
-                                Canvas(modifier = Modifier.size(16.dp)) {
-                                    val w = size.width
-                                    val h = size.height
-                                    val stroke = 2.4.dp.toPx()
-                                    drawLine(
-                                        color = PhoneNativeTokens.IconForeground,
-                                        start = Offset(w * 0.65f, h * 0.20f),
-                                        end = Offset(w * 0.35f, h * 0.50f),
-                                        strokeWidth = stroke,
-                                        cap = StrokeCap.Round,
-                                    )
-                                    drawLine(
-                                        color = PhoneNativeTokens.IconForeground,
-                                        start = Offset(w * 0.35f, h * 0.50f),
-                                        end = Offset(w * 0.65f, h * 0.80f),
-                                        strokeWidth = stroke,
-                                        cap = StrokeCap.Round,
-                                    )
+                        Text(
+                            text = metadataTitleLabel(song?.title),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 18.sp,
+                            ),
+                            color = PhoneNativeTokens.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        val artistRef = song?.artistRef
+                        Text(
+                            text = metadataArtistLabel(song?.artist),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.sp,
+                            ),
+                            color = PhoneNativeTokens.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (artistRef != null) {
+                                Modifier.clickable(role = Role.Button, onClickLabel = "查看歌手") {
+                                    onArtistClick(artistRef)
                                 }
-                            }
-
-                            PhoneLandscapeTopButton(
-                                onClick = { moreAnchor?.let(onMore) },
-                                contentDescription = "更多",
-                                modifier = Modifier.onGloballyPositioned { coordinates ->
-                                    val bounds = coordinates.boundsInWindow()
-                                    moreAnchor = SongOverflowAnchor(
-                                        bounds.left.roundToInt(),
-                                        bounds.top.roundToInt(),
-                                        bounds.right.roundToInt(),
-                                        bounds.bottom.roundToInt(),
-                                    )
-                                },
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_native_more),
-                                    contentDescription = null,
-                                    tint = PhoneNativeTokens.IconForeground,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
+                            } else {
+                                Modifier
+                            },
+                        )
                     }
 
                     // 2.2 Lyrics Preview Section with Mutual Exclusion Capsule (Figma 1259:6288)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
+                            .weight(1f)
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(108.dp),
+                                .fillMaxHeight(),
                             contentAlignment = Alignment.Center,
                         ) {
                             PhoneLandscapeLyricsPreview(
@@ -285,7 +237,7 @@ fun PhoneNativeLandscapePresentation(
                         }
                     }
 
-                    // 2.3 Progress Bar Row (Figma 1259:6299)
+                    // 2.3 Progress Bar Row (Figma 1259:6299) — remains inline landscape layout
                     PhoneNativeProgressBar(
                         state = playerState,
                         onSeek = onSeek,
@@ -307,6 +259,71 @@ fun PhoneNativeLandscapePresentation(
                     )
                 }
             }
+
+            // Independent Top-Level Chrome Row: Back at Top-Left, More at Top-Right, same center Y
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PhoneLandscapeTopButton(
+                    onClick = onBack,
+                    contentDescription = "返回",
+                ) {
+                    if (surface == PlayerSurface.Standard) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_native_back_dismiss),
+                            contentDescription = null,
+                            tint = PhoneNativeTokens.IconForeground,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else {
+                        Canvas(modifier = Modifier.size(18.dp)) {
+                            val w = size.width
+                            val h = size.height
+                            val stroke = 2.4.dp.toPx()
+                            drawLine(
+                                color = PhoneNativeTokens.IconForeground,
+                                start = Offset(w * 0.65f, h * 0.20f),
+                                end = Offset(w * 0.35f, h * 0.50f),
+                                strokeWidth = stroke,
+                                cap = StrokeCap.Round,
+                            )
+                            drawLine(
+                                color = PhoneNativeTokens.IconForeground,
+                                start = Offset(w * 0.35f, h * 0.50f),
+                                end = Offset(w * 0.65f, h * 0.80f),
+                                strokeWidth = stroke,
+                                cap = StrokeCap.Round,
+                            )
+                        }
+                    }
+                }
+
+                PhoneLandscapeTopButton(
+                    onClick = { moreAnchor?.let(onMore) },
+                    contentDescription = "更多",
+                    modifier = Modifier.onGloballyPositioned { coordinates ->
+                        val bounds = coordinates.boundsInWindow()
+                        moreAnchor = SongOverflowAnchor(
+                            bounds.left.roundToInt(),
+                            bounds.top.roundToInt(),
+                            bounds.right.roundToInt(),
+                            bounds.bottom.roundToInt(),
+                        )
+                    },
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_native_more),
+                        contentDescription = null,
+                        tint = PhoneNativeTokens.IconForeground,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -319,20 +336,20 @@ private fun PhoneLandscapeTopButton(
     content: @Composable () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    SoftRaisedBox(
-        shape = CircleShape,
-        level = SoftMaterialLevel.ControlCircle,
+    IconButton(
+        onClick = onClick,
         interactionSource = interactionSource,
-        translucentOverlay = true,
-        modifier = modifier.size(36.dp),
-        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(44.dp)
+            .semantics { this.contentDescription = contentDescription },
     ) {
-        IconButton(
-            onClick = onClick,
+        SoftRaisedBox(
+            shape = CircleShape,
+            level = SoftMaterialLevel.ControlCircle,
             interactionSource = interactionSource,
-            modifier = Modifier
-                .fillMaxSize()
-                .semantics { this.contentDescription = contentDescription },
+            translucentOverlay = true,
+            modifier = Modifier.size(38.dp),
+            contentAlignment = Alignment.Center,
         ) {
             content()
         }

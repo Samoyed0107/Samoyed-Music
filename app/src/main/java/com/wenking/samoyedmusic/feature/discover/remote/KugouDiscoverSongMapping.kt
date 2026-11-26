@@ -11,6 +11,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal data class KugouDiscoverSongMappingInput(
     val nativeId: String,
+    val albumAudioId: String?,
     val title: String,
     val artist: String?,
     val album: String?,
@@ -36,6 +37,7 @@ internal fun mapKugouDiscoverSong(input: KugouDiscoverSongMappingInput): Song? {
         quality = AudioQuality.Unknown,
         playbackAccess = PlaybackAccess.Unresolved,
         artistRef = input.artistRef,
+        providerAlbumAudioId = input.albumAudioId?.takeIf { it.toLongOrNull()?.let { id -> id > 0L } == true },
     )
 }
 

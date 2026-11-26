@@ -1180,6 +1180,7 @@ private fun LocalAlbumsBrowse(
         artworkUrl = album.artworkUrl,
         onClick = onAlbumSelected?.let { callback -> { callback(album) } },
         modifier = cardModifier,
+        useSettingsGroupSurface = true,
     )
 }
 

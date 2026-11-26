@@ -59,6 +59,7 @@ import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
+import com.wenking.samoyedmusic.core.design.KcpRaisedBackButton
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.Song
@@ -232,20 +233,19 @@ private fun ListeningRankHeader(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 44.dp)
-                    .padding(start = 10.dp, end = CompactPageVisualPolicy.PhoneHorizontalPadding, top = 4.dp, bottom = 2.dp),
+                    .heightIn(min = 52.dp)
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
             ) {
-                LibraryCircleAction(
-                    graphic = LibraryIconGraphic.Back,
-                    contentDescription = "返回我的",
+                KcpRaisedBackButton(
                     onClick = onBack,
+                    contentDescription = "返回我的",
                     modifier = Modifier.align(Alignment.CenterStart),
                 )
                 Text(
                     text = "我的听歌排行",
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(horizontal = 48.dp),
+                        .padding(horizontal = 56.dp),
                     style = MaterialTheme.typography.titleLarge,
                     color = KcpTheme.colors.textPrimary,
                     fontWeight = FontWeight.Bold,

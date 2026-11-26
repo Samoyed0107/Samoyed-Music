@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
+import com.wenking.samoyedmusic.core.design.KcpRaisedBackButton
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.feature.library.components.*
@@ -42,20 +43,31 @@ internal fun LocalHeader(
         Box(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp),
+                .heightIn(min = 52.dp)
+                .padding(horizontal = 16.dp, vertical = 2.dp),
         ) {
-            LibraryCircleAction(LibraryIconGraphic.Back, "返回我的", onBack, Modifier.align(Alignment.CenterStart))
+            KcpRaisedBackButton(
+                onClick = onBack,
+                contentDescription = "返回我的",
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
             PadLibrarySegmentedControl(
                 LocalDownloadSection.entries,
                 selectedSection,
                 LocalDownloadSection::label,
                 onSectionSelected,
-                Modifier.align(Alignment.Center).padding(horizontal = 52.dp),
+                Modifier.align(Alignment.Center).padding(horizontal = 56.dp),
                 raisedMaterial = true,
             )
             if (onMore != null) {
-                LibraryCircleAction(LibraryIconGraphic.More, "本地音乐更多操作", onMore, Modifier.align(Alignment.CenterEnd))
+                LibraryCircleAction(
+                    LibraryIconGraphic.More,
+                    "本地音乐更多操作",
+                    onMore,
+                    Modifier.align(Alignment.CenterEnd),
+                    raisedMaterial = true,
+                    compactRaisedFace = true,
+                )
             }
         }
     } else {

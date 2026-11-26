@@ -88,6 +88,7 @@ fun PhoneNativePlayerScreen(
                 onSeek = onSeek,
                 onLyricPlay = onLyricPlay,
                 onQueue = onQueue,
+                surface = surface,
             )
         } else {
             when (surface) {

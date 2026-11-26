@@ -402,6 +402,7 @@ fun KcpNavHost(
     onPlayerPlayQueueWithDiagnosticSource: (List<Song>, Int, PlaybackQueueDiagnosticSource) -> Unit =
         { songs, startIndex, _ -> onPlayerPlayQueue(songs, startIndex) },
     onCloudPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
+    onDiscoverPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
     onCloudQueueNext: (List<PlaybackQueueEntry>) -> Unit,
     onPlayerQueueNext: (List<Song>) -> Unit,
     onPlayerPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
@@ -870,6 +871,14 @@ fun KcpNavHost(
         }
     }
 
+    // Both real Discover song feeds use the Standard anonymous request profile.
+    val playDiscoverSongs: (List<Song>, Int) -> Unit = { songs, index ->
+        onDiscoverPlayQueue(songs.asKugouCatalogPlaybackEntries(KugouBackend.STANDARD), index)
+    }
+    val discoverSongAction: (SongActionRequest) -> Unit = { request ->
+        val entry = listOf(request.song).asKugouCatalogPlaybackEntries(KugouBackend.STANDARD).singleOrNull()
+        resolvedSongActionRequest(request.copy(playbackEntry = entry))
+    }
     val discoverPage: @Composable () -> Unit = {
             val presentationState = discoverLandingPresentation(landingOwner.state, playlistOwner.state)
             DiscoverScreen(
@@ -906,15 +915,15 @@ fun KcpNavHost(
                             AppDestination.AlbumDetail.routeFor(target.albumId),
                         )
                         is DiscoverTarget.Song -> discoverLandingHeroSongQueue(presentationState, target)
-                            ?.let { onPlayerPlayQueue(it, 0) }
+                            ?.let { playDiscoverSongs(it, 0) }
                         DiscoverTarget.None -> Unit
                     }
                 },
                 onRecommendedSongClick = { startIndex ->
                     discoverLandingTodayQueue(presentationState, startIndex)
-                        ?.let { (queue, index) -> onPlayerPlayQueue(queue, index) }
+                        ?.let { (queue, index) -> playDiscoverSongs(queue, index) }
                 },
-                onSongActionRequest = resolvedSongActionRequest,
+                onSongActionRequest = discoverSongAction,
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
                 },
@@ -1060,14 +1069,20 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.DiscoverNewSongRecommendations.route) {
+            LaunchedEffect(landingOwner) { landingOwner.ensureLoaded() }
             NewSongRecommendationScreen(
+                feed = landingOwner.newSongFeed,
+                qualifyPlayback = { it.asKugouCatalogPlaybackEntries(KugouBackend.STANDARD) },
+                onRetry = landingOwner::refresh,
                 playerState = playerState,
                 downloadLibrary = downloadLibrary,
                 onBack = navController::navigateUp,
-                onPlayQueue = onPlayerPlayQueue,
-                onQueueNext = onPlayerQueueNext,
+                onPlayQueue = playDiscoverSongs,
+                onQueueNext = { songs ->
+                    onPlayerQueueNextEntries(songs.asKugouCatalogPlaybackEntries(KugouBackend.STANDARD))
+                },
                 onPlayPause = onPlayerPlayPause,
-                onSongActionRequest = resolvedSongActionRequest,
+                onSongActionRequest = discoverSongAction,
                 onAddToPlaylist = onAddToPlaylist,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
             )
@@ -3215,6 +3230,10 @@ private fun AlbumDetail.toPlaybackCollectionContextOrNull(): AudioPlaybackCollec
 }
 
 internal fun List<Song>.asAccountPlaylistPlaybackEntries(
+    backend: KugouBackend,
+): List<PlaybackQueueEntry> = asKugouCatalogPlaybackEntries(backend)
+
+internal fun List<Song>.asKugouCatalogPlaybackEntries(
     backend: KugouBackend,
 ): List<PlaybackQueueEntry> = mapNotNull { song ->
     val ref = com.wenking.samoyedmusic.core.model.RemoteCatalogRef.parseCanonicalId(song.id)

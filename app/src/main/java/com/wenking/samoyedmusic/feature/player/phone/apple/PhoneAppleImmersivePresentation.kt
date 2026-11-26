@@ -1,14 +1,9 @@
 package com.wenking.samoyedmusic.feature.player.phone.apple
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,35 +12,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.wenking.samoyedmusic.R
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
@@ -60,7 +37,6 @@ import com.wenking.samoyedmusic.feature.player.broadPlayerDismissGesture
 import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.playback.PlayerUiState
-import kotlin.math.roundToInt
 
 /**
  * Stage B — PHONE-H: Apple Music Style Phone Portrait Immersive Lyrics Player.
@@ -101,8 +77,8 @@ fun PhoneAppleImmersivePresentation(
     lyricTypography: PageLyricsTypographyPreference,
     onBack: () -> Unit,
     onDismissPlayer: () -> Unit,
-    onMore: (SongOverflowAnchor) -> Unit,
-    onArtistClick: (ArtistRef) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onMore: (SongOverflowAnchor) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onArtistClick: (ArtistRef) -> Unit,
     commentsEnabled: Boolean,
     onComments: () -> Unit,
     onPlayPause: () -> Unit,
@@ -122,7 +98,6 @@ fun PhoneAppleImmersivePresentation(
         AccountFavoriteMembership.NotFavorite
     }
     val favEnabled = canonicalSong != null && isFavoriteActionEnabled(canonicalSong)
-    var moreAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
 
     Box(
         modifier = modifier
@@ -143,19 +118,17 @@ fun PhoneAppleImmersivePresentation(
                 .padding(vertical = 4.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // 2.1 Top Bar (Figma 1297:6574: Small Artwork + Title/Artist + More)
+            // 2.1 Top Bar (Small Artwork + Title/Artist; click collapses back to Standard)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // Track Identity Stack (Clickable to collapse back to Standard Player)
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp)
+                        .fillMaxWidth()
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -175,6 +148,7 @@ fun PhoneAppleImmersivePresentation(
 
                     // Track Title & Artist
                     Column(
+                        modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
@@ -193,35 +167,6 @@ fun PhoneAppleImmersivePresentation(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                }
-
-                // More Button
-                PhoneAppleGlassCircleButton(
-                    onClick = { moreAnchor?.let(onMore) },
-                    contentDescription = "更多操作",
-                    size = 40.dp,
-                    modifier = Modifier.onGloballyPositioned { coordinates ->
-                        val bounds = coordinates.boundsInWindow()
-                        moreAnchor = SongOverflowAnchor(
-                            bounds.left.roundToInt(),
-                            bounds.top.roundToInt(),
-                            bounds.right.roundToInt(),
-                            bounds.bottom.roundToInt(),
-                        )
-                    },
-                ) {
-                    Canvas(modifier = Modifier.size(20.dp)) {
-                        val w = this.size.width
-                        val h = this.size.height
-                        val radius = 1.75.dp.toPx()
-                        listOf(0.25f, 0.50f, 0.75f).forEach { xFraction ->
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.92f),
-                                radius = radius,
-                                center = Offset(w * xFraction, h * 0.50f),
-                            )
-                        }
                     }
                 }
             }
@@ -264,26 +209,15 @@ fun PhoneAppleImmersivePresentation(
                     )
 
                     // Star Favorite Button
-                    val isFavorite = membership == AccountFavoriteMembership.Favorite ||
-                        membership == AccountFavoriteMembership.PendingFavorite
-                    PhoneAppleGlassCircleButton(
-                        onClick = {
-                            if (canonicalSong != null && favEnabled) {
+                    PhoneAppleFavoriteButton(
+                        favoriteMembership = membership,
+                        enabled = favEnabled,
+                        onFavorite = {
+                            if (canonicalSong != null) {
                                 onFavorite(canonicalSong)
                             }
                         },
-                        contentDescription = if (isFavorite) "取消收藏" else "收藏",
-                        size = 38.dp,
-                    ) {
-                        Icon(
-                            painter = painterResource(
-                                if (isFavorite) R.drawable.ic_apple_star_filled else R.drawable.ic_apple_star_outline,
-                            ),
-                            contentDescription = null,
-                            tint = if (isFavorite) PhoneAppleTokens.AccentGold else Color.White.copy(alpha = if (favEnabled) 0.90f else 0.45f),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    )
                 }
             }
 

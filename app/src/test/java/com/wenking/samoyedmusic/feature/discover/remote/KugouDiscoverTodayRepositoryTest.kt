@@ -48,13 +48,14 @@ class KugouDiscoverTodayRepositoryTest {
         val song = result.value.single()
 
         assertEquals(
-            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "today-100").canonicalId(),
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "100").canonicalId(),
             song.id,
         )
         assertEquals("Today Song", song.title)
         assertEquals("Today Artist", song.artist)
         assertEquals("Today Album", song.album)
         assertEquals("HASH-T", song.hash)
+        assertEquals("100", song.providerAlbumAudioId)
         assertEquals(180_000L, song.durationMs)
         assertEquals(AudioQuality.Unknown, song.quality)
         assertEquals("https://imge.kugou.com/stdmusic/400/today.jpg", song.artworkUrl)
@@ -68,10 +69,12 @@ class KugouDiscoverTodayRepositoryTest {
     fun parser_acceptsEitherIdentityWhenOnlyOneIsPresent() {
         val mixOnly = parser.parse(envelope(row(albumAudioId = null))) as RemoteDataResult.Success
         val albumAudioOnly = parser.parse(envelope(row(mixSongId = null))) as RemoteDataResult.Success
-        val expected = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "today-100").canonicalId()
+        val expected = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "100").canonicalId()
 
         assertEquals(expected, mixOnly.value.single().id)
         assertEquals(expected, albumAudioOnly.value.single().id)
+        assertEquals(null, mixOnly.value.single().providerAlbumAudioId)
+        assertEquals("100", albumAudioOnly.value.single().providerAlbumAudioId)
     }
 
     @Test
@@ -112,8 +115,8 @@ class KugouDiscoverTodayRepositoryTest {
         """{"status":1,"error_code":0,"data":{"song_list":[${row.orEmpty()}]}}"""
 
     private fun row(
-        mixSongId: String? = "today-100",
-        albumAudioId: String? = "today-100",
+        mixSongId: String? = "100",
+        albumAudioId: String? = "100",
         title: String = "Today Song",
     ): String = buildString {
         append('{')

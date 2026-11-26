@@ -299,6 +299,7 @@ internal fun StandardPlayerProgress(
     state: PlayerUiState,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    stackedTimeLabels: Boolean = false,
 ) {
     val seekDraft = rememberPlayerSeekDraft(state)
     val displayPositionMs = seekDraft.displayedPositionMs(state)
@@ -313,62 +314,127 @@ internal fun StandardPlayerProgress(
     LaunchedEffect(seekInteraction) {
         seekInteraction.interactions.collect { if (it is DragInteraction.Cancel) seekDraft.cancel() }
     }
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
-    ) {
-        Text(
-            text = formatPlayerTime(displayPositionMs),
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-            color = KcpTheme.colors.textSecondary,
-        )
-        Slider(
-            interactionSource = seekInteraction,
-            value = progressFraction,
-            onValueChange = { progress ->
-                seekDraft.preview(state, progress)
-            },
-            onValueChangeFinished = { seekDraft.finish(state)?.let(onSeek) },
-            enabled = state.durationMs > 0L,
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = Color(0xFF00B2FE),
-                inactiveTrackColor = Color(0x99D9E3ED),
-            ),
-            thumb = {
-                Box(
-                    modifier = Modifier.size(22.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    SoftSeekOrbThumb(
-                        pressed = isDragged || isPressed,
-                        enabled = state.durationMs > 0L,
-                        orbSize = 15.dp,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            },
-            track = {
-                SoftSeekTrack(
-                    fraction = progressFraction,
-                    enabled = state.durationMs > 0L,
-                    trackHeight = 4.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(10.dp),
+    val timeStyle = androidx.compose.material3.MaterialTheme.typography.bodyMedium
+    val timeColor = KcpTheme.colors.textSecondary
+
+    if (stackedTimeLabels) {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            StandardPlayerSeekSlider(
+                state = state,
+                progressFraction = progressFraction,
+                seekInteraction = seekInteraction,
+                isDragged = isDragged,
+                isPressed = isPressed,
+                onValueChange = { seekDraft.preview(state, it) },
+                onValueChangeFinished = { seekDraft.finish(state)?.let(onSeek) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(32.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatPlayerTime(displayPositionMs),
+                    style = timeStyle,
+                    color = timeColor,
+                    maxLines = 1,
+                    softWrap = false,
                 )
-            },
-            modifier = Modifier
-                .weight(1f)
-                .height(32.dp),
-        )
-        Text(
-            text = formatPlayerDurationTime(state.durationMs),
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-            color = KcpTheme.colors.textSecondary,
-        )
+                Text(
+                    text = formatPlayerDurationTime(state.durationMs),
+                    style = timeStyle,
+                    color = timeColor,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+        ) {
+            Text(
+                text = formatPlayerTime(displayPositionMs),
+                style = timeStyle,
+                color = timeColor,
+            )
+            StandardPlayerSeekSlider(
+                state = state,
+                progressFraction = progressFraction,
+                seekInteraction = seekInteraction,
+                isDragged = isDragged,
+                isPressed = isPressed,
+                onValueChange = { seekDraft.preview(state, it) },
+                onValueChangeFinished = { seekDraft.finish(state)?.let(onSeek) },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(32.dp),
+            )
+            Text(
+                text = formatPlayerDurationTime(state.durationMs),
+                style = timeStyle,
+                color = timeColor,
+            )
+        }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StandardPlayerSeekSlider(
+    state: PlayerUiState,
+    progressFraction: Float,
+    seekInteraction: MutableInteractionSource,
+    isDragged: Boolean,
+    isPressed: Boolean,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Slider(
+        interactionSource = seekInteraction,
+        value = progressFraction,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        enabled = state.durationMs > 0L,
+        colors = SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = Color(0xFF00B2FE),
+            inactiveTrackColor = Color(0x99D9E3ED),
+        ),
+        thumb = {
+            Box(
+                modifier = Modifier.size(22.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                SoftSeekOrbThumb(
+                    pressed = isDragged || isPressed,
+                    enabled = state.durationMs > 0L,
+                    orbSize = 15.dp,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        },
+        track = {
+            SoftSeekTrack(
+                fraction = progressFraction,
+                enabled = state.durationMs > 0L,
+                trackHeight = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp),
+            )
+        },
+        modifier = modifier,
+    )
 }
 
 @Composable

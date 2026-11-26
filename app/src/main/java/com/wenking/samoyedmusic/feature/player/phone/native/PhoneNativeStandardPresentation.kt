@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -21,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -103,12 +105,33 @@ fun PhoneNativeStandardPresentation(
         ) {
             val availableWidth = maxWidth
             val availableHeight = maxHeight
-            val artworkDimension = min(280f, (availableWidth.value - 48f).coerceAtLeast(180f)).dp
+            val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val isShortHeight = availableHeight < 680.dp
+            val topGap = if (isShortHeight) 8.dp else 14.dp
+            val artworkToLyricsGap = if (isShortHeight) 12.dp else 20.dp
+            val capsuleHeightDp = when {
+                lyricsDisplayCapabilities.translation && lyricsDisplayCapabilities.romanization -> 66f
+                lyricsDisplayCapabilities.translation || lyricsDisplayCapabilities.romanization -> 36f
+                else -> 0f
+            }
+            val rightStackMinHeightDp = 36f + (if (capsuleHeightDp > 0f) capsuleHeightDp + 8f else 0f) + 12f
+            val estimatedLyricsHeightDp =
+                (64f + if (lyricsDisplayMode != LyricsDisplayMode.ORIGINAL) 22f else 0f) * fontScale + 28f
+            val lyricsMinHeightDp = maxOf(estimatedLyricsHeightDp, rightStackMinHeightDp)
+            val topBarReserveDp = 52f + (fontScale - 1f).coerceAtLeast(0f) * 24f
+            val bottomReserveDp = 172f + (fontScale - 1f).coerceAtLeast(0f) * 24f
+            val maxArtworkFromWidth = (availableWidth.value - 48f).coerceAtLeast(112f)
+            val maxArtworkFromHeight = (availableHeight.value - (topBarReserveDp + topGap.value + artworkToLyricsGap.value + lyricsMinHeightDp + bottomReserveDp)).coerceAtLeast(112f)
+            val fontCapArtwork = when {
+                fontScale >= 1.8f -> availableHeight.value * 0.28f
+                fontScale > 1.25f -> availableHeight.value * 0.36f
+                else -> 280f
+            }
+            val artworkDimension = minOf(280f, maxArtworkFromWidth, maxArtworkFromHeight, fontCapArtwork).dp
 
             Column(
                 modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 // Top Header (Figma y=56)
                 PhoneNativeTopBar(
@@ -133,77 +156,70 @@ fun PhoneNativeStandardPresentation(
                         )
                     }
                 } else {
-                    // Center content: Artwork Cover + Lyrics Preview with Floating Right Stack
-                    Column(
+                    Spacer(modifier = Modifier.height(topGap))
+
+                    // Artwork Cover (top-aligned under header to avoid excessive blank space)
+                    PhoneNativeArtwork(
+                        song = song,
+                        size = artworkDimension,
+                        cornerRadius = 20.dp,
+                    )
+
+                    Spacer(modifier = Modifier.height(artworkToLyricsGap))
+
+                    // Flexible Lyrics Section + Bottom-Right Floating Action Stack
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
+                            .fillMaxWidth()
+                            .heightIn(min = lyricsMinHeightDp.dp),
                     ) {
-                        // Artwork Cover (Figma y=132, 280x280)
-                        PhoneNativeArtwork(
-                            song = song,
-                            size = artworkDimension,
-                            cornerRadius = 20.dp,
+                        // Left-Aligned 3-Line Lyrics Preview (aligned with 24dp progress track left edge)
+                        PhoneNativeLyricsPreview(
+                            lyricsState = lyricsState,
+                            playbackPositionMs = playerState.currentPositionMs,
+                            lyricsDisplayMode = lyricsDisplayMode,
+                            onLyrics = onLyrics,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .fillMaxWidth()
+                                .padding(start = 24.dp, end = 64.dp, top = 4.dp, bottom = 4.dp),
                         )
 
-                        Spacer(modifier = Modifier.height(if (availableHeight < 700.dp) 16.dp else 24.dp))
-
-                        // Lyrics Section (Figma y=444) + Floating Action Stack (Figma x=335, y=490)
-                        Box(
+                        // Bottom-Right Stack: Capsule (音/译) + Favorite Button directly above progress bar
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(if (availableHeight < 700.dp) 84.dp else 96.dp),
-                            contentAlignment = Alignment.Center,
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            // Centered Lyrics Preview
-                            PhoneNativeLyricsPreview(
-                                lyricsState = lyricsState,
-                                playbackPositionMs = playerState.currentPositionMs,
-                                lyricsDisplayMode = lyricsDisplayMode,
-                                onLyrics = onLyrics,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 56.dp),
+                            PhoneNativeLyricsControlCapsule(
+                                capabilities = lyricsDisplayCapabilities,
+                                currentMode = lyricsDisplayMode,
+                                onToggle = onToggleLyricsDisplayMode,
                             )
-
-                            // Right Stack: Capsule (音/译) + Favorite Button
-                            Column(
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .padding(end = 16.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                PhoneNativeLyricsControlCapsule(
-                                    capabilities = lyricsDisplayCapabilities,
-                                    currentMode = lyricsDisplayMode,
-                                    onToggle = onToggleLyricsDisplayMode,
-                                )
-                                PhoneNativeFavoriteButton(
-                                    favoriteMembership = currentFavoriteMembership,
-                                    enabled = favoriteEnabled,
-                                    onFavorite = { canonicalSong?.let(onFavorite) },
-                                )
-                            }
+                            PhoneNativeFavoriteButton(
+                                favoriteMembership = currentFavoriteMembership,
+                                enabled = favoriteEnabled,
+                                onFavorite = { canonicalSong?.let(onFavorite) },
+                            )
                         }
                     }
 
-                    // Bottom Area: Progress + Transport + Actions
+                    // Bottom Area: Stacked Progress + Transport + Actions
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        // Progress Bar Row (Figma y=632)
                         PhoneNativeProgressBar(
                             state = playerState,
                             onSeek = onSeek,
+                            stackedTimeLabels = true,
                         )
 
                         Spacer(modifier = Modifier.height(4.dp))
 
-                        // Main Transport Controls (Figma y=684)
                         PhoneNativeTransportControls(
                             state = playerState,
                             onPrevious = onPrevious,
@@ -211,9 +227,8 @@ fun PhoneNativeStandardPresentation(
                             onNext = onNext,
                         )
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(if (isShortHeight) 4.dp else 8.dp))
 
-                        // Bottom Actions Row (Figma y=786)
                         PhoneNativeBottomActions(
                             state = playerState,
                             commentsEnabled = commentsEnabled,
@@ -222,7 +237,7 @@ fun PhoneNativeStandardPresentation(
                             onQueue = onQueue,
                         )
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(if (isShortHeight) 6.dp else 10.dp))
                     }
                 }
             }
@@ -265,7 +280,7 @@ internal fun PhoneNativeLyricsPreview(
                 onClickLabel = "打开沉浸歌词",
                 onClick = onLyrics,
             ),
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.TopStart,
     ) {
         if (preview != null && preview.lines.isNotEmpty()) {
             val lines = preview.lines
@@ -275,10 +290,11 @@ internal fun PhoneNativeLyricsPreview(
             val nextLine = lines.getOrNull(currentIndex + 1)
 
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.Start,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                // Line 1: Previous (Figma: 13sp Regular #94A3B8)
+                // Line 1: Previous (13sp Regular #94A3B8)
                 Text(
                     text = prevLine?.text ?: " ",
                     fontSize = 13.sp,
@@ -286,13 +302,16 @@ internal fun PhoneNativeLyricsPreview(
                     color = PhoneNativeTokens.TextInactiveLyric,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.alpha(if (prevLine != null) 1f else 0f),
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (prevLine != null) 1f else 0f),
                 )
 
-                // Line 2: Active Line (Figma: 15sp Bold #00A8F5)
+                // Line 2: Active Line (15sp Bold #00A8F5)
                 Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.Start,
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
@@ -302,7 +321,8 @@ internal fun PhoneNativeLyricsPreview(
                         color = PhoneNativeTokens.TextActiveLyric,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth(),
                     )
 
                     // Secondary translation/romanization subtext if enabled
@@ -319,12 +339,13 @@ internal fun PhoneNativeLyricsPreview(
                             color = PhoneNativeTokens.TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
+                            textAlign = TextAlign.Start,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
 
-                // Line 3: Next (Figma: 13sp Regular #94A3B8)
+                // Line 3: Next (13sp Regular #94A3B8)
                 Text(
                     text = nextLine?.text ?: " ",
                     fontSize = 13.sp,
@@ -332,8 +353,10 @@ internal fun PhoneNativeLyricsPreview(
                     color = PhoneNativeTokens.TextInactiveLyric,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.alpha(if (nextLine != null) 1f else 0f),
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (nextLine != null) 1f else 0f),
                 )
             }
         } else {
@@ -343,7 +366,8 @@ internal fun PhoneNativeLyricsPreview(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Normal,
                 color = PhoneNativeTokens.TextSecondary,
-                textAlign = TextAlign.Center,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }

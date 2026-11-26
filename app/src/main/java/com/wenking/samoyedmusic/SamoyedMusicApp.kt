@@ -1582,6 +1582,12 @@ fun SamoyedMusicApp(
                     }
                 },
             ) { contentPadding ->
+                val playQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit = { entries, startIndex ->
+                    val ticket = playbackSelectionGate.accept()
+                    playbackSelectionGate.dispatchIfCurrent(ticket) {
+                        playerController.playQueueEntries(entries, startIndex)
+                    }
+                }
                 KcpNavHost(
                     navController = navController,
                     topLevelPagerState = topLevelPagerState,
@@ -1865,12 +1871,8 @@ fun SamoyedMusicApp(
                             }
                         }
                     },
-                    onCloudPlayQueue = { entries, startIndex ->
-                        val ticket = playbackSelectionGate.accept()
-                        playbackSelectionGate.dispatchIfCurrent(ticket) {
-                            playerController.playQueueEntries(entries, startIndex)
-                        }
-                    },
+                    onCloudPlayQueue = playQueueEntries,
+                    onDiscoverPlayQueue = playQueueEntries,
                     onCloudQueueNext = playerController::enqueueNextEntries,
                     onPlayerQueueNext = playerController::enqueueNext,
                     onPlayerPlayQueueEntries = { entries, startIndex ->

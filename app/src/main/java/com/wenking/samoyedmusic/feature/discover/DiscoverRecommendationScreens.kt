@@ -72,7 +72,7 @@ fun PlaylistRecommendationScreen(
 }
 
 @Composable
-private fun RecommendationStatusRow(
+internal fun RecommendationStatusRow(
     message: String,
     actionLabel: String? = null,
     onAction: () -> Unit = {},
@@ -111,7 +111,7 @@ fun AlbumRecommendationScreen(
 }
 
 @Composable
-private fun RecommendationPage(
+internal fun RecommendationPage(
     title: String,
     onBack: () -> Unit,
     modifier: Modifier,
