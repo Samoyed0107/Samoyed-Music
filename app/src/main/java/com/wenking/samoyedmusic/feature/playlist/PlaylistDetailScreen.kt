@@ -48,6 +48,7 @@ import com.wenking.samoyedmusic.feature.library.components.CollectionSearchState
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionActionId
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionState
 import com.wenking.samoyedmusic.feature.library.components.CollectionSortState
+import com.wenking.samoyedmusic.feature.library.components.rememberCollectionSortPreferenceStore
 import com.wenking.samoyedmusic.feature.library.components.CanonicalCollectionSongTableHeader
 import com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics
 import com.wenking.samoyedmusic.feature.library.components.LibraryCollectionBackHandler
@@ -131,6 +132,8 @@ fun PlaylistDetailScreen(
         ManagedDownloadBatchResult(songs.size, 0, 0, 0, songs.size, 0)
     },
     qualifiedPlaybackEntries: ((List<Song>) -> List<PlaybackQueueEntry>)? = null,
+    /** Qualified by backend, account, and route ID; absent for legacy synthetic previews. */
+    sortPreferenceScope: String? = null,
     presentationState: PlaylistDetailPresentationState =
         rememberPlaylistDetailPresentationState("screen:${detail.id}"),
     listState: LazyListState = rememberPlaylistDetailListState("screen:${detail.id}"),
@@ -168,7 +171,14 @@ fun PlaylistDetailScreen(
         songIndexColumnWidthForTotal(maxOf(detail.sourceTrackCount, displayedTracks.size))
     }
     var searchState by presentationState.searchState
-    val sortState = CollectionSortState.create(sortOptions, presentationState.selectedSortOptionId.value)
+    val sortPreferences = rememberCollectionSortPreferenceStore()
+    var persistedSortId by remember(sortPreferenceScope) {
+        mutableStateOf(sortPreferenceScope?.let { sortPreferences.read(it, sortOptions) })
+    }
+    val sortState = CollectionSortState.create(
+        sortOptions,
+        if (sortPreferenceScope == null) presentationState.selectedSortOptionId.value else persistedSortId,
+    )
     var sortPickerOpen by remember(detail.id) { mutableStateOf(false) }
     var selectionState by remember(detail.id) { mutableStateOf(CollectionSelectionState<String>()) }
     var interactionState by remember(detail.id) { mutableStateOf(PlaylistInteractionState()) }
@@ -346,8 +356,12 @@ fun PlaylistDetailScreen(
                                     state = sortState,
                                     options = sortOptions,
                                     onOptionSelected = { option ->
-                                        presentationState.selectedSortOptionId.value =
-                                            sortState.select(option.id, sortOptions).selectedOptionId
+                                        val acceptedId = sortState.select(option.id, sortOptions).selectedOptionId
+                                        presentationState.selectedSortOptionId.value = acceptedId
+                                        if (sortPreferenceScope != null) {
+                                            persistedSortId = acceptedId
+                                            sortPreferences.write(sortPreferenceScope, acceptedId, sortOptions)
+                                        }
                                         sortPickerOpen = false
                                     },
                                     onDismissRequest = { sortPickerOpen = false },

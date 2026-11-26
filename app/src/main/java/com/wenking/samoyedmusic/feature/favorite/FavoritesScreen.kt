@@ -61,6 +61,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowSelection
 import com.wenking.samoyedmusic.feature.library.components.ResponsiveCanonicalCollectionSongTableHeader
 import com.wenking.samoyedmusic.feature.library.components.LibrarySortPicker
+import com.wenking.samoyedmusic.feature.library.components.rememberCollectionSortPreferenceStore
 import com.wenking.samoyedmusic.feature.library.components.LibraryToolbarAction
 import com.wenking.samoyedmusic.feature.library.components.collectionPickerPresentation
 import com.wenking.samoyedmusic.feature.library.components.canonicalResponsiveSongColumnPolicy
@@ -99,6 +100,7 @@ fun FavoritesScreen(
     onSongActionRequest: (SongActionRequest) -> Unit,
     downloadLibrary: ProductionDownloadLibrary,
     modifier: Modifier = Modifier,
+    sortPreferenceScope: String? = null,
     onArtistSelected: ((FavoriteArtist) -> Unit)? = null,
     onAlbumSelected: ((FavoriteAlbum) -> Unit)? = null,
     onVideoSelected: ((FavoriteVideo) -> Unit)? = null,
@@ -106,8 +108,13 @@ fun FavoritesScreen(
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
 ) {
     val state = rememberFavoritesUiState()
-    var songsState by rememberSaveable(stateSaver = FavoriteSongsCollectionState.Saver) {
-        mutableStateOf(FavoriteSongsCollectionState())
+    val sortPreferences = rememberCollectionSortPreferenceStore()
+    var songsState by rememberSaveable(sortPreferenceScope, stateSaver = FavoriteSongsCollectionState.Saver) {
+        mutableStateOf(FavoriteSongsCollectionState(
+            selectedSortOptionId = sortPreferenceScope?.let {
+                sortPreferences.read(it, favoriteSongSortOptions)
+            } ?: favoriteSongSortOptions.first().id,
+        ))
     }
     var sortExpanded by remember { mutableStateOf(false) }
     val songsVisible = state.selectedCollection == FavoriteCollectionSegment.Favorites &&
@@ -187,7 +194,14 @@ fun FavoritesScreen(
                             songs = favoriteState.favoriteSongs,
                             playerState = playerState,
                             sortExpanded = sortExpanded,
-                            onStateChange = { songsState = it },
+                            onStateChange = { next ->
+                                if (sortPreferenceScope != null &&
+                                    next.selectedSortOptionId != songsState.selectedSortOptionId
+                                ) sortPreferences.write(
+                                    sortPreferenceScope, next.selectedSortOptionId, favoriteSongSortOptions,
+                                )
+                                songsState = next
+                            },
                             onSortExpandedChange = { sortExpanded = it },
                             onPlayQueue = onPlayQueue,
                             onQueueNext = onQueueNext,

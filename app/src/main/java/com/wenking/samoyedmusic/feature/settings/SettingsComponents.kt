@@ -18,6 +18,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,8 +33,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -67,6 +66,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -78,10 +78,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.wenking.samoyedmusic.core.design.ComposePolishRole
 import com.wenking.samoyedmusic.core.design.ComposePolishSurface
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
+import com.wenking.samoyedmusic.core.design.MilkyPopoverDefaults
+import com.wenking.samoyedmusic.core.design.MilkyRadioIndicator
+import com.wenking.samoyedmusic.core.design.MilkyRaisedPopoverCard
+import com.wenking.samoyedmusic.core.design.rememberAnchoredMilkyPopoverPositionProvider
+import com.wenking.samoyedmusic.core.design.rememberMilkyPopoverWindowBounds
 import com.wenking.samoyedmusic.feature.player.PlayerAppearanceAvailability
 import kotlin.math.abs
 import kotlin.math.floor
@@ -628,9 +637,10 @@ private fun SettingsRow(
         val verticalRowGapPx = 4.dp.roundToPx()
         val maxWidth = constraints.maxWidth
         val trailingPlaceable = measurables[1].measure(Constraints(maxWidth = maxWidth))
-        val titleNatural = measurables[0].measure(Constraints(maxWidth = maxWidth))
+        val naturalTitleWidth = measurables[0].maxIntrinsicWidth(Constraints.Infinity)
 
-        if (titleNatural.width + gapPx + trailingPlaceable.width <= maxWidth) {
+        if (naturalTitleWidth + gapPx + trailingPlaceable.width <= maxWidth) {
+            val titleNatural = measurables[0].measure(Constraints(maxWidth = maxWidth))
             val layoutHeight = maxOf(titleNatural.height, trailingPlaceable.height, constraints.minHeight)
             layout(maxWidth, layoutHeight) {
                 titleNatural.placeRelative(0, (layoutHeight - titleNatural.height) / 2)
@@ -651,6 +661,7 @@ private fun SettingsRow(
                 )
             }
         } else {
+            val titleNatural = measurables[0].measure(Constraints(maxWidth = maxWidth))
             val stackedHeight = titleNatural.height + verticalRowGapPx + trailingPlaceable.height
             val layoutHeight = maxOf(stackedHeight, constraints.minHeight)
             val topOffset = (layoutHeight - stackedHeight) / 2
@@ -674,105 +685,103 @@ private fun SettingsChoiceCard(
     onDismiss: () -> Unit,
     isPhone: Boolean = false,
 ) {
-    val cardShape = RoundedCornerShape(16.dp) // Figma 20px at 2.25x density
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        modifier = Modifier
-            .widthIn(
-                min = if (isPhone) 240.dp else 280.dp,
-                max = if (isPhone) 320.dp else 360.dp,
-            )
-            .shadow(
-                elevation = 6.dp,
-                shape = cardShape,
-                spotColor = Color(0x1A0D264D),
-                ambientColor = Color(0x0F0D264D),
-            )
-            .border(1.dp, Color(0x5940BFFA), cardShape), // Figma #40BFFA59 (soft blue border)
-        containerColor = Color(0xF7FAFCFF), // Figma #FAFCFFF0 (Milky Glass popover)
-        shape = cardShape,
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
-    ) {
+    if (!expanded) return
+
+    val bounds = rememberMilkyPopoverWindowBounds()
+    val maxWidth = bounds.maxCardWidth(if (isPhone) 312.dp else 344.dp)
+    val minWidth = (if (isPhone) 232.dp else 268.dp).coerceAtMost(maxWidth)
+    val maxHeight = bounds.maxCardHeight()
+    val cardModifier = Modifier
+        .widthIn(min = minWidth, max = maxWidth)
+        .heightIn(max = maxHeight)
+
+    val cardContent: @Composable ColumnScope.() -> Unit = {
         Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp)
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             options.forEach { option ->
                 val isSelected = option.id == selectedOptionId
-                val itemShape = RoundedCornerShape(10.dp)
-                val itemBackground = if (isSelected) Color(0x0F00A8F5) else Color.Transparent
-
-                DropdownMenuItem(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 44.dp)
-                        .clip(itemShape)
-                        .background(itemBackground),
-                    text = {
+                        .heightIn(min = MilkyPopoverDefaults.MinimumRowHeight)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (isSelected) {
+                                MilkyPopoverDefaults.RowSelectedBackground
+                            } else {
+                                Color.Transparent
+                            },
+                        )
+                        .clickable(
+                            enabled = option.available,
+                            role = Role.RadioButton,
+                        ) { onSelect(option.id) }
+                        .semantics {
+                            selected = isSelected
+                            if (!option.available) disabled()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = option.label,
                             color = when {
-                                !option.available -> Color(0xFF94A3B8)
-                                isSelected -> Color(0xFF00A8F5)
-                                else -> Color(0xFF111827)
+                                !option.available -> MilkyPopoverDefaults.TextDisabled
+                                isSelected -> MilkyPopoverDefaults.TextSelected
+                                else -> MilkyPopoverDefaults.TextPrimary
                             },
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                             fontSize = 15.sp,
+                            softWrap = true,
                         )
-                    },
-                    trailingIcon = {
-                        when {
-                            isSelected -> SettingsOptionSelectedIndicator()
-                            !option.available -> SettingsOptionUnavailableBadge()
-                            else -> SettingsOptionUnselectedIndicator()
-                        }
-                    },
-                    enabled = option.available,
-                    onClick = { onSelect(option.id) },
-                )
+                    }
+                    if (!option.available) {
+                        SettingsOptionUnavailableBadge()
+                    } else {
+                        MilkyRadioIndicator(
+                            selected = isSelected,
+                            enabled = true,
+                        )
+                    }
+                }
             }
         }
     }
-}
 
-@Composable
-private fun SettingsOptionSelectedIndicator() {
-    // Figma Control_Selected (Node 965:5444): Cyan circle with white checkmark
-    Box(
-        modifier = Modifier
-            .size(22.dp)
-            .clip(RoundedCornerShape(100.dp))
-            .background(Color(0xFF00A8FF)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(modifier = Modifier.size(10.dp, 8.dp)) {
-            val stroke = 2.dp.toPx()
-            val path = Path().apply {
-                moveTo(0f, size.height * 0.45f)
-                lineTo(size.width * 0.38f, size.height)
-                lineTo(size.width, 0f)
-            }
-            drawPath(
-                path = path,
-                color = Color.White,
-                style = Stroke(width = stroke, cap = StrokeCap.Round),
+    if (bounds.isTinyWindow) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            MilkyRaisedPopoverCard(
+                modifier = cardModifier,
+                includeShadowInset = false,
+                content = cardContent,
+            )
+        }
+    } else {
+        Popup(
+            popupPositionProvider = rememberAnchoredMilkyPopoverPositionProvider(),
+            onDismissRequest = onDismiss,
+            properties = PopupProperties(
+                focusable = true,
+                dismissOnBackPress = true,
+                dismissOnClickOutside = true,
+            ),
+        ) {
+            MilkyRaisedPopoverCard(
+                modifier = cardModifier,
+                content = cardContent,
             )
         }
     }
-}
-
-@Composable
-private fun SettingsOptionUnselectedIndicator() {
-    // Figma Control_Disabled/Unselected radio circle (Node 965:5452)
-    Box(
-        modifier = Modifier
-            .size(22.dp)
-            .clip(RoundedCornerShape(100.dp))
-            .background(Color(0xFFF1F5F9))
-            .border(1.5.dp, Color(0xFFCBD5E1), RoundedCornerShape(100.dp)),
-    )
 }
 
 @Composable

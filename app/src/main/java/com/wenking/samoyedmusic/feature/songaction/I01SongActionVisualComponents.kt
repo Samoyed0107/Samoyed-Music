@@ -1,29 +1,24 @@
 package com.wenking.samoyedmusic.feature.songaction
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -34,8 +29,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.wenking.samoyedmusic.core.design.GlassLevel
-import com.wenking.samoyedmusic.core.design.KcpGlassSurface
+import com.wenking.samoyedmusic.core.design.MilkyPopoverDefaults
+import com.wenking.samoyedmusic.core.design.MilkyPopoverDivider
+import com.wenking.samoyedmusic.core.design.MilkyRaisedPopoverCard
+
+private fun favoriteHeartTint(
+    isFavorite: Boolean?,
+    enabled: Boolean,
+): Color = when {
+    isFavorite == true && enabled -> Color(0xFFFF4D67)
+    isFavorite == true && !enabled -> Color(0x66FF4D67)
+    isFavorite == false && enabled -> Color(0xD9141E2E)
+    else -> Color(0x59141E2E)
+}
 
 /**
  * I01's heart receives real account-scoped membership from SongAction. Unknown state remains
@@ -54,33 +60,14 @@ fun I01SongActionFavoriteRow(
     isFavorite: Boolean? = null,
 ) {
     val enabled = action.enabled && isFavorite != null
-    val effectiveColor = when {
-        !action.enabled || isFavorite == null -> Color(0x591F2E47)
-        isFavorite -> Color(0xFFFF516C) // Genuinely filled favorite-red ON
-        else -> Color(0xD91F2E47) // Dark navy hollow OFF
-    }
-    val glyph = when (isFavorite) {
-        true -> "♥"
-        else -> "♡"
-    }
-
-    val interactionModifier = if (enabled) {
-        Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x59F0F9FF))
-            .clickable(role = Role.Button, onClick = onClick)
-    } else {
-        Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x2EF0F9FF))
-    }
+    val effectiveColor = favoriteHeartTint(isFavorite = isFavorite, enabled = enabled)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .padding(vertical = 3.dp)
-            .then(interactionModifier)
+            .heightIn(min = MilkyPopoverDefaults.MinimumRowHeight)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = action.label
@@ -91,18 +78,50 @@ fun I01SongActionFavoriteRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
-            modifier = Modifier.size(28.dp),
+            modifier = Modifier.size(24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = glyph,
-                fontSize = 18.sp,
-                fontWeight = if (isFavorite == true) FontWeight.Bold else FontWeight.Medium,
-                color = effectiveColor,
+            SongActionHeartIcon(
+                filled = isFavorite == true,
+                tint = effectiveColor,
+                modifier = Modifier.size(20.dp),
             )
         }
         // User explicit override: textual label removed entirely.
         // Row provides full 48dp minimum touch target area.
+    }
+}
+
+/**
+ * Compact 48dp accessible Favorite heart button for Pad floating popover top-right split slot.
+ */
+@Composable
+fun I01PadCompactFavoriteButton(
+    action: SongAction,
+    onClick: () -> Unit,
+    isFavorite: Boolean?,
+    modifier: Modifier = Modifier,
+) {
+    val enabled = action.enabled && isFavorite != null
+    val effectiveColor = favoriteHeartTint(isFavorite = isFavorite, enabled = enabled)
+
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = action.label
+                if (!enabled) disabled()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        SongActionHeartIcon(
+            filled = isFavorite == true,
+            tint = effectiveColor,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
@@ -116,30 +135,18 @@ fun I01SongMoreMenuSurface(
     modifier: Modifier = Modifier,
     favoriteState: Boolean? = null,
 ) {
-    KcpGlassSurface(
-        level = GlassLevel.Level2,
-        shape = RoundedCornerShape(20.dp),
-        modifier = modifier
-            .shadow(
-                elevation = 16.dp,
-                shape = RoundedCornerShape(20.dp),
-                ambientColor = Color(0x1A142E52),
-                spotColor = Color(0x1400A8FF),
-            )
-            .border(1.dp, Color(0xD9D1E6F7), RoundedCornerShape(20.dp))
-            .widthIn(min = 280.dp, max = 340.dp),
+    MilkyRaisedPopoverCard(
+        modifier = modifier.widthIn(min = 288.dp, max = 312.dp),
     ) {
         Column(
             modifier = Modifier
-                .width(320.dp)
-                .padding(vertical = 14.dp, horizontal = 12.dp),
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
         ) {
             actions.forEachIndexed { index, action ->
                 if (index > 0 && actions[index - 1].group != action.group) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        color = Color(0xD9DBEBF5),
-                        thickness = 1.dp,
+                    MilkyPopoverDivider(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }
                 if (action.id == SongActionId.Favorite) {
@@ -165,22 +172,22 @@ internal fun I01StandardActionRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val interactionModifier = if (action.enabled) {
-        Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x59F0F9FF))
-            .clickable(role = Role.Button, onClick = onClick)
-    } else {
-        Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x2EF0F9FF))
+    val iconTint = when {
+        !action.enabled -> MilkyPopoverDefaults.TextDisabled
+        action.destructive -> MilkyPopoverDefaults.DestructiveColor
+        else -> MilkyPopoverDefaults.TextPrimary.copy(alpha = 0.85f)
+    }
+    val labelColor = when {
+        !action.enabled -> MilkyPopoverDefaults.TextDisabled
+        action.destructive -> MilkyPopoverDefaults.DestructiveColor
+        else -> MilkyPopoverDefaults.TextPrimary
     }
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .padding(vertical = 3.dp)
-            .then(interactionModifier)
+            .heightIn(min = MilkyPopoverDefaults.MinimumRowHeight)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = action.enabled, role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = action.label
@@ -191,43 +198,31 @@ internal fun I01StandardActionRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
-            modifier = Modifier.size(28.dp),
+            modifier = Modifier.size(24.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val iconTint = if (action.enabled) Color(0xD91F2E47) else Color(0x591F2E47)
-            Text(
-                text = when (action.id) {
-                    SongActionId.PlayNext -> "♪"
-                    SongActionId.AddToPlaylist -> "✣"
-                    SongActionId.Download, SongActionId.DownloadToLocal, SongActionId.CloudDownloadOriginal -> "⇩"
-                    SongActionId.Share -> "↗"
-                    SongActionId.SongInfo -> "ⓘ"
-                    SongActionId.Quality -> "♫"
-                    else -> "•"
-                },
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Medium,
-                color = iconTint,
+            SongActionVectorIcon(
+                actionId = action.id,
+                tint = iconTint,
+                modifier = Modifier.size(20.dp),
             )
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = action.label,
+                softWrap = true,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                 ),
-                color = when {
-                    !action.enabled -> Color(0xFF64748B)
-                    action.destructive -> Color(0xFFD94B55)
-                    else -> Color(0xFF141F33)
-                },
+                color = labelColor,
             )
             action.supportingText?.let { supportingText ->
                 Text(
                     text = supportingText,
+                    softWrap = true,
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    color = Color(0xFF64748B),
+                    color = MilkyPopoverDefaults.TextSecondary,
                 )
             }
         }

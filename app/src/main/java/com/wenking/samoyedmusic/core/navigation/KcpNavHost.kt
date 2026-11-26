@@ -59,6 +59,7 @@ import androidx.core.content.ContextCompat
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.library.components.collectionSortPreferenceScope
 import com.wenking.samoyedmusic.feature.playlist.playlistFavoritePresentation
 import com.wenking.samoyedmusic.feature.playlist.liteGidOnlyPlaylistSaveUiState
 import com.wenking.samoyedmusic.feature.account.write.blocksLitePlaylistSave
@@ -1364,6 +1365,11 @@ fun KcpNavHost(
         }
         composable(AppDestination.RecentPlayback.route) {
             RecentPlaybackScreen(
+                sortPreferenceScope = collectionSortPreferenceScope(
+                    "recent-songs", selectedAccountBackend.name,
+                    authenticatedAccountIdentity?.provider?.toString().orEmpty(),
+                    authenticatedAccountIdentity?.nativeUserId.orEmpty(),
+                ),
                 playerState = playerState,
                 onBack = navController::navigateUp,
                 onPlayQueue = playRecentQueue,
@@ -1597,6 +1603,11 @@ fun KcpNavHost(
                                     is AccountPlaylistMembershipPresentationState.Content -> {
                                         val projection = accountPlaylistDetailProjection(favorites, membershipState.snapshot)
                                         PadFavoritesSongsView(
+                                            sortPreferenceScope = collectionSortPreferenceScope(
+                                                "favorite-songs", selectedAccountBackend.name,
+                                                authenticatedAccountIdentity?.provider?.toString().orEmpty(),
+                                                authenticatedAccountIdentity?.nativeUserId.orEmpty(),
+                                            ),
                                             songs = projection.detail.tracks,
                                             playerState = playerState,
                                             onPlayQueue = { songs, index ->
@@ -2129,7 +2140,14 @@ fun KcpNavHost(
         }
         composable(AppDestination.PlaylistDetail.route) { entry ->
             val playlistId = entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument)
-            val playlistPresentationScope = "playlist:${playlistId.orEmpty()}"
+            val playlistSortScope = playlistId?.takeIf(String::isNotBlank)?.let { qualifiedId ->
+                collectionSortPreferenceScope(
+                    "playlist-song", selectedAccountBackend.name,
+                    authenticatedAccountIdentity?.provider?.toString().orEmpty(),
+                    authenticatedAccountIdentity?.nativeUserId.orEmpty(), qualifiedId,
+                )
+            }
+            val playlistPresentationScope = playlistSortScope ?: "playlist:${playlistId.orEmpty()}"
             val playlistPresentationState =
                 rememberPlaylistDetailPresentationState(playlistPresentationScope)
             val playlistListState = rememberPlaylistDetailListState(playlistPresentationScope)
@@ -2173,7 +2191,8 @@ fun KcpNavHost(
                     onDownloadsAdmitted = downloadLibrary::admitDownloads,
                     // Historical Stage-1 playlists have no verified account write authority.
                     showSaveAction = false,
-                    presentationState = playlistPresentationState,
+                    sortPreferenceScope = playlistSortScope,
+                                presentationState = playlistPresentationState,
                     listState = playlistListState,
                 )
             }
@@ -2355,7 +2374,8 @@ fun KcpNavHost(
                             } else {
                                 downloadLibrary::admitDownloads
                             },
-                            presentationState = playlistPresentationState,
+                            sortPreferenceScope = playlistSortScope,
+                                presentationState = playlistPresentationState,
                             listState = playlistListState,
                         )
                     } else {
@@ -2489,6 +2509,7 @@ fun KcpNavHost(
                                 downloadQualityPolicy = PlaylistDownloadQualityPolicy.LiteSingleTruthful,
                                 onDownloadsAdmitted = downloadLibrary::admitLiteDownloads,
                                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                                sortPreferenceScope = playlistSortScope,
                                 presentationState = playlistPresentationState,
                                 listState = playlistListState,
                             )
@@ -2574,6 +2595,7 @@ fun KcpNavHost(
                                 isDownloadRootReady = downloadLibrary.isRootReady,
                                 downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
                                 onDownloadsAdmitted = downloadLibrary::admitDownloads,
+                                sortPreferenceScope = playlistSortScope,
                                 presentationState = playlistPresentationState,
                                 listState = playlistListState,
                             )

@@ -238,8 +238,14 @@ fun LocalDownloadScreen(
     val downloadedPager = rememberPagerState(pageCount = { localMediaCategories(LocalDownloadSection.Downloaded).size })
     val pagerState = if (selectedSection == LocalDownloadSection.Local) localPager else downloadedPager
     var searchState by remember { mutableStateOf(CollectionSearchState()) }
+    val sortPreferences = rememberCollectionSortPreferenceStore()
+    fun sortScope(section: LocalDownloadSection): String =
+        if (section == LocalDownloadSection.Local) "device:local:songs" else "device:download:songs"
     var sortState by remember {
-        mutableStateOf(CollectionSortState.create(localTrackSortOptions(LocalDownloadSection.Local)))
+        mutableStateOf(CollectionSortState.create(
+            localTrackSortOptions(selectedSection),
+            sortPreferences.read(sortScope(selectedSection), localTrackSortOptions(selectedSection)),
+        ))
     }
     var selectionState by remember { mutableStateOf(CollectionSelectionState<String>()) }
     var sortExpanded by remember { mutableStateOf(false) }
@@ -352,7 +358,10 @@ fun LocalDownloadScreen(
                     onSectionSelected = { section ->
                         selectedSection = section
                         resetSongModes()
-                        sortState = CollectionSortState.create(localTrackSortOptions(section))
+                        sortState = CollectionSortState.create(
+                            localTrackSortOptions(section),
+                            sortPreferences.read(sortScope(section), localTrackSortOptions(section)),
+                        )
                     },
                     onBack = onBack,
                     onMore = if (selectedSection == LocalDownloadSection.Local) {
@@ -425,6 +434,7 @@ fun LocalDownloadScreen(
                         onSortExpandedChange = { sortExpanded = it },
                         onSortOptionSelected = { option ->
                             sortState = sortState.select(option.id, sortOptions)
+                            sortPreferences.write(sortScope(selectedSection), sortState.selectedOptionId, sortOptions)
                             sortExpanded = false
                         },
                         onSelectionStateChange = { selectionState = it },

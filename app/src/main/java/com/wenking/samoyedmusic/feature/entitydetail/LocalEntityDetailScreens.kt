@@ -187,7 +187,13 @@ private fun LocalGroupedSongsScreen(
     val sortSpec = remember(section, model.kind) { groupedDetailSortSpec(section, model.kind) }
     val sortOptions = sortSpec.options
     var search by remember(detailId) { mutableStateOf(CollectionSearchState()) }
-    var sortState by remember(detailId) { mutableStateOf(sortSpec.state()) }
+    val sortPreferences = rememberCollectionSortPreferenceStore()
+    val sortPreferenceScope = remember(section, model.kind, detailId) {
+        collectionSortPreferenceScope("device-group", section.name, model.kind.name, detailId)
+    }
+    var sortState by remember(sortPreferenceScope) {
+        mutableStateOf(sortSpec.state(sortPreferences.read(sortPreferenceScope, sortOptions)))
+    }
     var sortExpanded by remember(detailId) { mutableStateOf(false) }
     var selection by remember(detailId) { mutableStateOf(CollectionSelectionState<String>()) }
     var confirmation by remember(detailId) { mutableStateOf<LocalConfirmationRequest?>(null) }
@@ -325,6 +331,9 @@ private fun LocalGroupedSongsScreen(
                                                 options = sortOptions,
                                                 onOptionSelected = { option ->
                                                     sortState = sortState.select(option.id, sortOptions)
+                                                    sortPreferences.write(
+                                                        sortPreferenceScope, sortState.selectedOptionId, sortOptions,
+                                                    )
                                                     sortExpanded = false
                                                 },
                                                 onDismissRequest = { sortExpanded = false },

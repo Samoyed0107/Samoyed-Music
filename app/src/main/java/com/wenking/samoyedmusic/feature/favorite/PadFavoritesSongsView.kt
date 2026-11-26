@@ -75,6 +75,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowPresentation
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowSelection
 import com.wenking.samoyedmusic.feature.library.components.LibrarySortPicker
+import com.wenking.samoyedmusic.feature.library.components.rememberCollectionSortPreferenceStore
 import com.wenking.samoyedmusic.feature.library.components.LibraryVipBadge
 import com.wenking.samoyedmusic.feature.library.components.canonicalResponsiveSongColumnPolicy
 import com.wenking.samoyedmusic.feature.library.components.collectionPickerPresentation
@@ -116,10 +117,16 @@ internal fun PadFavoritesSongsView(
     onVideoClick: (String) -> Unit = {},
     allowPlayback: Boolean = true,
     allowActions: Boolean = true,
+    sortPreferenceScope: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    var songsState by rememberSaveable(stateSaver = FavoriteSongsCollectionState.Saver) {
-        mutableStateOf(FavoriteSongsCollectionState())
+    val sortPreferences = rememberCollectionSortPreferenceStore()
+    var songsState by rememberSaveable(sortPreferenceScope, stateSaver = FavoriteSongsCollectionState.Saver) {
+        mutableStateOf(FavoriteSongsCollectionState(
+            selectedSortOptionId = sortPreferenceScope?.let {
+                sortPreferences.read(it, favoriteSongSortOptions)
+            } ?: favoriteSongSortOptions.first().id,
+        ))
     }
     var sortExpanded by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -242,6 +249,10 @@ internal fun PadFavoritesSongsView(
                                         options = favoriteSongSortOptions,
                                         onOptionSelected = { option ->
                                             songsState = songsState.selectSort(option.id)
+                                            if (sortPreferenceScope != null) sortPreferences.write(
+                                                sortPreferenceScope, songsState.selectedSortOptionId,
+                                                favoriteSongSortOptions,
+                                            )
                                             sortExpanded = false
                                         },
                                         onDismissRequest = { sortExpanded = false },

@@ -69,6 +69,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowPresent
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowSelection
 import com.wenking.samoyedmusic.feature.library.components.ResponsiveCanonicalCollectionSongTableHeader
 import com.wenking.samoyedmusic.feature.library.components.LibrarySortPicker
+import com.wenking.samoyedmusic.feature.library.components.rememberCollectionSortPreferenceStore
 import com.wenking.samoyedmusic.feature.library.components.LibraryToolbarAction
 import com.wenking.samoyedmusic.feature.library.components.collectionPickerPresentation
 import com.wenking.samoyedmusic.feature.library.components.canonicalResponsiveSongColumnPolicy
@@ -112,6 +113,7 @@ fun RecentPlaybackScreen(
     onVideoSelected: ((ProductionRecentVideoEntry) -> Unit)? = null,
     onCollectionSearchActiveChange: (Boolean) -> Unit = {},
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
+    sortPreferenceScope: String? = null,
 ) {
     val entries = remember(projection.songs) {
         projection.songs.map { entry ->
@@ -126,7 +128,14 @@ fun RecentPlaybackScreen(
     val pagerState = rememberPagerState(pageCount = { RecentPlaybackCategory.entries.size })
     val selectedCategory = RecentPlaybackCategory.entries[pagerState.settledPage]
     val pagerScope = rememberCoroutineScope()
-    var songsState by remember { mutableStateOf(RecentSongsCollectionState()) }
+    val sortPreferences = rememberCollectionSortPreferenceStore()
+    var songsState by remember(sortPreferenceScope) {
+        mutableStateOf(RecentSongsCollectionState(
+            selectedSortOptionId = sortPreferenceScope?.let {
+                sortPreferences.read(it, recentSongSortOptions)
+            } ?: recentSongSortOptions.first().id,
+        ))
+    }
     var sortExpanded by remember { mutableStateOf(false) }
     val songsVisible = selectedCategory == RecentPlaybackCategory.Songs
     val entryIds = entries.map(RecentSongEntry::historyEntryId)
@@ -203,7 +212,15 @@ fun RecentPlaybackScreen(
                                 entries = entries,
                                 playerState = playerState,
                                 sortExpanded = sortExpanded,
-                                onStateChange = { songsState = it },
+                                onStateChange = { next ->
+                                            if (sortPreferenceScope != null &&
+                                                next.selectedSortOptionId != songsState.selectedSortOptionId
+                                            ) sortPreferences.write(
+                                                sortPreferenceScope, next.selectedSortOptionId,
+                                                recentSongSortOptions,
+                                            )
+                                            songsState = next
+                                        },
                                 onSortExpandedChange = { sortExpanded = it },
                                 onPlayQueue = onPlayQueue,
                                 onQueueNext = onQueueNext,

@@ -1,7 +1,6 @@
 package com.wenking.samoyedmusic.feature.library.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,23 +9,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
@@ -37,13 +32,16 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.wenking.samoyedmusic.core.design.GlassLevel
-import com.wenking.samoyedmusic.core.design.KcpGlassSurface
-import com.wenking.samoyedmusic.core.design.KcpRadii
-import com.wenking.samoyedmusic.core.design.KcpSpacing
-import com.wenking.samoyedmusic.core.design.KcpTheme
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import com.wenking.samoyedmusic.core.design.MilkyPopoverDefaults
+import com.wenking.samoyedmusic.core.design.MilkyPopoverDivider
+import com.wenking.samoyedmusic.core.design.MilkyRadioIndicator
+import com.wenking.samoyedmusic.core.design.MilkyRaisedPopoverCard
+import com.wenking.samoyedmusic.core.design.rememberAnchoredMilkyPopoverPositionProvider
+import com.wenking.samoyedmusic.core.design.rememberMilkyPopoverWindowBounds
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun <T> LibrarySortPicker(
     expanded: Boolean,
@@ -55,56 +53,58 @@ fun <T> LibrarySortPicker(
 ) {
     if (!expanded) return
 
-    when (presentation) {
-        CollectionPickerPresentation.AnchoredPopover -> DropdownMenu(
-            expanded = true,
-            onDismissRequest = onDismissRequest,
-            modifier = Modifier
-                .widthIn(min = 300.dp, max = 340.dp)
-                .shadow(
-                    elevation = 16.dp,
-                    shape = RoundedCornerShape(20.dp),
-                    ambientColor = Color(0x294085D1),
-                    spotColor = Color(0x294085D1),
-                )
-                .border(1.dp, Color(0xCCCAE5FF), RoundedCornerShape(20.dp)),
-            containerColor = Color(0xEBFAFCFF),
-            shape = RoundedCornerShape(20.dp),
-        ) {
-            LibrarySortPickerContent(state, options, onOptionSelected)
-        }
+    val bounds = rememberMilkyPopoverWindowBounds()
+    val isCompactPhoneWidth = bounds.windowWidthDp < 600.dp
+    val preferredMax = if (isCompactPhoneWidth) 312.dp else 336.dp
+    val preferredMin = if (isCompactPhoneWidth) 270.dp else 300.dp
+    val maxCardWidth = bounds.maxCardWidth(preferredMax)
+    val minCardWidth = preferredMin.coerceAtMost(maxCardWidth)
+    val maxCardHeight = bounds.maxCardHeight()
 
-        CollectionPickerPresentation.MediumModal -> Dialog(onDismissRequest = onDismissRequest) {
-            KcpGlassSurface(
-                level = GlassLevel.Level2,
-                shape = RoundedCornerShape(20.dp),
+    val isTinyOrNarrowModal = bounds.isTinyWindow ||
+        (presentation == CollectionPickerPresentation.MediumModal && bounds.windowWidthDp < 280.dp)
+    if (isTinyOrNarrowModal || presentation == CollectionPickerPresentation.MediumModal) {
+        val dialogMaxWidth = if (isTinyOrNarrowModal) bounds.maxCardWidth(312.dp) else maxCardWidth
+        val dialogMinWidth = preferredMin.coerceAtMost(dialogMaxWidth)
+        Dialog(
+            onDismissRequest = onDismissRequest,
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            MilkyRaisedPopoverCard(
                 modifier = Modifier
-                    .width(360.dp)
-                    .shadow(
-                        elevation = 16.dp,
-                        shape = RoundedCornerShape(20.dp),
-                        ambientColor = Color(0x294085D1),
-                        spotColor = Color(0x294085D1),
-                    )
-                    .border(1.dp, Color(0xCCCAE5FF), RoundedCornerShape(20.dp)),
+                    .widthIn(min = dialogMinWidth, max = dialogMaxWidth)
+                    .heightIn(max = maxCardHeight),
+                includeShadowInset = false,
             ) {
-                Column(Modifier.padding(vertical = KcpSpacing.sm)) {
-                    LibrarySortPickerContent(state, options, onOptionSelected, showTitle = true)
-                }
+                LibrarySortPickerContent(
+                    state = state,
+                    options = options,
+                    onOptionSelected = onOptionSelected,
+                    showTitle = presentation == CollectionPickerPresentation.MediumModal && !bounds.isTinyWindow,
+                )
             }
         }
-
-        CollectionPickerPresentation.CompactBottomSheet -> ModalBottomSheet(
+    } else {
+        Popup(
+            popupPositionProvider = rememberAnchoredMilkyPopoverPositionProvider(),
             onDismissRequest = onDismissRequest,
-            containerColor = Color(0xF5FFFFFF),
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            properties = PopupProperties(
+                focusable = true,
+                dismissOnBackPress = true,
+                dismissOnClickOutside = true,
+            ),
         ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = KcpSpacing.xl),
+            MilkyRaisedPopoverCard(
+                modifier = Modifier
+                    .widthIn(min = minCardWidth, max = maxCardWidth)
+                    .heightIn(max = maxCardHeight),
             ) {
-                LibrarySortPickerContent(state, options, onOptionSelected, showTitle = true)
+                LibrarySortPickerContent(
+                    state = state,
+                    options = options,
+                    onOptionSelected = onOptionSelected,
+                    showTitle = false,
+                )
             }
         }
     }
@@ -117,33 +117,41 @@ private fun <T> LibrarySortPickerContent(
     onOptionSelected: (CollectionSortOption<T>) -> Unit,
     showTitle: Boolean = false,
 ) {
-    if (showTitle) {
-        Text(
-            text = "选择排序方式",
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 16.sp,
-            ),
-            color = Color(0xFF0D1A33),
-        )
-        HorizontalDivider(color = Color(0xCCD4E5F7), thickness = 1.dp)
-        Spacer(modifier = Modifier.height(4.dp))
-    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        // Exactly 52dp per option, including the disabled custom option.
-        // No extra separator height is inserted before a disabled row.
+        if (showTitle) {
+            Text(
+                text = "选择排序方式",
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 16.sp,
+                ),
+                color = MilkyPopoverDefaults.TextPrimary,
+            )
+            MilkyPopoverDivider(modifier = Modifier.padding(horizontal = 6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
+        }
         options.forEach { option ->
             val isSelected = option.isSelectable && option.id == state.selectedOptionId
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .heightIn(min = MilkyPopoverDefaults.MinimumRowHeight)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (isSelected) {
+                            MilkyPopoverDefaults.RowSelectedBackground
+                        } else {
+                            Color.Transparent
+                        },
+                    )
                     .clickable(
                         enabled = option.isSelectable,
                         role = Role.RadioButton,
@@ -153,82 +161,34 @@ private fun <T> LibrarySortPickerContent(
                         selected = isSelected
                         if (!option.isSelectable) disabled()
                     }
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = option.label,
+                        softWrap = true,
                         style = MaterialTheme.typography.bodyLarge.copy(
                             fontSize = 15.sp,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                         ),
-                        color = when {
-                            isSelected -> Color(0xFF0D1A33)
-                            option.isSelectable -> Color(0xFF0D1A33)
-                            else -> Color(0xFF94A3B8) // Disabled custom sort
+                        color = if (!option.isSelectable) {
+                            MilkyPopoverDefaults.TextDisabled
+                        } else if (isSelected) {
+                            MilkyPopoverDefaults.TextSelected
+                        } else {
+                            MilkyPopoverDefaults.TextPrimary
                         },
                     )
-                    // Keep source-provided helper text in the model, not in the fixed-height
+                    // Keep source-provided helper text in the model, not in the
                     // popover rows; non-selectable items remain announced as disabled.
                 }
-                LibrarySortRadioBadge(
+                MilkyRadioIndicator(
                     selected = isSelected,
                     enabled = option.isSelectable,
                 )
             }
-        }
-    }
-}
-
-/**
- * High-fidelity trailing radio indicator matching Figma node 541:4845:
- * - Selected: 24dp bright cyan-blue circle (Color(0xFF00A8FF)) with clean white checkmark
- * - Unselected: 24dp white circle with 1.5dp ice-blue border (Color(0xE6C7D9EB))
- * - Disabled: 24dp muted circle (Color(0xFFEDF2F7)) with 1.5dp gray border (Color(0xCCD0D9E3))
- */
-@Composable
-private fun LibrarySortRadioBadge(
-    selected: Boolean,
-    enabled: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val size = 24.dp
-    when {
-        selected -> {
-            Box(
-                modifier = modifier
-                    .size(size)
-                    .clip(CircleShape)
-                    .background(Color(0xFF00A8FF)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "✓",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        }
-        !enabled -> {
-            Box(
-                modifier = modifier
-                    .size(size)
-                    .clip(CircleShape)
-                    .background(Color(0xFFEDF2F7))
-                    .border(1.5.dp, Color(0xCCD0D9E3), CircleShape),
-            )
-        }
-        else -> {
-            Box(
-                modifier = modifier
-                    .size(size)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .border(1.5.dp, Color(0xE6C7D9EB), CircleShape),
-            )
         }
     }
 }
@@ -255,14 +215,8 @@ fun PreviewI01SortPickerNormalizedRhythm() {
         ),
     )
     val state = CollectionSortState.create(options, "time")
-    Box(Modifier.padding(24.dp).width(340.dp)) {
-        KcpGlassSurface(
-            level = GlassLevel.Level2,
-            shape = RoundedCornerShape(20.dp),
-            modifier = Modifier
-                .shadow(16.dp, RoundedCornerShape(20.dp), ambientColor = Color(0x294085D1), spotColor = Color(0x294085D1))
-                .border(1.dp, Color(0xCCCAE5FF), RoundedCornerShape(20.dp)),
-        ) {
+    Box(Modifier.padding(16.dp)) {
+        MilkyRaisedPopoverCard(modifier = Modifier.width(336.dp)) {
             LibrarySortPickerContent(state = state, options = options, onOptionSelected = {})
         }
     }
@@ -278,14 +232,8 @@ fun PreviewI01SortPickerThreeOptions() {
         CollectionSortOption(id = "artist", label = "歌手名", comparator = noOpComparator),
     )
     val state = CollectionSortState.create(options, "recent")
-    Box(Modifier.padding(24.dp).width(340.dp)) {
-        KcpGlassSurface(
-            level = GlassLevel.Level2,
-            shape = RoundedCornerShape(20.dp),
-            modifier = Modifier
-                .shadow(16.dp, RoundedCornerShape(20.dp), ambientColor = Color(0x294085D1), spotColor = Color(0x294085D1))
-                .border(1.dp, Color(0xCCCAE5FF), RoundedCornerShape(20.dp)),
-        ) {
+    Box(Modifier.padding(16.dp)) {
+        MilkyRaisedPopoverCard(modifier = Modifier.width(336.dp)) {
             LibrarySortPickerContent(state = state, options = options, onOptionSelected = {})
         }
     }
@@ -299,8 +247,8 @@ fun PreviewI01SortRadioBadges() {
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        LibrarySortRadioBadge(selected = true, enabled = true)
-        LibrarySortRadioBadge(selected = false, enabled = true)
-        LibrarySortRadioBadge(selected = false, enabled = false)
+        MilkyRadioIndicator(selected = true, enabled = true)
+        MilkyRadioIndicator(selected = false, enabled = true)
+        MilkyRadioIndicator(selected = false, enabled = false)
     }
 }

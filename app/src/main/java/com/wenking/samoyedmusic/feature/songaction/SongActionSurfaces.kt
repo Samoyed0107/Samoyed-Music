@@ -1,49 +1,47 @@
 package com.wenking.samoyedmusic.feature.songaction
 
-import androidx.compose.foundation.clickable
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
@@ -53,6 +51,11 @@ import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.design.MilkyPopoverDefaults
+import com.wenking.samoyedmusic.core.design.MilkyPopoverDivider
+import com.wenking.samoyedmusic.core.design.MilkyRaisedPopoverCard
+import com.wenking.samoyedmusic.core.design.MilkySheetDragHandle
+import com.wenking.samoyedmusic.core.design.rememberMilkyPopoverWindowBounds
 
 /** Shared App UI callback wiring, including dispatch-time and confirmation-time authorization. */
 @Composable
@@ -117,82 +120,175 @@ fun SongOverflowSurface(
     onAction: (SongAction) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val windowWidthPx = LocalWindowInfo.current.containerSize.width
-    val compact = with(LocalDensity.current) { windowWidthPx.toDp() < 600.dp }
-    val content: @Composable () -> Unit = {
-        Column(
-            Modifier
-                .widthIn(min = 280.dp, max = 340.dp)
-                .padding(vertical = 12.dp, horizontal = 12.dp)
-                .semantics {
-                    paneTitle = title
-                    contentDescription = "歌曲操作: $title"
-                },
-        ) {
-            // Note: In floating popover (Pad), visible title header is removed to match Figma 1049:5616
-            // component authority (no duplicate header in floating menu). Spoken semantics preserved above.
-            actions.forEachIndexed { index, action ->
-                if (index > 0 && actions[index - 1].group != action.group) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        color = Color(0xD9DBEBF5),
-                        thickness = 1.dp,
-                    )
-                }
-                SongActionRow(action = action, onClick = { onAction(action) })
-            }
-        }
-    }
+    val bounds = rememberMilkyPopoverWindowBounds()
+    // Preserve Phone's bottom sheet in wide landscape while retaining Pad popup in regular windows.
+    // smallestScreenWidthDp describes the actual device across rotation (unlike window width).
+    val smallestDeviceWidthDp = LocalConfiguration.current.smallestScreenWidthDp
+    val compact = bounds.windowWidthDp < 600.dp ||
+        (smallestDeviceWidthDp in 1..599)
 
     if (compact || anchor == null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = onDismiss,
-            containerColor = Color(0xF5FFFFFF),
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            sheetState = sheetState,
+            containerColor = MilkyPopoverDefaults.SheetContainerColor,
+            shape = RoundedCornerShape(
+                topStart = MilkyPopoverDefaults.BottomSheetTopCornerRadius,
+                topEnd = MilkyPopoverDefaults.BottomSheetTopCornerRadius,
+            ),
+            dragHandle = { MilkySheetDragHandle() },
         ) {
             Column(
-                Modifier
+                modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .padding(bottom = KcpSpacing.xl)
+                    .heightIn(max = (bounds.windowHeightDp * 0.78f).coerceAtLeast(200.dp))
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 12.dp),
             ) {
-                // In compact BottomSheet, show a clean subtle title for clarity on small screens
                 Text(
                     text = title,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                    ),
-                    color = Color(0xFF141F33),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    color = MilkyPopoverDefaults.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                HorizontalDivider(color = Color(0xD9DBEBF5), thickness = 1.dp)
-                Spacer(modifier = Modifier.height(6.dp))
-                content()
+                MilkyPopoverDivider(modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .semantics {
+                            paneTitle = title
+                            contentDescription = "歌曲操作: $title"
+                        },
+                ) {
+                    actions.forEachIndexed { index, action ->
+                        if (index > 0 && actions[index - 1].group != action.group) {
+                            MilkyPopoverDivider(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                        SongActionRow(action = action, onClick = { onAction(action) })
+                    }
+                }
             }
         }
     } else {
-        val marginPx = with(LocalDensity.current) { KcpSpacing.sm.roundToPx() }
+        val density = LocalDensity.current
+        val layoutDirection = LocalLayoutDirection.current
+        val safeDrawing = WindowInsets.safeDrawing
+        val viewportMarginPx = with(density) { MilkyPopoverDefaults.ViewportMargin.roundToPx() }
+        val shadowInsetPx = with(density) { MilkyPopoverDefaults.ShadowInset.roundToPx() }
+        val marginPx = maxOf(
+            viewportMarginPx,
+            shadowInsetPx,
+            safeDrawing.getLeft(density, layoutDirection),
+            safeDrawing.getRight(density, layoutDirection),
+            safeDrawing.getTop(density),
+            safeDrawing.getBottom(density),
+        )
+        val maxCardWidth = bounds.maxCardWidth(312.dp)
+        val minCardWidth = 288.dp.coerceAtMost(maxCardWidth)
+
         Popup(
-            popupPositionProvider = SongOverflowPopupPositionProvider(anchor, marginPx),
+            popupPositionProvider = SongOverflowPopupPositionProvider(
+                anchor = anchor,
+                marginPx = marginPx,
+                shadowInsetPx = shadowInsetPx,
+            ),
             onDismissRequest = onDismiss,
-            properties = PopupProperties(focusable = true, dismissOnBackPress = true, dismissOnClickOutside = true),
+            properties = PopupProperties(
+                focusable = true,
+                dismissOnBackPress = true,
+                dismissOnClickOutside = true,
+            ),
         ) {
-            KcpGlassSurface(
-                level = GlassLevel.Level2,
-                shape = RoundedCornerShape(20.dp),
+            MilkyRaisedPopoverCard(
                 modifier = Modifier
-                    .shadow(
-                        elevation = 16.dp,
-                        shape = RoundedCornerShape(20.dp),
-                        ambientColor = Color(0x1A142E52),
-                        spotColor = Color(0x1400A8FF),
-                    )
-                    .border(1.dp, Color(0xD9D1E6F7), RoundedCornerShape(20.dp)),
-                content = content,
-            )
+                    .widthIn(min = minCardWidth, max = maxCardWidth)
+                    .heightIn(max = bounds.maxCardHeight()),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .verticalScroll(rememberScrollState())
+                        .semantics {
+                            paneTitle = title
+                            contentDescription = "歌曲操作: $title"
+                        },
+                ) {
+                    val favoriteAction = actions.firstOrNull { it.id == SongActionId.Favorite }
+                    val listActions = if (favoriteAction != null) {
+                        actions.filterNot { it.id == SongActionId.Favorite }
+                    } else {
+                        actions
+                    }
+                    if (favoriteAction != null) {
+                        if (listActions.isNotEmpty()) {
+                            val firstAction = listActions.first()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SongActionRow(
+                                    action = firstAction,
+                                    onClick = { onAction(firstAction) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .padding(horizontal = 2.dp)
+                                        .width(0.75.dp)
+                                        .height(24.dp)
+                                        .background(MilkyPopoverDefaults.DividerColor),
+                                )
+                                I01PadCompactFavoriteButton(
+                                    action = favoriteAction,
+                                    onClick = { onAction(favoriteAction) },
+                                    isFavorite = favoriteAction.favoriteHeartIsFilledOrNull(),
+                                )
+                            }
+                            val remaining = listActions.drop(1)
+                            remaining.forEachIndexed { index, action ->
+                                val previousAction = if (index == 0) firstAction else remaining[index - 1]
+                                if (previousAction.group != action.group) {
+                                    MilkyPopoverDivider(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    )
+                                }
+                                SongActionRow(action = action, onClick = { onAction(action) })
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                I01PadCompactFavoriteButton(
+                                    action = favoriteAction,
+                                    onClick = { onAction(favoriteAction) },
+                                    isFavorite = favoriteAction.favoriteHeartIsFilledOrNull(),
+                                )
+                            }
+                        }
+                    } else {
+                        listActions.forEachIndexed { index, action ->
+                            if (index > 0 && listActions[index - 1].group != action.group) {
+                                MilkyPopoverDivider(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                            SongActionRow(action = action, onClick = { onAction(action) })
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -200,6 +296,7 @@ fun SongOverflowSurface(
 private class SongOverflowPopupPositionProvider(
     private val anchor: SongOverflowAnchor,
     private val marginPx: Int,
+    private val shadowInsetPx: Int,
 ) : PopupPositionProvider {
     override fun calculatePosition(
         anchorBounds: IntRect,
@@ -207,14 +304,16 @@ private class SongOverflowPopupPositionProvider(
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize,
     ): IntOffset {
+        val cardW = (popupContentSize.width - shadowInsetPx * 2).coerceAtLeast(0)
+        val cardH = (popupContentSize.height - shadowInsetPx * 2).coerceAtLeast(0)
         val (x, y) = anchor.popupPosition(
             windowWidth = windowSize.width,
             windowHeight = windowSize.height,
-            popupWidth = popupContentSize.width,
-            popupHeight = popupContentSize.height,
+            popupWidth = cardW,
+            popupHeight = cardH,
             margin = marginPx,
         )
-        return IntOffset(x, y)
+        return IntOffset(x - shadowInsetPx, y - shadowInsetPx)
     }
 }
 
@@ -222,6 +321,7 @@ private class SongOverflowPopupPositionProvider(
 private fun SongActionRow(
     action: SongAction,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     if (action.id == SongActionId.Favorite) {
         // I01 explicit user override: remove visible favorite/cancel-favorite textual label entirely.
@@ -229,78 +329,16 @@ private fun SongActionRow(
         I01SongActionFavoriteRow(
             action = action,
             onClick = onClick,
+            modifier = modifier,
             isFavorite = action.favoriteHeartIsFilledOrNull(),
         )
         return
     }
-
-    val interactionModifier = if (action.enabled) {
-        Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x59F0F9FF))
-            .clickable(role = Role.Button, onClick = onClick)
-    } else {
-        Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0x2EF0F9FF))
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .padding(vertical = 3.dp)
-            .then(interactionModifier)
-            .semantics {
-                role = Role.Button
-                contentDescription = action.label
-                if (!action.enabled) disabled()
-            }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            modifier = Modifier.size(28.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            val iconTint = if (action.enabled) Color(0xD91F2E47) else Color(0x591F2E47)
-            Text(
-                text = when (action.id) {
-                    SongActionId.PlayNext -> "♪"
-                    SongActionId.AddToPlaylist -> "✣"
-                    SongActionId.Download, SongActionId.DownloadToLocal, SongActionId.CloudDownloadOriginal -> "⇩"
-                    SongActionId.Share -> "↗"
-                    SongActionId.SongInfo -> "ⓘ"
-                    SongActionId.Quality -> "♫"
-                    else -> "•"
-                },
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Medium,
-                color = iconTint,
-            )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = action.label,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = when {
-                    !action.enabled -> Color(0xFF64748B)
-                    action.destructive -> Color(0xFFD94B55)
-                    else -> Color(0xFF141F33)
-                },
-            )
-            action.supportingText?.let { supportingText ->
-                Text(
-                    text = supportingText,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    color = Color(0xFF64748B),
-                )
-            }
-        }
-    }
+    I01StandardActionRow(
+        action = action,
+        onClick = onClick,
+        modifier = modifier,
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
