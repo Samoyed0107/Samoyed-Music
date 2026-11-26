@@ -39,7 +39,7 @@ class SettingsUiStateTest {
             titles(state, SettingsCategory.LyricsAndSystem))
         assertEquals(listOf("账号和绑定设置", "消息中心"),
             titles(state, SettingsCategory.AccountAndPrivacy))
-        assertEquals(listOf("版本信息", "更新日志", "项目源码（GitHub）", "免责声明"),
+        assertEquals(listOf("版本信息", "更新日志", "项目源码（GitHub）", "隐私政策", "免责声明"),
             titles(state, SettingsCategory.About))
     }
 
