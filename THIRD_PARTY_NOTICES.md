@@ -10,6 +10,7 @@
 | [originos-toolkit](https://github.com/cameleonnbss/originos-toolkit) | OriginOS 音乐模板相关实现参考/移植 | **MIT**；保留上游许可及原有标注 |
 | [MIT KEMAR HRTF](https://sound.media.mit.edu/resources/KEMAR.html) | 用于 HRTF 音效的数据集；引用 Gardner / Martin | 按原资料的使用与作者引用要求保留来源；参见 `app/src/main/assets/licenses/SAMOYED_DSP.txt` |
 | [Freeverb](https://github.com/sinshu/freeverb) | Jezar 的混响算法 Kotlin 改编 | 上游声明 **public domain（公有领域）**；原始声明保留于 App 资产中 |
+| [Unlock Music CLI](https://pkg.go.dev/unlock-music.dev/cli@v0.2.12) v0.2.12 | 本地音乐格式兼容实现的算法参考；源 Commit 61fba401c7ba83e6a0e69a528460f08b9f0f707c | **MIT**；Copyright (c) 2020-2021 Unlock Music，原始许可全文见 app/src/main/assets/licenses/unlock_music_cli_MIT.txt |
 | AndroidX / Compose / Media3 / OkHttp / Gson / Coil / ZXing 及其他依赖 | Gradle 声明与解析依赖 | 各自许可证；发布时复查完整 SBOM（Software Bill of Materials，软件物料清单）及相应 NOTICE |
 
 相关上游许可文本保存在 `app/src/main/assets/licenses/`；部分代码内也包含原作者版权信息。
