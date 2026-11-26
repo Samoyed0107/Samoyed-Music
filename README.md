@@ -167,6 +167,18 @@ Samoyed Music 由 [Samoyed0107](https://github.com/Samoyed0107) 开发和维护�
 
 感谢所有为这些工具和开源项目作出贡献的开发者。
 
+### AI-assisted Development · AI 辅助开发
+
+Samoyed Music 的开发过程中使用了 **ChatGPT/Codex** 与 **Google Gemini** 辅助架构设计、UI/UX 实现、双后端适配、代码开发和调试审查。
+
+| 协作方向 | 主要使用的模型 |
+| --- | --- |
+| UI/UX 设计与界面实现 | Gemini 4 Argon、Hydrogen、Neon |
+| 应用架构设计与技术审查 | GPT-6 Astra |
+| 双后端协议适配、播放与业务逻辑实现 | GPT-5.6 / 6 / 6.1 / 6.2 Sol |
+
+感谢这些工具与模型在不同开发阶段提供的支持。项目的最终设计决策、功能取舍和维护由开发者负责。
+
 ## License · 开源许可
 
 Samoyed Music 的原创代码采用 [Apache License 2.0](LICENSE) 开源。
