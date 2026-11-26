@@ -1,68 +1,181 @@
 # Samoyed Music
 
-**Samoyed Music** 是一款面向 Android 手机与平板的独立第三方音乐客户端，使用 Kotlin、Jetpack Compose 与 AndroidX Media3 开发。
+**Samoyed Music** 是一款基于 Kotlin 和 Jetpack Compose 开发的 Android 音乐播放器。
 
-> **v1.0.0 Beta 1（测试版候选）** · Android 13+ · 非酷狗官方产品
-> 本页面仍在发布前审核中。Beta 标识不代表未经测试；正式发行状态以 GitHub Release 页面为准。
+项目整合了酷狗音乐（Standard）与酷狗概念版（Lite）双后端，支持在线音乐搜索、播放、歌词、下载、本地音乐管理、私人音乐云盘及 MV 等功能，同时针对 Phone 和 Pad 设计了不同的界面布局。
 
-An independent Android music client for phones and tablets. **Beta/pre-release**; not affiliated with or endorsed by KuGou or its related services.
+**当前版本：v1.0.0 Beta 1** · **支持系统：Android 13 及以上**
 
-## 功能概览
+## Features · 功能特性
 
-- **双后端**：支持酷狗音乐 Standard 与酷狗概念版 Lite 的相关搜索、账号及音乐能力；可用范围受第三方接口、账号权限和网络环境影响。
-- **音乐与播放**：歌曲播放、歌词、播放队列、后台媒体会话、音质选项，以及可用时的 MV 视频播放。
-- **音乐管理**：本地音频导入、下载、收藏、歌单和部分云盘功能；具体能力取决于后端和设备。
-- **界面**：Phone 与 Pad 响应式界面、Mini Player 和多种播放呈现方式。
-- **音效**：提供多种本地音频处理预设，包含 HRTF 与混响相关实现。
+### 音乐服务
 
-本项目不会因为安装而授予任何第三方服务的 VIP 或其他内容使用权益。服务功能可能发生变化。
+- **双后端支持**：集成 Standard 与 Lite 两套音乐服务，支持切换使用。
+- **音乐搜索**：搜索歌曲、歌手、专辑、歌单及视频。
+- **在线音乐**：歌曲播放、音质选择、歌词显示、收藏与歌单管理。
+- **私人音乐云盘**：浏览、搜索、上传与播放云盘音乐。
+- **听歌识曲**：通过音频识别查找歌曲。
 
-## 下载安装
+### 播放体验
 
-正式的 Beta 测试包将在本仓库的 **GitHub Releases** 中提供。请仅从项目发布页下载，并核对发布说明中的 APK SHA-256 与签名信息。当前 README 草稿尚不提供正式下载链接。
+- 基于 Media3 的共享播放会话，支持后台播放、播放队列及媒体通知控制。
+- Mini Player、完整播放器和沉浸式歌词页面。
+- 歌词同步、逐字歌词及相关显示设置。
+- MV 播放与全屏切换。
+- 音效预设、HRTF 空间音频处理及混响效果。
+- 支持部分 Android 定制系统的歌词显示能力。
 
-- 最低支持：Android 13（API 33）
-- 包名：`com.wenking.samoyedmusic`
-- 预计首版：`1.0.0-beta.1`，Git Tag `v1.0.0-beta.1`
+### 本地音乐
 
-**重要：** 已安装的 Debug 开发包与正式 Release 包如果使用不同签名，不能直接覆盖升级。请先备份需要保留的数据；是否支持原地升级以实际签名核对为准。
+- 扫描和导入设备中的音频文件。
+- 管理已下载歌曲与本地音乐。
+- 查看最近播放、收藏内容及听歌记录。
 
-## 本地构建
+## UI Design · 界面设计
 
-开发环境以仓库的 Gradle 配置为准：JDK 21、Android SDK 36.1、Build Tools 36.0.0、Gradle Wrapper（9.3.1）。联网解析依赖可能需要 Google Maven、Maven Central 与 JitPack。
+Samoyed Music 使用以浅蓝、白色为主的视觉风格，在 Jetpack Compose 和 Material 3 的基础上构建自己的 UI 组件。
+
+界面主要采用柔和的立体卡片、浅色渐变、边缘高光和轻阴影。弹出菜单与操作浮层使用乳白色材质和圆角设计，使不同页面的视觉效果保持统一。
+
+针对不同设备形态，项目分别适配 Phone 与 Pad 的页面布局、播放器和交互方式。悬浮 Mini Player 在页面切换时持续提供播放控制。
+
+主要设计元素：
+
+- **Soft Material**：柔和立体的卡片、按钮和操作区域。
+- **Milky Popover**：乳白色弹出菜单、选择器及操作浮层。
+- **Adaptive Layout**：适配手机和平板的内容布局。
+- **Floating Mini Player**：跨页面持续显示的迷你播放器。
+
+## Tech Stack · 技术栈
+
+| 分类 | 技术 |
+| --- | --- |
+| 开发语言 | Kotlin |
+| UI 框架 | Jetpack Compose、Material 3 |
+| 页面导航 | Navigation Compose |
+| 音乐播放 | AndroidX Media3、ExoPlayer、MediaSession |
+| 网络通信 | OkHttp、Gson |
+| 图片加载 | Coil 3 |
+| 后台任务 | WorkManager |
+| 本地媒体 | Android MediaStore |
+| 数据安全 | Android Keystore |
+| 音频处理 | 自定义 DSP、HRTF、Freeverb |
+| 测试 | JUnit、Robolectric、Compose UI Test |
+| 构建工具 | Gradle Kotlin DSL |
+
+项目采用单 Gradle App 模块，按照功能和职责组织内部代码。
+
+## Architecture · 项目架构
+
+Samoyed Music 通过独立的后端协议与数据处理逻辑接入 Standard 和 Lite 服务，并在应用内部使用共享播放系统处理不同来源的音乐。
+
+下图概括主要功能模块、双后端和共享播放系统之间的关系。
+
+```mermaid
+flowchart TB
+    UI["Compose UI<br/>Phone · Pad · Mini Player"]
+    FEATURE["页面功能与导航<br/>Feature / Navigation"]
+    AUTH["账号与本地状态"]
+    REMOTE["网络数据与协议层"]
+    STANDARD["Standard 后端"]
+    LITE["Lite 后端"]
+    LOCAL["本地音乐与下载"]
+    SOURCE["播放源解析"]
+    PLAYER["共享播放系统<br/>Media3 · MediaSession"]
+    OUTPUT["音频输出<br/>DSP · 系统媒体控制 · OEM 歌词"]
+
+    UI <--> FEATURE
+    FEATURE <--> AUTH
+    FEATURE --> REMOTE
+    REMOTE --> STANDARD
+    REMOTE --> LITE
+    FEATURE --> LOCAL
+    FEATURE <--> PLAYER
+    STANDARD --> SOURCE
+    LITE --> SOURCE
+    LOCAL --> SOURCE
+    SOURCE --> PLAYER
+    PLAYER --> OUTPUT
+```
+
+核心代码目录：
+
+```text
+app/src/main/java/com/wenking/samoyedmusic/
+├── core/        # 通用模型、设计组件、导航与后端基础能力
+├── data/        # 网络协议及数据访问
+├── feature/     # 搜索、发现、账号、歌单、云盘等业务功能
+└── playback/    # 播放控制、媒体会话与音效处理
+```
+
+## Installation · 下载安装
+
+Android 安装包通过 [GitHub Releases](https://github.com/Samoyed0107/Samoyed-Music/releases) 发布。
+
+- **最低 Android 版本**：Android 13（API 33）
+- **当前发行系列**：v1.0.0 Beta
+- **应用包名**：`com.wenking.samoyedmusic`
+
+选择对应版本的 APK 下载并安装即可。
+
+## Build · 本地构建
+
+环境要求：
+
+- JDK 21
+- Android SDK 36.1
+- Android SDK Build Tools 36.0.0
+- Gradle Wrapper（随仓库提供）
+
+Windows：
 
 ```powershell
 .\gradlew.bat :app:assembleDebug
 ```
 
-Linux/macOS：
+Linux / macOS：
 
 ```bash
 bash ./gradlew :app:assembleDebug
 ```
 
-Debug APK 只供本地开发测试；**不要将 Debug 签名包作为正式 Release 发布。** 发行流程与校验要求参见 [发布维护指南](docs/release/RELEASE_GUIDE.md)。
+构建完成后，可以在 `app/build/outputs/apk/debug/` 找到 Debug APK。
 
-## 测试与限制
+## Credits · 致谢
 
-在第七轮 UI Polish 的冻结源码 `fcc3dabf` 上，交付记录包含 **81/81 项聚焦测试通过**、另有 **1/1 项补充截图测试通过**，以及 Debug APK 构建成功。上述结果是特定范围的测试，并非全部自动化或所有实体机型的完整验收。首版公开 Beta 的实际构建、签名和设备验收结果须以最终 Release Notes 为准。
+Samoyed Music 由 [Samoyed0107](https://github.com/Samoyed0107) 开发和维护。
 
-## 隐私、安全与开源说明
+### Open Source
 
-- [隐私政策](PRIVACY.md) · [安全问题报告](SECURITY.md) · [第三方许可与致谢](THIRD_PARTY_NOTICES.md)
-- [贡献指南](CONTRIBUTING.md) · [发布维护指南](docs/release/RELEASE_GUIDE.md)
-- 项目原创代码依据 [Apache License 2.0](LICENSE) 授权；第三方组件遵循各自许可。**品牌名称、商标、Logo 和指定原创视觉素材不因代码开源自动获得 Apache-2.0 授权**，详见 [品牌与视觉资产说明](BRAND_ASSETS.md)。
+感谢以下开源项目及其作者提供的技术支持与实现参考：
 
-## 贡献与致谢
+- [SuperLyricApi](https://github.com/HChenX/SuperLyricApi)
+- [HyperNotification](https://github.com/xzakota/HyperNotification)
+- [ColorOS Live Lyrics Providers](https://github.com/Andrea-lyz/ColorOS-Live-Lyrics-Providers)
+- [originos-toolkit](https://github.com/cameleonnbss/originos-toolkit)
+- Freeverb 与 MIT KEMAR HRTF 相关项目及资料
 
-本项目由 **[Samoyed0107](https://github.com/Samoyed0107)** 维护。感谢相关开源项目的作者、参与测试和提供反馈的人员。实际使用的第三方源码和数据来源及许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+具体来源和许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-开发过程中使用过 AI 辅助工具帮助代码实现、设计和审查；这些工具不是具有独立 GitHub 身份的真人贡献者。未来接受的贡献以实际作者及其提交记录为准。
+### Development & Design Tools
 
-## 开发者的话
+项目开发和设计过程中使用了以下工具：
 
-*本节留待项目维护者亲自审阅和补充；不会擅自编写个人经历或感言。*
+- **[WebCodex](https://github.com/yyjeqhc/webcodex)** — 本地工程执行、代码开发、测试与审查协作。
+- **[Figwright](https://github.com/awdr74100/figwright)** — Figma 设计与代码之间的双向协作。
+
+感谢所有为这些工具和开源项目作出贡献的开发者。
+
+## License · 开源许可
+
+Samoyed Music 的原创代码采用 [Apache License 2.0](LICENSE) 开源。
+
+品牌名称、Logo 与部分视觉素材另有使用范围说明，详见 [BRAND_ASSETS.md](BRAND_ASSETS.md)。
+
+其他文档：
+
+[隐私政策](PRIVACY.md) · [安全政策](SECURITY.md) · [贡献指南](CONTRIBUTING.md)
 
 ---
 
-**免责声明：** Samoyed Music 是独立第三方项目，并非酷狗音乐、酷狗概念版及相关公司的官方应用。歌曲、专辑封面、歌词、视频等第三方内容的权利归其各自权利人所有，开源许可证不授予第三方内容或服务的访问权限。
+Samoyed Music 是独立开发的第三方客户端，与酷狗音乐及相关服务的官方运营方无关联。第三方音乐内容及服务遵循相应权利人的规定。
