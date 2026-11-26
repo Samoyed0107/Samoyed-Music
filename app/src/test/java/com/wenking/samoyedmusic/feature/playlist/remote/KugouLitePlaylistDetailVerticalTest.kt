@@ -143,18 +143,40 @@ class KugouLitePlaylistDetailVerticalTest {
         }
     }
 
-    @Test fun membershipFailureMismatchDuplicatesAndPartialRowsFailClosed() = runBlocking {
-        val invalidSources = listOf<LitePlaylistMembershipSource>(
+    @Test fun membershipFailureOrInvalidRowsPreserveVerifiedMetadataInsteadOfErasingThePage() = runBlocking {
+        val unavailableSources = listOf<LitePlaylistMembershipSource>(
             LitePlaylistMembershipSource { RemoteDataResult.Failure(RemoteDataError.AccessDenied) },
             LitePlaylistMembershipSource { RemoteDataResult.Success(LitePlaylistMembership(42, 1, listOf(song))) },
-            LitePlaylistMembershipSource { RemoteDataResult.Success(LitePlaylistMembership(6409645, 1, emptyList())) },
             LitePlaylistMembershipSource { RemoteDataResult.Success(LitePlaylistMembership(6409645, 2, listOf(song, song))) },
         )
-        for (source in invalidSources) Loopback(success).use { server ->
+        for (source in unavailableSources) Loopback(success).use { server ->
             val client = newKugouLitePlaylistDetailHttpClient()
-            try { assertTrue(repository(server, client, source).loadPlaylist(id) is RemoteDataResult.Failure) }
-            finally { closeClient(client) }
+            try {
+                val result = repository(server, client, source).loadPlaylist(id) as RemoteDataResult.Success
+                assertTrue(result.value.songListUnavailable)
+                assertFalse(result.value.tracksComplete)
+                assertTrue(result.value.tracks.isEmpty())
+            } finally { closeClient(client) }
             assertEquals(1, server.requests.size)
+        }
+
+        Loopback(success).use { server ->
+            val client = newKugouLitePlaylistDetailHttpClient()
+            try {
+                val result = repository(
+                    server,
+                    client,
+                    LitePlaylistMembershipSource {
+                        RemoteDataResult.Success(LitePlaylistMembership(6409645, 1, emptyList()))
+                    },
+                ).loadPlaylist(id) as RemoteDataResult.Success
+                assertFalse(result.value.songListUnavailable)
+                assertFalse(result.value.tracksComplete)
+                assertTrue(result.value.providerPagesComplete)
+                assertEquals(0, result.value.sourceTrackCount)
+                assertEquals(1, result.value.providerReportedSongCount)
+                assertEquals(1, result.value.providerRawRowsLoaded)
+            } finally { closeClient(client) }
         }
     }
 

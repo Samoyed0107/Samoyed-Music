@@ -50,7 +50,7 @@ class KugouAudioIdentityProtocolTest {
     }
 
     @Test
-    fun policyRejectsUnsupportedWireAndMissingOrNonStandardDeviceContext() {
+    fun policyRejectsUnsupportedWireAndNonStandardDeviceContext() {
         val policy = KugouAudioIdentityAuthenticatedPolicy()
         val logical = kugouAudioIdentityRequest(lookup)
         listOf(
@@ -60,8 +60,25 @@ class KugouAudioIdentityProtocolTest {
         ).forEach { req ->
             assertThrows(UnacceptedAuthProviderWireException::class.java) { policy.prepare(req, credential, device) }
         }
-        assertThrows(UnacceptedAuthProviderWireException::class.java) { policy.prepare(logical, credential, device.copy(dfid = null)) }
         assertThrows(UnacceptedAuthProviderWireException::class.java) { policy.prepare(logical, credential.copy(protocolProfile = "kugou-lite-android"), device) }
+    }
+
+    @Test
+    fun missingDfidUsesPlaceholderInExactMetadataBodyHeadersAndSignature() {
+        val logical = kugouAudioIdentityRequest(lookup)
+        for (dfid in listOf(null, "-")) {
+            val wire = KugouAudioIdentityAuthenticatedPolicy { 123L }
+                .prepare(logical, credential, device.copy(dfid = dfid)).request
+            assertEquals("-", wire.url.queryParameter("dfid"))
+            assertEquals("-", wire.header("dfid"))
+            assertEquals("42", wire.url.queryParameter("userid"))
+            assertEquals("/kmr/v2/audio", wire.url.encodedPath)
+            val body = Buffer().also { wire.body!!.writeTo(it) }.readUtf8()
+            assertEquals(logical.body, body)
+            val unsigned = wire.url.queryParameterNames.filterNot { it == "signature" }
+                .associateWith { wire.url.queryParameter(it)!! }
+            assertEquals(KugouRequestSigner.sign(unsigned, body), wire.url.queryParameter("signature"))
+        }
     }
 
     @Test

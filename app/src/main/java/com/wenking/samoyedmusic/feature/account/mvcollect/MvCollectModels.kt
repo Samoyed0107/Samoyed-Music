@@ -31,10 +31,18 @@ const val MV_COLLECT_LIST_ENDPOINT = "/collectservice/v2/collect_list_mixvideo"
 const val MV_COLLECT_ENDPOINT = "/v1/collect"
 const val MV_CANCEL_ENDPOINT = "/v1/cancel_collect"
 
+/** DEBUG categories only: no identity, resource ID, credentials or wire bodies. */
+internal fun traceMvCollect(backend: String, stage: String, category: String) {
+    if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
+        runCatching { android.util.Log.d("SamoyedMvCollect", "backend=$backend stage=$stage class=$category") }
+    }
+}
+
 enum class MvCollectProvenanceSource {
     StandardMvSearch,
     LiteMvSearch,
     SongToMvProviderRelation,
+    ProviderVideoDetail,
 }
 
 sealed interface MvCollectProvenance {
@@ -62,7 +70,16 @@ sealed interface MvCollectProvenance {
         override val source: MvCollectProvenanceSource = MvCollectProvenanceSource.SongToMvProviderRelation
     }
 
+    private class ProviderVideoDetail(
+        override val evidenceVideoRef: RemoteCatalogRef,
+    ) : MvCollectProvenance {
+        override val source = MvCollectProvenanceSource.ProviderVideoDetail
+    }
+
     companion object {
+        internal fun issueFromProviderVideo(video: com.wenking.samoyedmusic.core.model.Video): MvCollectProvenance =
+            ProviderVideoDetail(video.remoteRef)
+
         internal fun issueFromRoutedSearch(
             issuer: Any,
             row: RoutedSearchVideoResult,
@@ -132,6 +149,10 @@ class MvCollectIdentity private constructor(
     override fun hashCode(): Int = 31 * videoRef.hashCode() + providerMvId.hashCode()
 
     companion object {
+        /** Video is already Provider-backed; do not re-search its title or song metadata. */
+        internal fun fromProviderVideo(video: com.wenking.samoyedmusic.core.model.Video): MvCollectIdentity? =
+            qualifyBound(video.remoteRef, MvCollectProvenance.issueFromProviderVideo(video))
+
         internal fun fromRoutedSearch(
             @Suppress("UNUSED_PARAMETER") row: RoutedSearchVideoResult,
         ): MvCollectIdentity? = null
@@ -226,7 +247,8 @@ sealed interface MvCollectPageResult {
 object MvCollectPageParser {
     fun parse(body: String): MvCollectPageResult {
         val root = strictObject(body) ?: return MvCollectPageResult.Rejected
-        if (root.strictLong("status") != 1L || root.strictLong("error_code") != 0L) {
+        if (root.strictLong("status") != 1L ||
+            (root.strictLong("error_code") ?: if (root.has("error_code")) -1L else 0L) != 0L) {
             return MvCollectPageResult.Rejected
         }
         val data = root.get("data")?.takeIf(JsonElement::isJsonObject)?.asJsonObject
@@ -257,7 +279,7 @@ object MvCollectPageParser {
                 1L -> MvCollectRowSubtype.Short
                 else -> null
             }
-            if (videoId == null || subtype == null || provider == null || videoName == null) {
+            if (videoId == null || subtype == null) {
                 unresolved += 1
                 continue
             }
@@ -265,8 +287,8 @@ object MvCollectPageParser {
                 providerMvId = videoId,
                 subtype = subtype,
                 collectTime = row.strictLong("collect_time")?.takeIf { it >= 0L },
-                provider = provider,
-                videoName = videoName,
+                provider = provider.orEmpty(),
+                videoName = videoName.orEmpty(),
             )
         }
         return MvCollectPageResult.Accepted(
@@ -327,7 +349,10 @@ enum class MvCollectWriteFailure {
 sealed interface MvCollectWriteOutcome {
     data object NoOpAlreadySatisfied : MvCollectWriteOutcome
     data class Succeeded(val state: MvCollectState) : MvCollectWriteOutcome
-    data class Failed(val failure: MvCollectWriteFailure) : MvCollectWriteOutcome
+    data class Failed(
+        val failure: MvCollectWriteFailure,
+        val observedState: MvCollectState = MvCollectState.Unknown,
+    ) : MvCollectWriteOutcome
     data class Ambiguous(val observedState: MvCollectState = MvCollectState.Unknown) : MvCollectWriteOutcome
 }
 
@@ -340,7 +365,11 @@ internal enum class MvCollectAck {
 internal fun parseMvCollectAck(body: String): MvCollectAck {
     val root = strictObject(body) ?: return MvCollectAck.Unknown
     val status = root.strictLong("status") ?: return MvCollectAck.Unknown
-    return if (status == 1L) MvCollectAck.Accepted else MvCollectAck.Rejected
+    if (status != 1L) return MvCollectAck.Rejected
+    // The MV wire defaults an absent error_code to zero; an explicit error wins.
+    val code = if (root.has("error_code")) root.strictLong("error_code")
+        ?: return MvCollectAck.Unknown else 0L
+    return if (code == 0L) MvCollectAck.Accepted else MvCollectAck.Rejected
 }
 
 private fun strictObject(body: String): JsonObject? = runCatching {

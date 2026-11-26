@@ -1,6 +1,13 @@
 package com.wenking.samoyedmusic.feature.video
 
 import android.view.SurfaceView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -8,6 +15,7 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -18,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -36,9 +45,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -56,6 +68,24 @@ import kotlinx.coroutines.delay
 
 internal const val VIDEO_PLAYBACK_CONTROLS_AUTO_HIDE_MS = 2_800L
 internal const val VIDEO_PLAYBACK_DEFAULT_ASPECT_RATIO = 16f / 9f
+
+/** Animate route chrome without transforming a live SurfaceView between navigation hosts. */
+@Composable
+internal fun Modifier.videoRouteChromeEntrance(): Modifier {
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
+    val reveal by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "videoRouteChrome",
+    )
+    val offset = with(LocalDensity.current) { 10.dp.toPx() }
+    return graphicsLayer {
+        alpha = .86f + .14f * reveal
+        translationY = (1f - reveal) * offset
+    }
+}
+
 
 internal fun shouldAutoHideVideoControls(
     phase: VideoPlaybackPhase,
@@ -178,9 +208,18 @@ internal fun VideoPlaybackFramePresentation(
     val visibility = rememberVideoPlaybackControlsVisibility(phase, userPlayIntent)
     val forceControlsVisible = !shouldAutoHideVideoControls(phase, userPlayIntent)
     Box(
-        modifier.clip(shape).background(Color(0xFF09121C)).clickable {
-            visibility.onBareFrameTap(phase, userPlayIntent)
-        }.semantics { contentDescription = "视频播放区域" },
+        modifier
+            .shadow(
+                elevation = 6.dp,
+                shape = shape,
+                spotColor = Color(0x1A0D1A33),
+                ambientColor = Color(0x0F0D1A33),
+            )
+            .clip(shape)
+            .background(Color(0xFF0F141F))
+            .clickable {
+                visibility.onBareFrameTap(phase, userPlayIntent)
+            }.semantics { contentDescription = "视频播放区域" },
     ) {
         VideoPlaybackAspectSurface(
             aspectRatio = aspectRatio,
@@ -188,36 +227,44 @@ internal fun VideoPlaybackFramePresentation(
             surface = surface,
         )
         overlay()
-        if (showTransport && (visibility.controlsVisible || forceControlsVisible)) {
-            Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(104.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f)))),
-            )
-            VideoPlaybackFrameControls(
-                positionMs = positionMs,
-                durationMs = durationMs,
-                userPlayIntent = userPlayIntent,
-                transportEnabled = transportEnabled,
-                onPlay = {
-                    visibility.restartInactivity()
-                    onPlay()
-                },
-                onPause = {
-                    visibility.restartInactivity()
-                    onPause()
-                },
-                onSeek = { target ->
-                    visibility.restartInactivity()
-                    onSeek(target)
-                },
-                onFullscreen = {
-                    visibility.restartInactivity()
-                    onFullscreen()
-                },
-                onTimelineInteractionActiveChanged = visibility::onTimelineInteractionActiveChanged,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(horizontal = KcpSpacing.lg, vertical = KcpSpacing.md),
-            )
+        AnimatedVisibility(
+            visible = showTransport && (visibility.controlsVisible || forceControlsVisible),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 7 },
+            exit = fadeOut(tween(115)),
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+        ) {
+            Box(Modifier.fillMaxWidth().height(104.dp)) {
+                Box(
+                    Modifier.matchParentSize().background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .82f))),
+                    ),
+                )
+                VideoPlaybackFrameControls(
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    userPlayIntent = userPlayIntent,
+                    transportEnabled = transportEnabled,
+                    onPlay = {
+                        visibility.restartInactivity()
+                        onPlay()
+                    },
+                    onPause = {
+                        visibility.restartInactivity()
+                        onPause()
+                    },
+                    onSeek = { target ->
+                        visibility.restartInactivity()
+                        onSeek(target)
+                    },
+                    onFullscreen = {
+                        visibility.restartInactivity()
+                        onFullscreen()
+                    },
+                    onTimelineInteractionActiveChanged = visibility::onTimelineInteractionActiveChanged,
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.sm),
+                )
+            }
         }
     }
 }
@@ -254,7 +301,12 @@ internal fun VideoPlaybackFullscreenPresentation(
             modifier = Modifier.matchParentSize(),
             surface = surface,
         )
-        if (visibility.controlsVisible || forceControlsVisible) {
+        AnimatedVisibility(
+            visible = visibility.controlsVisible || forceControlsVisible,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 35 },
+            exit = fadeOut(tween(115)),
+            modifier = Modifier.matchParentSize(),
+        ) {
             VideoPlaybackFullscreenChrome(
                 title = title,
                 subtitle = subtitle,
@@ -301,7 +353,7 @@ internal fun VideoPlaybackFrameControls(
             enabled = transportEnabled,
             onPlayPause = if (userPlayIntent) onPause else onPlay,
         )
-        Spacer(Modifier.width(KcpSpacing.md))
+        Spacer(Modifier.width(KcpSpacing.xs))
         VideoPlaybackTimeline(
             positionMs = positionMs,
             durationMs = durationMs,
@@ -311,7 +363,7 @@ internal fun VideoPlaybackFrameControls(
             tint = Color.White,
             onInteractionActiveChanged = onTimelineInteractionActiveChanged,
         )
-        Spacer(Modifier.width(KcpSpacing.md))
+        Spacer(Modifier.width(KcpSpacing.xs))
         Box(
             Modifier.size(44.dp).clickable(role = Role.Button, onClick = onFullscreen)
                 .semantics { role = Role.Button; contentDescription = "进入全屏" },
@@ -340,11 +392,15 @@ internal fun VideoPlaybackTimeline(
     LaunchedEffect(sliderDragging) {
         onInteractionActiveChanged(sliderDragging)
     }
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Text(formatVideoPlaybackTime(current), color = tint, style = MaterialTheme.typography.bodyMedium)
+    val timeLabel: @Composable (Long) -> Unit = { time ->
+        Text(
+            formatVideoPlaybackTime(time), color = tint, style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1, softWrap = false,
+        )
+    }
+    val progress: @Composable (Modifier) -> Unit = { sliderModifier ->
         if (duration != null) {
             val displayedSliderPosition = dragState.displayedPosition(current).coerceIn(0L, duration)
-            Spacer(Modifier.width(KcpSpacing.sm))
             Slider(
                 value = displayedSliderPosition.toFloat(),
                 onValueChange = {
@@ -356,17 +412,39 @@ internal fun VideoPlaybackTimeline(
                 valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
                 enabled = transportEnabled,
                 interactionSource = sliderInteractionSource,
-                modifier = Modifier.weight(1f).semantics { contentDescription = "视频播放进度" },
+                modifier = sliderModifier.semantics { contentDescription = "视频播放进度" },
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
                     activeTrackColor = KcpTheme.colors.accent,
                     inactiveTrackColor = tint.copy(alpha = .35f),
                 ),
             )
-            Spacer(Modifier.width(KcpSpacing.sm))
-            Text(formatVideoPlaybackTime(duration), color = tint, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    BoxWithConstraints(modifier) {
+        // On a Phone the frame's two actions leave little horizontal space for
+        // the timeline. Give the slider its own row rather than squeezing time.
+        val stacked = duration != null && maxWidth < 320.dp * LocalDensity.current.fontScale
+        if (stacked) {
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    timeLabel(current)
+                    timeLabel(requireNotNull(duration))
+                }
+                progress(Modifier.fillMaxWidth())
+            }
         } else {
-            Spacer(Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                timeLabel(current)
+                if (duration != null) {
+                    Spacer(Modifier.width(KcpSpacing.sm))
+                    progress(Modifier.weight(1f))
+                    Spacer(Modifier.width(KcpSpacing.sm))
+                    timeLabel(duration)
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
         }
     }
 }
@@ -388,7 +466,7 @@ internal fun VideoPlaybackFullscreenChrome(
     restartControlsInactivity: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier) {
+    Box(modifier.safeDrawingPadding()) {
         Box(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().height(132.dp)
                 .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .72f), Color.Transparent))),
@@ -421,22 +499,12 @@ internal fun VideoPlaybackFullscreenChrome(
             topActions(restartControlsInactivity)
         }
         if (showTransport) {
-            Box(
-                Modifier.align(Alignment.Center).size(96.dp).clip(CircleShape)
-                    .background(Color.Black.copy(alpha = .28f))
-                    .clickable(enabled = transportEnabled, role = Role.Button, onClick = onPlayPause)
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = if (userPlayIntent) "暂停视频" else "播放视频"
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                LibraryIcon(
-                    if (userPlayIntent) LibraryIconGraphic.Pause else LibraryIconGraphic.Play,
-                    Color.White.copy(alpha = if (transportEnabled) 1f else .48f),
-                    Modifier.size(42.dp),
-                )
-            }
+            VideoGlassCenterPlayPauseButton(
+                userPlayIntent = userPlayIntent,
+                transportEnabled = transportEnabled,
+                onPlayPause = onPlayPause,
+                modifier = Modifier.align(Alignment.Center),
+            )
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(128.dp)
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .78f)))),
@@ -470,7 +538,7 @@ internal fun VideoFullscreenCircleAction(
             .semantics { role = Role.Button; this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
-        LibraryIcon(graphic, Color.White, Modifier.size(22.dp))
+        LibraryIcon(graphic, if (selected && graphic == LibraryIconGraphic.EmptyCollection) Color(0xFFE84C64) else Color.White, Modifier.size(22.dp))
     }
 }
 

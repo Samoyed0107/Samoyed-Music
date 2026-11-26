@@ -3,13 +3,22 @@ package com.wenking.samoyedmusic.feature.player
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,17 +27,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -52,8 +63,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import android.view.MotionEvent
+import androidx.compose.ui.input.pointer.motionEventSpy
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -61,19 +76,29 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
-import com.wenking.samoyedmusic.core.design.KcpDimensions
+import com.wenking.samoyedmusic.R
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
+import com.wenking.samoyedmusic.core.design.SoftSeekOrbThumb
+import com.wenking.samoyedmusic.core.design.SoftSeekTrack
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkIdentity
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
+import com.wenking.samoyedmusic.feature.player.motion.LocalPlayerMotion
+import com.wenking.samoyedmusic.feature.player.motion.LocalPlayerMotionTarget
+import com.wenking.samoyedmusic.feature.player.motion.playerMotionArtwork
+import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkRequest
+import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkObserver
 import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.PlaybackMode
@@ -128,36 +153,49 @@ internal fun playerPaletteFor(song: PlaybackPresentation): PlayerPalette {
 
 @Composable
 internal fun PlayerAmbientBackground(
-    palette: PlayerPalette,
+    palette: PlayerPalette?,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier.fillMaxSize()) {
         drawRect(
             brush = Brush.linearGradient(
                 colors = listOf(
-                    Color(0xFFF8FBFF),
-                    palette.atmosphere.copy(alpha = 0.26f),
-                    Color(0xFFFFFAFC),
+                    Color(0x1400B2F5),
+                    Color(0x0A4DBFF2),
+                    Color(0x00FFFFFF),
                 ),
                 start = Offset.Zero,
-                end = Offset(size.width, size.height),
+                end = Offset(size.width, size.height * 0.85f),
             ),
         )
-        drawCircle(
-            color = palette.atmosphere.copy(alpha = 0.18f),
-            radius = size.minDimension * 0.56f,
-            center = Offset(size.width * 0.18f, size.height * 0.20f),
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color(0x0AFFBFA6),
+                    Color(0x04FFD9CC),
+                    Color(0x00FFFFFF),
+                ),
+                startY = 0f,
+                endY = size.height * 0.55f,
+            ),
         )
-        drawCircle(
-            color = palette.horizon.copy(alpha = 0.15f),
-            radius = size.minDimension * 0.48f,
-            center = Offset(size.width * 0.88f, size.height * 0.58f),
-        )
-        drawCircle(
-            color = palette.glow.copy(alpha = 0.12f),
-            radius = size.minDimension * 0.30f,
-            center = Offset(size.width * 0.68f, size.height * 0.22f),
-        )
+        if (palette != null) {
+            drawCircle(
+                color = palette.atmosphere.copy(alpha = 0.16f),
+                radius = size.minDimension * 0.54f,
+                center = Offset(size.width * 0.18f, size.height * 0.20f),
+            )
+            drawCircle(
+                color = palette.horizon.copy(alpha = 0.13f),
+                radius = size.minDimension * 0.46f,
+                center = Offset(size.width * 0.88f, size.height * 0.58f),
+            )
+            drawCircle(
+                color = palette.glow.copy(alpha = 0.10f),
+                radius = size.minDimension * 0.28f,
+                center = Offset(size.width * 0.68f, size.height * 0.22f),
+            )
+        }
     }
 }
 
@@ -166,14 +204,16 @@ internal fun StandardPlayerArtwork(
     song: PlaybackPresentation,
     size: Dp,
     modifier: Modifier = Modifier,
+    cornerRadius: Dp = KcpRadii.xl,
 ) {
     val palette = playerPaletteFor(song)
-    val shape = RoundedCornerShape(KcpRadii.xl)
+    val shape = RoundedCornerShape(cornerRadius)
     val artworkModel = metadataArtworkModel(song.artworkUrl)
     val artworkIdentity = metadataArtworkIdentity(song.artworkSeed, song.artworkUrl)
     Box(
         modifier = modifier
             .size(size)
+            .playerMotionArtwork(artworkIdentity, cornerRadius, needsImage = artworkModel != null)
             .shadow(
                 elevation = 14.dp,
                 shape = shape,
@@ -242,7 +282,8 @@ internal fun StandardPlayerArtwork(
         if (artworkModel != null) {
             key(artworkIdentity) {
                 AsyncImage(
-                    model = artworkModel,
+                    model = rememberPlayerArtworkRequest(artworkModel, artworkIdentity),
+                    onState = rememberPlayerArtworkObserver(artworkIdentity),
                     contentDescription = "${metadataTitleLabel(song.title)}封面",
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
@@ -252,38 +293,148 @@ internal fun StandardPlayerArtwork(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun StandardPlayerProgress(
     state: PlayerUiState,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    stackedTimeLabels: Boolean = false,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
-    ) {
-        Text(
-            text = formatPlayerTime(state.currentPositionMs),
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-            color = KcpTheme.colors.textSecondary,
-        )
-        Slider(
-            value = state.progress,
-            onValueChange = { progress ->
-                onSeek((state.durationMs * progress.coerceIn(0f, 1f)).toLong())
-            },
-            enabled = state.durationMs > 0L,
-            modifier = Modifier
-                .weight(1f)
-                .height(32.dp),
-        )
-        Text(
-            text = formatPlayerDurationTime(state.durationMs),
-            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-            color = KcpTheme.colors.textSecondary,
-        )
+    val seekDraft = rememberPlayerSeekDraft(state)
+    val displayPositionMs = seekDraft.displayedPositionMs(state)
+    val seekInteraction = remember { MutableInteractionSource() }
+    val isDragged by seekInteraction.collectIsDraggedAsState()
+    val isPressed by seekInteraction.collectIsPressedAsState()
+    val progressFraction = if (state.durationMs > 0L) {
+        (displayPositionMs.toFloat() / state.durationMs).coerceIn(0f, 1f)
+    } else {
+        0f
     }
+    LaunchedEffect(seekInteraction) {
+        seekInteraction.interactions.collect { if (it is DragInteraction.Cancel) seekDraft.cancel() }
+    }
+    val timeStyle = androidx.compose.material3.MaterialTheme.typography.bodyMedium
+    val timeColor = KcpTheme.colors.textSecondary
+
+    if (stackedTimeLabels) {
+        Column(
+            modifier = modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            StandardPlayerSeekSlider(
+                state = state,
+                progressFraction = progressFraction,
+                seekInteraction = seekInteraction,
+                isDragged = isDragged,
+                isPressed = isPressed,
+                onValueChange = { seekDraft.preview(state, it) },
+                onValueChangeFinished = { seekDraft.finish(state)?.let(onSeek) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(32.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatPlayerTime(displayPositionMs),
+                    style = timeStyle,
+                    color = timeColor,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Text(
+                    text = formatPlayerDurationTime(state.durationMs),
+                    style = timeStyle,
+                    color = timeColor,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+        ) {
+            Text(
+                text = formatPlayerTime(displayPositionMs),
+                style = timeStyle,
+                color = timeColor,
+            )
+            StandardPlayerSeekSlider(
+                state = state,
+                progressFraction = progressFraction,
+                seekInteraction = seekInteraction,
+                isDragged = isDragged,
+                isPressed = isPressed,
+                onValueChange = { seekDraft.preview(state, it) },
+                onValueChangeFinished = { seekDraft.finish(state)?.let(onSeek) },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(32.dp),
+            )
+            Text(
+                text = formatPlayerDurationTime(state.durationMs),
+                style = timeStyle,
+                color = timeColor,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StandardPlayerSeekSlider(
+    state: PlayerUiState,
+    progressFraction: Float,
+    seekInteraction: MutableInteractionSource,
+    isDragged: Boolean,
+    isPressed: Boolean,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Slider(
+        interactionSource = seekInteraction,
+        value = progressFraction,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        enabled = state.durationMs > 0L,
+        colors = SliderDefaults.colors(
+            thumbColor = Color.White,
+            activeTrackColor = Color(0xFF00B2FE),
+            inactiveTrackColor = Color(0x99D9E3ED),
+        ),
+        thumb = {
+            Box(
+                modifier = Modifier.size(22.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                SoftSeekOrbThumb(
+                    pressed = isDragged || isPressed,
+                    enabled = state.durationMs > 0L,
+                    orbSize = 15.dp,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        },
+        track = {
+            SoftSeekTrack(
+                fraction = progressFraction,
+                enabled = state.durationMs > 0L,
+                trackHeight = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp),
+            )
+        },
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -355,7 +506,8 @@ internal fun StandardPlayerControls(
                 AccountFavoriteMembership.PendingUnfavorite -> false
                 AccountFavoriteMembership.Unknown -> null
             },
-            enabled = favoriteEnabled && favoriteMembership != AccountFavoriteMembership.Unknown &&
+            // Unknown alone is not a disable reason: App owns admission/preflight safety.
+            enabled = favoriteEnabled &&
                 favoriteMembership != AccountFavoriteMembership.PendingFavorite &&
                 favoriteMembership != AccountFavoriteMembership.PendingUnfavorite,
             onClick = onFavorite,
@@ -374,20 +526,57 @@ internal fun PlayerCommentsSecondaryAction(
     onComments: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    TextButton(
-        enabled = enabled,
-        onClick = onComments,
-        modifier = modifier.semantics { contentDescription = "评论" },
+    val interactionSource = remember { MutableInteractionSource() }
+    val pillShape = RoundedCornerShape(KcpRadii.pill)
+    SoftRaisedBox(
+        shape = pillShape,
+        level = SoftMaterialLevel.ControlPill,
+        interactionSource = interactionSource,
+        translucentOverlay = true,
+        modifier = modifier
+            .padding(top = 8.dp)
+            .alpha(if (enabled) 1f else 0.45f)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onComments,
+            )
+            .semantics { contentDescription = "评论" },
+        contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = "评论",
-            style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
-            color = if (enabled) {
-                KcpTheme.colors.textSecondary
-            } else {
-                KcpTheme.colors.textSecondary.copy(alpha = 0.34f)
-            },
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val chevronColor = Color(0xD964748B)
+            Canvas(modifier = Modifier.size(width = 10.dp, height = 6.dp)) {
+                val path = Path().apply {
+                    moveTo(0f, size.height)
+                    lineTo(size.width / 2f, 0f)
+                    lineTo(size.width, size.height)
+                }
+                drawPath(
+                    path = path,
+                    color = chevronColor,
+                    style = Stroke(
+                        width = 1.6.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    ),
+                )
+            }
+            Text(
+                text = "评论",
+                style = androidx.compose.material3.MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = chevronColor,
+            )
+        }
     }
 }
 
@@ -440,9 +629,30 @@ private fun StandardPlayerControlButton(
     stateDescription: String? = null,
     playbackMode: PlaybackMode = PlaybackMode.Sequential,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isTransportSecondary = icon == StandardPlayerIcon.Previous || icon == StandardPlayerIcon.Next
+    val shellLevel = when {
+        prominent -> SoftMaterialLevel.PlayerPrimaryCircle
+        isTransportSecondary -> SoftMaterialLevel.PlayerSecondaryCircle
+        else -> SoftMaterialLevel.ControlCircle
+    }
+    val shellSize = when {
+        prominent -> 70.dp
+        isTransportSecondary -> 48.dp
+        else -> 40.dp
+    }
+    val iconSize = when {
+        prominent -> 32.dp
+        isTransportSecondary -> 24.dp
+        else -> 22.dp
+    }
+
+    val isModeHighlighted = icon == StandardPlayerIcon.Repeat && playbackMode != PlaybackMode.Sequential
+
     IconButton(
         onClick = onClick,
         enabled = enabled,
+        interactionSource = interactionSource,
         modifier = modifier
             .size(if (prominent) 72.dp else 56.dp)
             .alpha(if (enabled) 1f else 0.34f)
@@ -452,30 +662,33 @@ private fun StandardPlayerControlButton(
                 stateDescription?.let { this.stateDescription = it }
             },
     ) {
-        if (prominent) {
-            Surface(
-                modifier = Modifier.size(68.dp),
-                shape = CircleShape,
-                color = KcpTheme.colors.glassStrong,
-                shadowElevation = 4.dp,
-                tonalElevation = 1.dp,
+        SoftRaisedBox(
+            shape = CircleShape,
+            level = shellLevel,
+            interactionSource = interactionSource,
+            translucentOverlay = true,
+            modifier = Modifier.size(shellSize),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (isModeHighlighted) {
+                            Modifier.background(Color(0x1600A8FF), CircleShape)
+                        } else {
+                            Modifier
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    StandardPlayerIconGraphic(
-                        icon = icon,
-                        playbackMode = playbackMode,
-                        selected = selectedState == true,
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
+                StandardPlayerIconGraphic(
+                    icon = icon,
+                    playbackMode = playbackMode,
+                    selected = selectedState == true,
+                    modifier = Modifier.size(iconSize),
+                )
             }
-        } else {
-            StandardPlayerIconGraphic(
-                icon = icon,
-                playbackMode = playbackMode,
-                selected = selectedState == true,
-                modifier = Modifier.size(27.dp),
-            )
         }
     }
 }
@@ -486,24 +699,50 @@ internal fun PlayerTopAction(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    buttonSize: Dp = 44.dp,
+    useDismissIcon: Boolean = false,
 ) {
-    Surface(
-        modifier = modifier.size(52.dp),
+    val interactionSource = remember { MutableInteractionSource() }
+    SoftRaisedBox(
         shape = CircleShape,
-        color = KcpTheme.colors.glassSubtle,
-        shadowElevation = 2.dp,
+        level = SoftMaterialLevel.ControlCircle,
+        interactionSource = interactionSource,
+        translucentOverlay = true,
+        modifier = modifier.size(buttonSize),
+        contentAlignment = Alignment.Center,
     ) {
         IconButton(
             onClick = onClick,
+            interactionSource = interactionSource,
             modifier = Modifier
                 .fillMaxSize()
                 .semantics { this.contentDescription = contentDescription },
         ) {
-            KcpIcon(
-                graphic = graphic,
-                tint = KcpTheme.colors.textPrimary,
-                modifier = Modifier.size(23.dp),
-            )
+            when {
+                graphic == KcpIconGraphic.More -> {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_native_more),
+                        contentDescription = null,
+                        tint = Color(0xFF172638),
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+                graphic == KcpIconGraphic.Back && useDismissIcon -> {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_native_back_dismiss),
+                        contentDescription = null,
+                        tint = Color(0xFF172638),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                else -> {
+                    KcpIcon(
+                        graphic = graphic,
+                        tint = Color(0xFF172638),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -530,14 +769,41 @@ internal fun SafePlayerDismissHandle(
     }
 }
 
+private class PlayerDismissPointerSession { var releasedNormally = false }
+
 /** Two-anchor Player drag. Scroll children consume first; only their remaining downward delta reaches this state. */
 @Composable
 internal fun Modifier.broadPlayerDismissGesture(onDismiss: () -> Unit): Modifier {
     val currentDismiss by rememberUpdatedState(onDismiss)
+    val motion = LocalPlayerMotion.current.takeIf { LocalPlayerMotionTarget.current }
+    val useExternalMotion = motion?.state?.ready == true
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val dismissState = remember { PlayerDismissDragState() }
     var settleJob by remember { mutableStateOf<Job?>(null) }
+    val dragInteractions = remember { MutableInteractionSource() }
+    val pointerSession = remember { PlayerDismissPointerSession() }
+    val observeMotionEvent = remember(pointerSession) {
+        { event: MotionEvent ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL -> pointerSession.releasedNormally = false
+                MotionEvent.ACTION_UP -> pointerSession.releasedNormally = true
+                else -> Unit
+            }
+        }
+    }
+    LaunchedEffect(dragInteractions, motion) {
+        dragInteractions.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Cancel) {
+                settleJob?.cancel()
+                motion?.state?.cancelDrag()
+                dismissState.snapTo(PlayerDismissAnchor.Expanded)
+            }
+        }
+    }
+    DisposableEffect(motion) {
+        onDispose { settleJob?.cancel(); motion?.state?.cancelDrag() }
+    }
     val minimumVelocityPx = with(density) {
         PlayerDismissGestureContract.minimumDownwardVelocityDpPerSecond.dp.toPx()
     }
@@ -547,11 +813,24 @@ internal fun Modifier.broadPlayerDismissGesture(onDismiss: () -> Unit): Modifier
 
     fun settle(velocityYPxPerSecond: Float) {
         settleJob?.cancel()
+        if (!pointerSession.releasedNormally) {
+            motion?.state?.cancelDrag()
+            dismissState.snapTo(PlayerDismissAnchor.Expanded)
+            return
+        }
+        if (useExternalMotion) {
+            if (motion!!.state.release(velocityYPxPerSecond, minimumVelocityPx, minimumFlingTravelPx)) currentDismiss()
+            return
+        }
         val target = dismissState.targetAnchor(
             velocityYPxPerSecond = velocityYPxPerSecond,
             minimumVelocityPxPerSecond = minimumVelocityPx,
             minimumFlingTravelPx = minimumFlingTravelPx,
         )
+        if (target == PlayerDismissAnchor.Dismissed) {
+            currentDismiss()
+            return
+        }
         val targetOffset = when (target) {
             PlayerDismissAnchor.Expanded -> 0f
             PlayerDismissAnchor.Dismissed -> dismissState.dismissedOffsetPx
@@ -573,9 +852,12 @@ internal fun Modifier.broadPlayerDismissGesture(onDismiss: () -> Unit): Modifier
 
     val directDragState = rememberDraggableState { deltaPx ->
         settleJob?.cancel()
-        dismissState.dragBy(deltaPx)
+        if (useExternalMotion) {
+            if (!motion!!.state.dragging) motion.captureFullFrame()
+            motion.state.dragBy(deltaPx)
+        } else dismissState.dragBy(deltaPx)
     }
-    val childFirstConnection = remember(dismissState, minimumVelocityPx, minimumFlingTravelPx) {
+    val childFirstConnection = remember(dismissState, motion, useExternalMotion, minimumVelocityPx, minimumFlingTravelPx) {
         object : NestedScrollConnection {
             override fun onPostScroll(
                 consumed: Offset,
@@ -584,12 +866,19 @@ internal fun Modifier.broadPlayerDismissGesture(onDismiss: () -> Unit): Modifier
             ): Offset {
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
                 settleJob?.cancel()
-                val consumedY = dismissState.consumeRemainingDownwardDelta(available.y)
+                val consumedY = if (useExternalMotion) {
+                    if (available.y > 0f || motion!!.state.dragging) {
+                        if (!motion!!.state.dragging) motion.captureFullFrame()
+                        motion.state.dragBy(available.y)
+                    } else 0f
+                } else dismissState.consumeRemainingDownwardDelta(available.y)
                 return Offset(x = 0f, y = consumedY)
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (dismissState.offsetPx <= 0f) return Velocity.Zero
+                if (useExternalMotion) {
+                    if (!motion!!.state.dragging) return Velocity.Zero
+                } else if (dismissState.offsetPx <= 0f) return Velocity.Zero
                 settle(available.y)
                 return if (available.y > 0f) Velocity(0f, available.y) else Velocity.Zero
             }
@@ -598,12 +887,18 @@ internal fun Modifier.broadPlayerDismissGesture(onDismiss: () -> Unit): Modifier
 
     return this
         .onSizeChanged { dismissState.updateDismissedOffset(it.height) }
-        .offset { IntOffset(0, dismissState.offsetPx.roundToInt()) }
+        .offset { IntOffset(0, if (useExternalMotion) 0 else dismissState.offsetPx.roundToInt()) }
+        // Observe real Android UP without consuming it. Scrollable also calls post-fling after CANCEL.
+        .motionEventSpy(observeMotionEvent)
         .nestedScroll(childFirstConnection)
         .draggable(
             state = directDragState,
             orientation = Orientation.Vertical,
-            onDragStarted = { settleJob?.cancel() },
+            interactionSource = dragInteractions,
+            onDragStarted = {
+                settleJob?.cancel()
+                if (useExternalMotion) { motion!!.captureFullFrame(); motion.state.startDrag() }
+            },
             onDragStopped = { velocityYPxPerSecond -> settle(velocityYPxPerSecond) },
         )
 }
@@ -625,118 +920,41 @@ private fun StandardPlayerIconGraphic(
     selected: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val iconColor = if (selected) KcpTheme.colors.accent else KcpTheme.colors.textPrimary
-    val accentColor = KcpTheme.colors.accent
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val strokeWidth = 2.2.dp.toPx()
-
-            when (icon) {
-                StandardPlayerIcon.Repeat -> if (playbackMode == PlaybackMode.Shuffle) {
-                    drawLine(iconColor, Offset(w * .22f, h * .28f), Offset(w * .78f, h * .72f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * .22f, h * .72f), Offset(w * .78f, h * .28f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * .78f, h * .28f), Offset(w * .66f, h * .20f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * .78f, h * .28f), Offset(w * .70f, h * .40f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * .78f, h * .72f), Offset(w * .66f, h * .80f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * .78f, h * .72f), Offset(w * .70f, h * .60f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                } else {
-                    drawLine(iconColor, Offset(w * 0.22f, h * 0.34f), Offset(w * 0.75f, h * 0.34f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.75f, h * 0.34f), Offset(w * 0.64f, h * 0.23f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.75f, h * 0.34f), Offset(w * 0.64f, h * 0.45f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.78f, h * 0.66f), Offset(w * 0.25f, h * 0.66f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.25f, h * 0.66f), Offset(w * 0.36f, h * 0.55f), strokeWidth, StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.25f, h * 0.66f), Offset(w * 0.36f, h * 0.77f), strokeWidth, StrokeCap.Round)
-                }
-
-                StandardPlayerIcon.Previous -> {
-                    drawLine(iconColor, Offset(w * 0.23f, h * 0.22f), Offset(w * 0.23f, h * 0.78f), strokeWidth, StrokeCap.Round)
-                    drawPath(
-                        Path().apply {
-                            moveTo(w * 0.74f, h * 0.22f)
-                            lineTo(w * 0.31f, h * 0.50f)
-                            lineTo(w * 0.74f, h * 0.78f)
-                            close()
-                        },
-                        color = iconColor,
-                    )
-                }
-
-                StandardPlayerIcon.Play -> drawPath(
-                    Path().apply {
-                        moveTo(w * 0.31f, h * 0.20f)
-                        lineTo(w * 0.80f, h * 0.50f)
-                        lineTo(w * 0.31f, h * 0.80f)
-                        close()
-                    },
-                    color = accentColor,
-                )
-
-                StandardPlayerIcon.Pause -> {
-                    drawRoundRect(
-                        color = accentColor,
-                        topLeft = Offset(w * 0.29f, h * 0.20f),
-                        size = Size(w * 0.15f, h * 0.60f),
-                        cornerRadius = CornerRadius(w * 0.05f),
-                    )
-                    drawRoundRect(
-                        color = accentColor,
-                        topLeft = Offset(w * 0.57f, h * 0.20f),
-                        size = Size(w * 0.15f, h * 0.60f),
-                        cornerRadius = CornerRadius(w * 0.05f),
-                    )
-                }
-
-                StandardPlayerIcon.Next -> {
-                    drawPath(
-                        Path().apply {
-                            moveTo(w * 0.26f, h * 0.22f)
-                            lineTo(w * 0.69f, h * 0.50f)
-                            lineTo(w * 0.26f, h * 0.78f)
-                            close()
-                        },
-                        color = iconColor,
-                    )
-                    drawLine(iconColor, Offset(w * 0.77f, h * 0.22f), Offset(w * 0.77f, h * 0.78f), strokeWidth, StrokeCap.Round)
-                }
-
-                StandardPlayerIcon.Favorite -> {
-                    val heart = Path().apply {
-                        moveTo(w * 0.50f, h * 0.82f)
-                        cubicTo(w * 0.43f, h * 0.75f, w * 0.17f, h * 0.58f, w * 0.17f, h * 0.34f)
-                        cubicTo(w * 0.17f, h * 0.17f, w * 0.38f, h * 0.10f, w * 0.50f, h * 0.29f)
-                        cubicTo(w * 0.62f, h * 0.10f, w * 0.83f, h * 0.17f, w * 0.83f, h * 0.34f)
-                        cubicTo(w * 0.83f, h * 0.58f, w * 0.57f, h * 0.75f, w * 0.50f, h * 0.82f)
-                        close()
-                    }
-                    drawPath(
-                        path = heart,
-                        color = iconColor,
-                        style = if (selected) androidx.compose.ui.graphics.drawscope.Fill else Stroke(width = strokeWidth),
-                    )
-                }
-
-                StandardPlayerIcon.Queue -> {
-                    listOf(0.28f, 0.50f, 0.72f).forEach { y ->
-                        drawLine(
-                            color = iconColor,
-                            start = Offset(w * 0.22f, h * y),
-                            end = Offset(w * 0.80f, h * y),
-                            strokeWidth = strokeWidth,
-                            cap = StrokeCap.Round,
-                        )
-                    }
-                }
-            }
+    val (resId, iconColor) = when (icon) {
+        StandardPlayerIcon.Play -> R.drawable.ic_native_play to Color(0xFF172638)
+        StandardPlayerIcon.Pause -> R.drawable.ic_native_pause to Color(0xFF172638)
+        StandardPlayerIcon.Previous -> R.drawable.ic_native_previous to Color(0xFF172638)
+        StandardPlayerIcon.Next -> R.drawable.ic_native_next to Color(0xFF172638)
+        StandardPlayerIcon.Repeat -> when (playbackMode) {
+            PlaybackMode.Sequential -> R.drawable.ic_native_sequential to Color(0xFF172638)
+            PlaybackMode.SingleRepeat -> R.drawable.ic_native_single_repeat to Color(0xFF0095D9)
+            PlaybackMode.Shuffle -> R.drawable.ic_native_shuffle to Color(0xFF0095D9)
         }
+        StandardPlayerIcon.Favorite -> if (selected) {
+            R.drawable.ic_native_favorite_filled to Color(0xFFF23F68)
+        } else {
+            R.drawable.ic_native_favorite_outline to Color(0xFF172638)
+        }
+        StandardPlayerIcon.Queue -> R.drawable.ic_native_queue to Color(0xFF172638)
+    }
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Icon(
+            painter = painterResource(resId),
+            contentDescription = null,
+            tint = iconColor,
+            modifier = Modifier.fillMaxSize(),
+        )
 
         if (icon == StandardPlayerIcon.Repeat && playbackMode == PlaybackMode.SingleRepeat) {
             Text(
                 text = "1",
-                color = iconColor,
+                color = Color.Transparent,
                 fontWeight = FontWeight.Bold,
-                style = androidx.compose.material3.MaterialTheme.typography.labelLarge,
+                style = androidx.compose.material3.MaterialTheme.typography.labelLarge.copy(
+                    fontSize = 9.sp,
+                    lineHeight = 9.sp,
+                ),
             )
         }
     }
@@ -749,3 +967,88 @@ internal fun formatPlayerTime(milliseconds: Long): String {
 
 internal fun formatPlayerDurationTime(milliseconds: Long): String =
     if (milliseconds <= 0L) "--:--" else formatPlayerTime(milliseconds)
+
+@Composable
+fun LyricsDisplayControl(
+    capabilities: LyricsDisplayCapabilities,
+    currentMode: LyricsDisplayMode,
+    onToggle: (LyricsDisplayMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val showTranslation = capabilities.translation
+    val showRomanization = capabilities.romanization
+    if (!showTranslation && !showRomanization) return
+
+    SoftRaisedBox(
+        shape = RoundedCornerShape(20.dp),
+        level = SoftMaterialLevel.ControlPill,
+        translucentOverlay = true,
+        modifier = modifier,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.width(42.dp),
+        ) {
+            if (showRomanization) {
+                val isRomActive = currentMode == LyricsDisplayMode.ROMANIZATION
+                Box(
+                    modifier = Modifier
+                        .size(width = 42.dp, height = 38.dp)
+                        .clip(
+                            if (showTranslation) RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                            else RoundedCornerShape(20.dp)
+                        )
+                        .background(if (isRomActive) Color(0x2600A8FF) else Color.Transparent)
+                        .clickable { onToggle(LyricsDisplayMode.ROMANIZATION) }
+                        .semantics {
+                            contentDescription = if (isRomActive) "取消音译歌词" else "显示音译歌词"
+                            selected = isRomActive
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "音",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = if (isRomActive) Color(0xFF00A8FF) else Color(0xFF64748B),
+                    )
+                }
+            }
+
+            if (showRomanization && showTranslation) {
+                Box(
+                    modifier = Modifier
+                        .width(24.dp)
+                        .height(1.dp)
+                        .background(Color(0x99BFD1E5)),
+                )
+            }
+
+            if (showTranslation) {
+                val isTransActive = currentMode == LyricsDisplayMode.TRANSLATION
+                Box(
+                    modifier = Modifier
+                        .size(width = 42.dp, height = 38.dp)
+                        .clip(
+                            if (showRomanization) RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
+                            else RoundedCornerShape(20.dp)
+                        )
+                        .background(if (isTransActive) Color(0x2600A8FF) else Color.Transparent)
+                        .clickable { onToggle(LyricsDisplayMode.TRANSLATION) }
+                        .semantics {
+                            contentDescription = if (isTransActive) "取消翻译歌词" else "显示翻译歌词"
+                            selected = isTransActive
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "译",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = if (isTransActive) Color(0xFF00A8FF) else Color(0xFF64748B),
+                    )
+                }
+            }
+        }
+    }
+}

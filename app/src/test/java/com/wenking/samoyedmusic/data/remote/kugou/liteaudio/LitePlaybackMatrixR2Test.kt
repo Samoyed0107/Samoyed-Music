@@ -108,7 +108,7 @@ class LitePlaybackMatrixR2Test {
         assertEquals(0, h.shortCalls)
     }
 
-    @Test fun privilegeAndSourceTransportFailuresRemainTerminalWhileEntitlementIsAdvisory() = runBlocking {
+    @Test fun privilegeTransportFailureDoesNotGateIndependentStandardWhileEntitlementIsAdvisory() = runBlocking {
         val failures = listOf(
             AuthenticatedResponse(599, "Network") to RemoteDataError.Network,
             AuthenticatedResponse(599, "Timeout") to RemoteDataError.Timeout,
@@ -117,14 +117,25 @@ class LitePlaybackMatrixR2Test {
         for (phase in listOf(LITE_VIP_PRIVILEGE_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE)) {
             for ((response, error) in failures) {
                 val h = Harness(true, failurePhase = phase, failureResponse = response)
-                assertEquals("phase=$phase error=$error",
-                    RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.Transport(error)),
-                    h.bound.resolve(request(AudioQuality.HiRes, true, RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK)))
-                assertEquals(phase, h.calls.last().purpose)
-                assertTrue(h.calls.filter { it.purpose == LITE_VIP_CHARGED_SOURCE_PURPOSE }.all { it.query["hash"] == HI })
-                assertEquals(1, h.calls.count { it.purpose == phase })
-                assertEquals(0, h.freeCalls)
-                assertEquals(0, h.shortCalls)
+                val result = h.bound.resolve(request(
+                    AudioQuality.HiRes, true, RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK,
+                ))
+                if (phase == LITE_VIP_PRIVILEGE_PURPOSE) {
+                    // A failed high-tier privilege transport does not disqualify
+                    // a separately signed, accepted Standard Short rendition.
+                    assertEquals("phase=$phase error=$error",
+                        AudioQuality.Standard,
+                        (result as RemotePlaybackSourceResult.Success).source.resolvedQuality)
+                } else {
+                    // This fixture rejects the same charged endpoint on the
+                    // independent Short attempt, which must still fail truthfully.
+                    assertEquals("phase=$phase error=$error",
+                        RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.Transport(error)),
+                        result)
+                }
+                assertEquals(1, h.highCalls)
+                assertEquals(1, h.freeCalls)
+                assertEquals(1, h.shortCalls)
             }
         }
         for ((response, _) in failures) {
@@ -151,11 +162,11 @@ class LitePlaybackMatrixR2Test {
         for (phase in listOf(LITE_VIP_ENTITLEMENT_PURPOSE, LITE_VIP_CHARGED_SOURCE_PURPOSE)) {
             val h = Harness(true, retirePhase = phase)
             assertEquals("phase=$phase",
-                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AccessDenied),
+                RemotePlaybackSourceResult.Failure(RemotePlaybackSourceFailure.AuthRequired),
                 h.bound.resolve(request(AudioQuality.HiRes, true, RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK)))
             assertEquals(phase, h.calls.last().purpose)
             assertEquals(1, h.calls.count { it.purpose == phase })
-            assertEquals(0, h.freeCalls)
+            assertEquals(1, h.freeCalls)
             assertEquals(0, h.shortCalls)
         }
     }

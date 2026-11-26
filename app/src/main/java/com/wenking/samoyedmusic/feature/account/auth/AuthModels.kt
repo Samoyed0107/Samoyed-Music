@@ -351,6 +351,8 @@ sealed interface AuthFailure {
 
 /** Closed, payload-free transport/auth category for debug diagnostics. */
 enum class AuthFailureDiagnosticCategory {
+    LOCAL_POLICY_REJECT,
+    PROVIDER_HTTP_ERROR,
     CONNECTION,
     TLS,
     TIMEOUT,

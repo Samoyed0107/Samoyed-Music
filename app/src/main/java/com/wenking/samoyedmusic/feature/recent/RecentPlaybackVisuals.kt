@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -19,8 +21,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.core.design.KcpRaisedBackButton
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
@@ -28,22 +33,49 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 
 @Composable
-internal fun RecentHeader(onBack: () -> Unit) {
-    Box(Modifier.fillMaxWidth().height(LibraryDensity.topUtilityHeight)) {
-        LibraryCircleAction(
-            LibraryIconGraphic.Back,
-            "返回我的",
-            onBack,
-            Modifier.align(Alignment.CenterStart),
-            glass = false,
-        )
-        Text(
-            "最近播放",
-            Modifier.align(Alignment.Center),
-            style = MaterialTheme.typography.headlineSmall,
-            color = KcpTheme.colors.textPrimary,
-            fontWeight = FontWeight.SemiBold,
-        )
+internal fun RecentHeader(
+    onBack: () -> Unit,
+    isPhone: Boolean = false,
+) {
+    if (isPhone) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+        ) {
+            KcpRaisedBackButton(
+                onClick = onBack,
+                contentDescription = "返回我的",
+                modifier = Modifier.align(Alignment.CenterStart),
+            )
+            Text(
+                "最近播放",
+                Modifier.align(Alignment.Center).padding(horizontal = 56.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleLarge,
+                color = KcpTheme.colors.textPrimary,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    } else {
+        Box(Modifier.fillMaxWidth().height(LibraryDensity.topUtilityHeight)) {
+            LibraryCircleAction(
+                LibraryIconGraphic.Back,
+                "返回我的",
+                onBack,
+                Modifier.align(Alignment.CenterStart),
+                glass = false,
+            )
+            Text(
+                "最近播放",
+                Modifier.align(Alignment.Center),
+                style = MaterialTheme.typography.headlineSmall,
+                color = KcpTheme.colors.textPrimary,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
     }
 }
 
@@ -59,6 +91,7 @@ internal fun RecentBackground(modifier: Modifier = Modifier) {
 internal fun RecentArtwork(
     identity: String,
     artworkUrl: String? = null,
+    size: Dp = LibraryDensity.songArtworkSize,
 ) {
     val palettes = listOf(
         listOf(Color(0xFF557C9D), Color(0xFFE3B7A6)),
@@ -68,7 +101,7 @@ internal fun RecentArtwork(
     )
     val colors = palettes[(identity.hashCode() and Int.MAX_VALUE) % palettes.size]
     Box(
-        Modifier.size(LibraryDensity.songArtworkSize)
+        Modifier.size(size)
             .clip(RoundedCornerShape(8.dp))
             .background(Brush.linearGradient(colors)),
         contentAlignment = Alignment.Center,

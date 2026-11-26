@@ -126,7 +126,9 @@ data class LocalExternalTrack(
         title = title,
         artist = artist,
         album = album,
-        artworkUrl = null,
+        artworkUrl = if (isPlayable) mediaStoreAssetKey?.let {
+            com.wenking.samoyedmusic.feature.localmusic.artwork.localEmbeddedArtworkUri(it)
+        } else null,
         durationMs = durationMs,
         quality = quality,
         playbackAccess = PlaybackAccess.Free,
@@ -260,6 +262,7 @@ data class LocalArtistCollection(
     val artist: String,
     val songCount: Int,
     val artworkStyle: LocalArtworkStyle,
+    val artworkUrl: String? = null,
     val section: LocalDownloadSection = LocalDownloadSection.Local,
 )
 
@@ -269,6 +272,7 @@ data class LocalAlbumCollection(
     val artist: String,
     val songCount: Int,
     val artworkStyle: LocalArtworkStyle,
+    val artworkUrl: String? = null,
     val section: LocalDownloadSection = LocalDownloadSection.Local,
 )
 
@@ -303,6 +307,8 @@ private fun groupArtists(
                 artist = artist,
                 songCount = groupedTracks.size,
                 artworkStyle = groupedTracks.first().artworkStyle,
+                // These groups have no actual artist portrait source. Album artwork stays on songs/albums.
+                artworkUrl = null,
                 section = section,
             )
         }
@@ -329,6 +335,9 @@ private fun groupAlbums(
             artist = identity.second,
             songCount = groupedTracks.size,
             artworkStyle = groupedTracks.first().artworkStyle,
+            artworkUrl = com.wenking.samoyedmusic.feature.localmusic.artwork.localAlbumArtworkUri(
+                groupedTracks.map { it.asPlaybackSong().artworkUrl },
+            ),
             section = section,
         )
     }.sortedWith(

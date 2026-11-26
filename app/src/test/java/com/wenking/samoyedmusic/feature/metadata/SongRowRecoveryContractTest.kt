@@ -21,9 +21,15 @@ class SongRowRecoveryContractTest {
 
         assertFalse(search.contains("LibraryTableHeaderCell(text = \"专辑\""))
         assertFalse(search.contains("LibraryMetadataCell(result.albumTitle.orEmpty()"))
-        assertTrue(search.contains("LibraryQualityVipCell("))
+        // G08 now projects both fields into the shared canonical visual row rather than
+        // drawing a separate quality/VIP column owned by SearchResultsSongs.
+        assertTrue(search.contains("LibrarySongRow("))
+        assertTrue(search.contains("compactDisplay = CanonicalSongRowDisplay("))
+        assertTrue(search.contains("highestKnownQuality = presentation.highestKnownQuality"))
+        assertTrue(search.contains("vipLabel = presentation.vipLabel"))
         assertTrue(shared.contains("fun RowScope.LibraryQualityVipCell("))
-        assertTrue(shared.contains("vipLabel?.takeIf(String::isNotBlank)?.let { LibraryVipBadge(it) }"))
+        assertTrue(shared.contains("LibraryQualityBadge(compactDisplay.highestKnownQuality, showStandard = false)"))
+        assertTrue(shared.contains("compactDisplay.vipLabel?.takeIf(String::isNotBlank)?.let { LibraryVipBadge(it) }"))
     }
 
     @Test
@@ -59,9 +65,16 @@ class SongRowRecoveryContractTest {
             assertFalse(path, source(path).contains("FakeEntityDetailCatalog.videoForSong"))
         }
         assertTrue(source("feature/recent/RecentPlaybackScreen.kt").contains("rememberProviderSongTruthForSongs("))
-        assertTrue(source("feature/video/SongRowMvPresentation.kt").contains("ids.chunked(batchSize)"))
-        assertTrue(source("feature/metadata/ProviderSongRowTruth.kt").contains("val privilegeDeferred = async"))
-        assertTrue(source("feature/metadata/ProviderSongRowTruth.kt").contains("val mvDeferred = async"))
+        val mv = source("feature/video/SongRowMvPresentation.kt")
+        val truth = source("feature/metadata/ProviderSongRowTruth.kt")
+        assertTrue(mv.contains("ids.chunked(batchSize)"))
+        assertTrue(mv.contains("onBatchResolved?.invoke(resolved.toMap())"))
+        assertTrue(truth.contains("onRowsUpdated(rows.toMap())"))
+        assertTrue(truth.contains("val privilegeJob = launch"))
+        assertTrue(truth.contains("val mvJob = launch"))
+        assertTrue(truth.contains("val durationJob = launch"))
+        assertFalse(truth.contains("val privilegeDeferred = async"))
+        assertFalse(truth.contains("val mvDeferred = async"))
     }
 
     @Test

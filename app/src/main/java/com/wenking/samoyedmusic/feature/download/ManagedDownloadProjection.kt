@@ -45,7 +45,10 @@ fun completedDownloadLocalTrack(
         title = presentation.title,
         artist = presentation.artist,
         album = presentation.album,
-        artworkUrl = presentation.artworkUrl,
+        artworkUrl = com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel(presentation.artworkUrl)
+            ?: if (canRead) com.wenking.samoyedmusic.feature.localmusic.artwork.localEmbeddedArtworkUri(
+                completed.mediaStoreAssetKey, completed.completedAtEpochMillis,
+            ) else null,
         durationMs = presentation.durationMs,
         quality = completed.resolvedQuality,
         playbackAccess = PlaybackAccess.Free,

@@ -184,13 +184,61 @@ class KugouAuthProtocolTest {
     }
 
     @Test
-    fun smsSend_failsClosedUntilOuterMaskedMobileContractIsAccepted() {
-        val failure = runCatching {
-            factory.sendSms(MainlandChinaPhone.parse("13800138000")!!, device)
-        }.exceptionOrNull()
+    fun smsSend_buildsNativeV8RequestWithoutRegisteredDevice() {
+        // Offline request construction only; never dispatch this fixture.
+        val phone = MainlandChinaPhone.parse("13800138000")!!
+        val prepared = factory.prepareSendSms(phone, device.copy(dfid = null))
+        val request = prepared.request
+        val body = request.bodyTextForTest()
+        val json = com.google.gson.JsonParser.parseString(body).asJsonObject
+        assertEquals("POST", request.method)
+        assertEquals("https", request.url.scheme)
+        assertEquals("loginservice.kugou.com", request.url.host)
+        assertEquals("/v8/send_mobile_code", request.url.encodedPath)
+        assertEquals("1005", request.url.queryParameter("appid"))
+        assertEquals("20489", request.url.queryParameter("clientver"))
+        assertEquals("1700000000", request.url.queryParameter("clienttime"))
+        assertEquals("-", request.url.queryParameter("dfid"))
+        assertEquals(device.mid, request.url.queryParameter("mid"))
+        assertEquals(device.uuid, request.url.queryParameter("uuid"))
+        assertEquals("138*****000", json["mobile"].asString)
+        assertTrue(json["plat"].asJsonPrimitive.isString)
+        assertEquals("1", json["plat"].asString)
+        assertTrue(json["businessid"].asJsonPrimitive.isNumber)
+        assertEquals(5, json["businessid"].asInt)
+        assertTrue(json["clienttime_ms"].asJsonPrimitive.isNumber)
+        assertEquals(1_700_000_000L, json["clienttime_ms"].asLong)
+        assertEquals(1_700_000_000L, crypto.loginClientTimes.single())
+        assertEquals(phone.digits, com.google.gson.JsonParser.parseString(crypto.loginPayloads.single()).asJsonObject["mobile"].asString)
+        assertFalse(body.contains(phone.digits))
+        assertFalse(request.url.toString().contains(phone.digits))
+        assertTrue(request.body!!.isOneShot())
+        assertEquals(KugouNoAutomaticReplay, request.tag(KugouNoAutomaticReplay::class.java))
+        val unsigned = request.url.queryParameterNames.filterNot { it == "signature" }
+            .associateWith { requireNotNull(request.url.queryParameter(it)) }
+        assertEquals(standardAndroidSignature(unsigned, body), request.url.queryParameter("signature"))
+    }
 
-        assertTrue(failure is UnacceptedAuthProviderWireException)
-        assertTrue(failure!!.message!!.contains("AUTH_SMS_MASK_FORMAT_EVIDENCE_PENDING"))
+    @Test
+    fun smsSend_nativeExchangeMatchesIndependentOfflineCryptoVector() {
+        val seed = "00112233445566778899AABBCCDDEEFF"
+        val nativeCrypto = JcaKugouAuthCrypto(smsSendSeedProvider = { seed })
+        val prepared = KugouAuthRequestFactory(nativeCrypto, clockMillis = { 1_700_000_000_123L })
+            .prepareSendSms(MainlandChinaPhone.parse("13800138000")!!, device.copy(dfid = null))
+        val json = com.google.gson.JsonParser.parseString(prepared.request.bodyTextForTest()).asJsonObject
+        assertEquals("52ff6ee0dfb6b7e4aef17bceef1f51371931ac479b18c6198c371843305c3f09", json["params"].asString)
+        val pk = json["pk"].asString
+        assertTrue(pk.matches(Regex("[0-9A-F]{256}")))
+        // SHA-256 of the independent pinned-source raw RSA result.
+        val pkDigest = java.security.MessageDigest.getInstance("SHA-256").digest(hexBytes(pk))
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        assertEquals("91f8a40ad900e24849361227a5a90d3c3d32b83b1f33fc856f4b92e622d76502", pkDigest)
+        // Independent Python port of the pinned upstream signer over the exact fixture bytes.
+        assertEquals("7ff0c252deae2e282728e26bc8392ccc", prepared.request.url.queryParameter("signature"))
+        assertEquals(seed, prepared.responseDecryptToken)
+        assertEquals("""{"retry_after":45}""", nativeCrypto.decryptResponse(
+            "463fc8380fa2f138010b7deeac489c27e5e6b3f184d07eda65193dca30706db9", seed,
+        ))
     }
 
     @Test
@@ -283,6 +331,9 @@ private class RecordingCrypto : KugouAuthCrypto {
     override val wireAcceptance = AuthCryptoWireAcceptance.EvidenceBacked
     val loginPayloads = mutableListOf<String>()
     val loginClientTimes = mutableListOf<Long>()
+
+    override fun encryptSmsSendPayload(plaintextJson: String, clientTimeSeconds: Long): KugouEncryptedLoginPayload =
+        encryptLoginPayload(plaintextJson, clientTimeSeconds)
 
     override fun encryptLoginPayload(
         plaintextJson: String,

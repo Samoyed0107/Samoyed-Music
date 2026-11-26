@@ -1,9 +1,10 @@
 package com.wenking.samoyedmusic.feature.library
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,23 +36,27 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
-import com.wenking.samoyedmusic.core.design.GlassLevel
-import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 
 internal fun LazyListScope.loggedOutLibraryItems(
     musicEntries: List<MyMusicEntry>,
     capabilityAccess: (MyCapability) -> MyCapabilityAccess,
+    isPhone: Boolean = false,
     onMusicEntryClick: (MyMusicEntry) -> Unit,
     onListeningRankClick: () -> Unit,
     onLoginRequested: (LoginRequest) -> Unit,
 ) {
+    val sectionGap = if (isPhone) 14.dp else MyDensity.SectionGap
     item(key = "my-logged-out-identity") {
         AccountRecoveryIdentityHeader(
             access = capabilityAccess(MyCapability.Profile),
@@ -58,8 +64,8 @@ internal fun LazyListScope.loggedOutLibraryItems(
         )
     }
     item(key = "my-logged-out-music-heading") {
-        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
-        MySectionHeading(title = "我的音乐")
+        Spacer(modifier = Modifier.height(sectionGap))
+        MySectionHeading(title = "我的音乐", isPhone = isPhone)
         Spacer(modifier = Modifier.height(MyDensity.HeadingToContentGap))
     }
     item(key = "my-logged-out-music-entries") {
@@ -79,7 +85,7 @@ internal fun LazyListScope.loggedOutLibraryItems(
     }
     item(key = "my-logged-out-listening-rank") {
         val access = capabilityAccess(MyCapability.ListeningRank)
-        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
+        Spacer(modifier = Modifier.height(sectionGap))
         ListeningRankEntry(
             summary = ListeningRankSummary(
                 title = "我的听歌排行",
@@ -90,11 +96,12 @@ internal fun LazyListScope.loggedOutLibraryItems(
                     ?: if (access == MyCapabilityAccess.Available) onListeningRankClick() else Unit
             },
             enabled = access == MyCapabilityAccess.Available || access.loginRequestOrNull() != null,
+            isPhone = isPhone,
         )
     }
     item(key = "my-logged-out-playlists-heading") {
-        Spacer(modifier = Modifier.height(MyDensity.SectionGap))
-        MySectionHeading(title = "我的歌单")
+        Spacer(modifier = Modifier.height(sectionGap))
+        MySectionHeading(title = "我的歌单", isPhone = isPhone)
         Spacer(modifier = Modifier.height(MyDensity.PlaylistHeadingToContentGap))
     }
     item(key = "my-logged-out-playlists") {
@@ -110,44 +117,59 @@ private fun AccountRecoveryIdentityHeader(
     access: MyCapabilityAccess,
     onAction: (LoginRequest) -> Unit,
 ) {
-    val presentation = accountGatePresentation(access)
-    KcpGlassSurface(
-        level = GlassLevel.Level1,
-        shape = RoundedCornerShape(KcpRadii.xl),
+    val request = access.loginRequestOrNull()
+    val shortStatus = when (access) {
+        is MyCapabilityAccess.LoginRequired -> "未登录"
+        MyCapabilityAccess.ValidationPending -> "正在验证"
+        is MyCapabilityAccess.ReAuthRequired -> "需要重新登录"
+        is MyCapabilityAccess.TemporarilyUnavailable -> "暂时无法验证"
+        MyCapabilityAccess.Available -> "已登录"
+        MyCapabilityAccess.NotSupported -> "当前服务暂不支持"
+        MyCapabilityAccess.Unavailable -> "暂不可用"
+    }
+    MyMilkyGlassCard(
+        shape = RoundedCornerShape(20.dp),
+        materialLevel = SoftMaterialLevel.MyBarModerate,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = MyDensity.LoggedOutIdentityHeight),
+            .heightIn(min = 74.dp),
+        onClick = request?.let { { onAction(it) } },
+        enabled = request != null,
+        contentDescription = if (request != null) "登录酷狗账号，$shortStatus" else null,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = KcpSpacing.xl, vertical = KcpSpacing.xs),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             LoggedOutAvatar()
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = presentation.title,
+                    text = "登录酷狗账号",
                     style = MaterialTheme.typography.titleLarge,
+                    fontSize = 17.sp,
+                    lineHeight = 21.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     color = KcpTheme.colors.textPrimary,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = presentation.detail,
+                    text = shortStatus,
                     style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     color = KcpTheme.colors.textSecondary,
                 )
             }
-            val request = access.loginRequestOrNull()
-            if (presentation.actionLabel != null && request != null) {
-                LoginOutlineButton(
-                    label = presentation.actionLabel,
-                    onClick = { onAction(request) },
-                )
+            if (request != null) {
                 KcpIcon(
                     graphic = KcpIconGraphic.ChevronRight,
                     tint = KcpTheme.colors.textSecondary,
@@ -189,12 +211,19 @@ private fun LoginOutlineButton(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(KcpRadii.pill)
-    Box(
+    val interactionSource = remember { MutableInteractionSource() }
+    SoftRaisedBox(
+        shape = shape,
+        level = SoftMaterialLevel.ControlPill,
+        interactionSource = interactionSource,
         modifier = Modifier
             .height(48.dp)
-            .clip(shape)
-            .border(1.dp, KcpTheme.colors.accent.copy(alpha = 0.24f), shape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .semantics {
                 role = Role.Button
                 contentDescription = label
@@ -217,9 +246,9 @@ private fun AccountPlaylistsGate(
     onAction: (LoginRequest) -> Unit,
 ) {
     val presentation = accountGatePresentation(access)
-    KcpGlassSurface(
-        level = GlassLevel.Level1,
+    MyMilkyGlassCard(
         shape = RoundedCornerShape(KcpRadii.xl),
+        materialLevel = SoftMaterialLevel.MySectionSubtle,
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = MyDensity.LoggedOutPlaylistGateHeight),

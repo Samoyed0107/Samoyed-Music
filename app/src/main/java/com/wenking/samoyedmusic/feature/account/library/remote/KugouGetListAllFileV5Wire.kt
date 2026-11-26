@@ -34,7 +34,10 @@ internal data class GetListAllSongInfo(
 
 internal data class GetListAllPbResp(
     val base: GetListAllSongBase?,
+    val albumInfo: GetListAllAlbumInfo? = null,
 )
+
+internal data class GetListAllAlbumInfo(val cover: String?)
 
 internal data class GetListAllSongBase(
     val albumAudioId: Long?,
@@ -117,13 +120,30 @@ internal object KugouGetListAllFileV5WireDecoder {
 
     private fun decodePbResp(reader: Reader): GetListAllPbResp {
         var base: GetListAllSongBase? = null
+        var albumInfo: GetListAllAlbumInfo? = null
         while (reader.hasNext()) {
             when (val field = reader.nextField().number) {
                 1 -> base = reader.message(::decodeBase)
+                // Official PbResp.albumInfo, v2AudioEntity_PbKmrMixAlbumV2ViewAlbumInfo.
+                5 -> if (reader.wireType() == 2) {
+                    reader.optionalMessage(::decodeAlbumInfo)?.let { albumInfo = it }
+                } else reader.skip(reader.wireType())
                 else -> reader.skip(reader.wireType())
             }
         }
-        return GetListAllPbResp(base)
+        return GetListAllPbResp(base, albumInfo)
+    }
+
+    private fun decodeAlbumInfo(reader: Reader): GetListAllAlbumInfo {
+        var cover: String? = null
+        while (reader.hasNext()) {
+            when (reader.nextField().number) {
+                // Official albumInfo.cover: STRING tag 5, not a V3 JSON field inference.
+                5 -> cover = reader.string()
+                else -> reader.skip(reader.wireType())
+            }
+        }
+        return GetListAllAlbumInfo(cover)
     }
 
     private fun decodeBase(reader: Reader): GetListAllSongBase {
@@ -198,6 +218,21 @@ internal object KugouGetListAllFileV5WireDecoder {
             if (child.position != end) fail()
             position = end
             return result
+        }
+
+        // Validate the outer frame before isolating a malformed optional child.
+        fun <T> optionalMessage(decode: (Reader) -> T): T? {
+            if (currentWireType() != 2) fail()
+            val length = varint().toIntChecked()
+            val end = position.checkedAdd(length)
+            if (end > limit) fail()
+            val child = Reader(bytes, position, end)
+            position = end
+            return try {
+                decode(child).takeIf { child.position == end }
+            } catch (_: IllegalArgumentException) {
+                null
+            }
         }
 
         fun skip(wireType: Int) {

@@ -2,10 +2,15 @@ package com.wenking.samoyedmusic.feature.cloud
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
@@ -50,7 +55,7 @@ class CloudComposeKeyRegressionTest {
                 playerState = playerState,
                 onLogin = {},
                 onBack = {},
-                onSearch = {},
+
                 onUpload = {},
                 onRetry = {},
                 onDelete = { CloudWriteSubmitResult.Accepted },
@@ -93,7 +98,7 @@ class CloudComposeKeyRegressionTest {
     }
 
     @Test
-    fun cloudTableUsesAlbumSlotInsteadOfQualitySlot() {
+    fun cloudPadTableUsesCompactDurationAndOperationSlots() {
         composeRule.setContent {
             PrivateMusicCloudScreen(
                 sessionState = AccountSessionState.LoggedIn,
@@ -104,7 +109,7 @@ class CloudComposeKeyRegressionTest {
                 playerState = playerState,
                 onLogin = {},
                 onBack = {},
-                onSearch = {},
+
                 onUpload = {},
                 onRetry = {},
                 onDelete = { CloudWriteSubmitResult.Accepted },
@@ -117,8 +122,63 @@ class CloudComposeKeyRegressionTest {
             )
         }
 
-        composeRule.onNodeWithText("专辑").fetchSemanticsNode()
+        // Cloud's capacity section precedes the LazyColumn's sticky song toolbar.
+        // Verify the existing Pad compact header after bringing it into composition.
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(4)
+        composeRule.onNodeWithText("时长").fetchSemanticsNode()
+        composeRule.onNodeWithText("操作").fetchSemanticsNode()
+        assertTrue(composeRule.onAllNodesWithText("专辑").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithText("音质").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun inlineSearchFiltersCurrentCloudAndCancelRestoresMembershipWithoutNavigation() {
+        val first = contentState("kv-one", "First track.m4a").snapshot
+        val second = contentState("kv-two", "Second track.wma").snapshot.orderedItems.single()
+        val cloud = CloudReadState.Content(first.copy(
+            providerTotal = 2,
+            orderedItems = first.orderedItems + second,
+        ))
+        val searchEvents = mutableListOf<Boolean>()
+        var navigations = 0
+        composeRule.setContent {
+            PrivateMusicCloudScreen(
+                sessionState = AccountSessionState.LoggedIn,
+                state = cloud,
+                writeState = CloudWriteState.Idle,
+                downloadBackend = KugouBackend.LITE,
+                downloadLibrary = downloadLibrary,
+                playerState = playerState,
+                onLogin = {},
+                onBack = { navigations++ },
+                onUpload = {},
+                onRetry = {},
+                onDelete = { CloudWriteSubmitResult.Accepted },
+                onPlayQueue = { _, _ -> },
+                onQueueNext = {},
+                onPlayPause = {},
+                onSongActionRequest = {},
+                onAddToPlaylist = {},
+                onCollectionSearchActiveChange = { searchEvents += it },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToIndex(4)
+        composeRule.onNodeWithContentDescription("搜索").performClick()
+        composeRule.onNode(hasSetTextAction()).performTextInput("Second")
+        composeRule.onNodeWithText("Second track.wma", substring = true).assertExists()
+        assertTrue(composeRule.onAllNodesWithText("First track.m4a", substring = true).fetchSemanticsNodes().isEmpty())
+        composeRule.onNode(hasSetTextAction()).performTextClearance()
+        composeRule.onNode(hasSetTextAction()).performTextInput("nonexistent")
+        composeRule.onNodeWithText("未找到相关歌曲").assertExists()
+        composeRule.onNodeWithText("取消").performClick()
+        composeRule.onNodeWithText("First track.m4a", substring = true).assertExists()
+        composeRule.onNodeWithText("Second track.wma", substring = true).assertExists()
+        composeRule.runOnIdle {
+            assertTrue(searchEvents.contains(true))
+            assertTrue(searchEvents.last() == false)
+            assertTrue(navigations == 0)
+        }
     }
 
     @Test

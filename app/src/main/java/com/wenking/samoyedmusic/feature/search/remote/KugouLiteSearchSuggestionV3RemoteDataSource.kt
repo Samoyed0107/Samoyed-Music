@@ -22,7 +22,7 @@ internal class KugouLiteSearchSuggestionV3RemoteDataSource(
 ) : SearchSuggestionRepository {
     override suspend fun searchSuggestions(query: String): RemoteDataResult<List<SearchSuggestion>> {
         val identity = ownedRuntime.currentIdentity()
-            ?: return RemoteDataResult.Failure(RemoteDataError.Unknown("Lite Suggestions identity unavailable"))
+            ?: return RemoteDataResult.Failure(RemoteDataError.Unknown(LITE_SUGGESTIONS_IDENTITY_MISSING))
         val request = requestFactory.create(query, identity)
         return when (val transport = httpClient.execute(request)) {
             is RemoteDataResult.Failure -> transport
@@ -40,3 +40,6 @@ internal class KugouLiteSearchSuggestionV3RemoteDataSource(
             else -> RemoteDataResult.Failure(RemoteDataError.Unknown("HTTP ${response.statusCode}"))
         }
 }
+
+/** Internal typed boundary; do not widen the shared RemoteDataError sealed API. */
+internal const val LITE_SUGGESTIONS_IDENTITY_MISSING = "LITE_SUGGESTIONS_IDENTITY_MISSING"

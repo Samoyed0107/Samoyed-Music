@@ -88,6 +88,8 @@ internal object KugouProfileProtocol {
                 providerReturnedUserId = returnedId,
                 nickname = data.optionalString("nickname"),
                 avatarUrl = data.optionalString("pic"),
+                backgroundUrl = data.optionalDecorativeString("bg_pic"),
+                staticBackgroundUrl = data.optionalDecorativeString("static_pic"),
                 signature = data.optionalString("signature"),
                 gender = data.optionalInt("gender", "sex")?.let { when (it) {
                     0 -> ProfileGender.Female
@@ -125,6 +127,13 @@ internal object KugouProfileProtocol {
     private fun JsonObject.optionalString(vararg names: String): String? = firstPresent(names) { element ->
         if (!element.isJsonPrimitive || !element.asJsonPrimitive.isString) throw InvalidProfileField()
         element.asString.trim().ifEmpty { null }
+    }
+
+    // Decorative provider fields are best effort: malformed backgrounds must not invalidate the profile.
+    private fun JsonObject.optionalDecorativeString(name: String): String? {
+        val element = get(name) ?: return null
+        if (!element.isJsonPrimitive || !element.asJsonPrimitive.isString) return null
+        return element.asString.trim().ifEmpty { null }
     }
 
     private fun JsonObject.optionalStringOrUnsignedInteger(vararg names: String): String? = firstPresent(names) { element ->

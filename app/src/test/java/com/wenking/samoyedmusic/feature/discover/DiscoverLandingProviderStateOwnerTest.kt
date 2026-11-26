@@ -88,6 +88,7 @@ class DiscoverLandingProviderStateOwnerTest {
         )
         owner.ensureLoaded()
         runCurrent()
+        assertEquals(RemoteDataResult.Success(listOf(newSong("n"))), owner.newSongFeed)
         todayPending.complete(RemoteDataResult.Failure(RemoteDataError.Timeout))
         albumPending.complete(RemoteDataResult.Failure(RemoteDataError.Network))
         advanceUntilIdle()
@@ -96,6 +97,7 @@ class DiscoverLandingProviderStateOwnerTest {
             DiscoverLandingProviderState.Error(DiscoverLandingProviderSource.Album, RemoteDataError.Network),
             owner.state,
         )
+        assertEquals(RemoteDataResult.Success(listOf(newSong("n"))), owner.newSongFeed)
     }
 
     @Test

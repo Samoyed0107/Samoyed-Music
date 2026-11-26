@@ -156,7 +156,13 @@ class PlayerLyricsRemoteTest {
             ),
         )
 
-        assertEquals(PlayerLyricsCatalog.forSong("song-001"), owner.content)
+        // The shared owner retains provider/catalog layers internally, but its
+        // public UI projection defaults to ORIGINAL until the user opts in.
+        assertEquals(
+            PlayerLyricsCatalog.forSong("song-001").forDisplayMode(LyricsDisplayMode.ORIGINAL),
+            owner.content,
+        )
+        assertEquals(LyricsDisplayMode.ORIGINAL, owner.displayMode)
         assertEquals(0, calls)
     }
 
@@ -455,11 +461,15 @@ class PlayerLyricsRemoteTest {
     }
 
     @Test
-    fun appLyricsBindingObservesSharedQualifiedPlaybackIdentityRatherThanSongIdAlone() {
+    fun serviceLyricsBindingObservesSharedQualifiedPlaybackIdentityRatherThanSongIdAlone() {
+        val service = File("src/main/java/com/wenking/samoyedmusic/playback/PlaybackService.kt").readText()
         val app = File("src/main/java/com/wenking/samoyedmusic/SamoyedMusicApp.kt").readText()
-        assertTrue(app.contains("playerState.currentOccurrence?.qualifiedLyricsNotificationIdentity()"))
-        assertTrue(app.contains("LaunchedEffect(qualifiedLyricsNotificationIdentity)"))
-        assertTrue(app.contains("playerLyrics.acceptCurrentPlayback(playerState.currentOccurrence)"))
+        val viewModel = File("src/main/java/com/wenking/samoyedmusic/playback/PlaybackConnectionViewModel.kt").readText()
+
+        assertTrue(service.contains("SharedPlayerLyricsRuntime.playerLyrics"))
+        assertTrue(service.contains("oemLyricsPublisher.onPlaybackSnapshot(snapshot)"))
+        assertTrue(viewModel.contains("SharedPlayerLyricsRuntime.playerLyrics"))
+        assertFalse(app.contains("playerLyrics.acceptCurrentPlayback(playerState.currentOccurrence)"))
         assertFalse(app.contains("playerLyrics.acceptCurrentSong(playerState.currentSong)"))
     }
 

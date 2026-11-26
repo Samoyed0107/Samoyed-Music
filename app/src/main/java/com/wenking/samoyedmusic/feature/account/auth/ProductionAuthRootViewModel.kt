@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.wenking.samoyedmusic.core.lite.LiteDeviceRegistrationReceipt
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginOperations
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginStateOwner
@@ -72,6 +73,39 @@ class ProductionAuthRootViewModel private constructor(
         KugouBackend.LITE -> liteRuntime.authenticatedRequestContext
     }
 
+    internal fun authTransitionRevision(backend: KugouBackend): Long = when (backend) {
+        KugouBackend.STANDARD -> standardRuntime.currentAuthTransitionRevision()
+        KugouBackend.LITE -> liteRuntime.currentAuthTransitionRevision()
+    }
+
+    internal suspend fun recoverLiteAfterDeviceRegistration(
+        expected: AuthenticatedRequestContext,
+        expectedRevision: Long,
+        registration: LiteDeviceRegistrationReceipt,
+    ): LiteRegistrationAuthRecoveryReceipt? =
+        liteRuntime.recoverAfterLiteDeviceRegistration(
+            expected = expected,
+            expectedRevision = expectedRevision,
+            registration = registration,
+        )
+
+    internal fun isLiteRegistrationRecoveryInFlight(
+        accountIdentity: AccountIdentity,
+        sourceGeneration: SessionGeneration,
+    ): Boolean =
+        liteRuntime.isLiteRegistrationRecoveryInFlight(accountIdentity, sourceGeneration)
+
+    internal fun isLiteRegistrationRecoveryContinuation(
+        accountIdentity: AccountIdentity,
+        sourceGeneration: SessionGeneration,
+        current: AuthenticatedRequestContext?,
+    ): Boolean =
+        liteRuntime.isLiteRegistrationRecoveryContinuation(
+            accountIdentity = accountIdentity,
+            sourceGeneration = sourceGeneration,
+            current = current,
+        )
+
     fun loginStateOwner(backend: KugouBackend): ProductionLoginStateOwner = when (backend) {
         KugouBackend.STANDARD -> standardLoginStateOwner
         KugouBackend.LITE -> liteLoginStateOwner
@@ -134,7 +168,7 @@ class ProductionAuthRootViewModel private constructor(
                 KugouBackend.STANDARD -> standardLoginOperations
                 KugouBackend.LITE -> liteLoginOperations
             },
-            phoneLoginEnabled = backend == KugouBackend.LITE,
+            phoneLoginEnabled = true,
         )
 
     private data class Dependencies(

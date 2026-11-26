@@ -12,6 +12,7 @@ import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KUGOU_PLAYLIST_PAGE_SIZE
 import com.wenking.samoyedmusic.feature.playlist.playlistCollectionCapabilities
+import com.wenking.samoyedmusic.feature.playlist.PlaylistDetail
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -66,6 +67,39 @@ class KugouRemotePlaylistRepositoryTest {
     }
 
     @Test
+    fun seventyFiveOneFiftyAndThreeHundred_publishEachCompletedProviderPageBeforeFinal() = runBlocking {
+        listOf(75, 150, 300).forEach { total ->
+            val pages = (0 until total step KUGOU_PLAYLIST_PAGE_SIZE).associateWith { begin ->
+                val raw = minOf(KUGOU_PLAYLIST_PAGE_SIZE, total - begin)
+                page(
+                    begin = begin,
+                    total = total,
+                    raw = raw,
+                    songs = (begin until begin + raw).map { song("S$it") },
+                    fingerprint = "page-$begin",
+                )
+            }
+            val publishedSizes = mutableListOf<Int>()
+            val completionFlags = mutableListOf<Boolean>()
+            val result = repository(detailCount = total, pages = pages).loadPlaylistIncrementally(
+                canonicalPlaylistId(),
+            ) { partial ->
+                publishedSizes += partial.tracks.size
+                completionFlags += partial.tracksComplete
+                assertEquals(partial.tracks.size, partial.sourceTrackCount)
+                assertEquals(total, partial.providerReportedSongCount)
+            } as RemoteDataResult.Success
+
+            val expectedSizes = (KUGOU_PLAYLIST_PAGE_SIZE until total step KUGOU_PLAYLIST_PAGE_SIZE)
+                .toList() + total
+            assertEquals("total=$total", expectedSizes, publishedSizes)
+            assertTrue(completionFlags.dropLast(1).none { it })
+            assertTrue(completionFlags.last())
+            assertEquals(total, result.value.tracks.size)
+        }
+    }
+
+    @Test
     fun shieldPlaceholder_advancesByRawRowsRatherThanMappedSongCount() = runBlocking {
         val begins = mutableListOf<Int>()
         val firstCanonical = (0 until 29).map { song("S$it") }
@@ -80,7 +114,11 @@ class KugouRemotePlaylistRepositoryTest {
         val result = repository.loadPlaylist(canonicalPlaylistId()) as RemoteDataResult.Success
 
         assertEquals(listOf(0, 30), begins)
-        assertEquals(31, result.value.sourceTrackCount)
+        assertEquals(30, result.value.sourceTrackCount)
+        assertEquals(31, result.value.providerReportedSongCount)
+        assertEquals(31, result.value.providerRawRowsLoaded)
+        assertTrue(result.value.providerPagesComplete)
+        assertFalse(result.value.tracksComplete)
         assertEquals(30, result.value.tracks.size)
         assertEquals("S30", result.value.tracks.last().title)
     }
@@ -93,9 +131,13 @@ class KugouRemotePlaylistRepositoryTest {
 
         val result = repository.loadPlaylist(canonicalPlaylistId()) as RemoteDataResult.Success
 
-        assertEquals(1, result.value.sourceTrackCount)
+        assertEquals(0, result.value.sourceTrackCount)
+        assertEquals(1, result.value.providerReportedSongCount)
+        assertEquals(1, result.value.providerRawRowsLoaded)
+        assertTrue(result.value.providerPagesComplete)
+        assertFalse(result.value.tracksComplete)
         assertTrue(result.value.tracks.isEmpty())
-        assertEquals("1首歌曲", result.value.songCountLabel)
+        assertTrue(result.value.songCountLabel.contains("暂无可验证播放身份"))
     }
 
     @Test
@@ -127,18 +169,21 @@ class KugouRemotePlaylistRepositoryTest {
     }
 
     @Test
-    fun contradictoryCountAndNonAdvancingPage_failTruthfully() = runBlocking {
-        val contradictory = repository(
+    fun providerTotalGrowthConfirmedByFreshMetadataRecoversWithoutRestart() = runBlocking {
+        val growing = repository(
             pages = mapOf(
                 0 to page(0, 31, 30, (0 until 30).map { song("S$it") }),
                 30 to page(30, 32, 2, listOf(song("X"), song("Y")), fingerprint = "second"),
             ),
         )
-        assertEquals(
-            RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
-            contradictory.loadPlaylist(canonicalPlaylistId()),
-        )
+        val recovered = growing.loadPlaylist(canonicalPlaylistId()) as RemoteDataResult.Success
+        assertEquals(32, recovered.value.providerReportedSongCount)
+        assertEquals(32, recovered.value.providerRawRowsLoaded)
+        assertTrue(recovered.value.providerPagesComplete)
+    }
 
+    @Test
+    fun nonAdvancingPageFailsTruthfully() = runBlocking {
         val nonAdvancing = KugouRemotePlaylistRepository(
             detailDataSource = detailSource(),
             tracksDataSource = KugouPlaylistTracksDataSource { _, begin, _ ->
@@ -154,6 +199,53 @@ class KugouRemotePlaylistRepositoryTest {
         assertEquals(
             RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
             nonAdvancing.loadPlaylist(canonicalPlaylistId()),
+        )
+    }
+
+    @Test
+    fun resumeRejectsPageFingerprintAlreadyAcceptedByPreviousAttempt() = runBlocking {
+        var failSecondPage = true
+        var partial: PlaylistDetail? = null
+        val repository = KugouRemotePlaylistRepository(
+            detailDataSource = detailSource(60),
+            tracksDataSource = KugouPlaylistTracksDataSource { _, begin, _ ->
+                when (begin) {
+                    0 -> RemoteDataResult.Success(
+                        page(
+                            0,
+                            60,
+                            30,
+                            (0 until 30).map { song("S$it") },
+                            fingerprint = "first-page-fingerprint",
+                        ),
+                    )
+                    30 -> if (failSecondPage) {
+                        failSecondPage = false
+                        RemoteDataResult.Failure(RemoteDataError.Network)
+                    } else {
+                        RemoteDataResult.Success(
+                            page(
+                                30,
+                                60,
+                                30,
+                                (30 until 60).map { song("S$it") },
+                                fingerprint = "first-page-fingerprint",
+                            ),
+                        )
+                    }
+                    else -> error("unexpected begin=$begin")
+                }
+            },
+        )
+        val first = repository.loadPlaylistIncrementally(canonicalPlaylistId()) { partial = it }
+        assertTrue(first is RemoteDataResult.Failure)
+        val seed = requireNotNull(partial)
+        assertEquals(30, seed.providerResumeCursor)
+        assertTrue("first-page-fingerprint" in seed.providerPageFingerprints)
+
+        assertEquals(
+            RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+            repository.resumePlaylistIncrementally(canonicalPlaylistId(), seed, null) {},
         )
     }
 

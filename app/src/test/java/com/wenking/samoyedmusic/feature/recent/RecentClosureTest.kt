@@ -21,6 +21,15 @@ import java.io.File
 
 class RecentClosureTest {
     @Test
+    fun recentToolbarScrollsWithSongsAndOnlyOpaqueTableHeaderSticks() {
+        val source = File("src/main/java/com/wenking/samoyedmusic/feature/recent/RecentPlaybackScreen.kt").readText()
+        assertTrue(source.contains("item(\"recent-song-controls\")"))
+        assertTrue(source.contains("stickyHeader(\"recent-table-header\")"))
+        assertFalse(source.contains("stickyHeader(\"recent-song-controls\")"))
+        assertTrue(source.contains("modifier = Modifier.fillMaxWidth().background(KcpTheme.colors.background)"))
+    }
+
+    @Test
     fun deviceHistorySemanticsAndCategoryManagementBoundaryStayExplicit() {
         assertEquals(RecentPlaybackSource.CurrentDevicePlaybackHistory, FakeRecentPlaybackData.source)
         assertFalse(RecentPlaybackContract.supportsClearAll)

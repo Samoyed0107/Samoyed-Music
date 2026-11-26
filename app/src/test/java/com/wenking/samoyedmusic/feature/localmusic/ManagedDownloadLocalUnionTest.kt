@@ -21,6 +21,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ManagedDownloadLocalUnionTest {
+    @Test fun managedArtworkPreservesStoredProviderMetadataAndUsesLocalOnlyWhenAbsent() {
+        val original = completed()
+        val remote = original.copy(presentation = original.presentation.copy(artworkUrl = "https://imge.kugou.com/real.jpg"))
+        val projected = requireNotNull(projectTrack(remote))
+        assertEquals(remote.presentation.artworkUrl, projected.song.artworkUrl)
+        assertEquals("https://imge.kugou.com/real.jpg", remote.presentation.artworkUrl)
+        val local = requireNotNull(projectTrack(original))
+        assertEquals(com.wenking.samoyedmusic.feature.localmusic.artwork.localEmbeddedArtworkUri(KEY, original.completedAtEpochMillis), local.song.artworkUrl)
+        assertEquals(original.requestIdentity.sourceKey, local.song.id)
+        assertNull(original.presentation.artworkUrl)
+    }
+
     @Test
     fun completedManagedDownloadProjectsCanonicalRemoteSongAndMediaStorePlaybackLocation() {
         val completed = completed()

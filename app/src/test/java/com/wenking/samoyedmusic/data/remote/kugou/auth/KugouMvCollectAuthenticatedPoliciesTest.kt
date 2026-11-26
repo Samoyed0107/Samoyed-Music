@@ -27,6 +27,28 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class KugouMvCollectAuthenticatedPoliciesTest {
+    @Test
+    fun allMvMutationPoliciesDecodePlaintextAndEncryptedAcksWithoutChangingBusinessSemantics() {
+        val policies = listOf(
+            Triple(KugouMvCollectStandardCollectPolicy(seedProvider = { "abcdef" }), standardCredential, MV_COLLECT_ENDPOINT),
+            Triple(KugouMvCollectStandardCancelPolicy(seedProvider = { "abcdef" }), standardCredential, MV_CANCEL_ENDPOINT),
+            Triple(KugouMvCollectLiteCollectPolicy(seedProvider = { "abcdef" }), liteCredential, MV_COLLECT_ENDPOINT),
+            Triple(KugouMvCollectLiteCancelPolicy(seedProvider = { "abcdef" }), liteCredential, MV_CANCEL_ENDPOINT),
+        )
+        for ((policy, credential, endpoint) in policies) {
+            val backend = if (credential === liteCredential) KugouBackend.LITE else KugouBackend.STANDARD
+            val purpose = if (endpoint == MV_COLLECT_ENDPOINT) MV_COLLECT_MUTATE_PURPOSE else MV_CANCEL_MUTATE_PURPOSE
+            val prepared = policy.prepare(mutationRequest(purpose, endpoint, backend), credential, device)
+            for (ack in listOf("""{"status":1,"error_code":0}""", """{"status":0,"error_code":9}""", "{}")) {
+                val plaintext = " \n$ack"
+                assertEquals(plaintext, prepared.responseBodyTransformer(KugouAuthHttpResponse(200, plaintext, plaintext.toByteArray())))
+                val encrypted = standardCloudAesEncrypt(ack.toByteArray(), "abcdef")
+                assertEquals(ack, prepared.responseBodyTransformer(KugouAuthHttpResponse(200, "", encrypted)))
+            }
+            assertNull(prepared.responseBodyTransformer(KugouAuthHttpResponse(200, "", byteArrayOf(1, 2, 3))))
+        }
+    }
+
     private val standardCredential = AccountCredentialEnvelope(
         accountIdentity = AccountIdentity(AccountProvider.KUGOU, "42"),
         token = "standard-token",
@@ -42,15 +64,11 @@ class KugouMvCollectAuthenticatedPoliciesTest {
     private val device = InstallDeviceIdentity("i", "s", "12345", "uuid", "android", "dfid")
 
     @Test
-    fun liteMvRegistry_isStrictlyBuildGatedAndContainsAllThreeScopedPurposes() {
-        val policies = productionLiteMvCollectDebugPolicies()
+    fun liteMvRegistryIsProductionRoutedAndContainsAllThreeScopedPurposes() {
+        val policies = productionLiteMvCollectPolicies()
         val expected = setOf(MV_COLLECT_READ_PURPOSE, MV_COLLECT_MUTATE_PURPOSE, MV_CANCEL_MUTATE_PURPOSE)
-        if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
-            assertEquals(expected, policies.keys)
-            assertTrue(policies.values.all { it.backend == KugouBackend.LITE })
-        } else {
-            assertTrue(policies.isEmpty())
-        }
+        assertEquals(expected, policies.keys)
+        assertTrue(policies.values.all { it.backend == KugouBackend.LITE })
     }
 
     @Test
@@ -66,6 +84,12 @@ class KugouMvCollectAuthenticatedPoliciesTest {
         assertEquals("11440", lite.url.queryParameter("clientver"))
         assertEquals("1", standard.url.queryParameter("plat"))
         assertEquals("1", lite.url.queryParameter("plat"))
+        for (request in listOf(standard, lite)) {
+            assertNotNull(request.url.queryParameter("userid"))
+            assertNotNull(request.url.queryParameter("token"))
+            assertEquals("-", request.url.queryParameter("uuid"))
+            assertNotNull(request.url.queryParameter("signature"))
+        }
         assertTrue(standard.bodyText().contains("\"userid\":42"))
         assertTrue(standard.bodyText().contains("\"token\":\"standard-token\""))
         assertTrue(lite.bodyText().contains("\"token\":\"lite-token\""))
@@ -90,6 +114,13 @@ class KugouMvCollectAuthenticatedPoliciesTest {
         assertFalse(collect.bodyText().contains("\"ctype\":2"))
         assertNull(collect.url.queryParameter("signature"))
         assertEquals("1005", collect.url.queryParameter("appid"))
+        assertNotNull(collect.url.queryParameter("userid"))
+        assertNotNull(collect.url.queryParameter("token"))
+        assertEquals("-", collect.url.queryParameter("uuid"))
+        assertTrue(requireNotNull(collect.header("User-Agent")).contains("/Care-wifi"))
+        assertNotNull(collect.header("KG-THash"))
+        assertNotNull(collect.header("clienttime"))
+        assertTrue(requireNotNull(cancel.header("User-Agent")).contains("/UnCare-wifi"))
         val semantic = String(requireNotNull(standardCloudAesDecrypt(collect.bodyBytes(), "abcdef")))
         assertEquals("""{"ctype":2,"data":[{"obj_id":3520}]}""", semantic)
         assertTrue(requireNotNull(collect.url.queryParameter("p")).isNotBlank())
@@ -112,11 +143,27 @@ class KugouMvCollectAuthenticatedPoliciesTest {
     }
 
     @Test
-    fun mvReadPolicyRegistered_WritePoliciesAreDebugOnly() {
+    fun liteMvCancelRequestConstructionAllowsPlaceholderDfidWithoutClaimingProviderAcceptance() {
+        val request = KugouMvCollectLiteCancelPolicy(
+            clockSeconds = { 1700000000L },
+            seedProvider = { "abcdef" },
+        ).prepare(
+            mutationRequest(MV_CANCEL_MUTATE_PURPOSE, MV_CANCEL_ENDPOINT, KugouBackend.LITE),
+            liteCredential,
+            device.copy(dfid = null),
+        ).request
+
+        assertEquals("-", request.url.queryParameter("dfid"))
+        assertEquals(MV_CANCEL_ENDPOINT, request.url.encodedPath)
+        assertNotNull(request.tag(KugouNoAutomaticReplay::class.java))
+    }
+
+    @Test
+    fun mvReadAndWritePoliciesAreRegisteredWithoutBuildTypeGate() {
         val production = productionAuthenticatedRequestPolicies()
         assertTrue(production.containsKey(MV_COLLECT_READ_PURPOSE))
         listOf(MV_COLLECT_MUTATE_PURPOSE, MV_CANCEL_MUTATE_PURPOSE).forEach {
-            assertEquals(com.wenking.samoyedmusic.BuildConfig.DEBUG, production.containsKey(it))
+            assertTrue(production.containsKey(it))
         }
     }
 

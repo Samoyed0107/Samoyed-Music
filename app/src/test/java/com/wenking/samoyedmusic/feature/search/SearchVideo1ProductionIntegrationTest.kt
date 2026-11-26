@@ -218,6 +218,55 @@ class SearchVideo1ProductionIntegrationTest {
     }
 
     @Test
+    fun canonicalSongRowMvReacquiresExactLiteSearch2EvidenceBeforeNavigation() {
+        LiteVideoForegroundNavigationHandoffRegistry.clear()
+        val authority = LiteVideoRealPlaybackAuthority(
+            deviceContext = LiteVideoDeviceContext(
+                backend = LiteVideoBackend.LITE,
+                kind = LiteVideoContextKind.REGISTERED_LITE_529,
+                endpointProfile = LiteVideoEndpointProfile.ACCEPTED_LITE_529_FOREGROUND,
+                mid = "12345678901234567890123456789012",
+                dfid = "R6_REGISTERED_DFID_000000000001",
+            ),
+            namespace = "r2-lite",
+            namespaceEpoch = 12L,
+            credentialSubject = "registered-lite",
+            credentialEpoch = 34L,
+        )
+        val provider = LiteVideoRealPlaybackAuthorityProvider { authority }
+        val transport = RecordingTransport()
+        val integration = LiteVideoSearch2OwnerIntegration(
+            transport = transport,
+            dispatchAdmission = LiteVideoSearch2DispatchAdmission.currentReal(provider),
+            realAuthorityProvider = provider,
+        )
+        val owner = productionOwner(integration, provider)
+        owner.updateLiteVideo1Authority(KugouBackendPreferenceState(KugouBackend.LITE, 9L))
+        owner.ensureSubmittedOperation(SearchSubmittedOperation("周杰伦", KugouBackend.LITE, 9L))
+        val relationResult = (owner.state as SearchVideoRemoteState.Content).results.videos.first()
+
+        // Simulate a Song-row MV click: the canonical relation survives, the Videos-tab state does not.
+        owner.acceptSubmittedOperation(null)
+        assertTrue(owner.state is SearchVideoRemoteState.Idle)
+        var navigated: SearchVideoResult? = null
+        assertTrue(
+            owner.prepareLiteVideo1ForegroundNavigationFromCanonicalRelation(relationResult) {
+                navigated = it
+            },
+        )
+
+        assertEquals(relationResult, navigated)
+        assertEquals(1, transport.sent.size)
+        assertEquals(LiteVideoMvPhase.DETAIL, transport.sent.single().phase)
+        val handoff = LiteVideoForegroundNavigationHandoffRegistry.consume(relationResult.video.remoteRef)
+        assertNotNull(handoff)
+        requireNotNull(handoff)
+        assertEquals(relationResult.video.remoteRef, handoff.video.remoteRef)
+        assertEquals(relationResult.searchMvHash, handoff.provisionalRendition.providerHash)
+        LiteVideoForegroundNavigationHandoffRegistry.clear()
+    }
+
+    @Test
     fun missingRealAuthorityCannotPublishLiteForegroundHandoff() {
         LiteVideoForegroundNavigationHandoffRegistry.clear()
         val transport = RecordingTransport()

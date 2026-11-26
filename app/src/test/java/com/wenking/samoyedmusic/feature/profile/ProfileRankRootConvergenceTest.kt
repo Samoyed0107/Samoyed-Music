@@ -33,6 +33,8 @@ class ProfileRankRootConvergenceTest {
             accountIdentity = account,
             nickname = "真实昵称",
             avatarUrl = "https://img.example/avatar.jpg",
+            backgroundUrl = "https://img.example/background.jpg",
+            staticBackgroundUrl = "https://img.example/background-still.jpg",
             signature = "provider signature",
             followerCount = 12,
         )
@@ -42,6 +44,8 @@ class ProfileRankRootConvergenceTest {
 
         assertEquals("真实昵称", projection.identity.nickname)
         assertEquals("https://img.example/avatar.jpg", projection.avatarUrl)
+        assertEquals("https://img.example/background.jpg", projection.backgroundUrl)
+        assertEquals("https://img.example/background-still.jpg", projection.staticBackgroundUrl)
         assertEquals("会员状态未接入", projection.identity.vipLabel)
         assertTrue(profileInformationProjection(account, ProfileState.Content(snapshot, generation)).any { it.label == "昵称" && it.value == "真实昵称" })
         assertTrue(profileInformationProjection(account, ProfileState.Content(snapshot, generation)).any { it.label == "粉丝" && it.value == "12" })
@@ -52,12 +56,26 @@ class ProfileRankRootConvergenceTest {
         val other = AccountIdentity(AccountProvider.KUGOU, "99")
         val projection = profileIdentityProjection(
             account,
-            ProfileState.Content(ProfileProviderSnapshot(other, nickname = "Other"), SessionGeneration(7)),
+            ProfileState.Content(ProfileProviderSnapshot(other, nickname = "Other", backgroundUrl = "https://img.example/other.jpg"), SessionGeneration(7)),
         )
 
         assertEquals("酷狗账号", projection.identity.nickname)
         assertNull(projection.avatarUrl)
+        assertNull(projection.backgroundUrl)
+        assertNull(projection.staticBackgroundUrl)
         assertTrue(projection.statusMessage.contains("暂时不可用"))
+    }
+
+    @Test
+    fun backgroundSelectionUsesSameStaticGifFallbackForBothHeaders() {
+        assertEquals("https://img.example/still.png", preferredProfileBackgroundUrl("https://img.example/animated.gif?x=1", "https://img.example/still.png"))
+        assertEquals("https://img.example/scene.jpg", preferredProfileBackgroundUrl("https://img.example/scene.jpg", "https://img.example/still.png"))
+        assertEquals("relative/background.webp", preferredProfileBackgroundUrl("relative/background.webp", null))
+        assertNull(preferredProfileBackgroundUrl("", null))
+        val my = source("feature/library/LibraryScreen.kt")
+        val profile = source("feature/profile/ProfileScreen.kt")
+        assertTrue(my.contains("ProfileBackgroundLayer("))
+        assertTrue(profile.contains("ProfileBackgroundLayer("))
     }
 
     @Test
@@ -124,9 +142,10 @@ class ProfileRankRootConvergenceTest {
             ),
         )
         assertTrue(
-            app.contains(
-                "if (listeningRankAuthenticatedRequestContext != null) listeningRankStateOwner.load(period)",
-            ),
+            app.contains("if (listeningRankAuthenticatedRequestContext != null) {"),
+        )
+        assertTrue(
+            app.contains("listeningRankStateOwner.load(period, reuseCompleted = true)"),
         )
         assertTrue(
             app.contains(

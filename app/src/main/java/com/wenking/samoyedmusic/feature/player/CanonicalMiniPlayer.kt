@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.player
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,31 +19,41 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.Locale
+import com.wenking.samoyedmusic.R
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -53,6 +64,9 @@ import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkIdentity
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
+import com.wenking.samoyedmusic.feature.player.motion.miniMotionCard
+import com.wenking.samoyedmusic.feature.player.motion.playerMotionArtwork
+import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkRequest
 import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.PlaybackMode
@@ -120,12 +134,12 @@ fun CanonicalMiniPlayer(
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val outerPadding = when {
-            maxWidth >= KcpDimensions.expandedWindowWidth -> KcpSpacing.xxl
-            maxWidth >= KcpDimensions.mediumWindowWidth -> KcpSpacing.xl
-            else -> KcpSpacing.md
+            maxWidth >= KcpDimensions.expandedWindowWidth -> 50.dp
+            maxWidth >= KcpDimensions.mediumWindowWidth -> 24.dp
+            else -> 16.dp
         }
         val useSingleRow = maxWidth >= 1_050.dp
-        val shape = RoundedCornerShape(KcpRadii.xl)
+        val shape = RoundedCornerShape(if (useSingleRow) 28.dp else 20.dp)
         val playerSurfaceAction = if (presentation.hasCurrentSong) {
             Modifier
                 .clickable(
@@ -143,13 +157,13 @@ fun CanonicalMiniPlayer(
             }
         }
 
-        KcpGlassSurface(
-            level = GlassLevel.Level2,
+        com.wenking.samoyedmusic.core.design.SoftRaisedBox(
+            level = com.wenking.samoyedmusic.core.design.SoftMaterialLevel.MyBarModerate,
             shape = shape,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = outerPadding, vertical = KcpSpacing.sm)
-                .clip(shape)
+                .padding(horizontal = outerPadding, vertical = 6.dp)
+                .miniMotionCard()
                 .then(playerSurfaceAction),
         ) {
             if (useSingleRow) {
@@ -193,14 +207,14 @@ private fun SingleRowPlayer(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = KcpSpacing.md, vertical = KcpSpacing.sm),
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
     ) {
         SongInfo(
             song = song,
             presentation = presentation,
-            artworkSize = 56.dp,
+            artworkSize = 40.dp,
             modifier = Modifier.weight(1f),
         )
         PlayerControls(
@@ -239,19 +253,20 @@ private fun StackedPlayer(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SongInfo(
                 song = song,
                 presentation = presentation,
                 artworkSize = 52.dp,
-                modifier = Modifier.weight(1f),
+                enableTitleMarquee = true,
+                modifier = Modifier.weight(1.55f),
             )
-            ProgressInfo(
+            StackedProgressInfo(
                 state = state,
                 modifier = Modifier
                     .weight(1f)
-                    .widthIn(min = 160.dp),
+                    .widthIn(min = 88.dp, max = 148.dp),
             )
         }
         PlayerControls(
@@ -275,6 +290,7 @@ private fun SongInfo(
     presentation: MiniPlayerPresentation,
     artworkSize: Dp,
     modifier: Modifier = Modifier,
+    enableTitleMarquee: Boolean = false,
 ) {
     Row(
         modifier = modifier,
@@ -290,14 +306,29 @@ private fun SongInfo(
             Text(
                 text = presentation.title,
                 style = MaterialTheme.typography.bodyLarge,
+                fontSize = 13.sp,
+                lineHeight = 15.sp,
                 fontWeight = FontWeight.Medium,
                 color = KcpTheme.colors.textPrimary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                softWrap = !enableTitleMarquee,
+                overflow = if (enableTitleMarquee) TextOverflow.Clip else TextOverflow.Ellipsis,
+                modifier = if (enableTitleMarquee) {
+                    Modifier.basicMarquee(
+                        iterations = Int.MAX_VALUE,
+                        repeatDelayMillis = 2_000,
+                        initialDelayMillis = 1_200,
+                        velocity = 30.dp,
+                    )
+                } else {
+                    Modifier
+                },
             )
             Text(
                 text = presentation.secondaryText,
                 style = MaterialTheme.typography.bodyMedium,
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
                 color = KcpTheme.colors.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -352,6 +383,7 @@ private fun MiniPlayerArtwork(song: PlaybackPresentation, size: Dp) {
     Box(
         modifier = Modifier
             .size(size)
+            .playerMotionArtwork(artworkIdentity, KcpRadii.sm, mini = true)
             .clip(RoundedCornerShape(KcpRadii.sm))
             .background(Brush.linearGradient(colors)),
         contentAlignment = Alignment.Center,
@@ -365,7 +397,7 @@ private fun MiniPlayerArtwork(song: PlaybackPresentation, size: Dp) {
         if (artworkModel != null) {
             key(artworkIdentity) {
                 AsyncImage(
-                    model = artworkModel,
+                    model = rememberPlayerArtworkRequest(artworkModel, artworkIdentity),
                     contentDescription = null,
                     modifier = Modifier.size(size),
                     contentScale = ContentScale.Crop,
@@ -443,26 +475,109 @@ private fun PlayerControlButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
-            .size(if (prominent) 56.dp else KcpDimensions.minimumTouchTarget)
+            .size(if (prominent) 48.dp else KcpDimensions.minimumTouchTarget)
             .alpha(if (enabled) 1f else 0.38f)
             .semantics {
                 this.contentDescription = contentDescription
                 stateDescription?.let { this.stateDescription = it }
             },
     ) {
-        if (prominent) {
-            Surface(
-                modifier = Modifier.size(52.dp),
-                shape = CircleShape,
-                color = KcpTheme.colors.accentSoft,
-                shadowElevation = 2.dp,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    PlayerIconGraphic(icon = icon, playbackMode = playbackMode)
+        PlayerIconGraphic(icon = icon, playbackMode = playbackMode)
+    }
+}
+
+@Composable
+private fun StackedProgressInfo(
+    state: PlayerUiState,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        LinearProgressIndicator(
+            progress = { state.progress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp),
+            color = KcpTheme.colors.accent,
+            trackColor = KcpTheme.colors.divider,
+            strokeCap = StrokeCap.Round,
+        )
+        StackedProgressTimestamps(
+            elapsed = formatMiniPlayerTime(state.currentPositionMs),
+            total = formatMiniPlayerDuration(state.durationMs),
+        )
+    }
+}
+
+@Composable
+private fun StackedProgressTimestamps(
+    elapsed: String,
+    total: String,
+    modifier: Modifier = Modifier,
+) {
+    val baseStyle = MaterialTheme.typography.bodyMedium
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val textMeasurer = rememberTextMeasurer()
+        val maxWidthPx = constraints.maxWidth
+        val gapPx = with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.roundToPx() }
+        val resolvedFontSize: TextUnit = remember(elapsed, total, maxWidthPx, gapPx, baseStyle, textMeasurer) {
+            if (maxWidthPx <= 0) {
+                10.5.sp
+            } else {
+                var candidate = 10.5f
+                var fitted: TextUnit? = null
+                while (candidate >= 5.5f) {
+                    val style = baseStyle.copy(fontSize = candidate.sp)
+                    val elapsedWidth = textMeasurer.measure(
+                        text = elapsed,
+                        style = style,
+                        maxLines = 1,
+                        softWrap = false,
+                        constraints = Constraints(),
+                    ).size.width
+                    val totalWidth = textMeasurer.measure(
+                        text = total,
+                        style = style,
+                        maxLines = 1,
+                        softWrap = false,
+                        constraints = Constraints(),
+                    ).size.width
+                    if (elapsedWidth + gapPx + totalWidth <= maxWidthPx) {
+                        fitted = candidate.sp
+                        break
+                    }
+                    candidate -= 0.5f
                 }
+                fitted ?: 5.5.sp
             }
-        } else {
-            PlayerIconGraphic(icon = icon, playbackMode = playbackMode)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = elapsed,
+                style = baseStyle,
+                fontSize = resolvedFontSize,
+                lineHeight = 13.sp,
+                color = KcpTheme.colors.textSecondary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+            )
+            Text(
+                text = total,
+                style = baseStyle,
+                fontSize = resolvedFontSize,
+                lineHeight = 13.sp,
+                color = KcpTheme.colors.textSecondary,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+            )
         }
     }
 }
@@ -480,13 +595,15 @@ private fun ProgressInfo(
         Text(
             text = formatTime(state.currentPositionMs),
             style = MaterialTheme.typography.bodyMedium,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
             color = KcpTheme.colors.textSecondary,
         )
         LinearProgressIndicator(
             progress = { state.progress },
             modifier = Modifier
                 .weight(1f)
-                .height(2.dp),
+                .height(3.dp),
             color = KcpTheme.colors.accent,
             trackColor = KcpTheme.colors.divider,
             strokeCap = StrokeCap.Round,
@@ -494,6 +611,8 @@ private fun ProgressInfo(
         Text(
             text = formatPlayerDurationTime(state.durationMs),
             style = MaterialTheme.typography.bodyMedium,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
             color = KcpTheme.colors.textSecondary,
         )
     }
@@ -503,6 +622,21 @@ private fun formatTime(milliseconds: Long): String {
     val totalSeconds = milliseconds.coerceAtLeast(0L) / 1_000L
     return "%d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
 }
+
+private fun formatMiniPlayerTime(milliseconds: Long): String {
+    val totalSeconds = milliseconds.coerceAtLeast(0L) / 1_000L
+    val hours = totalSeconds / 3_600L
+    val minutes = (totalSeconds % 3_600L) / 60L
+    val seconds = totalSeconds % 60L
+    return if (hours > 0L) {
+        "%d:%02d:%02d".format(Locale.US, hours, minutes, seconds)
+    } else {
+        "%d:%02d".format(Locale.US, minutes, seconds)
+    }
+}
+
+private fun formatMiniPlayerDuration(milliseconds: Long): String =
+    if (milliseconds <= 0L) "--:--" else formatMiniPlayerTime(milliseconds)
 
 private enum class PlayerIcon {
     Previous,
@@ -520,6 +654,21 @@ private fun PlayerIconGraphic(
 ) {
     val iconColor = KcpTheme.colors.textPrimary
     val accentColor = KcpTheme.colors.accent
+    if (icon == PlayerIcon.Repeat) {
+        Icon(
+            painter = painterResource(
+                when (playbackMode) {
+                    PlaybackMode.Sequential -> R.drawable.ic_native_sequential
+                    PlaybackMode.SingleRepeat -> R.drawable.ic_native_single_repeat
+                    PlaybackMode.Shuffle -> R.drawable.ic_native_shuffle
+                },
+            ),
+            contentDescription = null,
+            tint = iconColor,
+            modifier = Modifier.size(24.dp),
+        )
+        return
+    }
     Box(
         modifier = Modifier.size(24.dp),
         contentAlignment = Alignment.Center,
@@ -571,21 +720,7 @@ private fun PlayerIconGraphic(
                     drawLine(iconColor, Offset(w * 0.77f, h * 0.24f), Offset(w * 0.77f, h * 0.76f), strokeWidth = 2.2.dp.toPx(), cap = StrokeCap.Round)
                 }
 
-                PlayerIcon.Repeat -> if (playbackMode == PlaybackMode.Shuffle) {
-                    drawLine(iconColor, Offset(w * 0.24f, h * 0.30f), Offset(w * 0.74f, h * 0.70f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.24f, h * 0.70f), Offset(w * 0.74f, h * 0.30f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.74f, h * 0.30f), Offset(w * 0.63f, h * 0.23f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.74f, h * 0.30f), Offset(w * 0.67f, h * 0.41f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.74f, h * 0.70f), Offset(w * 0.63f, h * 0.77f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.74f, h * 0.70f), Offset(w * 0.67f, h * 0.59f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                } else {
-                    drawLine(iconColor, Offset(w * 0.24f, h * 0.34f), Offset(w * 0.73f, h * 0.34f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.73f, h * 0.34f), Offset(w * 0.62f, h * 0.24f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.73f, h * 0.34f), Offset(w * 0.62f, h * 0.44f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.76f, h * 0.66f), Offset(w * 0.27f, h * 0.66f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.27f, h * 0.66f), Offset(w * 0.38f, h * 0.56f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                    drawLine(iconColor, Offset(w * 0.27f, h * 0.66f), Offset(w * 0.38f, h * 0.76f), strokeWidth = strokeWidth, cap = StrokeCap.Round)
-                }
+                PlayerIcon.Repeat -> Unit // Drawn with the shared Native resource above.
 
                 PlayerIcon.Queue -> {
                     listOf(0.29f, 0.50f, 0.71f).forEach { y ->
@@ -594,15 +729,6 @@ private fun PlayerIconGraphic(
                     }
                 }
             }
-        }
-
-        if (icon == PlayerIcon.Repeat && playbackMode == PlaybackMode.SingleRepeat) {
-            Text(
-                text = "1",
-                style = MaterialTheme.typography.labelLarge,
-                color = KcpTheme.colors.textPrimary,
-                fontWeight = FontWeight.SemiBold,
-            )
         }
     }
 }

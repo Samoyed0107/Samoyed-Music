@@ -1,54 +1,93 @@
 package com.wenking.samoyedmusic.feature.account.login
 
-import android.util.Base64
 import android.graphics.Bitmap
+import android.util.Base64
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.google.zxing.BarcodeFormat
-import com.google.zxing.MultiFormatWriter
 import com.google.zxing.EncodeHintType
+import com.google.zxing.MultiFormatWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
-import com.wenking.samoyedmusic.core.design.GlassLevel
-import com.wenking.samoyedmusic.core.design.KcpGlassSurface
+import com.wenking.samoyedmusic.R
+import com.wenking.samoyedmusic.core.design.KcpIcon
+import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.design.SoftRaisedBox
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.feature.library.components.PadLibrarySegmentedControl
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthState
 import com.wenking.samoyedmusic.feature.account.auth.QrChallengeStatus
 import kotlinx.coroutines.delay
@@ -57,6 +96,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Production login surface backed only by the root-owned ProductionAuthController authority.
+ * High-fidelity Pad implementation matching Wave 3 design authority (2560x1600 reference).
  */
 @Composable
 fun ProductionLoginScreen(
@@ -109,90 +149,225 @@ fun ProductionLoginScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(KcpTheme.colors.background)
-            .imePadding()
-            .padding(KcpSpacing.xl),
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFF7FAFE),
+                        Color(0xFFE0F0FD),
+                    ),
+                ),
+            )
+            .imePadding(),
     ) {
         val loginScrollState = rememberScrollState()
-        Column(
+
+        // Layered blue glow (Figma 269:1630 Ambient_Spatial_Glow, 1300x1000 native px)
+        Box(
             modifier = Modifier
                 .align(Alignment.Center)
-                .widthIn(max = 620.dp)
+                .size(width = 650.dp, height = 500.dp)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            Color(0x2400A3FF),
+                            Color(0x0C00A3FF),
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
+        )
+
+        // Navigation Header: one authentic circular back button (Figma 269:1631)
+        Box(
+            modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(loginScrollState)
-                .heightIn(min = maxHeight),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
+                .padding(horizontal = 24.dp, vertical = 20.dp),
         ) {
-            Text(
-                text = LoginCopy.brand,
-                style = MaterialTheme.typography.headlineMedium,
-                color = KcpTheme.colors.textPrimary,
+            BackButton(
+                onClick = onBack,
+                modifier = Modifier.align(Alignment.CenterStart),
             )
-            LoginModeButtons(
-                mode = state.mode,
-                phoneLoginEnabled = owner.phoneLoginEnabled,
-                onModeSelected = owner::selectMode,
-            )
-            KcpGlassSurface(
-                level = GlassLevel.Level2,
-                shape = RoundedCornerShape(KcpRadii.xxl),
-                modifier = Modifier.fillMaxWidth(),
+        }
+
+        // Main auth shell column
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxSize()
+                .verticalScroll(loginScrollState)
+                .padding(start = 24.dp, end = 24.dp, top = 92.dp, bottom = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Top,
+        ) {
+            // Brand Identity: Samoyed Music logo mark + wordmark (Figma 269:1639)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(bottom = 24.dp),
             ) {
-                when (state.mode) {
-                    LoginMode.Qr -> ProductionQrLoginContent(
-                        state = state,
-                        onRefresh = { scope.launch { owner.refreshQr() } },
+                Image(
+                    painter = painterResource(id = R.drawable.ic_launcher_brand_foreground),
+                    contentDescription = null,
+                    modifier = Modifier.size(36.dp),
+                )
+                Text(
+                    text = LoginCopy.brand,
+                    style = TextStyle(
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 22.sp,
+                        color = Color(0xFF1D2129),
+                    ),
+                )
+            }
+
+            // Segmented Control: Tab selector (Figma 269:1645)
+            PadLibrarySegmentedControl(
+                items = LoginMode.entries,
+                selected = state.mode,
+                label = LoginMode::label,
+                onSelected = { selected ->
+                    if (selected == LoginMode.Qr || owner.phoneLoginEnabled) owner.selectMode(selected)
+                },
+                modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(0.85f),
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Shared Auth Surface: Translucent glass panel (Figma 269:1650, 940x922 native px)
+            Box(
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxWidth(0.92f)
+                    .shadow(
+                        elevation = 20.dp,
+                        shape = RoundedCornerShape(28.dp),
+                        ambientColor = Color(0x14008CFF),
+                        spotColor = Color(0x0A0F2447),
                     )
-                    LoginMode.Phone -> ProductionPhoneLoginContent(
-                        state = state,
-                        onPhoneChanged = owner::updatePhone,
-                        onCodeChanged = owner::updateVerificationCode,
-                        onRequestCode = { scope.launch { owner.sendSmsCode() } },
-                        onLogin = { scope.launch { owner.submitSmsLogin() } },
+                    .background(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xDBFFFFFF),
+                                Color(0xB8F0F6FF),
+                            ),
+                        ),
+                        shape = RoundedCornerShape(28.dp),
                     )
+                    .border(
+                        width = 1.5.dp,
+                        color = Color(0xF2FFFFFF),
+                        shape = RoundedCornerShape(28.dp),
+                    )
+                    .padding(horizontal = 28.dp, vertical = 32.dp),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    when (state.mode) {
+                        LoginMode.Qr -> ProductionQrLoginContent(
+                            state = state,
+                            onRefresh = { scope.launch { owner.refreshQr() } },
+                        )
+                        LoginMode.Phone -> ProductionPhoneLoginContent(
+                            state = state,
+                            onPhoneChanged = owner::updatePhone,
+                            onCodeChanged = owner::updateVerificationCode,
+                            onRequestCode = { scope.launch { owner.sendSmsCode() } },
+                            onLogin = { scope.launch { owner.submitSmsLogin() } },
+                        )
+                    }
+
+                    state.error?.let { error ->
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Text(
+                            text = error.userFacingLoginMessage(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+
+                    productionAuthStatusMessage(authState)?.let { message ->
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFF66778B),
+                        )
+                    }
                 }
             }
-            state.error?.let { error ->
-                Text(
-                    text = error.userFacingLoginMessage(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-            productionAuthStatusMessage(authState)?.let { message ->
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = KcpTheme.colors.textSecondary,
-                )
-            }
-            OutlinedButton(onClick = onBack) { Text("返回") }
+
         }
     }
 }
 
 @Composable
-private fun LoginModeButtons(
-    mode: LoginMode,
-    phoneLoginEnabled: Boolean,
-    onModeSelected: (LoginMode) -> Unit,
+private fun BackButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm)) {
-        LoginMode.entries.forEach { candidate ->
-            val enabled = candidate == LoginMode.Qr || phoneLoginEnabled
-            if (candidate == mode) {
-                Button(
-                    enabled = enabled,
-                    onClick = { onModeSelected(candidate) },
-                ) { Text(candidate.label) }
-            } else {
-                OutlinedButton(
-                    enabled = enabled,
-                    onClick = { onModeSelected(candidate) },
-                ) { Text(candidate.label) }
-            }
+    Box(
+        modifier = modifier
+            .size(44.dp)
+            .shadow(
+                elevation = 4.dp,
+                shape = CircleShape,
+                ambientColor = Color(0x0A000000),
+                spotColor = Color(0x0A000000),
+            )
+            .background(
+                color = Color(0xBFFFFFFF),
+                shape = CircleShape,
+            )
+            .border(
+                width = 1.5.dp,
+                color = Color(0xE5FFFFFF),
+                shape = CircleShape,
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .semantics { contentDescription = "返回" },
+        contentAlignment = Alignment.Center,
+    ) {
+        KcpIcon(
+            graphic = KcpIconGraphic.Back,
+            tint = Color(0xFF1D2129),
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun ShieldIcon(
+    tint: Color = Color(0xFF0088FF),
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier.size(16.dp)) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        val shieldPath = Path().apply {
+            moveTo(w * 0.5f, h * 0.12f)
+            lineTo(w * 0.85f, h * 0.22f)
+            cubicTo(w * 0.85f, h * 0.55f, w * 0.70f, h * 0.78f, w * 0.5f, h * 0.90f)
+            cubicTo(w * 0.30f, h * 0.78f, w * 0.15f, h * 0.55f, w * 0.15f, h * 0.22f)
+            close()
         }
+        drawPath(path = shieldPath, color = tint, style = stroke)
+
+        val checkPath = Path().apply {
+            moveTo(w * 0.38f, h * 0.48f)
+            lineTo(w * 0.47f, h * 0.58f)
+            lineTo(w * 0.64f, h * 0.40f)
+        }
+        drawPath(path = checkPath, color = tint, style = stroke)
     }
 }
 
@@ -201,47 +376,218 @@ private fun ProductionQrLoginContent(
     state: ProductionLoginUiState,
     onRefresh: () -> Unit,
 ) {
+    val artworkModel = state.qrChallenge?.qrPayload?.let(::providerQrArtworkModel)
     Column(
-        modifier = Modifier.fillMaxWidth().padding(KcpSpacing.xxl),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        Text(LoginCopy.qrTitle, style = MaterialTheme.typography.titleLarge)
-        val artworkModel = state.qrChallenge?.qrPayload?.let(::providerQrArtworkModel)
-        if (artworkModel != null) {
-            AsyncImage(
-                model = artworkModel,
-                contentDescription = "酷狗登录二维码",
-                modifier = Modifier
-                    .size(230.dp)
-                    .background(Color.White, RoundedCornerShape(KcpRadii.lg))
-                    .padding(KcpSpacing.sm),
-            )
-        } else if (state.qrChallenge == null && state.error == null) {
-            CircularProgressIndicator(modifier = Modifier.size(40.dp))
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(230.dp)
-                    .background(Color.White, RoundedCornerShape(KcpRadii.lg)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "服务端未返回可显示的二维码图像",
-                    modifier = Modifier.padding(KcpSpacing.lg),
-                    color = KcpTheme.colors.textSecondary,
+        // QR Title (Figma 269:1651, 30px regular)
+        Text(
+            text = LoginCopy.qrTitle,
+            style = TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Normal,
+                fontSize = (15f / LocalDensity.current.fontScale).sp,
+                color = Color(0xFF1D2129),
+            ),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        // QR Container (Figma 269:1652, 610x610 native px)
+        Box(
+            modifier = Modifier
+                .size(280.dp)
+                .shadow(
+                    elevation = 8.dp,
+                    shape = RoundedCornerShape(20.dp),
+                    ambientColor = Color(0x08000000),
+                    spotColor = Color(0x05000000),
                 )
+                .background(
+                    color = Color.White,
+                    shape = RoundedCornerShape(20.dp),
+                )
+                .border(
+                    width = 1.dp,
+                    color = Color(0x0A000000),
+                    shape = RoundedCornerShape(20.dp),
+                )
+                .padding(20.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                artworkModel != null -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AsyncImage(
+                            model = artworkModel,
+                            contentDescription = "酷狗登录二维码",
+                            modifier = Modifier.fillMaxSize(),
+                        )
+
+                        // Status overlays
+                        when (state.qrStatus) {
+                            QrChallengeStatus.ScannedAwaitingConfirmation -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            color = Color(0xE8FFFFFF),
+                                            shape = RoundedCornerShape(12.dp),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        ShieldIcon(tint = Color(0xFF0088FF), modifier = Modifier.size(32.dp))
+                                        Text(
+                                            text = LoginCopy.qrConfirming,
+                                            style = TextStyle(
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 14.sp,
+                                                color = Color(0xFF1D2129),
+                                            ),
+                                        )
+                                    }
+                                }
+                            }
+
+                            QrChallengeStatus.Expired -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            color = Color(0xF2FFFFFF),
+                                            shape = RoundedCornerShape(12.dp),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.padding(12.dp),
+                                    ) {
+                                        Text(
+                                            text = LoginCopy.qrExpired,
+                                            style = TextStyle(
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontWeight = FontWeight.Medium,
+                                                fontSize = 15.sp,
+                                                color = Color(0xFF1D2129),
+                                            ),
+                                        )
+                                        Button(
+                                            onClick = onRefresh,
+                                            shape = RoundedCornerShape(16.dp),
+                                        ) {
+                                            Text("刷新二维码")
+                                        }
+                                    }
+                                }
+                            }
+
+                            QrChallengeStatus.Authorized -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            color = Color(0xE8FFFFFF),
+                                            shape = RoundedCornerShape(12.dp),
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = state.qrStatusText,
+                                        style = TextStyle(
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 14.sp,
+                                            color = Color(0xFF00A3FF),
+                                        ),
+                                    )
+                                }
+                            }
+
+                            QrChallengeStatus.Waiting -> Unit
+                        }
+                    }
+                }
+
+                state.qrChallenge == null && state.error == null -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(36.dp),
+                            color = Color(0xFF0088FF),
+                            strokeWidth = 3.dp,
+                        )
+                        Text(
+                            text = "正在获取登录二维码…",
+                            style = TextStyle(
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 13.sp,
+                                color = Color(0xFF86909C),
+                            ),
+                        )
+                    }
+                }
+
+                else -> {
+                    Text(
+                        text = "服务端未返回可显示的二维码图像",
+                        style = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 13.sp,
+                            color = KcpTheme.colors.textSecondary,
+                        ),
+                        modifier = Modifier.padding(KcpSpacing.lg),
+                    )
+                }
             }
         }
-        Text(state.qrStatusText, color = KcpTheme.colors.textSecondary)
-        if (state.canRefreshQr) {
+
+        // Tip Row: Shield Icon + Status text (Figma 269:1655)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ShieldIcon(tint = Color(0xFF0088FF))
+            Text(
+                text = state.qrStatusText,
+                style = TextStyle(
+                    fontFamily = FontFamily.SansSerif,
+                    fontSize = 13.sp,
+                    color = Color(0xFF596579),
+                ),
+            )
+        }
+
+        // A rendered expired QR has its refresh inside the overlay.
+        // Missing QR artwork retains one safe recovery action outside.
+        if (state.canRefreshQr && artworkModel == null) {
             Button(onClick = onRefresh) { Text("刷新二维码") }
         }
     }
 }
 
+/**
+ * High-fidelity Phone mode content matching Figma 270:1796 (Phone_Content, 760x560 native px).
+ * Maintains full IME focus bring-into-view, mainland 11-digit phone and 6-digit verification code.
+ */
 @Composable
-private fun ProductionPhoneLoginContent(
+internal fun ProductionPhoneLoginContent(
     state: ProductionLoginUiState,
     onPhoneChanged: (String) -> Unit,
     onCodeChanged: (String) -> Unit,
@@ -253,88 +599,217 @@ private fun ProductionPhoneLoginContent(
     val codeBringIntoViewRequester = remember { BringIntoViewRequester() }
 
     Column(
-        modifier = Modifier.fillMaxWidth().padding(KcpSpacing.xxl),
-        verticalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        Text(LoginCopy.phoneTitle, style = MaterialTheme.typography.titleLarge)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+        // Phone Mode Title (Figma 270:1713, 32px regular)
+        Text(
+            text = LoginCopy.phoneTitle,
+            style = TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Normal,
+                fontSize = 18.sp,
+                color = Color(0xFF1D2129),
+            ),
+        )
+
+        // Keep the full mainland phone number visible; +86 remains in the provider request contract.
+        val inputFontSize = (16f / LocalDensity.current.fontScale).sp
+        SoftRaisedBox(
+            shape = RoundedCornerShape(12.dp),
+            level = SoftMaterialLevel.ControlPill,
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Text("+86", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
+            BasicTextField(
                 value = state.phone,
                 onValueChange = onPhoneChanged,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
                     .bringIntoViewRequester(phoneBringIntoViewRequester)
-                    .onFocusChanged { focusState ->
-                        if (focusState.isFocused) {
-                            scope.launch {
-                                delay(IME_BRING_INTO_VIEW_DELAY_MS)
-                                phoneBringIntoViewRequester.bringIntoView()
-                            }
+                    .onFocusChanged { focused ->
+                        if (focused.isFocused) scope.launch {
+                            delay(IME_BRING_INTO_VIEW_DELAY_MS)
+                            phoneBringIntoViewRequester.bringIntoView()
                         }
                     },
                 singleLine = true,
-                label = { Text("手机号") },
-                placeholder = { Text("11 位手机号") },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Phone,
-                    imeAction = ImeAction.Next,
-                ),
+                textStyle = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = inputFontSize, color = Color(0xFF1D2129)),
+                cursorBrush = SolidColor(Color(0xFF0088FF)),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
                 enabled = state.smsSendState !is SmsSendUiState.Sending && !state.submitting,
+                decorationBox = { innerTextField ->
+                    if (state.phone.isEmpty()) {
+                        Text("请输入手机号", style = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = inputFontSize, color = Color(0xFF86909C)))
+                    }
+                    innerTextField()
+                },
             )
         }
-        OutlinedTextField(
-            value = state.verificationCode,
-            onValueChange = onCodeChanged,
-            modifier = Modifier
-                .fillMaxWidth()
-                .bringIntoViewRequester(codeBringIntoViewRequester)
-                .onFocusChanged { focusState ->
-                    if (focusState.isFocused) {
-                        scope.launch {
-                            delay(IME_BRING_INTO_VIEW_DELAY_MS)
-                            codeBringIntoViewRequester.bringIntoView()
-                        }
-                    }
-                },
-            singleLine = true,
-            label = { Text("验证码") },
-            placeholder = { Text("6 位验证码") },
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.NumberPassword,
-                imeAction = ImeAction.Done,
-            ),
-            enabled = !state.submitting,
-        )
+
+        // The verification field and send action stay in one row at every supported font scale.
+        // Use a short countdown to preserve six-digit code width on small devices.
         val sent = state.smsSendState as? SmsSendUiState.Sent
         val requestLabel = when {
-            state.smsSendState is SmsSendUiState.Sending -> "正在发送…"
-            (sent?.resendAfterSeconds ?: 0) > 0 -> "${sent?.resendAfterSeconds} 秒后可重发"
+            state.smsSendState is SmsSendUiState.Sending -> "发送中…"
+            (sent?.resendAfterSeconds ?: 0) > 0 -> (sent?.resendAfterSeconds.toString() + "s")
             else -> "获取验证码"
         }
-        OutlinedButton(
-            onClick = onRequestCode,
-            enabled = state.canRequestSmsCode,
+        Row(
             modifier = Modifier.fillMaxWidth(),
-        ) { Text(requestLabel) }
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SoftRaisedBox(
+                shape = RoundedCornerShape(12.dp),
+                level = SoftMaterialLevel.ControlPill,
+                modifier = Modifier.weight(1f).height(50.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                BasicTextField(
+                    value = state.verificationCode,
+                    onValueChange = onCodeChanged,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .bringIntoViewRequester(codeBringIntoViewRequester)
+                        .onFocusChanged { focused ->
+                            if (focused.isFocused) scope.launch {
+                                delay(IME_BRING_INTO_VIEW_DELAY_MS)
+                                codeBringIntoViewRequester.bringIntoView()
+                            }
+                        },
+                    singleLine = true,
+                    textStyle = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = inputFontSize, color = Color(0xFF1D2129)),
+                    cursorBrush = SolidColor(Color(0xFF0088FF)),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Done),
+                    enabled = !state.submitting,
+                    decorationBox = { innerTextField ->
+                        if (state.verificationCode.isEmpty()) {
+                            Text("请输入验证码", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = inputFontSize, color = Color(0xFF86909C)))
+                        }
+                        innerTextField()
+                    },
+                )
+            }
+            SoftRaisedBox(
+                shape = RoundedCornerShape(12.dp),
+                level = SoftMaterialLevel.ControlPill,
+                modifier = Modifier
+                    .width(96.dp)
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = state.canRequestSmsCode, role = Role.Button, onClick = onRequestCode)
+                    .semantics {
+                        contentDescription = if ((sent?.resendAfterSeconds ?: 0) > 0)
+                            (sent?.resendAfterSeconds.toString() + " 秒后可重发验证码") else requestLabel
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = requestLabel,
+                    maxLines = 1,
+                    softWrap = false,
+                    fontSize = (13f / LocalDensity.current.fontScale).sp,
+                    color = if (state.canRequestSmsCode) Color(0xFF0088FF) else Color(0xFF86909C),
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+
+        // SMS operational feedback messages
         when (state.smsSendState) {
             SmsSendUiState.Idle -> Unit
-            SmsSendUiState.Sending -> Text("正在向服务商请求验证码…", color = KcpTheme.colors.textSecondary)
+            SmsSendUiState.Sending -> Text(
+                text = "正在向服务商请求验证码…",
+                style = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, color = KcpTheme.colors.textSecondary),
+            )
             is SmsSendUiState.Sent -> Text(
-                "验证码请求已被服务商接受，请查看短信后输入验证码。",
-                color = KcpTheme.colors.textSecondary,
+                text = "验证码请求已被服务商接受，请查看短信后输入验证码。",
+                style = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 12.sp, color = KcpTheme.colors.textSecondary),
             )
             is SmsSendUiState.Failed -> Unit
         }
-        Button(
-            onClick = onLogin,
-            enabled = state.canSubmitSmsLogin,
-            modifier = Modifier.fillMaxWidth(),
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        // Button_Login: Cyan gradient pill (Figma 270:1729, 760x80 native px)
+        val isLoginEnabled = state.canSubmitSmsLogin && !state.submitting
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .shadow(
+                    elevation = if (isLoginEnabled) 10.dp else 2.dp,
+                    shape = RoundedCornerShape(25.dp),
+                    ambientColor = Color(0x470088FF),
+                    spotColor = Color(0x470088FF),
+                )
+                .background(
+                    brush = if (isLoginEnabled) {
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0xFF38C6FF),
+                                Color(0xFF1483F8),
+                            ),
+                        )
+                    } else {
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0x8038C6FF),
+                                Color(0x801483F8),
+                            ),
+                        )
+                    },
+                    shape = RoundedCornerShape(25.dp),
+                )
+                .border(
+                    width = 1.5.dp,
+                    color = if (isLoginEnabled) Color(0x80FFFFFF) else Color(0x40FFFFFF),
+                    shape = RoundedCornerShape(25.dp),
+                )
+                .clickable(
+                    enabled = isLoginEnabled,
+                    onClick = onLogin,
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            Text(if (state.submitting) "正在登录…" else "登录")
+            if (state.submitting) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                    )
+                    Text(
+                        text = "正在登录…",
+                        style = TextStyle(
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 16.sp,
+                            color = Color.White,
+                        ),
+                    )
+                }
+            } else {
+                Text(
+                    text = "登录",
+                    style = TextStyle(
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 16.sp,
+                        color = if (isLoginEnabled) Color.White else Color(0xCCFFFFFF),
+                    ),
+                )
+            }
         }
     }
 }

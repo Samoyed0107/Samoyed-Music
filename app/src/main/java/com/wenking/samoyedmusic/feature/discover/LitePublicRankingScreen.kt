@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.LocalMiniPlayerClearance
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
@@ -300,7 +302,9 @@ private fun PublicRankContent(
         }
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(bottom = KcpSpacing.xs),
+            contentPadding = PaddingValues(
+                bottom = if (selection.isActive) KcpSpacing.xs else miniPlayerScrollClearance(KcpSpacing.xs),
+            ),
         ) {
             stickyHeader("rank-toolbar") {
                 Column(Modifier.background(KcpTheme.colors.background)) {
@@ -329,18 +333,10 @@ private fun PublicRankContent(
                             playAllContentDescription = "播放全部" + snapshot.selectedRank.name + "歌曲",
                         )
                     }
-                    CanonicalCollectionSongTableHeader()
+                    if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
                 }
             }
-            if (providerTruthState.loading) {
-                item("rank-provider-metadata-loading") {
-                    Text(
-                        "正在加载歌曲详情…",
-                        modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
-                        color = KcpTheme.colors.textSecondary,
-                    )
-                }
-            } else {
+            // Public rank rows are independent of optional metadata loading.
             itemsIndexed(snapshot.songs, key = { index, song ->
                 rowEntries[index]?.rankIdentityKey ?: "rank-unqualified:" + index + ":" + song.providerAlbumAudioId.orEmpty()
             }) { index, song ->
@@ -349,10 +345,17 @@ private fun PublicRankContent(
                 val isCurrent = entry != null && playerState.currentOccurrence?.rankIdentityKey == entry.rankIdentityKey
                 val providerTruth = providerTruthState.rows[publicRankTruthKey(snapshot, index, song)]
                 LibrarySongRow(
+                    presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                     rowNumber = index + 1,
                     title = song.title,
                     isCurrentSong = isCurrent,
                     isPlaying = isCurrent && playerState.isPlaying,
+                    compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                        artist = song.artist,
+                        highestKnownQuality = providerTruth?.highestKnownQuality ?: AudioQuality.Unknown,
+                        vipLabel = if (providerTruth?.playbackAccess == PlaybackAccess.VipRequired) "VIP" else null,
+                        durationLabel = formatLibraryDuration(song.durationMs),
+                    ),
                     onRowPlayback = {
                         entry?.let { selected ->
                             val queueIndex = playableQueue.indexOfFirst { it.rankIdentityKey == selected.rankIdentityKey }
@@ -413,7 +416,6 @@ private fun PublicRankContent(
                 )
             }
             if (!snapshot.endReached) {
-            }
                 item("rank-load-more") {
                     Text(
                         if (state.loadingNextPage) "正在加载更多…" else "加载更多",
@@ -505,7 +507,7 @@ private fun publicRankSongInformation(song: KugouLitePublicRankSong): SongInform
 
 @Composable
 private fun PublicRankStatus(text: String, modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    Box(modifier.fillMaxWidth().padding(bottom = LocalMiniPlayerClearance.current), contentAlignment = Alignment.Center) {
         Text(text, color = KcpTheme.colors.textSecondary, style = MaterialTheme.typography.bodyLarge)
     }
 }

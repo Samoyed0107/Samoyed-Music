@@ -40,7 +40,7 @@ fun accountPlaylistDetailProjection(
             tags = playlist.membership.tags,
             tracks = songs,
             downloadCapabilities = songs.map(::playlistTrackDownloadCapabilityFor),
-            artworkUrl = playlist.membership.artworkUrl,
+            artworkUrl = playlist.artworkUrl,
             creatorId = playlist.creator?.providerUserId,
             sourceTrackCount = snapshot.rawRowCount,
         ),

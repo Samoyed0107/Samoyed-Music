@@ -160,7 +160,8 @@ class LitePlaylistSearchCompositionTest {
         assertEquals(mapped.map(Song::id), detail.tracks.map(Song::id))
         assertEquals(3, detail.sourceTrackCount)
         assertEquals(27, detail.searchReportedSongCount)
-        assertEquals("3首已验证 · 搜索报告27首", detail.songCountLabel)
+        assertEquals(5, detail.providerReportedSongCount)
+        assertEquals("3首可用 · 来源共5条", detail.songCountLabel)
         val all = detail.playAllSelection
         assertEquals(mapped, all.queue)
         assertEquals(0, all.startIndex)

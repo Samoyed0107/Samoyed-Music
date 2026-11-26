@@ -73,7 +73,11 @@ class LitePublicRankIntegrationContractTest {
         val listening = source("feature/listeningrank/ListeningRankScreen.kt")
         val listeningModels = source("feature/listeningrank/ListeningRankModels.kt")
         val destination = source("core/navigation/AppDestination.kt")
-        assertTrue(listening.contains("Recent7Days"))
+        // The visual segment now renders the enum via a shared pill instead of
+        // repeating Recent7Days literally in screen layout source.
+        assertTrue(listening.contains("items = ListeningRankPeriod.entries"))
+        assertTrue(listening.contains("PadLibrarySegmentedControl("))
+        assertTrue(listening.contains("onSelected = onPeriodSelected"))
         assertTrue(listeningModels.contains("Recent7Days"))
         assertTrue(listeningModels.contains("AllTime"))
         assertTrue(listeningModels.contains("ListeningRankOwnership.AccountLinkedStatistics"))

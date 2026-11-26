@@ -42,12 +42,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.feature.entitydetail.FakeEntityDetailCatalog
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionActionId
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionState
@@ -69,6 +71,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowSelecti
 import com.wenking.samoyedmusic.feature.library.components.LibraryToolbarAction
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
+import com.wenking.samoyedmusic.feature.library.components.isCurrentCollectionSongRow
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadPlan
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadLibrary
 import com.wenking.samoyedmusic.feature.localmusic.LocalNoticeSurface
@@ -138,7 +141,10 @@ fun RankingScreen(
 }
 
 @Composable
-fun NewSongRecommendationScreen(
+internal fun NewSongRecommendationScreen(
+    feed: RemoteDataResult<List<DiscoverNewSongProviderItem>>?,
+    qualifyPlayback: (List<Song>) -> List<PlaybackQueueEntry>,
+    onRetry: () -> Unit,
     playerState: PlayerUiState,
     downloadLibrary: ProductionDownloadLibrary,
     onBack: () -> Unit,
@@ -150,8 +156,30 @@ fun NewSongRecommendationScreen(
     onVideoClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val songs = remember(feed) {
+        (feed as? RemoteDataResult.Success)?.value.orEmpty().map(DiscoverNewSongProviderItem::song)
+    }
+    if (songs.isEmpty()) {
+        RecommendationPage("新歌推荐", onBack, modifier) {
+            item {
+                when (feed) {
+                    null -> RecommendationStatusRow("正在加载新歌推荐…")
+                    is RemoteDataResult.Success -> RecommendationStatusRow("暂时没有可用的新歌推荐", "重试", onRetry)
+                    is RemoteDataResult.Failure -> RecommendationStatusRow("新歌推荐加载失败", "重试", onRetry)
+                }
+            }
+        }
+        return
+    }
     DiscoverReadOnlyCollectionScreen(
-        collection = newSongRecommendationCollection(),
+        collection = DiscoverReadOnlyCollection(
+            id = "discover-new-song-recommendations",
+            kind = DiscoverCollectionKind.NewSongs,
+            title = "新歌推荐",
+            subtitle = "精选新歌",
+            songs = songs,
+        ),
+        qualifiedQueueEntries = remember(songs) { qualifyPlayback(songs) },
         playerState = playerState,
         downloadLibrary = downloadLibrary,
         onBack = onBack,
@@ -180,6 +208,7 @@ private fun DiscoverReadOnlyCollectionScreen(
     modifier: Modifier = Modifier,
     rankingSourceSelection: RankingSourceSelection? = null,
     onRankingSourceSelected: (RankingSource) -> Unit = {},
+    qualifiedQueueEntries: List<PlaybackQueueEntry>? = null,
 ) {
     var selection by remember(collection.id) { mutableStateOf(CollectionSelectionState<String>()) }
     var pendingDownloadPlan by remember { mutableStateOf<ManagedDownloadPlan?>(null) }
@@ -223,7 +252,9 @@ private fun DiscoverReadOnlyCollectionScreen(
         Column(Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = KcpSpacing.xs),
+                contentPadding = PaddingValues(
+                    bottom = if (selection.isActive) KcpSpacing.xs else miniPlayerScrollClearance(KcpSpacing.xs),
+                ),
             ) {
                 item("collection-hero") {
                     DiscoverCollectionHeader(
@@ -282,16 +313,22 @@ private fun DiscoverReadOnlyCollectionScreen(
                                 playAllContentDescription = "播放全部${collection.title}歌曲",
                             )
                         }
-                        CanonicalCollectionSongTableHeader()
+                        if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
                     }
                 }
                 itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
-                    val isCurrent = playerState.currentSong?.id == song.id
+                    val isCurrent = isCurrentCollectionSongRow(playerState, song, index, qualifiedQueueEntries)
                     LibrarySongRow(
+                        presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                         rowNumber = index + 1,
                         title = song.title,
                         isCurrentSong = isCurrent,
                         isPlaying = isCurrent && playerState.isPlaying,
+                        compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                            artist = song.artist,
+                            // Catalog-only quality does not establish highest Provider rendition.
+                            durationLabel = formatLibraryDuration(song.durationMs),
+                        ),
                         onRowPlayback = {
                             dispatchCollectionSongRowPlayback(
                                 collectionQueue = songs,
@@ -299,6 +336,7 @@ private fun DiscoverReadOnlyCollectionScreen(
                                 playerState = playerState,
                                 onPlayQueue = onPlayQueue,
                                 onToggleCurrentSong = onPlayPause,
+                                qualifiedQueueEntries = qualifiedQueueEntries,
                             )
                         },
                         onOverflow = { anchor ->
@@ -311,8 +349,7 @@ private fun DiscoverReadOnlyCollectionScreen(
                                 ),
                             )
                         },
-                        onMv = FakeEntityDetailCatalog.videoForSong(song.id)
-                            ?.let { video -> ({ onVideoClick(video.id) }) },
+                        onMv = null,
                         selection = if (selection.isActive) {
                             LibrarySongRowSelection(
                                 selected = song.id in selection.selectedIds,

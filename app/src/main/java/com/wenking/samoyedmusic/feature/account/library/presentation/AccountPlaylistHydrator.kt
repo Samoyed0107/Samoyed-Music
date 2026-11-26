@@ -44,7 +44,8 @@ class AccountPlaylistHydrator(private val remoteRepository: RemotePlaylistReposi
             ),
             creator = membership.creator?.displayName ?: remoteDetail.creator,
             description = membership.description,
-            artworkUrl = membership.artworkUrl,
+            artworkUrl = com.wenking.samoyedmusic.data.remote.kugou.normalizeKugouImageUrl(membership.artworkUrl)
+                ?: com.wenking.samoyedmusic.data.remote.kugou.normalizeKugouImageUrl(remoteDetail.artworkUrl),
             creatorId = membership.creator?.providerUserId ?: remoteDetail.creatorId,
             sourceTrackCount = membership.trackCount ?: remoteDetail.sourceTrackCount,
         )

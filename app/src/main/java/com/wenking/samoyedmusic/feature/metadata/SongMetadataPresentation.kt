@@ -65,7 +65,10 @@ internal fun metadataAlbumLabel(raw: String?): String? =
 
 internal fun metadataArtworkModel(raw: String?): String? {
     val candidate = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
-    return candidate.takeIf { candidate.toHttpUrlOrNull() != null }
+    return candidate.takeIf {
+        it.toHttpUrlOrNull() != null ||
+            com.wenking.samoyedmusic.feature.localmusic.artwork.localArtworkKey(it) != null
+    }
 }
 
 internal fun metadataArtworkIdentity(

@@ -3,6 +3,10 @@ package com.wenking.samoyedmusic.core.navigation
 import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.lazy.rememberLazyListState
 
 import android.app.Activity
 import android.content.pm.PackageManager
@@ -15,6 +19,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import com.wenking.samoyedmusic.feature.player.motion.PlayerMotionDestination
+import com.wenking.samoyedmusic.feature.player.motion.playerSpaceEnter
+import com.wenking.samoyedmusic.feature.player.motion.playerSpaceExit
+import com.wenking.samoyedmusic.core.design.tabContentMotion
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
@@ -30,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
@@ -41,6 +51,7 @@ import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.navigation
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.app.ActivityCompat
@@ -48,6 +59,12 @@ import androidx.core.content.ContextCompat
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
+import com.wenking.samoyedmusic.feature.library.components.collectionSortPreferenceScope
+import com.wenking.samoyedmusic.feature.playlist.playlistFavoritePresentation
+import com.wenking.samoyedmusic.feature.playlist.liteGidOnlyPlaylistSaveUiState
+import com.wenking.samoyedmusic.feature.account.write.blocksLitePlaylistSave
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteOperationScope
+import com.wenking.samoyedmusic.feature.account.write.litePlaylistWriteScopeTargetKey
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceOwner
 import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
@@ -70,6 +87,8 @@ import com.wenking.samoyedmusic.feature.account.library.presentation.accountPlay
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteWriteAction
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
+import com.wenking.samoyedmusic.feature.account.write.operationScopeOrNull
+import com.wenking.samoyedmusic.feature.account.write.litePlaylistWriteScopeTargetKey
 import com.wenking.samoyedmusic.feature.account.write.CollectAlbumCommand
 import com.wenking.samoyedmusic.feature.account.albumcollect.LiteAlbumSource2Candidate
 import com.wenking.samoyedmusic.feature.account.write.AccountRemotePlaylistWriteAction
@@ -89,9 +108,21 @@ import com.wenking.samoyedmusic.feature.account.write.accountResolvedPlaybackWri
 import com.wenking.samoyedmusic.feature.account.write.accountRemotePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountRoutePlaylistWriteAction
 import com.wenking.samoyedmusic.feature.account.write.accountWriteSongEvidence
+import androidx.compose.foundation.background
+import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
 import com.wenking.samoyedmusic.feature.favorite.AccountFavoriteCategory
 import com.wenking.samoyedmusic.feature.favorite.AccountFavoriteCategoryTabs
 import com.wenking.samoyedmusic.feature.favorite.AccountFavoritesRelationshipContent
+import com.wenking.samoyedmusic.feature.favorite.AccountFavoritesRelationshipCache
+import com.wenking.samoyedmusic.feature.favorite.AccountPurchasedCategory
+import com.wenking.samoyedmusic.feature.favorite.AccountPurchasedCategoryTabs
+import com.wenking.samoyedmusic.feature.favorite.FavoriteCollectionSegment
+import com.wenking.samoyedmusic.feature.favorite.PadFavoritesHeader
+import com.wenking.samoyedmusic.feature.favorite.PadFavoritesSongsView
+import com.wenking.samoyedmusic.feature.favorite.PadPurchasedContent
+import com.wenking.samoyedmusic.feature.favorite.rememberPurchasedCatalogState
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginScreen
 import com.wenking.samoyedmusic.feature.account.login.ProductionLoginStateOwner
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState
@@ -146,7 +177,9 @@ import com.wenking.samoyedmusic.feature.library.LibraryScreen
 import com.wenking.samoyedmusic.feature.library.MyCapability
 import com.wenking.samoyedmusic.feature.library.MyCapabilityAccess
 import com.wenking.samoyedmusic.feature.library.MyMusicSummaryProjection
+import com.wenking.samoyedmusic.feature.library.MyMusicSource
 import com.wenking.samoyedmusic.feature.library.MySecondaryPlaceholderScreen
+import com.wenking.samoyedmusic.feature.library.SecondaryPlaceholderRole
 import com.wenking.samoyedmusic.feature.library.accountProjectionStatusMessage
 import com.wenking.samoyedmusic.feature.library.loginRequestOrNull
 import com.wenking.samoyedmusic.feature.library.presentationLabel
@@ -166,8 +199,15 @@ import com.wenking.samoyedmusic.feature.localmusic.withAuthoritativeLocalRemoval
 import com.wenking.samoyedmusic.feature.player.FakeFavoriteUiState
 import com.wenking.samoyedmusic.feature.player.ImmersiveLyricsScreen
 import com.wenking.samoyedmusic.feature.player.PageLyricsPresentationPreferenceStore
+import com.wenking.samoyedmusic.feature.player.PlayerAppearanceAvailability
+import com.wenking.samoyedmusic.feature.player.PlayerAppearancePreferenceStore
+import com.wenking.samoyedmusic.feature.player.LyricsDisplayCapabilities
+import com.wenking.samoyedmusic.feature.player.LyricsDisplayMode
 import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
 import com.wenking.samoyedmusic.feature.player.StandardPlayerScreen
+import com.wenking.samoyedmusic.feature.player.PlayerSurface
+import com.wenking.samoyedmusic.feature.player.PlayerAppearance
+import com.wenking.samoyedmusic.feature.player.apple.ApplePadPlayerScreen
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetail
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetailRouteSource
 import com.wenking.samoyedmusic.feature.playlist.PlaylistDetailScreen
@@ -182,6 +222,8 @@ import com.wenking.samoyedmusic.feature.playlist.resolvePlaylistDetailRouteSourc
 import com.wenking.samoyedmusic.feature.playlist.resolvePlaylistRouteAuthority
 import com.wenking.samoyedmusic.feature.playlist.preferredMyPlaylistDetailId
 import com.wenking.samoyedmusic.feature.profile.ProfileScreen
+import com.wenking.samoyedmusic.feature.profile.profileFavoriteScopeMatches
+import com.wenking.samoyedmusic.feature.profile.ProfileBackgroundVisibilityPreferenceStore
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileState
 import com.wenking.samoyedmusic.feature.recent.PlaybackHistoryAlbumRouteKind
 import com.wenking.samoyedmusic.feature.recent.ProductionPlaybackHistoryRepositoryProvider
@@ -191,6 +233,8 @@ import com.wenking.samoyedmusic.feature.recent.RecentPlaybackScreen
 import com.wenking.samoyedmusic.feature.recent.toPlaybackQueueEntryOrNull
 import com.wenking.samoyedmusic.feature.search.SearchHistoryStateOwner
 import com.wenking.samoyedmusic.feature.search.SearchScreen
+import com.wenking.samoyedmusic.feature.search.SearchVideoResult
+import com.wenking.samoyedmusic.feature.search.SearchVideoStateOwner
 import com.wenking.samoyedmusic.feature.settings.*
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongActionContext
@@ -203,6 +247,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior
 import com.wenking.samoyedmusic.feature.video.DownloadedFullscreenVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.DownloadedSingleVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.LiteVideoForegroundNavigationHandoffRegistry
+import com.wenking.samoyedmusic.feature.video.SongRowMvTarget
 import com.wenking.samoyedmusic.feature.video.RemoteFullscreenVideoPlaybackScreen
 import com.wenking.samoyedmusic.feature.video.RemoteVideoEntryResolution
 import com.wenking.samoyedmusic.feature.video.RemoteSingleVideoPlaybackScreen
@@ -230,6 +275,7 @@ import com.wenking.samoyedmusic.playback.PlaybackQueueDiagnosticSource
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackRecentContext
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
+import com.wenking.samoyedmusic.playback.AudioEffectPreferenceOwner
 import com.wenking.samoyedmusic.playback.PlaybackAudioPreferenceOwner
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreferenceOwner
 import kotlinx.coroutines.launch
@@ -282,9 +328,20 @@ internal fun AccountMembershipAutoLoadEffect(
         }
     }
 }
+internal fun topLevelPagerIndex(route: String?): Int? =
+    AppDestination.topLevelDestinations.indexOfFirst { it.route == route }
+        .takeIf { it >= 0 }
+
+internal fun topLevelSettledDestination(route: String?, page: Int): AppDestination? {
+    if (topLevelPagerIndex(route) == null) return null
+    val requested = AppDestination.topLevelDestinations.getOrNull(page) ?: return null
+    return requested.takeIf { it.route != route }
+}
+
 @Composable
 fun KcpNavHost(
     navController: NavHostController,
+    topLevelPagerState: PagerState = rememberPagerState(pageCount = { AppDestination.topLevelDestinations.size }),
     searchHistoryStateOwner: SearchHistoryStateOwner,
     selectedAccountBackend: KugouBackend,
     cloudUploadCurrentContext: () -> AuthenticatedRequestContext? = { null },
@@ -295,6 +352,11 @@ fun KcpNavHost(
     accountLibraryState: AccountLibraryState = AccountLibraryState.Idle,
     accountWritePending: Boolean = false,
     accountWriteState: AccountWriteState = AccountWriteState.Idle,
+    liteGidPlaylistWriteState: (LitePlaylistSourceIdentity) -> AccountWriteState? = { null },
+    onPlaylistMembershipObserved: (AccountWriteOperationScope) -> Unit = {},
+    // The App Owner projects authority-scoped pending intent for Player and Lyrics.
+    favoriteMembershipForSong: (Song) -> AccountFavoriteMembership = { AccountFavoriteMembership.Unknown },
+    favoriteActionEnabledForSong: (Song) -> Boolean = { false },
     accountMembershipInvalidationRevision: (String) -> Long = { 0L },
     onAccountMembershipLoad: (String) -> Unit = {},
     onAccountMembershipRetry: (String) -> Unit = {},
@@ -328,6 +390,9 @@ fun KcpNavHost(
     productionLoginStateOwner: ProductionLoginStateOwner,
     playerState: PlayerUiState,
     lyricsState: PlayerLyricsLoadState,
+    lyricsDisplayCapabilities: LyricsDisplayCapabilities = LyricsDisplayCapabilities(),
+    lyricsDisplayMode: LyricsDisplayMode = LyricsDisplayMode.ORIGINAL,
+    onToggleLyricsDisplayMode: (LyricsDisplayMode) -> Unit = {},
     favoriteState: FakeFavoriteUiState,
     playlistLibrary: Stage1PlaylistLibraryState,
     localLibraryProjectionOwner: LocalLibraryProjectionOwner,
@@ -339,6 +404,7 @@ fun KcpNavHost(
     onPlayerPlayQueueWithDiagnosticSource: (List<Song>, Int, PlaybackQueueDiagnosticSource) -> Unit =
         { songs, startIndex, _ -> onPlayerPlayQueue(songs, startIndex) },
     onCloudPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
+    onDiscoverPlayQueue: (List<PlaybackQueueEntry>, Int) -> Unit,
     onCloudQueueNext: (List<PlaybackQueueEntry>) -> Unit,
     onPlayerQueueNext: (List<Song>) -> Unit,
     onPlayerPlayQueueEntries: (List<PlaybackQueueEntry>, Int) -> Unit,
@@ -352,6 +418,7 @@ fun KcpNavHost(
     onPlayerNext: () -> Unit,
     onPlayerRepeat: () -> Unit,
     onPlayerSeek: (Long) -> Unit,
+    onPlayerLyricPlay: (Long) -> Unit = onPlayerSeek,
     onPlayerQueue: () -> Unit,
     commentsOpen: Boolean = false,
     commentsBackToTopRequest: Long = 0L,
@@ -418,6 +485,38 @@ fun KcpNavHost(
         KugouBackendPreferenceOwner.production(context.applicationContext)
     }
     val kugouBackendPreference by kugouBackendPreferenceOwner.state.collectAsState()
+    val liteMvHandoffOwner: SearchVideoStateOwner = viewModel()
+    LaunchedEffect(
+        kugouBackendPreference.backend,
+        kugouBackendPreference.preferenceRevision,
+    ) {
+        liteMvHandoffOwner.updateLiteVideo1Authority(kugouBackendPreference)
+    }
+    val navigateLiteCanonicalMv: (SearchVideoResult) -> Unit = { result ->
+        liteMvHandoffOwner.prepareLiteVideo1ForegroundNavigationFromCanonicalRelation(
+            result = result,
+            onPrepared = { prepared ->
+                navController.navigate(
+                    AppDestination.RemoteVideoGraph.liteRouteFor(
+                        videoRef = prepared.video.remoteRef.canonicalId(),
+                        relationSongRef = prepared.relatedSongRef?.canonicalId(),
+                    ),
+                )
+            },
+        )
+        Unit
+    }
+    val navigateLiteSongRowMv: (SongRowMvTarget) -> Unit = { target ->
+        target.video?.let { video ->
+            navigateLiteCanonicalMv(
+                SearchVideoResult(
+                    video = video,
+                    relatedSongRef = target.songRef,
+                ),
+            )
+        }
+        Unit
+    }
     val standardPrivateAuthoritySelected = accountPrivateAuthorityAvailable(selectedAccountBackend)
     val selectedAccountSessionState = accountSessionState
     val privateAccountSessionState =
@@ -427,14 +526,14 @@ fun KcpNavHost(
         selectedAccountBackend == KugouBackend.LITE &&
             selectedAuthContext?.sessionNamespace == KugouSessionNamespace.LITE &&
             selectedAuthContext.sessionGeneration.namespace == KugouSessionNamespace.LITE
-    val liteDebugPlaylistWritesSelected = BuildConfig.DEBUG && liteAuthoritySelected
+    val litePlaylistWritesSelected = liteAuthoritySelected
     val accountPlaylistWriteUiEnabled =
-        (standardPrivateAuthoritySelected || liteDebugPlaylistWritesSelected) &&
+        (standardPrivateAuthoritySelected || litePlaylistWritesSelected) &&
             authState.authenticatedAccountIdentityOrNull() != null
     val artistFollowContext = selectedAuthContext?.takeIf {
         when (selectedAccountBackend) {
             KugouBackend.STANDARD -> standardPrivateAuthoritySelected
-            KugouBackend.LITE -> BuildConfig.DEBUG && liteAuthoritySelected
+            KugouBackend.LITE -> liteAuthoritySelected
         }
     }
     val cloudReadAuthorityBinding = cloudReadAuthorityBindingOrNull(
@@ -493,6 +592,26 @@ fun KcpNavHost(
     var pageLyricsTypography by remember(pageLyricsPresentationPreferenceStore) {
         mutableStateOf(pageLyricsPresentationPreferenceStore.read())
     }
+    val playerAppearancePreferenceStore = remember(context.applicationContext) {
+        PlayerAppearancePreferenceStore(context.applicationContext)
+    }
+    var playerAppearancePreference by remember(playerAppearancePreferenceStore) {
+        mutableStateOf(playerAppearancePreferenceStore.read())
+    }
+    val profileBackgroundVisibilityStore = remember(context.applicationContext) {
+        ProfileBackgroundVisibilityPreferenceStore(context.applicationContext)
+    }
+    var showProfileBackground by remember(profileBackgroundVisibilityStore) {
+        mutableStateOf(profileBackgroundVisibilityStore.read())
+    }
+    // Phone and Pad renderers now have distinct availability signals.
+    // Preserve durable appearance preference across device rotations and app restarts.
+    val playerConfiguration = LocalConfiguration.current
+    val playerAppearanceAvailability = PlayerAppearanceAvailability(
+        applePadRendererReady = playerConfiguration.smallestScreenWidthDp >= 600,
+        applePhoneRendererReady = playerConfiguration.smallestScreenWidthDp < 600,
+    )
+    val playerAppearanceForRenderer = playerAppearanceAvailability.effective(playerAppearancePreference)
     val authenticatedAccountIdentity = authState.authenticatedAccountIdentityOrNull()
     fun myCapabilityAccess(capability: MyCapability): MyCapabilityAccess =
         resolveMyCapability(selectedAccountBackend, authState, capability)
@@ -501,66 +620,25 @@ fun KcpNavHost(
         accountLibraryState,
     )
     val accountLibraryContent = accountLibraryPresentation as? AccountLibraryPresentationState.Content
-    fun accountFavoriteAction(song: Song): AccountFavoriteWriteAction {
-        val content = accountLibraryContent ?: return AccountFavoriteWriteAction.Unavailable
-        val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id)
-            ?: return AccountFavoriteWriteAction.Unavailable
-        val favoritesMembership = content.favorites?.let { favorites ->
-            content.membership(favorites.routeRef.providerListId)
-        }
-        val currentPlaybackSong = playerState.currentSong
-        val currentPlaybackCanonicalSong = currentPlaybackSong
-            ?.let { RemoteCatalogRef.parseCanonicalId(it.id) }
-        val commonArgs = {
-            accountFavoriteWriteAction(
-                authenticated = accountPlaylistWriteUiEnabled,
-                writePending = accountWritePending,
-                favoritesMembership = favoritesMembership,
-                canonicalSong = canonicalSong,
-                writeSongEvidence = accountWriteSongEvidence(content, song.id)
-                    ?: if (liteDebugPlaylistWritesSelected) accountLiteWriteSongEvidence(song) else null,
-            )
-        }
-        val currentResolvedPlaybackSong = currentPlaybackSong?.takeIf {
-            currentPlaybackCanonicalSong == canonicalSong &&
-                playerState.hasCurrentResolvedRemoteSourceAuthority
-        } ?: return commonArgs()
-        return accountFavoriteWriteAction(
-            authenticated = accountPlaylistWriteUiEnabled,
-            writePending = accountWritePending,
-            favoritesMembership = favoritesMembership,
-            canonicalSong = canonicalSong,
-            writeSongEvidence = accountWriteSongEvidence(content, song.id)
-                ?: if (liteDebugPlaylistWritesSelected) accountLiteWriteSongEvidence(song) else null,
-            currentPlaybackWriteSongEvidence = accountResolvedPlaybackWriteSongEvidence(
-                song = currentResolvedPlaybackSong,
-                metadata = playerState.currentFavoriteWriteMetadata,
-            ) ?: if (liteDebugPlaylistWritesSelected) accountLiteWriteSongEvidence(currentResolvedPlaybackSong) else null,
-        )
-    }
-    fun accountFavoriteMembershipForSong(song: Song): AccountFavoriteMembership {
-        val content = accountLibraryContent ?: return AccountFavoriteMembership.Unknown
-        val canonicalSong = RemoteCatalogRef.parseCanonicalId(song.id) ?: return AccountFavoriteMembership.Unknown
-        val favoritesMembership = content.favorites?.let { content.membership(it.routeRef.providerListId) }
-        return accountFavoriteMembership(favoritesMembership, canonicalSong)
-    }
-    fun isAccountFavoriteActionEnabled(song: Song): Boolean =
-        accountFavoriteAction(song) !is AccountFavoriteWriteAction.Unavailable ||
-            (standardPrivateAuthoritySelected && authenticatedAccountIdentity != null &&
-                accountFavoriteSourcePreflightAllowed(
-                    song,
-                    accountFavoriteMembershipForSong(song),
-                    authenticated = true,
-                    writePending = accountWritePending,
-                ))
-    fun toggleAccountFavorite(song: Song) {
-        when (val action = accountFavoriteAction(song)) {
-            is AccountFavoriteWriteAction.Favorite -> onAccountFavorite(song)
-            is AccountFavoriteWriteAction.Unfavorite -> onAccountUnfavorite(action.canonicalSong)
-            AccountFavoriteWriteAction.Unavailable ->
-                if (isAccountFavoriteActionEnabled(song)) onAccountFavorite(song)
-        }
-    }
+    val latestPlaylistLibrary by rememberUpdatedState(accountLibraryPresentation)
+    val latestFavoriteContext by rememberUpdatedState(artistFollowContext)
+    val latestFavoritePending by rememberUpdatedState(accountWritePending)
+    val latestFavoriteWrite by rememberUpdatedState(accountWriteState)
+    val latestLitePlaylistWrite by rememberUpdatedState(liteGidPlaylistWriteState)
+    val latestPlaylistMembershipObserved by rememberUpdatedState(onPlaylistMembershipObserved)
+    val latestPlaylistRefresh by rememberUpdatedState(onAccountPlaylistsRefresh)
+    val latestSavePlaylist by rememberUpdatedState(onAccountSavePlaylist)
+    val latestUnsavePlaylist by rememberUpdatedState(onAccountUnsavePlaylist)
+    val latestSaveLitePlaylist by rememberUpdatedState(onAccountSaveLitePlaylist)
+    val latestUnsaveLitePlaylist by rememberUpdatedState(onAccountUnsaveLitePlaylist)
+    val latestFavoriteBackend by rememberUpdatedState(selectedAccountBackend)
+    fun playlistMembershipRefreshing(): Boolean = latestPlaylistLibrary == AccountLibraryPresentationState.Loading ||
+        (latestPlaylistLibrary as? AccountLibraryPresentationState.Content)?.isRefreshing == true
+    val latestCollectAlbum by rememberUpdatedState(onAccountCollectAlbum)
+    val latestCollectLiteAlbum by rememberUpdatedState(onAccountCollectLiteAlbum)
+    val latestUncollectAlbum by rememberUpdatedState(onAccountUncollectAlbum)
+
+
     val externalLocalLibrary = localLibraryProjectionOwner.externalLibrary
     val coordinatorFactory = remember(context.applicationContext, localLibraryProjectionOwner) {
         LocalImportCoordinator.productionFactory(
@@ -593,8 +671,11 @@ fun KcpNavHost(
     val projectedSettingsUiState = settingsUiState
         .projectPlaybackAudioPreference(playbackAudioPreference)
         .projectPageLyricsTypography(pageLyricsTypography)
+        .projectPlayerAppearance(playerAppearanceForRenderer, playerAppearanceAvailability)
         .projectPlaybackQualityPreference(globalPlaybackQualityPreference)
         .projectDefaultMusicService(kugouBackendPreference.backend)
+        .projectProfileBackgroundVisibility(showProfileBackground)
+        .copy(versionName = versionName)
     val messageCenterState = remember { Stage1MessageCenterState() }
     val recentPlaybackStateOwner = remember(context.applicationContext) {
         RecentPlaybackStateOwner(ProductionPlaybackHistoryRepositoryProvider.get(context.applicationContext))
@@ -607,7 +688,10 @@ fun KcpNavHost(
     val playerCommentsOwner = remember(playerCommentsScope) {
         PlayerCommentsStateOwner(defaultKugouSongCommentsRepository(), playerCommentsScope)
     }
-    val playerCommentsTarget = resolveCommentsTarget(playerState.currentOccurrence)
+    val playerCommentsTarget = resolveCommentsTarget(
+        playerState.currentOccurrence,
+        playerState.currentOccurrence?.let(downloadLibrary::commentIdentityForManagedPlayback),
+    )
     val playerCommentsEnabled = playerCommentsTarget != null
     val playerCommentsFloorOpen = playerCommentsOwner.repliesState !is PlayerRepliesState.Closed
     LaunchedEffect(playerCommentsFloorOpen) {
@@ -620,7 +704,10 @@ fun KcpNavHost(
         }
     }
     val onPlayerComments: () -> Unit = {
-        val currentTarget = resolveCommentsTarget(playerState.currentOccurrence)
+        val currentTarget = resolveCommentsTarget(
+            playerState.currentOccurrence,
+            playerState.currentOccurrence?.let(downloadLibrary::commentIdentityForManagedPlayback),
+        )
         if (currentTarget != null) {
             playerCommentsOwner.acceptCurrentTarget(currentTarget)
             onOpenComments()
@@ -650,6 +737,27 @@ fun KcpNavHost(
     val localTracks = derivedLocalTracks(externalLocalLibrary.externalTracks, downloadLibrary.downloadedTracks)
     val cloudUploadPickerAuthoritySlot = remember { CloudUploadPickerAuthoritySlot() }
     val cloudUploadPickerState = cloudUploadPickerAuthoritySlot.stateFor(cloudReadAuthorityBinding)
+    // Warm read-only favourites membership for My's real album-art projection.
+    val myFavorites = accountLibraryContent?.favorites
+    LaunchedEffect(accountLibraryContent?.sessionGeneration, myFavorites?.routeRef?.providerListId) {
+        val library = accountLibraryContent
+        val favorite = library?.favorites
+        if (favorite != null &&
+            library.membership(favorite.routeRef.providerListId) ==
+                AccountPlaylistMembershipPresentationState.NotLoaded
+        ) {
+            onAccountMembershipLoad(favorite.routeRef.providerListId)
+        }
+    }
+    val myFavoriteArtworks = accountLibraryContent?.let { library ->
+        library.favorites?.let { favorite ->
+            val membership = library.membership(favorite.routeRef.providerListId)
+            (membership as? AccountPlaylistMembershipPresentationState.Content)?.let { content ->
+                accountPlaylistDetailProjection(favorite, content.snapshot)
+                    .detail.tracks.take(3).map { it.artworkUrl }
+            }
+        }
+    }.orEmpty()
     val myMusicSummary = MyMusicSummaryProjection(
         favoriteSongCount = when (accountLibraryPresentation) {
             AccountLibraryPresentationState.Empty -> 0
@@ -659,6 +767,16 @@ fun KcpNavHost(
         recentSongCount = recentPlaybackStateOwner.recentSongCount,
         localTrackCount = localTracks.size,
         cloudUploadedCount = cloudMembershipCount(privateCloudReadState),
+        artworkUrlsBySource = mapOf(
+            MyMusicSource.AccountCollection to myFavoriteArtworks,
+            MyMusicSource.DevicePlaybackHistory to recentProjection.songs.take(3).map { it.song.artworkUrl },
+            MyMusicSource.DeviceLocalMedia to localTracks.take(3).map { it.asPlaybackSong().artworkUrl },
+            MyMusicSource.AccountPrivateCloud to
+                com.wenking.samoyedmusic.feature.cloud.cloudReadItems(privateCloudReadState)
+                    .take(3).map { item ->
+                        com.wenking.samoyedmusic.feature.metadata.cloudCanonicalSongOrNull(item)?.artworkUrl
+                    },
+        ),
     )
     val resolvedSongActionRequest: (SongActionRequest) -> Unit = { request ->
         onSongActionRequest(
@@ -721,18 +839,53 @@ fun KcpNavHost(
     val resolvedPlayerMore: (SongOverflowAnchor) -> Unit = { anchor ->
         onPlayerMore(anchor, removeImportedExternal, removalInProgress)
     }
-    NavHost(
-        navController = navController,
-        startDestination = AppDestination.Discover.route,
-        modifier = modifier,
-    ) {
-        composable(AppDestination.Discover.route) {
-            val landingOwner: DiscoverLandingProviderStateOwner = viewModel()
-            val playlistOwner: DiscoverPlaylistRecommendationStateOwner = viewModel()
-            LaunchedEffect(landingOwner) { landingOwner.ensureLoaded() }
-            LaunchedEffect(playlistOwner) { playlistOwner.ensureLoaded() }
+    // One page/scroll state across both NavHost top-level destinations.
+    // The actual NavController remains authoritative only after a settled swipe.
+    val discoverListState = rememberLazyListState()
+    val libraryListState = rememberLazyListState()
+    val landingOwner: DiscoverLandingProviderStateOwner = viewModel()
+    val playlistOwner: DiscoverPlaylistRecommendationStateOwner = viewModel()
+    val topLevelEntry by navController.currentBackStackEntryAsState()
+    val topLevelRoute = topLevelEntry?.destination?.route
+    var previousPagerRoute by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(topLevelRoute) {
+        val page = topLevelPagerIndex(topLevelRoute)
+        if (page != null && topLevelPagerState.settledPage != page) {
+            if (AppDestination.topLevelDestinations.any { it.route == previousPagerRoute }) {
+                topLevelPagerState.animateScrollToPage(page)
+            } else {
+                topLevelPagerState.scrollToPage(page)
+            }
+        }
+        previousPagerRoute = topLevelRoute
+    }
+    LaunchedEffect(topLevelPagerState.settledPage) {
+        topLevelSettledDestination(topLevelRoute, topLevelPagerState.settledPage)
+            ?.let(navController::navigateToTopLevel)
+    }
+    LaunchedEffect(topLevelRoute, topLevelPagerState.settledPage) {
+        // No Discover requests merely because its neighbor is precomposed.
+        if (topLevelRoute == AppDestination.Discover.route &&
+            topLevelPagerState.settledPage == 0
+        ) {
+            landingOwner.ensureLoaded()
+            playlistOwner.ensureLoaded()
+        }
+    }
+
+    // Both real Discover song feeds use the Standard anonymous request profile.
+    val playDiscoverSongs: (List<Song>, Int) -> Unit = { songs, index ->
+        onDiscoverPlayQueue(songs.asKugouCatalogPlaybackEntries(KugouBackend.STANDARD), index)
+    }
+    val discoverSongAction: (SongActionRequest) -> Unit = { request ->
+        val entry = listOf(request.song).asKugouCatalogPlaybackEntries(KugouBackend.STANDARD).singleOrNull()
+        resolvedSongActionRequest(request.copy(playbackEntry = entry))
+    }
+    val discoverPage: @Composable () -> Unit = {
             val presentationState = discoverLandingPresentation(landingOwner.state, playlistOwner.state)
             DiscoverScreen(
+                listState = discoverListState,
                 presentationState = presentationState,
                 onRetry = {
                     if (landingOwner.state is DiscoverLandingProviderState.Empty) {
@@ -765,20 +918,90 @@ fun KcpNavHost(
                             AppDestination.AlbumDetail.routeFor(target.albumId),
                         )
                         is DiscoverTarget.Song -> discoverLandingHeroSongQueue(presentationState, target)
-                            ?.let { onPlayerPlayQueue(it, 0) }
+                            ?.let { playDiscoverSongs(it, 0) }
                         DiscoverTarget.None -> Unit
                     }
                 },
                 onRecommendedSongClick = { startIndex ->
                     discoverLandingTodayQueue(presentationState, startIndex)
-                        ?.let { (queue, index) -> onPlayerPlayQueue(queue, index) }
+                        ?.let { (queue, index) -> playDiscoverSongs(queue, index) }
                 },
-                onSongActionRequest = resolvedSongActionRequest,
+                onSongActionRequest = discoverSongAction,
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
                 },
                 onSeeMore = { navController.navigate(AppDestination.DiscoverPlaylistRecommendations.route) },
             )
+    }
+    val libraryPage: @Composable () -> Unit = {
+            LibraryScreen(
+                listState = libraryListState,
+                sessionState = selectedAccountSessionState,
+                accountIdentity = authenticatedAccountIdentity,
+                profileSnapshot = (privateProfileState as? ProfileState.Content)?.snapshot,
+                musicSummary = myMusicSummary,
+                capabilityAccess = ::myCapabilityAccess,
+                accountStatusMessage = accountStatusMessage,
+                showProfileBackground = showProfileBackground,
+                onProfileClick = { navController.navigate(AppDestination.Profile.route) },
+                onMusicEntryClick = { destination -> navController.navigate(destination.route) },
+                onListeningRankClick = { navController.navigate(AppDestination.ListeningRank.route) },
+                onPlaylistClick = { playlist ->
+                    navController.navigate(
+                        AppDestination.PlaylistDetail.routeFor(
+                            preferredMyPlaylistDetailId(playlist.id, selectedAccountBackend, accountLibraryContent?.snapshot),
+                        ),
+                    )
+                },
+                ownedPlaylists = accountLibraryContent?.owned?.map { it.summary }.orEmpty(),
+                savedPlaylists = accountLibraryContent?.saved?.map { it.summary }.orEmpty(),
+                accountLibraryPresentation = accountLibraryPresentation,
+                allowOwnedPlaylistCreate =
+                    (standardPrivateAuthoritySelected || liteAuthoritySelected) &&
+                        authenticatedAccountIdentity != null,
+                allowOwnedPlaylistSort = true,
+                selectedAccountBackend = selectedAccountBackend,
+                accountWritePending = accountWritePending,
+                accountWriteState = accountWriteState,
+                onDeleteOwnedPlaylists = onAccountDeleteOwnedPlaylists,
+                onRenameOwnedPlaylist = onAccountRenameOwnedPlaylist,
+                onCreatePlaylist = onCreatePlaylist,
+                onRefreshPlaylists = onAccountPlaylistsRefresh,
+                onLoginRequested = onLoginRequested,
+            )
+    }
+    val topLevelSwipeContent: @Composable () -> Unit = {
+        HorizontalPager(
+            state = topLevelPagerState,
+            modifier = Modifier.fillMaxSize(),
+            key = { AppDestination.topLevelDestinations[it].route },
+        ) { page ->
+            if (page == 0) discoverPage() else libraryPage()
+        }
+    }
+    NavHost(
+        navController = navController,
+        startDestination = AppDestination.Discover.route,
+        modifier = modifier,
+        enterTransition = { rootMediaEnter(initialState.destination.route, targetState.destination.route) },
+        exitTransition = { rootMediaExit(initialState.destination.route, targetState.destination.route) },
+        popEnterTransition = { rootSideSwipePopEnter(initialState.destination.route, targetState.destination.route) },
+        popExitTransition = {
+            rootSideSwipePopExit(
+                initialState.destination.route,
+                targetState.destination.route,
+                isPad = playerConfiguration.smallestScreenWidthDp >= 600,
+            )
+        },
+    ) {
+        composable(
+            AppDestination.Discover.route,
+            enterTransition = { if (initialState.destination.route == AppDestination.Library.route) EnterTransition.None else primaryTabEnter(initialState.destination.route, targetState.destination.route) },
+            exitTransition = { if (targetState.destination.route == AppDestination.Library.route) ExitTransition.None else primaryTabExit(initialState.destination.route, targetState.destination.route) },
+            popEnterTransition = { if (initialState.destination.route == AppDestination.Library.route) EnterTransition.None else primaryTabEnter(initialState.destination.route, targetState.destination.route) },
+            popExitTransition = { if (targetState.destination.route == AppDestination.Library.route) ExitTransition.None else primaryTabExit(initialState.destination.route, targetState.destination.route) },
+        ) {
+            topLevelSwipeContent()
         }
         composable(AppDestination.DiscoverMore.route) {
             MoreRecommendationsScreen(
@@ -822,12 +1045,7 @@ fun KcpNavHost(
                 },
                 onShowInformation = onProviderNativeSongInformation,
                 onRemoteVideoClick = { target ->
-                    navController.navigate(
-                        AppDestination.RemoteVideoGraph.liteRouteFor(
-                            videoRef = target.videoRef.canonicalId(),
-                            relationSongRef = target.songRef.canonicalId(),
-                        ),
-                    )
+                    navigateLiteSongRowMv(target)
                 },
             )
         }
@@ -854,14 +1072,20 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.DiscoverNewSongRecommendations.route) {
+            LaunchedEffect(landingOwner) { landingOwner.ensureLoaded() }
             NewSongRecommendationScreen(
+                feed = landingOwner.newSongFeed,
+                qualifyPlayback = { it.asKugouCatalogPlaybackEntries(KugouBackend.STANDARD) },
+                onRetry = landingOwner::refresh,
                 playerState = playerState,
                 downloadLibrary = downloadLibrary,
                 onBack = navController::navigateUp,
-                onPlayQueue = onPlayerPlayQueue,
-                onQueueNext = onPlayerQueueNext,
+                onPlayQueue = playDiscoverSongs,
+                onQueueNext = { songs ->
+                    onPlayerQueueNextEntries(songs.asKugouCatalogPlaybackEntries(KugouBackend.STANDARD))
+                },
                 onPlayPause = onPlayerPlayPause,
-                onSongActionRequest = resolvedSongActionRequest,
+                onSongActionRequest = discoverSongAction,
                 onAddToPlaylist = onAddToPlaylist,
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
             )
@@ -880,40 +1104,14 @@ fun KcpNavHost(
                 },
             )
         }
-        composable(AppDestination.Library.route) {
-            LibraryScreen(
-                sessionState = selectedAccountSessionState,
-                accountIdentity = authenticatedAccountIdentity,
-                profileSnapshot = (privateProfileState as? ProfileState.Content)?.snapshot,
-                musicSummary = myMusicSummary,
-                capabilityAccess = ::myCapabilityAccess,
-                accountStatusMessage = accountStatusMessage,
-                onProfileClick = { navController.navigate(AppDestination.Profile.route) },
-                onMusicEntryClick = { destination -> navController.navigate(destination.route) },
-                onListeningRankClick = { navController.navigate(AppDestination.ListeningRank.route) },
-                onPlaylistClick = { playlist ->
-                    navController.navigate(
-                        AppDestination.PlaylistDetail.routeFor(
-                            preferredMyPlaylistDetailId(playlist.id, selectedAccountBackend, accountLibraryContent?.snapshot),
-                        ),
-                    )
-                },
-                ownedPlaylists = accountLibraryContent?.owned?.map { it.summary }.orEmpty(),
-                savedPlaylists = accountLibraryContent?.saved?.map { it.summary }.orEmpty(),
-                accountLibraryPresentation = accountLibraryPresentation,
-                allowOwnedPlaylistCreate =
-                    (standardPrivateAuthoritySelected || liteAuthoritySelected) &&
-                        authenticatedAccountIdentity != null,
-                allowOwnedPlaylistSort = true,
-                selectedAccountBackend = selectedAccountBackend,
-                accountWritePending = accountWritePending,
-                accountWriteState = accountWriteState,
-                onDeleteOwnedPlaylists = onAccountDeleteOwnedPlaylists,
-                onRenameOwnedPlaylist = onAccountRenameOwnedPlaylist,
-                onCreatePlaylist = onCreatePlaylist,
-                onRefreshPlaylists = onAccountPlaylistsRefresh,
-                onLoginRequested = onLoginRequested,
-            )
+        composable(
+            AppDestination.Library.route,
+            enterTransition = { if (initialState.destination.route == AppDestination.Discover.route) EnterTransition.None else primaryTabEnter(initialState.destination.route, targetState.destination.route) },
+            exitTransition = { if (targetState.destination.route == AppDestination.Discover.route) ExitTransition.None else primaryTabExit(initialState.destination.route, targetState.destination.route) },
+            popEnterTransition = { if (initialState.destination.route == AppDestination.Discover.route) EnterTransition.None else primaryTabEnter(initialState.destination.route, targetState.destination.route) },
+            popExitTransition = { if (targetState.destination.route == AppDestination.Discover.route) ExitTransition.None else primaryTabExit(initialState.destination.route, targetState.destination.route) },
+        ) {
+            topLevelSwipeContent()
         }
         composable(AppDestination.Search.route) {
             SearchScreen(
@@ -949,8 +1147,11 @@ fun KcpNavHost(
                     navController.navigate(AppDestination.AlbumDetail.routeFor(album.id))
                 },
                 canSaveLiteGidOnlyPlaylist = { candidate ->
+                    val persisted = liteGidPlaylistWriteState(candidate.source)
+                    val unresolved = persisted.blocksLitePlaylistSave()
                     selectedAccountBackend == KugouBackend.LITE &&
-                        liteDebugPlaylistWritesSelected && authenticatedAccountIdentity != null &&
+                        litePlaylistWritesSelected && authenticatedAccountIdentity != null &&
+                        !unresolved &&
                         accountLiteRemotePlaylistWriteAction(
                             presentation = accountLibraryPresentation,
                             canonicalPlaylist = candidate.canonicalPlaylist,
@@ -959,9 +1160,27 @@ fun KcpNavHost(
                             writePending = accountWritePending,
                         ) is AccountLiteRemotePlaylistWriteAction.Save
                 },
+                liteGidOnlyPlaylistSaveState = { candidate ->
+                    val authorityAvailable =
+                        selectedAccountBackend == KugouBackend.LITE &&
+                            litePlaylistWritesSelected &&
+                            authenticatedAccountIdentity != null
+                    if (!authorityAvailable) {
+                        com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Unavailable
+                    } else {
+                        val relationshipAction = accountLiteRemotePlaylistWriteAction(
+                            presentation = accountLibraryPresentation,
+                            canonicalPlaylist = candidate.canonicalPlaylist,
+                            source = candidate.source,
+                            authenticated = true,
+                            writePending = false,
+                        )
+                        liteGidOnlyPlaylistSaveUiState(relationshipAction, liteGidPlaylistWriteState(candidate.source))
+                    }
+                },
                 onSaveLiteGidOnlyPlaylist = { candidate ->
                     if (selectedAccountBackend == KugouBackend.LITE &&
-                        liteDebugPlaylistWritesSelected && authenticatedAccountIdentity != null &&
+                        litePlaylistWritesSelected && authenticatedAccountIdentity != null &&
                         accountLiteRemotePlaylistWriteAction(
                             presentation = accountLibraryPresentation,
                             canonicalPlaylist = candidate.canonicalPlaylist,
@@ -972,6 +1191,23 @@ fun KcpNavHost(
                     ) {
                         onAccountSaveLitePlaylist(candidate.canonicalPlaylist, candidate.name, candidate.source)
                     }
+                },
+                onVerifyLiteGidOnlyPlaylist = if (playlistMembershipRefreshing()) null else {
+                    { latestPlaylistRefresh() }
+                },
+                onLiteGidOnlyPlaylistMembershipObserved = { candidate ->
+                    val action = accountLiteRemotePlaylistWriteAction(
+                        latestPlaylistLibrary, candidate.canonicalPlaylist, candidate.source,
+                        latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.LITE, false,
+                    )
+                    val ui = playlistFavoritePresentation(
+                        action !is AccountLiteRemotePlaylistWriteAction.Unavailable,
+                        action is AccountLiteRemotePlaylistWriteAction.Unsave,
+                        latestFavoritePending, latestLitePlaylistWrite(candidate.source) ?: AccountWriteState.Idle,
+                        latestFavoriteContext, litePlaylistWriteScopeTargetKey(candidate.source),
+                        membershipRefreshing = playlistMembershipRefreshing(),
+                    )
+                    ui.acknowledgedScope?.let(latestPlaylistMembershipObserved)
                 },
                 onPlaylistClick = { result ->
                     if (result.playlist.id.startsWith("lite-public-search-specialid:")) {
@@ -994,17 +1230,23 @@ fun KcpNavHost(
         }
         composable(
             route = AppDestination.FullPlayer.route,
-            enterTransition = { EnterTransition.None },
-            exitTransition = { ExitTransition.None },
-            popEnterTransition = { EnterTransition.None },
-            popExitTransition = { ExitTransition.None },
+            enterTransition = { playerSpaceEnter(initialState.destination.route, targetState.destination.route) },
+            exitTransition = { playerSpaceExit(initialState.destination.route, targetState.destination.route) },
+            popEnterTransition = { playerSpaceEnter(initialState.destination.route, targetState.destination.route) },
+            popExitTransition = { playerSpaceExit(initialState.destination.route, targetState.destination.route) },
         ) {
-            StandardPlayerScreen(
+            PlayerMotionDestination {
+            if (playerAppearanceForRenderer == PlayerAppearance.AppleMusic) {
+            ApplePadPlayerScreen(
+                surface = PlayerSurface.Standard,
                 playerState = playerState,
                 lyricsState = lyricsState,
-                favoriteMembership = ::accountFavoriteMembershipForSong,
-                isFavoriteActionEnabled = ::isAccountFavoriteActionEnabled,
-                onFavorite = ::toggleAccountFavorite,
+                lyricsDisplayCapabilities = lyricsDisplayCapabilities,
+                lyricsDisplayMode = lyricsDisplayMode,
+                onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
+                favoriteMembership = favoriteMembershipForSong,
+                isFavoriteActionEnabled = favoriteActionEnabledForSong,
+                onFavorite = onAccountFavorite,
                 lyricTypography = projectedSettingsUiState.pageLyricsTypography,
                 onBack = navController::navigateUp,
                 onDismissPlayer = navController::navigateUp,
@@ -1020,28 +1262,68 @@ fun KcpNavHost(
                 onNext = onPlayerNext,
                 onRepeat = onPlayerRepeat,
                 onSeek = onPlayerSeek,
+                onLyricPlay = onPlayerLyricPlay,
                 onQueue = onPlayerQueue,
             )
+            } else {
+            StandardPlayerScreen(
+                playerState = playerState,
+                lyricsState = lyricsState,
+                lyricsDisplayCapabilities = lyricsDisplayCapabilities,
+                lyricsDisplayMode = lyricsDisplayMode,
+                onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
+                favoriteMembership = favoriteMembershipForSong,
+                isFavoriteActionEnabled = favoriteActionEnabledForSong,
+                onFavorite = onAccountFavorite,
+                lyricTypography = projectedSettingsUiState.pageLyricsTypography,
+                onBack = navController::navigateUp,
+                onDismissPlayer = navController::navigateUp,
+                onMore = resolvedPlayerMore,
+                onArtistClick = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
+                },
+                commentsEnabled = playerCommentsEnabled,
+                onComments = onPlayerComments,
+                onLyrics = navController::navigateToImmersiveLyrics,
+                onPlayPause = onPlayerPlayPause,
+                onPrevious = onPlayerPrevious,
+                onNext = onPlayerNext,
+                onRepeat = onPlayerRepeat,
+                onSeek = onPlayerSeek,
+                onLyricPlay = onPlayerLyricPlay,
+                onQueue = onPlayerQueue,
+            )
+            }
+            }
         }
         composable(
             route = AppDestination.ImmersiveLyrics.route,
-            enterTransition = { EnterTransition.None },
-            exitTransition = { ExitTransition.None },
-            popEnterTransition = { EnterTransition.None },
-            popExitTransition = { ExitTransition.None },
+            enterTransition = { playerSpaceEnter(initialState.destination.route, targetState.destination.route) },
+            exitTransition = { playerSpaceExit(initialState.destination.route, targetState.destination.route) },
+            popEnterTransition = { playerSpaceEnter(initialState.destination.route, targetState.destination.route) },
+            popExitTransition = { playerSpaceExit(initialState.destination.route, targetState.destination.route) },
         ) {
-            ImmersiveLyricsScreen(
+            if (playerAppearanceForRenderer == PlayerAppearance.AppleMusic) {
+            ApplePadPlayerScreen(
+                surface = PlayerSurface.ImmersiveLyrics,
                 playerState = playerState,
                 lyricsState = lyricsState,
-                favoriteMembership = ::accountFavoriteMembershipForSong,
-                isFavoriteActionEnabled = ::isAccountFavoriteActionEnabled,
-                onFavorite = ::toggleAccountFavorite,
+                lyricsDisplayCapabilities = lyricsDisplayCapabilities,
+                lyricsDisplayMode = lyricsDisplayMode,
+                onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
+                favoriteMembership = favoriteMembershipForSong,
+                isFavoriteActionEnabled = favoriteActionEnabledForSong,
+                onFavorite = onAccountFavorite,
                 lyricTypography = projectedSettingsUiState.pageLyricsTypography,
                 onBack = navController::navigateUp,
                 onDismissPlayer = {
                     navController.popBackStack(AppDestination.FullPlayer.route, inclusive = true)
                 },
                 onMore = resolvedPlayerMore,
+                onArtistClick = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
+                },
+                onLyrics = navController::navigateToImmersiveLyrics,
                 commentsEnabled = playerCommentsEnabled,
                 onComments = onPlayerComments,
                 onPlayPause = onPlayerPlayPause,
@@ -1049,11 +1331,47 @@ fun KcpNavHost(
                 onNext = onPlayerNext,
                 onRepeat = onPlayerRepeat,
                 onSeek = onPlayerSeek,
+                onLyricPlay = onPlayerLyricPlay,
                 onQueue = onPlayerQueue,
             )
+            } else {
+            ImmersiveLyricsScreen(
+                playerState = playerState,
+                lyricsState = lyricsState,
+                lyricsDisplayCapabilities = lyricsDisplayCapabilities,
+                lyricsDisplayMode = lyricsDisplayMode,
+                onToggleLyricsDisplayMode = onToggleLyricsDisplayMode,
+                favoriteMembership = favoriteMembershipForSong,
+                isFavoriteActionEnabled = favoriteActionEnabledForSong,
+                onFavorite = onAccountFavorite,
+                lyricTypography = projectedSettingsUiState.pageLyricsTypography,
+                onBack = navController::navigateUp,
+                onDismissPlayer = {
+                    navController.popBackStack(AppDestination.FullPlayer.route, inclusive = true)
+                },
+                onMore = resolvedPlayerMore,
+                onArtistClick = { artistRef ->
+                    navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
+                },
+                commentsEnabled = playerCommentsEnabled,
+                onComments = onPlayerComments,
+                onPlayPause = onPlayerPlayPause,
+                onPrevious = onPlayerPrevious,
+                onNext = onPlayerNext,
+                onRepeat = onPlayerRepeat,
+                onSeek = onPlayerSeek,
+                onLyricPlay = onPlayerLyricPlay,
+                onQueue = onPlayerQueue,
+            )
+            }
         }
         composable(AppDestination.RecentPlayback.route) {
             RecentPlaybackScreen(
+                sortPreferenceScope = collectionSortPreferenceScope(
+                    "recent-songs", selectedAccountBackend.name,
+                    authenticatedAccountIdentity?.provider?.toString().orEmpty(),
+                    authenticatedAccountIdentity?.nativeUserId.orEmpty(),
+                ),
                 playerState = playerState,
                 onBack = navController::navigateUp,
                 onPlayQueue = playRecentQueue,
@@ -1103,93 +1421,79 @@ fun KcpNavHost(
                     onBack = navController::navigateUp,
                     actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
                     onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
+                    presentationRole = access.toSecondaryPlaceholderRole(),
                 )
             } else {
-                var favoriteCategory by remember(favoritesPresentationScope) {
-                    mutableStateOf(AccountFavoriteCategory.Songs)
+                var selectedCollection by rememberSaveable {
+                    mutableStateOf(FavoriteCollectionSegment.Favorites)
                 }
-                Column(Modifier.fillMaxSize()) {
-                    AccountFavoriteCategoryTabs(favoriteCategory) { favoriteCategory = it }
-                    Box(Modifier.weight(1f)) {
-                if (favoriteCategory != AccountFavoriteCategory.Songs) {
-                    AccountFavoritesRelationshipContent(
-                        selected = favoriteCategory,
-                        backend = selectedAccountBackend,
-                        context = artistFollowContext,
-                        savedPlaylists = accountLibraryContent?.saved.orEmpty(),
-                        rootReady = accountLibraryContent != null,
-                        onArtistClick = { ref ->
-                            navController.navigate(AppDestination.ArtistDetail.routeFor(ref.canonicalId()))
-                        },
-                        onAlbumClick = { nativeAlbumId ->
-                            navController.navigate(
-                                AppDestination.AlbumDetail.routeFor(
-                                    if (selectedAccountBackend == KugouBackend.LITE)
-                                        liteAlbumDetailRouteId(nativeAlbumId)
-                                    else RemoteCatalogRef(
-                                        com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou,
-                                        RemoteCatalogEntityKind.Album, nativeAlbumId,
-                                    ).canonicalId()
-                                )
-                            )
-                        },
-                        onMvClick = { verified ->
-                            navController.navigate(
-                                if (selectedAccountBackend == KugouBackend.LITE)
-                                    AppDestination.RemoteVideoGraph.liteRouteFor(
-                                        verified.video.remoteRef.canonicalId(),
-                                        verified.relatedSongRef?.canonicalId(),
-                                    )
-                                else AppDestination.RemoteVideoGraph.routeFor(
-                                    verified.video.remoteRef.canonicalId(),
-                                    verified.relatedSongRef?.canonicalId(),
-                                )
-                            )
-                        },
-                    )
-                } else {
-                val favorites = accountLibraryContent?.favorites
-                if (favorites == null) {
-                    MySecondaryPlaceholderScreen(
-                        title = AppDestination.Favorites.label,
-                        message = when (accountLibraryPresentation) {
-                            AccountLibraryPresentationState.Idle,
-                            AccountLibraryPresentationState.Loading,
-                            -> "正在加载账号收藏。"
-                            AccountLibraryPresentationState.Empty -> "账号收藏为空。"
-                            is AccountLibraryPresentationState.Error,
-                            AccountLibraryPresentationState.InvalidSnapshot,
-                            -> "账号收藏暂时无法加载。"
-                            is AccountLibraryPresentationState.Content -> "账号未返回可用的收藏歌单。"
-                        },
+                val favoritePagerState = rememberPagerState(
+                    pageCount = { AccountFavoriteCategory.entries.size },
+                )
+                val favoritePagerScope = rememberCoroutineScope()
+                val favoriteRelationshipCache = remember(
+                    favoritesPresentationScope,
+                    artistFollowContext?.sessionGeneration,
+                    artistFollowContext?.sessionNamespace,
+                ) { AccountFavoritesRelationshipCache() }
+                val purchasedPagerState = rememberPagerState(
+                    pageCount = { AccountPurchasedCategory.entries.size },
+                )
+                val purchasedCatalog = rememberPurchasedCatalogState(
+                    artistFollowContext,
+                    selectedCollection == FavoriteCollectionSegment.Purchased,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFFF8FCFF)),
+                ) {
+                    PadFavoritesHeader(
+                        selectedCollection = selectedCollection,
+                        onCollectionSelected = { selectedCollection = it },
                         onBack = navController::navigateUp,
                     )
-                } else {
-                    val membershipState = accountLibraryContent.membership(favorites.routeRef.providerListId)
-                    LaunchedEffect(favorites.routeRef.segment, accountLibraryContent.sessionGeneration) {
-                        if (membershipState == AccountPlaylistMembershipPresentationState.NotLoaded) {
-                            onAccountMembershipLoad(favorites.routeRef.providerListId)
+                    when (selectedCollection) {
+                        FavoriteCollectionSegment.Favorites -> {
+                            AccountFavoriteCategoryTabs(
+                                selected = AccountFavoriteCategory.entries[favoritePagerState.currentPage],
+                                onSelected = { category ->
+                                    favoritePagerScope.launch {
+                                        favoritePagerState.animateScrollToPage(category.ordinal)
+                                    }
+                                },
+                            )
+                        }
+                        FavoriteCollectionSegment.Purchased -> {
+                            AccountPurchasedCategoryTabs(
+                                selected = AccountPurchasedCategory.entries[purchasedPagerState.currentPage],
+                                onSelected = { category ->
+                                    favoritePagerScope.launch {
+                                        purchasedPagerState.animateScrollToPage(category.ordinal)
+                                    }
+                                },
+                            )
                         }
                     }
-                    when (membershipState) {
-                        is AccountPlaylistMembershipPresentationState.Content -> {
-                            val projection = accountPlaylistDetailProjection(favorites, membershipState.snapshot)
-                            PlaylistDetailScreen(
-                                detail = projection.detail,
+                    Box(Modifier.weight(1f)) {
+                        if (selectedCollection == FavoriteCollectionSegment.Purchased) {
+                            HorizontalPager(
+                                state = purchasedPagerState,
+                                modifier = Modifier.fillMaxSize(),
+                                key = { AccountPurchasedCategory.entries[it].name },
+                            ) { page ->
+                            PadPurchasedContent(
+                                selectedCategory = AccountPurchasedCategory.entries[page],
+                                context = artistFollowContext,
+                                catalogState = purchasedCatalog,
                                 playerState = playerState,
-                                onBack = navController::navigateUp,
-                                qualifiedPlaybackEntries = { songs ->
-                                    songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
-                                },
                                 onPlayQueue = { songs, index ->
                                     val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
                                     if (entries.size == songs.size && index in entries.indices) {
-                                        com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
-                                            .playbackSelection("FAVORITES", entries[index])
                                         onPlayerPlayQueueEntries(entries, index)
                                     }
                                 },
-                                onEnqueueNext = { songs ->
+                                onQueueNext = { songs ->
                                     val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
                                     if (entries.size == songs.size) onPlayerQueueNextEntries(entries)
                                 },
@@ -1200,72 +1504,166 @@ fun KcpNavHost(
                                         resolvedSongActionRequest(request.copy(playbackEntry = entries.single()))
                                     }
                                 },
-                                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
-                                onRemoteVideoClick = { target ->
+                                downloadLibrary = downloadLibrary,
+                                onAddToPlaylist = onAddToPlaylist,
+                                onAlbumClick = { nativeAlbumId ->
                                     navController.navigate(
-                                        if (selectedAccountBackend == KugouBackend.LITE) {
-                                            AppDestination.RemoteVideoGraph.liteRouteFor(
-                                                videoRef = target.videoRef.canonicalId(),
-                                                relationSongRef = target.songRef.canonicalId(),
-                                            )
-                                        } else {
-                                            AppDestination.RemoteVideoGraph.routeFor(
-                                                videoRef = target.videoRef.canonicalId(),
-                                                relationSongRef = target.songRef.canonicalId(),
-                                            )
-                                        },
+                                        AppDestination.AlbumDetail.routeFor(
+                                            if (selectedAccountBackend == KugouBackend.LITE)
+                                                liteAlbumDetailRouteId(nativeAlbumId)
+                                            else RemoteCatalogRef(
+                                                com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou,
+                                                RemoteCatalogEntityKind.Album, nativeAlbumId,
+                                            ).canonicalId()
+                                        )
                                     )
                                 },
-                                onCollectionSearchActiveChange = onCollectionSearchActiveChange,
-                                onAddToPlaylist = onAddToPlaylist,
-                                canAddToPlaylist = selectedAccountBackend == KugouBackend.STANDARD &&
-                                    accountLibraryContent.owned.isNotEmpty() && !accountWritePending,
-                                canRemoveFromSource = false,
-                                canRemoveTrack = { false },
-                                showSaveAction = false,
-                                isDownloadRootReady = downloadLibrary.isRootReady,
-                                downloadQualityCapabilityRepository = if (selectedAccountBackend == KugouBackend.LITE) {
-                                    downloadLibrary.liteDownloadCapabilities
-                                } else {
-                                    downloadLibrary.standardDownloadCapabilities
-                                },
-                                downloadQualityPolicy = if (selectedAccountBackend == KugouBackend.LITE) {
-                                    PlaylistDownloadQualityPolicy.LiteSingleTruthful
-                                } else {
-                                    PlaylistDownloadQualityPolicy.ProviderCapabilities
-                                },
-                                onDownloadsAdmitted = if (selectedAccountBackend == KugouBackend.LITE) {
-                                    downloadLibrary::admitLiteDownloads
-                                } else {
-                                    downloadLibrary::admitDownloads
-                                },
-                                presentationState = favoritesPresentationState,
-                                listState = favoritesListState,
+                                onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                             )
+                            }
+                        } else {
+                            HorizontalPager(
+                                state = favoritePagerState,
+                                modifier = Modifier.fillMaxSize(),
+                                key = { AccountFavoriteCategory.entries[it].name },
+                            ) { page ->
+                            val favoriteCategory = AccountFavoriteCategory.entries[page]
+                            if (favoriteCategory != AccountFavoriteCategory.Songs) {
+                            AccountFavoritesRelationshipContent(
+                                selected = favoriteCategory,
+                                backend = selectedAccountBackend,
+                                context = artistFollowContext,
+                                cache = favoriteRelationshipCache,
+                                savedPlaylists = accountLibraryContent?.saved.orEmpty(),
+                                rootReady = accountLibraryContent != null,
+                                onArtistClick = { ref ->
+                                    navController.navigate(AppDestination.ArtistDetail.routeFor(ref.canonicalId()))
+                                },
+                                onAlbumClick = { nativeAlbumId ->
+                                    navController.navigate(
+                                        AppDestination.AlbumDetail.routeFor(
+                                            if (selectedAccountBackend == KugouBackend.LITE)
+                                                liteAlbumDetailRouteId(nativeAlbumId)
+                                            else RemoteCatalogRef(
+                                                com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou,
+                                                RemoteCatalogEntityKind.Album, nativeAlbumId,
+                                            ).canonicalId()
+                                        )
+                                    )
+                                },
+                                onMvClick = { verified ->
+                                    if (selectedAccountBackend == KugouBackend.LITE) {
+                                        navigateLiteCanonicalMv(verified)
+                                    } else {
+                                        navController.navigate(
+                                            AppDestination.RemoteVideoGraph.routeFor(
+                                            verified.video.remoteRef.canonicalId(),
+                                            verified.relatedSongRef?.canonicalId(),
+                                            ),
+                                        )
+                                    }
+                                },
+                                onPlaylistClick = { playlistId ->
+                                    navController.navigate(AppDestination.PlaylistDetail.routeFor(playlistId))
+                                },
+                            )
+                            } else {
+                            val favorites = accountLibraryContent?.favorites
+                            if (favorites == null) {
+                                MySecondaryPlaceholderScreen(
+                                    title = AppDestination.Favorites.label,
+                                    message = when (accountLibraryPresentation) {
+                                        AccountLibraryPresentationState.Idle,
+                                        AccountLibraryPresentationState.Loading,
+                                        -> "正在加载账号收藏…"
+                                        AccountLibraryPresentationState.Empty -> "账号收藏为空。"
+                                        is AccountLibraryPresentationState.Error,
+                                        AccountLibraryPresentationState.InvalidSnapshot,
+                                        -> "账号收藏暂时无法加载。"
+                                        is AccountLibraryPresentationState.Content -> "账号未返回可用的收藏歌单。"
+                                    },
+                                    onBack = navController::navigateUp,
+                                    presentationRole = when (accountLibraryPresentation) {
+                                        AccountLibraryPresentationState.Idle,
+                                        AccountLibraryPresentationState.Loading,
+                                        -> SecondaryPlaceholderRole.Loading
+                                        AccountLibraryPresentationState.Empty -> SecondaryPlaceholderRole.Empty
+                                        is AccountLibraryPresentationState.Error,
+                                        AccountLibraryPresentationState.InvalidSnapshot,
+                                        -> SecondaryPlaceholderRole.Error
+                                        is AccountLibraryPresentationState.Content -> SecondaryPlaceholderRole.Unavailable
+                                    },
+                                )
+                            } else {
+                                val membershipState = accountLibraryContent.membership(favorites.routeRef.providerListId)
+                                LaunchedEffect(favorites.routeRef.segment, accountLibraryContent.sessionGeneration) {
+                                    if (membershipState == AccountPlaylistMembershipPresentationState.NotLoaded) {
+                                        onAccountMembershipLoad(favorites.routeRef.providerListId)
+                                    }
+                                }
+                                when (membershipState) {
+                                    is AccountPlaylistMembershipPresentationState.Content -> {
+                                        val projection = accountPlaylistDetailProjection(favorites, membershipState.snapshot)
+                                        PadFavoritesSongsView(
+                                            sortPreferenceScope = collectionSortPreferenceScope(
+                                                "favorite-songs", selectedAccountBackend.name,
+                                                authenticatedAccountIdentity?.provider?.toString().orEmpty(),
+                                                authenticatedAccountIdentity?.nativeUserId.orEmpty(),
+                                            ),
+                                            songs = projection.detail.tracks,
+                                            playerState = playerState,
+                                            onPlayQueue = { songs, index ->
+                                                val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                                if (entries.size == songs.size && index in entries.indices) {
+                                                    com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
+                                                        .playbackSelection("FAVORITES", entries[index])
+                                                    onPlayerPlayQueueEntries(entries, index)
+                                                }
+                                            },
+                                            onQueueNext = { songs ->
+                                                val entries = songs.asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                                if (entries.size == songs.size) onPlayerQueueNextEntries(entries)
+                                            },
+                                            onPlayPause = onPlayerPlayPause,
+                                            onSongActionRequest = { request ->
+                                                val entries = listOf(request.song).asAccountPlaylistPlaybackEntries(selectedAccountBackend)
+                                                if (entries.size == 1) {
+                                                    resolvedSongActionRequest(request.copy(playbackEntry = entries.single()))
+                                                }
+                                            },
+                                            downloadLibrary = downloadLibrary,
+                                            onAddToPlaylist = onAddToPlaylist,
+                                            onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                                        )
+                                    }
+                                    AccountPlaylistMembershipPresentationState.Empty -> MySecondaryPlaceholderScreen(
+                                        title = AppDestination.Favorites.label,
+                                        message = "账号收藏为空。",
+                                        onBack = navController::navigateUp,
+                                        presentationRole = SecondaryPlaceholderRole.Empty,
+                                    )
+                                    is AccountPlaylistMembershipPresentationState.Error -> MySecondaryPlaceholderScreen(
+                                        title = AppDestination.Favorites.label,
+                                        message = "账号收藏暂时无法加载。",
+                                        onBack = navController::navigateUp,
+                                        actionLabel = "重试",
+                                        onAction = { onAccountMembershipRetry(favorites.routeRef.providerListId) },
+                                        presentationRole = SecondaryPlaceholderRole.Error,
+                                    )
+                                    AccountPlaylistMembershipPresentationState.Loading,
+                                    AccountPlaylistMembershipPresentationState.NotLoaded,
+                                    null,
+                                    -> MySecondaryPlaceholderScreen(
+                                        title = AppDestination.Favorites.label,
+                                        message = "正在加载账号收藏…",
+                                        onBack = navController::navigateUp,
+                                        presentationRole = SecondaryPlaceholderRole.Loading,
+                                    )
+                                }
+                            }
                         }
-                        AccountPlaylistMembershipPresentationState.Empty -> MySecondaryPlaceholderScreen(
-                            title = AppDestination.Favorites.label,
-                            message = "账号收藏为空。",
-                            onBack = navController::navigateUp,
-                        )
-                        is AccountPlaylistMembershipPresentationState.Error -> MySecondaryPlaceholderScreen(
-                            title = AppDestination.Favorites.label,
-                            message = "账号收藏暂时无法加载。",
-                            onBack = navController::navigateUp,
-                            actionLabel = "重试",
-                            onAction = { onAccountMembershipRetry(favorites.routeRef.providerListId) },
-                        )
-                        AccountPlaylistMembershipPresentationState.Loading,
-                        AccountPlaylistMembershipPresentationState.NotLoaded,
-                        null,
-                        -> MySecondaryPlaceholderScreen(
-                            title = AppDestination.Favorites.label,
-                            message = "正在加载账号收藏。",
-                            onBack = navController::navigateUp,
-                        )
-                    }
-                }
-                }
+                        }
+                        }
                     }
                 }
             }
@@ -1431,9 +1829,14 @@ fun KcpNavHost(
             )
         }
         composable(AppDestination.Settings.route) {
+            val audioEffectPreference = remember(context.applicationContext) {
+                AudioEffectPreferenceOwner.production(context.applicationContext)
+            }
+            val audioEffectPreset by audioEffectPreference.preset.collectAsState()
             SettingsScreen(
-                state = projectedSettingsUiState,
+                state = projectedSettingsUiState.copy(audioEffectPreset = audioEffectPreset),
                 onAction = { action ->
+                    val audioEffectEdit = action.audioEffectPresetEditOrNull()
                     val playbackQualityEdit = action.globalPlaybackQualityPreferenceEditOrNull()
                     val backendPreferenceEdit = action.defaultMusicServiceBackendEditOrNull()
                     val playbackAudioEdit = action.playbackAudioPreferenceEditOrNull(
@@ -1441,7 +1844,10 @@ fun KcpNavHost(
                     )
                     val pageLyricsFontEdit = action.pageLyricsFontEditOrNull()
                     val pageLyricsSizeEdit = action.pageLyricsSizeEditOrNull()
+                    val playerAppearanceEdit = action.playerAppearanceEditOrNull(playerAppearanceAvailability)
+                    val profileBackgroundEdit = action.profileBackgroundVisibilityEditOrNull(showProfileBackground)
                     when {
+                        audioEffectEdit != null -> audioEffectPreference.setPreset(audioEffectEdit)
                         backendPreferenceEdit != null -> kugouBackendPreferenceOwner.setBackend(backendPreferenceEdit)
                         playbackQualityEdit != null -> playbackQualityPreferenceOwner.setPreference(playbackQualityEdit)
                         playbackAudioEdit != null -> playbackAudioPreferenceOwner.setPlayWithOtherApps(
@@ -1455,6 +1861,14 @@ fun KcpNavHost(
                             pageLyricsPresentationPreferenceStore.setSize(pageLyricsSizeEdit)
                             pageLyricsTypography = pageLyricsPresentationPreferenceStore.read()
                         }
+                        playerAppearanceEdit != null -> {
+                            playerAppearancePreferenceStore.set(playerAppearanceEdit)
+                            playerAppearancePreference = playerAppearancePreferenceStore.read()
+                        }
+                        profileBackgroundEdit != null -> {
+                            profileBackgroundVisibilityStore.set(profileBackgroundEdit)
+                            showProfileBackground = profileBackgroundVisibilityStore.read()
+                        }
                         else -> settingsUiState = updateSettingsState(settingsUiState, action)
                     }
                 },
@@ -1462,6 +1876,16 @@ fun KcpNavHost(
                     when (control) {
                         SettingsControl.AccountBinding -> navController.navigate(AppDestination.SettingsAccount.route)
                         SettingsControl.MessageCenter -> navController.navigate(AppDestination.MessageCenter.route)
+                        SettingsControl.ProjectSource -> {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Samoyed0107/Samoyed-Music"))
+                                        .addCategory(Intent.CATEGORY_BROWSABLE),
+                                )
+                            }.onFailure {
+                                android.widget.Toast.makeText(context, "无法打开 GitHub，请检查浏览器", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }
                         else -> control.documentIdOrNull()?.let { documentId ->
                             navController.navigate(AppDestination.SettingsDocument.routeFor(documentId.routeId))
                         }
@@ -1524,11 +1948,36 @@ fun KcpNavHost(
                 profileState = privateProfileState,
                 listeningRankState = privateListeningRankState,
                 publicPlaylists = null,
+                // Reuse My/Favorites owner with BOTH verified account and session generation.
+                // Never display a previous Standard/Lite session's cover/count after account change.
+                favoriteCount = if (
+                    myCapabilityAccess(MyCapability.Favorites) == MyCapabilityAccess.Available &&
+                    profileFavoriteScopeMatches(
+                        authenticatedAccountIdentity,
+                        selectedAuthContext?.sessionGeneration,
+                        accountLibraryContent?.accountIdentity,
+                        accountLibraryContent?.sessionGeneration,
+                    )
+                ) myMusicSummary.favoriteSongCount else null,
+                favoriteArtworkUrls = if (
+                    myCapabilityAccess(MyCapability.Favorites) == MyCapabilityAccess.Available &&
+                    profileFavoriteScopeMatches(
+                        authenticatedAccountIdentity,
+                        selectedAuthContext?.sessionGeneration,
+                        accountLibraryContent?.accountIdentity,
+                        accountLibraryContent?.sessionGeneration,
+                    )
+                ) myFavoriteArtworks.filterNotNull().filter(String::isNotBlank).take(3) else emptyList(),
+                showProfileBackground = showProfileBackground,
                 capabilityAccess = myCapabilityAccess(MyCapability.Profile),
                 onBack = navController::navigateUp,
                 onLoginRequested = onLoginRequested,
                 onListeningRankClick = {
                     navController.navigate(AppDestination.ListeningRank.route)
+                },
+                onFavoriteSongsClick = {
+                    // Favorites destination owns authorization and defaults to 收藏 > 歌曲.
+                    navController.navigate(AppDestination.Favorites.route)
                 },
                 onPlaylistClick = { playlist ->
                     navController.navigate(AppDestination.PlaylistDetail.routeFor(playlist.id))
@@ -1545,6 +1994,7 @@ fun KcpNavHost(
                     onBack = navController::navigateUp,
                     actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
                     onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
+                    presentationRole = access.toSecondaryPlaceholderRole(),
                 )
             } else {
                 ListeningRankScreen(
@@ -1571,19 +2021,16 @@ fun KcpNavHost(
                     onProviderNativeSongInformation = onProviderNativeSongInformation,
                     onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                     onRemoteVideoClick = { target ->
-                        navController.navigate(
-                            if (selectedAccountBackend == KugouBackend.LITE) {
-                                AppDestination.RemoteVideoGraph.liteRouteFor(
-                                    videoRef = target.videoRef.canonicalId(),
-                                    relationSongRef = target.songRef.canonicalId(),
-                                )
-                            } else {
+                        if (selectedAccountBackend == KugouBackend.LITE) {
+                            navigateLiteSongRowMv(target)
+                        } else {
+                            navController.navigate(
                                 AppDestination.RemoteVideoGraph.routeFor(
                                     videoRef = target.videoRef.canonicalId(),
                                     relationSongRef = target.songRef.canonicalId(),
-                                )
-                            },
-                        )
+                                ),
+                            )
+                        }
                     },
                 )
             }
@@ -1599,6 +2046,7 @@ fun KcpNavHost(
                     onBack = navController::navigateUp,
                     actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
                     onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
+                    presentationRole = access.toSecondaryPlaceholderRole(),
                 )
             } else {
                 PrivateMusicCloudScreen(
@@ -1613,7 +2061,7 @@ fun KcpNavHost(
                         onLoginRequested(LoginRequest(LoginOrigin.My, AccountCapability.PrivateMusicCloud))
                     },
                     onBack = navController::navigateUp,
-                    onSearch = { navController.navigate(AppDestination.PrivateMusicCloudSearch.route) },
+                    onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                     onRetry = onCloudRefresh,
                     onDelete = { id -> if (cloudWriteAuthorityAvailable) onCloudDelete(id) else CloudWriteSubmitResult.LoginRequired },
                     deleteAuthBinding = cloudDeleteAuthBinding.takeIf { cloudWriteAuthorityAvailable },
@@ -1644,6 +2092,7 @@ fun KcpNavHost(
                     onBack = navController::navigateUp,
                     actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
                     onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
+                    presentationRole = access.toSecondaryPlaceholderRole(),
                 )
             } else {
                 CloudSearchScreen(
@@ -1678,6 +2127,7 @@ fun KcpNavHost(
                     onBack = navController::navigateUp,
                     actionLabel = loginRequest?.let { if (access is MyCapabilityAccess.ReAuthRequired) "重新验证" else "登录" },
                     onAction = loginRequest?.let { request -> { onLoginRequested(request) } },
+                    presentationRole = access.toSecondaryPlaceholderRole(),
                 )
             } else {
                 CloudUploadPickerScreen(
@@ -1708,7 +2158,14 @@ fun KcpNavHost(
         }
         composable(AppDestination.PlaylistDetail.route) { entry ->
             val playlistId = entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument)
-            val playlistPresentationScope = "playlist:${playlistId.orEmpty()}"
+            val playlistSortScope = playlistId?.takeIf(String::isNotBlank)?.let { qualifiedId ->
+                collectionSortPreferenceScope(
+                    "playlist-song", selectedAccountBackend.name,
+                    authenticatedAccountIdentity?.provider?.toString().orEmpty(),
+                    authenticatedAccountIdentity?.nativeUserId.orEmpty(), qualifiedId,
+                )
+            }
+            val playlistPresentationScope = playlistSortScope ?: "playlist:${playlistId.orEmpty()}"
             val playlistPresentationState =
                 rememberPlaylistDetailPresentationState(playlistPresentationScope)
             val playlistListState = rememberPlaylistDetailListState(playlistPresentationScope)
@@ -1752,7 +2209,8 @@ fun KcpNavHost(
                     onDownloadsAdmitted = downloadLibrary::admitDownloads,
                     // Historical Stage-1 playlists have no verified account write authority.
                     showSaveAction = false,
-                    presentationState = playlistPresentationState,
+                    sortPreferenceScope = playlistSortScope,
+                                presentationState = playlistPresentationState,
                     listState = playlistListState,
                 )
             }
@@ -1779,7 +2237,7 @@ fun KcpNavHost(
                         routeWriteAction as? AccountRoutePlaylistWriteAction.UnsaveSaved
                     val showAccountUnsave = when (selectedAccountBackend) {
                         KugouBackend.STANDARD -> accountUnsaveAction?.canonicalPlaylist != null
-                        KugouBackend.LITE -> BuildConfig.DEBUG && accountUnsaveAction?.liteSourceIdentity != null
+                        KugouBackend.LITE -> accountUnsaveAction?.liteSourceIdentity != null
                     }
                     val authoritativeSnapshot = when (membershipState) {
                         is AccountPlaylistMembershipPresentationState.Content -> membershipState.snapshot
@@ -1867,19 +2325,16 @@ fun KcpNavHost(
                             },
                             onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
                             onRemoteVideoClick = { target ->
-                                navController.navigate(
-                                    if (selectedAccountBackend == KugouBackend.LITE) {
-                                        AppDestination.RemoteVideoGraph.liteRouteFor(
-                                            videoRef = target.videoRef.canonicalId(),
-                                            relationSongRef = target.songRef.canonicalId(),
-                                        )
-                                    } else {
+                                if (selectedAccountBackend == KugouBackend.LITE) {
+                                    navigateLiteSongRowMv(target)
+                                } else {
+                                    navController.navigate(
                                         AppDestination.RemoteVideoGraph.routeFor(
                                             videoRef = target.videoRef.canonicalId(),
                                             relationSongRef = target.songRef.canonicalId(),
-                                        )
-                                    },
-                                )
+                                        ),
+                                    )
+                                }
                             },
                             onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                             onAddToPlaylist = onAddToPlaylist,
@@ -1937,7 +2392,8 @@ fun KcpNavHost(
                             } else {
                                 downloadLibrary::admitDownloads
                             },
-                            presentationState = playlistPresentationState,
+                            sortPreferenceScope = playlistSortScope,
+                                presentationState = playlistPresentationState,
                             listState = playlistListState,
                         )
                     } else {
@@ -1948,6 +2404,7 @@ fun KcpNavHost(
                                 onBack = navController::navigateUp,
                                 actionLabel = "重试",
                                 onAction = { onAccountMembershipRetry(providerListId) },
+                                presentationRole = SecondaryPlaceholderRole.Error,
                             )
                             AccountPlaylistMembershipPresentationState.Loading,
                             AccountPlaylistMembershipPresentationState.NotLoaded,
@@ -1956,6 +2413,7 @@ fun KcpNavHost(
                                 title = presentation.summary.title,
                                 message = "正在加载歌单。",
                                 onBack = navController::navigateUp,
+                                presentationRole = SecondaryPlaceholderRole.Loading,
                             )
                             else -> Unit
                         }
@@ -1977,14 +2435,24 @@ fun KcpNavHost(
                     }
                     val liteWriteAction = liteCanonicalPlaylist?.let { canonical ->
                         accountLiteRemotePlaylistWriteAction(
-                            presentation = accountLibraryPresentation,
+                            presentation = latestPlaylistLibrary,
                             canonicalPlaylist = canonical,
                             source = liteSourceIdentity,
-                            authenticated = liteDebugPlaylistWritesSelected && authenticatedAccountIdentity != null,
-                            writePending = accountWritePending,
+                            authenticated = latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.LITE,
+                            writePending = false,
                         )
                     } ?: AccountLiteRemotePlaylistWriteAction.Unavailable
-                    val canAddLiteTracks = liteDebugPlaylistWritesSelected &&
+                    val liteFavoriteUi = playlistFavoritePresentation(
+                        available = liteWriteAction !is AccountLiteRemotePlaylistWriteAction.Unavailable,
+                        saved = liteWriteAction is AccountLiteRemotePlaylistWriteAction.Unsave,
+                        writePending = latestFavoritePending,
+                        writeState = liteSourceIdentity?.let { latestLitePlaylistWrite(it) } ?: latestFavoriteWrite,
+                        context = latestFavoriteContext,
+                        targetKey = liteSourceIdentity?.let(::litePlaylistWriteScopeTargetKey).orEmpty(),
+                        membershipRefreshing = playlistMembershipRefreshing(),
+                    )
+                    SideEffect { liteFavoriteUi.acknowledgedScope?.let(latestPlaylistMembershipObserved) }
+                    val canAddLiteTracks = litePlaylistWritesSelected &&
                         authenticatedAccountIdentity != null &&
                         accountLibraryContent?.let { content ->
                             accountOwnedAddTargets(
@@ -2013,17 +2481,43 @@ fun KcpNavHost(
                                     val entries = listOf(request.song).asLitePlaylistPlaybackEntries()
                                     if (entries.size == 1) resolvedSongActionRequest(request.copy(playbackEntry = entries.single()))
                                 }, onVideoClick = {},
+                                onRemoteVideoClick = { target ->
+                                    navController.navigate(
+                                        AppDestination.RemoteVideoGraph.liteRouteFor(
+                                            videoRef = target.videoRef.canonicalId(),
+                                            relationSongRef = target.songRef.canonicalId(),
+                                        ),
+                                    )
+                                },
                                 onAddToPlaylist = onAddToPlaylist,
                                 canAddToPlaylist = canAddLiteTracks,
                                 canRemoveFromSource = false,
-                                showSaveAction = liteWriteAction !is AccountLiteRemotePlaylistWriteAction.Unavailable,
-                                isSaved = liteWriteAction is AccountLiteRemotePlaylistWriteAction.Unsave,
+                                showSaveAction = liteFavoriteUi.visible,
+                                isSaved = liteFavoriteUi.selected,
+                                saveActionEnabled = liteFavoriteUi.enabled,
+                                saveActionLabel = liteFavoriteUi.label,
                                 onToggleSaved = {
-                                    when (val action = liteWriteAction) {
+                                    val action = liteCanonicalPlaylist?.let {
+                                        accountLiteRemotePlaylistWriteAction(latestPlaylistLibrary, it, liteSourceIdentity,
+                                            latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.LITE, false)
+                                    } ?: AccountLiteRemotePlaylistWriteAction.Unavailable
+                                    val currentUi = playlistFavoritePresentation(
+                                        action !is AccountLiteRemotePlaylistWriteAction.Unavailable,
+                                        action is AccountLiteRemotePlaylistWriteAction.Unsave,
+                                        latestFavoritePending,
+                                        liteSourceIdentity?.let { latestLitePlaylistWrite(it) } ?: latestFavoriteWrite,
+                                        latestFavoriteContext,
+                                        liteSourceIdentity?.let(::litePlaylistWriteScopeTargetKey).orEmpty(),
+                                        membershipRefreshing = playlistMembershipRefreshing(),
+                                    )
+                                    if (currentUi.refreshOnly) latestPlaylistRefresh()
+                                    else if (currentUi.enabled && currentUi.selected && liteSourceIdentity != null) {
+                                        latestUnsaveLitePlaylist(liteSourceIdentity)
+                                    } else if (currentUi.enabled) when (action) {
                                         is AccountLiteRemotePlaylistWriteAction.Save ->
-                                            onAccountSaveLitePlaylist(action.canonicalPlaylist, detail.playlist.title, action.source)
+                                            latestSaveLitePlaylist(action.canonicalPlaylist, detail.playlist.title, action.source)
                                         is AccountLiteRemotePlaylistWriteAction.Unsave ->
-                                            onAccountUnsaveLitePlaylist(action.source)
+                                            latestUnsaveLitePlaylist(action.source)
                                         AccountLiteRemotePlaylistWriteAction.Unavailable -> Unit
                                     }
                                 },
@@ -2033,6 +2527,7 @@ fun KcpNavHost(
                                 downloadQualityPolicy = PlaylistDownloadQualityPolicy.LiteSingleTruthful,
                                 onDownloadsAdmitted = downloadLibrary::admitLiteDownloads,
                                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
+                                sortPreferenceScope = playlistSortScope,
                                 presentationState = playlistPresentationState,
                                 listState = playlistListState,
                             )
@@ -2041,11 +2536,19 @@ fun KcpNavHost(
                 }
                 is PlaylistRouteAuthority.CanonicalRemote -> {
                     val remoteWriteAction = accountRemotePlaylistWriteAction(
-                        presentation = accountLibraryPresentation,
+                        presentation = latestPlaylistLibrary,
                         canonicalPlaylist = authority.ref,
-                        authenticated = standardPrivateAuthoritySelected && authenticatedAccountIdentity != null,
-                        writePending = accountWritePending,
+                        authenticated = latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.STANDARD,
+                        writePending = false,
                     )
+                    val remoteFavoriteUi = playlistFavoritePresentation(
+                        available = remoteWriteAction !is AccountRemotePlaylistWriteAction.Unavailable,
+                        saved = remoteWriteAction is AccountRemotePlaylistWriteAction.Unsave,
+                        writePending = latestFavoritePending, writeState = latestFavoriteWrite,
+                        context = latestFavoriteContext, targetKey = "playlist:" + authority.ref.nativeId,
+                        membershipRefreshing = playlistMembershipRefreshing(),
+                    )
+                    SideEffect { remoteFavoriteUi.acknowledgedScope?.let(latestPlaylistMembershipObserved) }
                     RemotePlaylistDetailDestination(
                         canonicalPlaylistId = authority.ref.canonicalId(),
                         onBack = navController::navigateUp,
@@ -2067,6 +2570,14 @@ fun KcpNavHost(
                                 onPlayPause = onPlayerPlayPause,
                                 onSongActionRequest = resolvedSongActionRequest,
                                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
+                                onRemoteVideoClick = { target ->
+                                    navController.navigate(
+                                        AppDestination.RemoteVideoGraph.routeFor(
+                                            videoRef = target.videoRef.canonicalId(),
+                                            relationSongRef = target.songRef.canonicalId(),
+                                        ),
+                                    )
+                                },
                                 onCollectionSearchActiveChange = onCollectionSearchActiveChange,
                                 onAddToPlaylist = onAddToPlaylist,
                                 canAddToPlaylist = standardPrivateAuthoritySelected &&
@@ -2075,20 +2586,34 @@ fun KcpNavHost(
                                     !accountWritePending,
                                 canRemoveFromSource = false,
                                 canRemoveTrack = { false },
-                                showSaveAction = remoteWriteAction !is AccountRemotePlaylistWriteAction.Unavailable,
-                                isSaved = remoteWriteAction is AccountRemotePlaylistWriteAction.Unsave,
+                                showSaveAction = remoteFavoriteUi.visible,
+                                isSaved = remoteFavoriteUi.selected,
+                                saveActionEnabled = remoteFavoriteUi.enabled,
+                                saveActionLabel = remoteFavoriteUi.label,
                                 onToggleSaved = {
-                                    when (remoteWriteAction) {
+                                    val action = accountRemotePlaylistWriteAction(latestPlaylistLibrary, authority.ref,
+                                        latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.STANDARD, false)
+                                    val currentUi = playlistFavoritePresentation(
+                                        action !is AccountRemotePlaylistWriteAction.Unavailable,
+                                        action is AccountRemotePlaylistWriteAction.Unsave,
+                                        latestFavoritePending, latestFavoriteWrite, latestFavoriteContext,
+                                        "playlist:" + authority.ref.nativeId,
+                                        membershipRefreshing = playlistMembershipRefreshing(),
+                                    )
+                                    if (currentUi.refreshOnly) latestPlaylistRefresh()
+                                    else if (currentUi.enabled && currentUi.selected) latestUnsavePlaylist(authority.ref)
+                                    else if (currentUi.enabled) when (action) {
                                         is AccountRemotePlaylistWriteAction.Save ->
-                                            onAccountSavePlaylist(authority.ref, detail.title)
+                                            latestSavePlaylist(authority.ref, detail.title)
                                         is AccountRemotePlaylistWriteAction.Unsave ->
-                                            onAccountUnsavePlaylist(authority.ref)
+                                            latestUnsavePlaylist(authority.ref)
                                         AccountRemotePlaylistWriteAction.Unavailable -> Unit
                                     }
                                 },
                                 isDownloadRootReady = downloadLibrary.isRootReady,
                                 downloadQualityCapabilityRepository = downloadLibrary.standardDownloadCapabilities,
                                 onDownloadsAdmitted = downloadLibrary::admitDownloads,
+                                sortPreferenceScope = playlistSortScope,
                                 presentationState = playlistPresentationState,
                                 listState = playlistListState,
                             )
@@ -2110,12 +2635,14 @@ fun KcpNavHost(
                         title = AppDestination.PlaylistDetail.label,
                         message = "歌单不存在或暂时无法访问。",
                         onBack = navController::navigateUp,
+                        presentationRole = SecondaryPlaceholderRole.Unavailable,
                     )
                 }
                 PlaylistRouteAuthority.Missing -> MySecondaryPlaceholderScreen(
                     title = AppDestination.PlaylistDetail.label,
                     message = "歌单不存在或当前账号无权访问。",
                     onBack = navController::navigateUp,
+                    presentationRole = SecondaryPlaceholderRole.Unavailable,
                 )
             }
         }
@@ -2143,6 +2670,14 @@ fun KcpNavHost(
                             ),
                         )
                     },
+                    onCatalogVideoClick = { result ->
+                        navController.navigate(
+                            AppDestination.RemoteVideoGraph.routeFor(
+                                videoRef = result.video.id,
+                                relationSongRef = result.relatedSongRef?.canonicalId(),
+                            ),
+                        )
+                    },
                     favoriteOwner = artistFollowOwner,
                     favoriteContext = artistFollowContext,
                 )
@@ -2167,12 +2702,12 @@ fun KcpNavHost(
             when (val source = resolveAlbumDetailRouteSource(albumId)) {
                 is AlbumDetailRouteSource.Lite -> LiteAlbumDetailDestination(
                     albumId = source.albumId,
-                    accountContext = artistFollowContext,
-                    accountWritePending = accountWritePending,
-                    accountWriteState = accountWriteState,
-                    onCollectAlbum = onAccountCollectLiteAlbum,
+                    accountContext = latestFavoriteContext,
+                    accountWritePending = latestFavoritePending,
+                    accountWriteState = latestFavoriteWrite,
+                    onCollectAlbum = latestCollectLiteAlbum,
                     onUncollectAlbum = { canonical, membership ->
-                        if (selectedAccountBackend == KugouBackend.LITE) onAccountUncollectAlbum(canonical, membership)
+                        if (latestFavoriteBackend == KugouBackend.LITE) latestUncollectAlbum(canonical, membership)
                     },
                     onDownloadsAdmitted = { candidates -> downloadLibrary.admitLiteAlbumDownloads(candidates) },
                     downloadCapabilities = downloadLibrary.liteDownloadCapabilities,
@@ -2229,41 +2764,41 @@ fun KcpNavHost(
                     },
                     isFavorite = false,
                     onFavoriteToggle = null,
-                    onCollectAlbum = { detail, _ ->
+                    onCollectAlbum = { detail ->
                         val albumRef = RemoteCatalogRef.parseCanonicalId(detail.id)
-                        val artistIds = detail.artistRefs.mapNotNull { artist ->
+                        val artistIds = detail.artistRefs.map { artist ->
                             RemoteCatalogRef.parseCanonicalId(artist.id)
                                 ?.takeIf { ref ->
                                     ref.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
                                         ref.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Artist
                                 }?.nativeId?.toLongOrNull()?.takeIf { it > 0L }
-                        }.distinct()
-                        if (selectedAccountBackend == KugouBackend.STANDARD &&
-                            standardPrivateAuthoritySelected && !accountWritePending &&
+                        }
+                        if (latestFavoriteBackend == KugouBackend.STANDARD &&
+                            latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.STANDARD && !latestFavoritePending &&
                             albumRef?.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
-                            albumRef.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Album &&
-                            artistIds.size == 1
+                            albumRef.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Album
                         ) {
-                            onAccountCollectAlbum(CollectAlbumCommand(
+                            latestCollectAlbum(CollectAlbumCommand(
                                 canonicalAlbum = albumRef,
                                 albumName = detail.title,
-                                artistProviderId = artistIds.single(),
+                                artistProviderId = artistIds.takeIf { ids -> ids.all { it != null } }
+                                    ?.distinct()?.singleOrNull(),
                             ))
                         }
                     },
                     onUncollectAlbum = { detail, relation ->
                         val exact = RemoteCatalogRef.parseCanonicalId(detail.id)
-                        if (selectedAccountBackend == KugouBackend.STANDARD &&
-                            standardPrivateAuthoritySelected && !accountWritePending &&
+                        if (latestFavoriteBackend == KugouBackend.STANDARD &&
+                            latestFavoriteContext?.sessionNamespace == KugouSessionNamespace.STANDARD && !latestFavoritePending &&
                             exact?.provider == com.wenking.samoyedmusic.core.model.RemoteCatalogProvider.Kugou &&
                             exact.entityKind == com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind.Album &&
                             relation.providerMembershipListId.toLongOrNull()?.let { it > 0L } == true
-                        ) onAccountUncollectAlbum(exact, relation.providerMembershipListId)
+                        ) latestUncollectAlbum(exact, relation.providerMembershipListId)
                     },
-                    accountWritePending = accountWritePending,
-                    accountWriteState = accountWriteState,
-                    accountContext = artistFollowContext,
-                    accountBackend = selectedAccountBackend,
+                    accountWritePending = latestFavoritePending,
+                    accountWriteState = latestFavoriteWrite,
+                    accountContext = latestFavoriteContext,
+                    accountBackend = latestFavoriteBackend,
                     onArtistClick = { artistRef ->
                         navController.navigate(AppDestination.ArtistDetail.routeFor(artistRef.id))
                     },
@@ -2406,7 +2941,7 @@ fun KcpNavHost(
                 val mvCollectUi = mvCollectOwner?.let {
                     com.wenking.samoyedmusic.feature.video.rememberRealMvCollectUi(
                         video = remoteVideo,
-                        relationSongRef = request?.relationSongRef,
+                        entryKey = parentEntry.id,
                         owner = it,
                         context = selectedAuthContext,
                         selectedBackend = when {
@@ -2472,7 +3007,7 @@ fun KcpNavHost(
                 val mvCollectUi = mvCollectOwner?.let {
                     com.wenking.samoyedmusic.feature.video.rememberRealMvCollectUi(
                         video = remoteVideo,
-                        relationSongRef = request?.relationSongRef,
+                        entryKey = parentEntry.id,
                         owner = it,
                         context = selectedAuthContext,
                         selectedBackend = when {
@@ -2668,8 +3203,17 @@ fun KcpNavHost(
     }
     PlayerCommentsOverlay(
         isOpen = commentsOpen && playerCommentsEnabled,
+        applePlayerAppearance = playerAppearanceForRenderer == PlayerAppearance.AppleMusic,
         title = playerState.currentPresentation?.title ?: "当前歌曲",
         state = playerCommentsPresentedState,
+        stateForSort = { sort ->
+            when {
+                !playerCommentsEnabled -> PlayerCommentsState.Unavailable
+                playerCommentsOwner.stateForSort(sort).target == playerCommentsTarget ->
+                    playerCommentsOwner.stateForSort(sort)
+                else -> PlayerCommentsState.Loading(checkNotNull(playerCommentsTarget), sort)
+            }
+        },
         repliesState = playerCommentsOwner.repliesState,
         onDismiss = {
             playerCommentsOwner.closeReplies()
@@ -2726,6 +3270,10 @@ private fun AlbumDetail.toPlaybackCollectionContextOrNull(): AudioPlaybackCollec
 }
 
 internal fun List<Song>.asAccountPlaylistPlaybackEntries(
+    backend: KugouBackend,
+): List<PlaybackQueueEntry> = asKugouCatalogPlaybackEntries(backend)
+
+internal fun List<Song>.asKugouCatalogPlaybackEntries(
     backend: KugouBackend,
 ): List<PlaybackQueueEntry> = mapNotNull { song ->
     val ref = com.wenking.samoyedmusic.core.model.RemoteCatalogRef.parseCanonicalId(song.id)
@@ -2800,9 +3348,26 @@ private fun Context.findActivity(): Activity? {
     return current as? Activity
 }
 
+private fun MyCapabilityAccess.toSecondaryPlaceholderRole(): SecondaryPlaceholderRole = when (this) {
+    is MyCapabilityAccess.LoginRequired,
+    is MyCapabilityAccess.ReAuthRequired,
+    -> SecondaryPlaceholderRole.LoggedOut
+    MyCapabilityAccess.ValidationPending -> SecondaryPlaceholderRole.Loading
+    is MyCapabilityAccess.TemporarilyUnavailable,
+    MyCapabilityAccess.Unavailable,
+    -> SecondaryPlaceholderRole.Unavailable
+    MyCapabilityAccess.NotSupported -> SecondaryPlaceholderRole.Unsupported
+    MyCapabilityAccess.Available -> SecondaryPlaceholderRole.Existing
+}
+
 @Composable
 private fun EntityNotFound(title: String, onBack: () -> Unit) {
-    MySecondaryPlaceholderScreen(title = title, message = "该条目不存在或暂时无法访问。", onBack = onBack)
+    MySecondaryPlaceholderScreen(
+        title = title,
+        message = "该条目不存在或暂时无法访问。",
+        onBack = onBack,
+        presentationRole = SecondaryPlaceholderRole.Unavailable,
+    )
 }
 
 fun NavHostController.navigateToFullPlayer() {

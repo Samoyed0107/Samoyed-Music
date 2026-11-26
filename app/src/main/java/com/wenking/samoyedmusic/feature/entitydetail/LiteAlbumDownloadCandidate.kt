@@ -14,7 +14,7 @@ internal fun liteAlbumDownloadCandidate(detail: LiteAlbumDetail, member: LiteAlb
         ProviderNativeAlbumDownloadIdentity(detail.albumId.value, member.nativeAlbumAudioId, member.nativeAudioId),
         hash,
         ManagedDownloadPresentationMetadata(
-            member.title, member.artist?.takeIf(String::isNotBlank) ?: "未知艺人", detail.name, null, member.durationMs,
+            member.title, member.artist?.takeIf(String::isNotBlank) ?: "未知艺人", detail.name, liteAlbumArtworkUrl(detail), member.durationMs,
         ),
     )
 }

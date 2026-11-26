@@ -100,6 +100,13 @@ internal class KugouLiteVipShortPathResolver(
                 },
             )
         }
+        request.expectedAuthContext?.let { expected ->
+            if (
+                context.accountIdentity != expected.accountIdentity ||
+                context.sessionGeneration != expected.sessionGeneration ||
+                context.sessionNamespace != expected.sessionNamespace
+            ) return fail(LiteVipSourceFailure.StaleSession)
+        }
         if (context.sessionNamespace != KugouSessionNamespace.LITE ||
             context.sessionGeneration.namespace != KugouSessionNamespace.LITE ||
             !authRuntime.isCurrent(context)
@@ -197,7 +204,12 @@ internal class KugouLiteVipShortPathResolver(
                     val hydration = executeCurrent(context, liteVipShortIdentityRequest(mixSongId))
                         ?: return fail(LiteVipSourceFailure.StaleSession)
                     responseFailure(hydration)?.let {
-                        trace(LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION, "FAILURE", hydration.statusCode)
+                        trace(
+                            LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION,
+                            hydration.failureCategory?.name
+                                ?.takeIf { it == "LOCAL_POLICY_REJECT" || it == "PROVIDER_HTTP_ERROR" } ?: "FAILURE",
+                            hydration.statusCode,
+                        )
                         return fail(it)
                     }
                     val lookup = KugouAudioIdentityLookup(

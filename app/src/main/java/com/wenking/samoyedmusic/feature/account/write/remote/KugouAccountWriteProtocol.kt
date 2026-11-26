@@ -17,6 +17,8 @@ import com.wenking.samoyedmusic.feature.account.write.CreatePlaylistCommand
 import com.wenking.samoyedmusic.feature.account.write.CollectAlbumCommand
 import com.wenking.samoyedmusic.feature.account.albumcollect.AlbumCollectV5Candidate
 import com.wenking.samoyedmusic.feature.account.write.SavePlaylistCommand
+import com.wenking.samoyedmusic.feature.account.write.verifiedLitePlaylistSourceIdentity
+import com.wenking.samoyedmusic.feature.account.write.FavoriteLatencyLog
 import java.util.Locale
 
 internal val ACCOUNT_WRITE_ADD_LIST_PURPOSE = AuthenticatedRequestPurpose("account-write-cloudlist-add-list")
@@ -105,7 +107,15 @@ internal class KugouAccountWriteRequestFactory(
             type = 1,
             providerPrivateFlag = command.providerPrivateFlag,
             sourceGid = command.canonicalPlaylist.nativeId,
-        )),
+        ).apply {
+            // A structured collection GID carries the original owner/list identity.
+            // Keep it distinct from the account membership allocated by this Save.
+            val gid = command.canonicalPlaylist.nativeId
+            verifiedLitePlaylistSourceIdentity(gid.split('_').getOrNull(2), null, gid)?.let { source ->
+                addProperty("list_create_userid", source.creatorUserId.toLong())
+                addProperty("list_create_listid", source.sourceListId.toLong())
+            }
+        }),
     )
 
     fun collectAlbum(command: CollectAlbumCommand): AuthenticatedRequest = AuthenticatedRequest(
@@ -287,6 +297,101 @@ internal sealed interface KugouWriteResponseResult {
 }
 
 internal class KugouAccountWriteResponseParser {
+    /** Native add-list success carries info.code=1 and the saved membership's listid. */
+    fun parsePlaylistSave(response: AuthenticatedResponse): KugouWriteResponseResult {
+        if (response.statusCode !in 200..299) return parse(response, requireProviderListId = true)
+        val root = runCatching {
+            JsonParser.parseString(response.body).takeIf(JsonElement::isJsonObject)?.asJsonObject
+        }.getOrNull() ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        val data = root.objectOrNull("data")
+        val info = data?.objectOrNull("info")
+        FavoriteLatencyLog.emit {
+            "playlist_save_ack status=${root.strictAckIntOrNull("status")} " +
+                "code=${root.firstStrictAckInt("code", "error_code")} " +
+                "topId=${root.has("listid") || root.has("list_id")} " +
+                "dataId=${data?.has("listid") == true || data?.has("list_id") == true} " +
+                "infoPresent=${info != null} infoCode=${info?.strictAckIntOrNull("code")} " +
+                "infoId=${info?.has("listid") == true}"
+        }
+        val status = root.strictAckIntOrNull("status") ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        if (status != 1) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        val code = root.firstStrictAckInt("code", "error_code")
+        for (name in listOf("code", "error_code").filter(root::has)) {
+            val explicitCode = root.strictAckIntOrNull(name) ?: return KugouWriteResponseResult.UnknownAcknowledgement
+            if (explicitCode != 0) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+        val infoCode = info?.strictAckIntOrNull("code")
+        if (code == null && infoCode != 1) return KugouWriteResponseResult.UnknownAcknowledgement
+        if (info != null && infoCode == null) return KugouWriteResponseResult.UnknownAcknowledgement
+        if (infoCode != null && infoCode != 1) {
+            return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+
+        val ids = mutableListOf<String>()
+        fun collectIds(container: JsonObject?, vararg names: String): Boolean {
+            container ?: return true
+            names.filter(container::has).forEach { name ->
+                val raw = container.firstString(name) ?: return false
+                val normalized = raw.toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return false
+                ids += normalized
+            }
+            return true
+        }
+        if (!collectIds(root, "listid", "list_id") ||
+            !collectIds(data, "listid", "list_id") ||
+            !collectIds(info, "listid", "list_id")
+        ) return KugouWriteResponseResult.UnknownAcknowledgement
+        val distinctIds = ids.distinct()
+        if (distinctIds.size > 1) return KugouWriteResponseResult.UnknownAcknowledgement
+        // Legacy outer success can be reconciled by Root, but does not authorize an ACK-bound delete.
+        val nativeMembershipId = if (infoCode == 1 &&
+            (info?.has("listid") == true || info?.has("list_id") == true)
+        ) distinctIds.singleOrNull() else null
+        return KugouWriteResponseResult.Accepted(nativeMembershipId)
+    }
+
+    /** Album add-list ACK; counters/version are optional synchronization metadata. */
+    fun parseAlbumCollect(response: AuthenticatedResponse): KugouWriteResponseResult {
+        val resource = runCatching { JsonParser.parseString(response.body).asJsonObject }
+            .getOrNull()?.objectOrNull("data")?.objectOrNull("info")
+        val resourceCode = resource?.strictAckIntOrNull("code")
+        if (resourceCode != null && resourceCode != 1)
+            return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        val native = parsePlaylistSave(response)
+        if (native !is KugouWriteResponseResult.Accepted || native.providerListId != null) return native
+        val legacy = parse(response, requireProviderListId = true)
+        if (legacy is KugouWriteResponseResult.Accepted) return legacy
+        // info.code=1 is a resource ACK even when its optional membership ID is absent.
+        val root = runCatching { JsonParser.parseString(response.body).asJsonObject }.getOrNull()
+        return if (root?.objectOrNull("data")?.objectOrNull("info")?.strictAckIntOrNull("code") == 1)
+            native else KugouWriteResponseResult.UnknownAcknowledgement
+    }
+
+    fun parseAlbumUncollect(response: AuthenticatedResponse): KugouWriteResponseResult {
+        val envelope = parse(response, requireProviderListId = false)
+        if (envelope !is KugouWriteResponseResult.Accepted) return envelope
+        val root = runCatching { JsonParser.parseString(response.body).asJsonObject }.getOrNull()
+            ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        for (name in listOf("code", "error_code").filter(root::has)) {
+            val code = root.strictAckIntOrNull(name) ?: return KugouWriteResponseResult.UnknownAcknowledgement
+            if (code != 0) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+        val info = root.objectOrNull("data")?.get("info") ?: return envelope
+        val rows = when {
+            info.isJsonArray -> info.asJsonArray.toList()
+            info.isJsonObject -> listOf(info)
+            else -> return KugouWriteResponseResult.UnknownAcknowledgement
+        }
+        for (element in rows) {
+            val row = element.takeIf(JsonElement::isJsonObject)?.asJsonObject
+                ?: return KugouWriteResponseResult.UnknownAcknowledgement
+            if (!row.has("code")) continue
+            val code = row.strictAckIntOrNull("code") ?: return KugouWriteResponseResult.UnknownAcknowledgement
+            if (code != 1) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+        return envelope
+    }
+
     fun parseCreate(response: AuthenticatedResponse): KugouWriteResponseResult {
         if (response.statusCode == AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS) {
             return KugouWriteResponseResult.Rejected(AccountWriteFailure.StaleSession)

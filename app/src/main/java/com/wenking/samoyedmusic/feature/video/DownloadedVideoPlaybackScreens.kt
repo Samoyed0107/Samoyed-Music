@@ -52,12 +52,14 @@ fun DownloadedSingleVideoPlaybackScreen(
             modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
         ) {
-            LibraryCircleAction(
-                graphic = LibraryIconGraphic.Back,
-                contentDescription = "返回",
-                onClick = onBack,
-                glass = false,
-            )
+            Box(Modifier.videoRouteChromeEntrance()) {
+                LibraryCircleAction(
+                    graphic = LibraryIconGraphic.Back,
+                    contentDescription = "返回",
+                    onClick = onBack,
+                    glass = false,
+                )
+            }
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 val aspectRatio = downloadedVideoAspectRatio(presentation)
                 val preferredFrameHeight = maxWidth / aspectRatio
@@ -74,6 +76,7 @@ fun DownloadedSingleVideoPlaybackScreen(
                         modifier = Modifier.fillMaxWidth().height(frameHeight),
                     )
                     presentation?.let { downloaded ->
+                        Column(Modifier.videoRouteChromeEntrance()) {
                         Text(
                             downloaded.title,
                             style = MaterialTheme.typography.titleLarge,
@@ -85,6 +88,7 @@ fun DownloadedSingleVideoPlaybackScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = KcpTheme.colors.textSecondary,
                             )
+                        }
                         }
                     }
                 }
@@ -100,6 +104,7 @@ fun DownloadedFullscreenVideoPlaybackScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    VideoFullscreenWindowEffect()
     LaunchedEffect(operationId, owner) {
         if (operationId != null && owner.state.downloadedOperationId != operationId) {
             owner.openDownloaded(DownloadedVideoPlaybackRequest(operationId))

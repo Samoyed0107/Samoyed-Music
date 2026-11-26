@@ -65,7 +65,7 @@ class Phase3Code4ArtistFavoriteReadWiringTest {
     }
 
     @Test
-    fun productionRemoteArtistRouteUsesRealReadOwnerAndDebugConfirmationGate() {
+    fun productionRemoteArtistRouteUsesRealOwnerAndOneTapWithoutDebugConfirmationGate() {
         val nav = File(
             "src/main/java/com/wenking/samoyedmusic/core/navigation/KcpNavHost.kt",
         ).readText()
@@ -87,21 +87,20 @@ class Phase3Code4ArtistFavoriteReadWiringTest {
             "src/main/java/com/wenking/samoyedmusic/feature/entitydetail/RemoteArtistDetailDestination.kt",
         ).readText()
         assertTrue(destination.contains("favoriteOwner.refresh(favoriteTarget)"))
-        assertTrue(destination.contains("BuildConfig.DEBUG"))
-        assertTrue(destination.contains("onFavoriteToggle = if (!debugCanInteract"))
-        assertTrue(destination.contains("确认关注歌手"))
-        assertTrue(destination.contains("执行真实操作"))
+        assertFalse(destination.contains("BuildConfig.DEBUG"))
+        assertFalse(destination.contains("确认关注歌手"))
+        assertFalse(destination.contains("执行真实操作"))
         assertTrue(destination.contains("favoriteOwner?.follow(target)"))
         assertTrue(destination.contains("favoriteOwner?.unfollow(target)"))
+        assertTrue(destination.contains("ArtistFavoriteReadPresentation.Unknown"))
+        assertTrue(destination.contains("val canInteract = favoriteContext != null"))
 
         val owner = File(
             "src/main/java/com/wenking/samoyedmusic/feature/account/artist/ArtistFollowOwner.kt",
         ).readText()
-        assertTrue(owner.contains("writeRepository = if (com.wenking.samoyedmusic.BuildConfig.DEBUG)"))
-        assertTrue(owner.contains("KugouArtistFollowRepository(readRepository, isContextCurrent, backend)"))
+        assertFalse(owner.contains("writeRepository = if (com.wenking.samoyedmusic.BuildConfig.DEBUG)"))
+        assertTrue(owner.contains("writeRepository = KugouArtistFollowRepository(readRepository, isContextCurrent, backend)"))
         assertTrue(owner.contains("KugouArtistFollowReadRepository(isContextCurrent, backend)"))
-        assertTrue(owner.contains("} else null"))
         assertTrue(owner.contains("fun productionReadOnlyFactory("))
-        assertFalse(owner.contains("fun productionFactory("))
     }
 }

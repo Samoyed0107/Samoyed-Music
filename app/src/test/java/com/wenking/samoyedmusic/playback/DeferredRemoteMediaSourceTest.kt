@@ -25,6 +25,7 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceRequest
 import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceResult
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttemptRegistry
 import com.wenking.samoyedmusic.diagnostics.PlaybackVipRankDiagnostics
+import com.wenking.samoyedmusic.playback.oem.ColorOsSessionMetadataPlayer
 import java.io.IOException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -386,6 +387,48 @@ class DeferredRemoteMediaSourceTest {
     @Test
     fun `empty child timeline fails closed and preserves placeholder`() {
         assertInvalidChildTimeline(windowCount = 0, periodCount = 0)
+    }
+
+    @Test
+    fun `session lyric presentation must not advance an unresolved nonzero deferred selection`() {
+        val registry = DeferredRemoteMediaSourceRegistry()
+        val entries = listOf(
+            remoteEntry("p5-first"),
+            remoteEntry("p5-selected"),
+            remoteEntry("p5-third"),
+        )
+        val player = ExoPlayer.Builder(RuntimeEnvironment.getApplication())
+            .setMediaSourceFactory(DeferredRemoteMediaSourceFactory(RecordingFactory(), registry))
+            .build()
+        val presentation = ColorOsSessionMetadataPlayer(player)
+        try {
+            registry.reconcile(entries)
+            player.setMediaItems(entries.map { remoteDescriptor(it.occurrenceId.value).toMediaItem() }, 1, 0L)
+            player.setShuffleOrder(androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(
+                intArrayOf(1, 0, 2), 0L,
+            ))
+            player.shuffleModeEnabled = true
+            player.prepare()
+            player.playWhenReady = true
+            awaitCondition { registry.activeHandleCount() > 0 }
+            idleActiveLoopers()
+            assertEquals(1, player.currentMediaItemIndex)
+            assertEquals("p5-selected", player.currentMediaItem?.mediaId)
+            assertFalse(player.playbackState == Player.STATE_ENDED)
+
+            presentation.updateLyricDocument("p5-selected", "original-timed-lyric-fixture")
+            idleActiveLoopers()
+
+            assertEquals(1, player.currentMediaItemIndex)
+            assertEquals("p5-selected", player.currentMediaItem?.mediaId)
+            assertFalse(player.playbackState == Player.STATE_ENDED)
+            assertTrue(player.playWhenReady)
+            assertEquals("original-timed-lyric-fixture", presentation.mediaMetadata.extras?.getString("lyricInfo"))
+            assertEquals(null, player.currentMediaItem?.mediaMetadata?.extras?.getString("lyricInfo"))
+        } finally {
+            registry.release()
+            player.release()
+        }
     }
 
     @Test

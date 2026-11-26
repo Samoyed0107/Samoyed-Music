@@ -5,18 +5,18 @@ import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumDetail
 import com.wenking.samoyedmusic.data.remote.kugou.LiteAlbumId
 
 /**
- * Lite native source=2 Album identity derived from an exact single-author detail.
+ * Lite native source=2 Album identity derived from an exact Provider detail.
  * An Album ID is never its server-assigned Saved membership listid. The owner
  * separately reads fresh Root and claims one-shot authenticated mutation admission.
  */
 data class LiteAlbumSource2Candidate(
     val nativeAlbumId: Long,
-    val creatorAuthorId: Long,
+    val creatorAuthorId: Long?,
     val title: String,
 ) {
     init {
         require(nativeAlbumId > 0)
-        require(creatorAuthorId > 0)
+        require(creatorAuthorId == null || creatorAuthorId > 0)
         require(title.isNotBlank())
     }
 
@@ -27,8 +27,11 @@ data class LiteAlbumSource2Candidate(
         addProperty("name", title)
         addProperty("type", 1)
         addProperty("source", 2)
-        addProperty("list_create_userid", creatorAuthorId)
+        addProperty("is_pri", 0)
+        creatorAuthorId?.let { addProperty("list_create_userid", it) }
         addProperty("list_create_listid", nativeAlbumId)
+        addProperty("list_create_gid", "")
+        addProperty("from_shupinmv", 0)
     }.toString()
 
     companion object {
@@ -38,16 +41,16 @@ data class LiteAlbumSource2Candidate(
         ): LiteAlbumSource2Candidate? {
             if (detail.albumId != expectedAlbumId) return null
             val title = detail.name?.trim()?.takeIf { it.isNotBlank() } ?: return null
-            val rawAuthors = detail.authors ?: return null
-            val authors = rawAuthors.mapNotNull { author ->
+            val authors = detail.authors.orEmpty().map { author ->
                 author.nativeAuthorId?.toLongOrNull()?.takeIf { it > 0 }
             }
-            // Multiple creators, duplicated sources or missing IDs are ambiguous:
-            // an artist display string is not a provider-native creator identity.
-            if (authors.size != 1 || rawAuthors.size != 1) return null
+            // V4 upstream serializes an omitted creator when it is not supplied.
+            // Keep a unique native identity; never choose one of several authors.
+            val creator = authors.takeIf { it.isNotEmpty() && it.all { id -> id != null } }
+                ?.distinct()?.singleOrNull()
             return LiteAlbumSource2Candidate(
                 nativeAlbumId = expectedAlbumId.value,
-                creatorAuthorId = authors.single(),
+                creatorAuthorId = creator,
                 title = title,
             )
         }

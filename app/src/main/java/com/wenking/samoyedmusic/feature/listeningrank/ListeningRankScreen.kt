@@ -1,7 +1,14 @@
 package com.wenking.samoyedmusic.feature.listeningrank
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,13 +46,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.LocalMiniPlayerClearance
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
 import com.wenking.samoyedmusic.core.design.KcpRadii
+import com.wenking.samoyedmusic.core.design.KcpRaisedBackButton
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.Song
@@ -69,6 +84,8 @@ import com.wenking.samoyedmusic.feature.library.components.LibraryQualityCell
 import com.wenking.samoyedmusic.feature.library.components.LibraryQualityVipCell
 import com.wenking.samoyedmusic.feature.library.components.LibrarySegmentedControl
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
+import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowPresentation
+import com.wenking.samoyedmusic.feature.library.components.PadLibrarySegmentedControl
 import com.wenking.samoyedmusic.feature.library.components.dispatchCollectionSongRowPlayback
 import com.wenking.samoyedmusic.feature.library.components.formatLibraryDuration
 import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
@@ -125,54 +142,79 @@ fun ListeningRankScreen(
     onRemoteVideoClick: ((SongRowMvTarget) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    var selectedPeriod by rememberSaveable { mutableStateOf(ListeningRankPeriod.Recent7Days) }
-    LaunchedEffect(sessionState, state is ListeningRankState.Idle) {
-        if (sessionState == AccountSessionState.LoggedIn && state is ListeningRankState.Idle) {
+    val pagerState = rememberPagerState(pageCount = { ListeningRankPeriod.entries.size })
+    val selectedPeriod = ListeningRankPeriod.entries[pagerState.settledPage]
+    val pagerScope = rememberCoroutineScope()
+    val onSelectPeriod: (ListeningRankPeriod) -> Unit = { period ->
+        pagerScope.launch { pagerState.animateScrollToPage(period.ordinal) }
+    }
+    LaunchedEffect(sessionState, selectedPeriod) {
+        if (sessionState == AccountSessionState.LoggedIn) {
             onLoadPeriod(selectedPeriod.toProviderPeriod())
         }
     }
-    KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
-        Column(
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
+        KcpPage(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(vertical = KcpSpacing.md),
+                .background(Color(0xFFF8FCFF)),
+            contentLane = KcpContentLane.Library,
+            compactHorizontalPadding = if (isPhone) 0.dp else null,
         ) {
-            ListeningRankHeader(onBack = onBack)
-            Spacer(modifier = Modifier.height(KcpSpacing.lg))
-
-            when (val access = resolveListeningRankAccess(sessionState)) {
-                ListeningRankAccess.Available -> ListeningRankContent(
-                    state = state,
-                    selectedPeriod = selectedPeriod,
-                    onPeriodSelected = { period ->
-                        selectedPeriod = period
-                        onLoadPeriod(period.toProviderPeriod())
-                    },
-                    playerState = playerState,
-                    onPlayQueue = onPlayQueue,
-                    onPlayPause = onPlayPause,
-                    onSongActionRequest = onSongActionRequest,
-                    downloadLibrary = downloadLibrary,
-                    onQueueNextEntries = onQueueNextEntries,
-                    onProviderNativeShare = onProviderNativeShare,
-                    onProviderNativeSongInformation = onProviderNativeSongInformation,
-                    onVideoClick = onVideoClick,
-                    onRemoteVideoClick = onRemoteVideoClick,
-                    modifier = Modifier.weight(1f),
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = if (isPhone) 0.dp else KcpSpacing.sm),
+            ) {
+                ListeningRankHeader(
+                    selectedPeriod = ListeningRankPeriod.entries[pagerState.currentPage],
+                    onPeriodSelected = onSelectPeriod,
+                    onBack = onBack,
+                    isPhone = isPhone,
                 )
+                Spacer(modifier = Modifier.height(if (isPhone) 2.dp else KcpSpacing.sm))
 
-                is ListeningRankAccess.LoginRequired -> Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AccountCapabilityGate(
-                        title = "登录后查看我的听歌排行",
-                        message = "听歌排行是账号关联的音乐统计，不是本设备最近播放。",
-                        onLogin = { onLoginRequested(access.request) },
-                        modifier = Modifier.widthIn(max = 620.dp),
-                    )
+                when (val access = resolveListeningRankAccess(sessionState)) {
+                    ListeningRankAccess.Available -> HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        key = { ListeningRankPeriod.entries[it].name },
+                    ) { page ->
+                        ListeningRankContent(
+                            state = state,
+                            selectedPeriod = ListeningRankPeriod.entries[page],
+                            onPeriodSelected = onSelectPeriod,
+                            playerState = playerState,
+                            onPlayQueue = onPlayQueue,
+                            onPlayPause = onPlayPause,
+                            onSongActionRequest = onSongActionRequest,
+                            downloadLibrary = downloadLibrary,
+                            onQueueNextEntries = onQueueNextEntries,
+                            onProviderNativeShare = onProviderNativeShare,
+                            onProviderNativeSongInformation = onProviderNativeSongInformation,
+                            onVideoClick = onVideoClick,
+                            onRemoteVideoClick = onRemoteVideoClick,
+                            isPhone = isPhone,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+
+                    is ListeningRankAccess.LoginRequired -> Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else 0.dp)
+                            .padding(bottom = LocalMiniPlayerClearance.current),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AccountCapabilityGate(
+                            title = "登录后查看我的听歌排行",
+                            message = "听歌排行是账号关联的音乐统计，不是本设备最近播放。",
+                            onLogin = { onLoginRequested(access.request) },
+                            modifier = Modifier.widthIn(max = 620.dp).verticalScroll(rememberScrollState()),
+                        )
+                    }
                 }
             }
         }
@@ -181,25 +223,102 @@ fun ListeningRankScreen(
 
 @Composable
 private fun ListeningRankHeader(
+    selectedPeriod: ListeningRankPeriod,
+    onPeriodSelected: (ListeningRankPeriod) -> Unit,
     onBack: () -> Unit,
+    isPhone: Boolean = false,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
-    ) {
-        LibraryCircleAction(
-            graphic = LibraryIconGraphic.Back,
-            contentDescription = "返回我的",
-            onClick = onBack,
-        )
-        Text(
-            text = "我的听歌排行",
-            style = MaterialTheme.typography.headlineSmall,
-            color = KcpTheme.colors.textPrimary,
-            fontWeight = FontWeight.SemiBold,
-        )
+    if (isPhone) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+            ) {
+                KcpRaisedBackButton(
+                    onClick = onBack,
+                    contentDescription = "返回我的",
+                    modifier = Modifier.align(Alignment.CenterStart),
+                )
+                Text(
+                    text = "我的听歌排行",
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 56.dp),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = KcpTheme.colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = CompactPageVisualPolicy.PhoneHorizontalPadding, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                ListeningRankSegmentedPill(
+                    selectedPeriod = selectedPeriod,
+                    onPeriodSelected = onPeriodSelected,
+                    isPhone = true,
+                )
+            }
+        }
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .padding(horizontal = KcpSpacing.md),
+        ) {
+            Row(
+                modifier = Modifier.align(Alignment.CenterStart),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+            ) {
+                LibraryCircleAction(
+                    graphic = LibraryIconGraphic.Back,
+                    contentDescription = "返回我的",
+                    onClick = onBack,
+                )
+                Text(
+                    text = "我的听歌排行",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = KcpTheme.colors.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            Box(
+                modifier = Modifier.align(Alignment.Center),
+            ) {
+                ListeningRankSegmentedPill(
+                    selectedPeriod = selectedPeriod,
+                    onPeriodSelected = onPeriodSelected,
+                    isPhone = false,
+                )
+            }
+        }
     }
+}
+
+@Composable
+private fun ListeningRankSegmentedPill(
+    selectedPeriod: ListeningRankPeriod,
+    onPeriodSelected: (ListeningRankPeriod) -> Unit,
+    @Suppress("UNUSED_PARAMETER") isPhone: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    PadLibrarySegmentedControl(
+        items = ListeningRankPeriod.entries,
+        selected = selectedPeriod,
+        label = ListeningRankPeriod::label,
+        onSelected = onPeriodSelected,
+        modifier = modifier,
+        raisedMaterial = true,
+    )
 }
 
 @Composable
@@ -217,8 +336,10 @@ private fun ListeningRankContent(
     onProviderNativeSongInformation: (SongInformation) -> Unit,
     onVideoClick: (String) -> Unit,
     onRemoteVideoClick: ((SongRowMvTarget) -> Unit)?,
+    isPhone: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val showPadSongTableHeader = !isPhone
     val providerPeriod = selectedPeriod.toProviderPeriod()
     val entries = state.entriesFor(providerPeriod)
     val providerTruthLookups = remember(entries) {
@@ -284,34 +405,47 @@ private fun ListeningRankContent(
     notice?.let { LocalNoticeSurface(it, onDismiss = { notice = null }) }
     LazyColumn(
         modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(bottom = KcpSpacing.xs),
+        contentPadding = PaddingValues(
+            start = if (isPhone) 12.dp else 16.dp,
+            end = if (isPhone) 12.dp else 16.dp,
+            top = if (isPhone) 2.dp else 0.dp,
+            bottom = miniPlayerScrollClearance(CompactPageVisualPolicy.PhoneBottomContentInset),
+        ),
     ) {
         item("listening-rank-summary") {
-            LibrarySegmentedControl(
-                items = ListeningRankPeriod.entries,
-                selectedItem = selectedPeriod,
-                label = ListeningRankPeriod::label,
-                onItemSelected = onPeriodSelected,
-                modifier = Modifier.width(320.dp),
+            ListeningRankSummaryBar(
+                entryCount = entries.size,
+                accountPlayTotal = accountPlayTotal,
+                dataDate = dataDate,
+                isPhone = isPhone,
             )
-            Spacer(modifier = Modifier.height(KcpSpacing.md))
-            ListeningRankSummaryCard(selectedPeriod, entries.size, accountPlayTotal, dataDate)
-            Spacer(modifier = Modifier.height(KcpSpacing.md))
         }
         when (state) {
             is ListeningRankState.Loading -> if (state.period == providerPeriod) {
                 item("listening-rank-loading") {
-                    Text("正在加载听歌排行…", color = KcpTheme.colors.textSecondary)
+                    Text(
+                        "正在加载听歌排行…",
+                        modifier = Modifier.padding(horizontal = if (isPhone) 4.dp else KcpSpacing.md, vertical = KcpSpacing.sm),
+                        color = KcpTheme.colors.textSecondary,
+                    )
                 }
             }
             is ListeningRankState.Error -> if (state.period == providerPeriod) {
                 item("listening-rank-error") {
-                    Text("听歌排行暂时无法加载，请稍后重试。", color = KcpTheme.colors.textSecondary)
+                    Text(
+                        "听歌排行暂时无法加载，请稍后重试。",
+                        modifier = Modifier.padding(horizontal = if (isPhone) 4.dp else KcpSpacing.md, vertical = KcpSpacing.sm),
+                        color = KcpTheme.colors.textSecondary,
+                    )
                 }
             }
             is ListeningRankState.Empty -> if (state.period == providerPeriod) {
                 item("listening-rank-empty") {
-                    Text("暂无听歌排行记录", color = KcpTheme.colors.textSecondary)
+                    Text(
+                        "暂无听歌排行记录",
+                        modifier = Modifier.padding(horizontal = if (isPhone) 4.dp else KcpSpacing.md, vertical = KcpSpacing.sm),
+                        color = KcpTheme.colors.textSecondary,
+                    )
                 }
             }
             ListeningRankState.LoginRequired,
@@ -319,18 +453,13 @@ private fun ListeningRankContent(
             is ListeningRankState.Content,
             -> Unit
         }
-        if (entries.isNotEmpty() && providerTruthState.loading) {
-            item("listening-rank-provider-metadata-loading") {
-                Text(
-                    "正在加载歌曲详情…",
-                    modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
-                    color = KcpTheme.colors.textSecondary,
-                )
-            }
-        } else if (entries.isNotEmpty()) {
-        stickyHeader("listening-rank-columns") {
-            Box(Modifier.fillMaxWidth().background(KcpTheme.colors.background)) {
-                CanonicalCollectionSongTableHeader()
+        if (entries.isNotEmpty()) {
+        // Display verified ranking rows before optional metadata.
+        if (showPadSongTableHeader) {
+            stickyHeader("listening-rank-columns") {
+                Box(Modifier.fillMaxWidth().background(Color(0xFFF8FCFF))) {
+                    com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
+                }
             }
         }
         itemsIndexed(entries, key = { _, entry -> entry.providerListeningRankStableKey() }) { index, entry ->
@@ -339,10 +468,21 @@ private fun ListeningRankContent(
                         val playbackEntry = queue[index]
                         val providerTruth = providerTruthState.rows[entry.providerListeningRankStableKey()]
                         LibrarySongRow(
+                            presentation = if (isPhone) {
+                                LibrarySongRowPresentation.PhoneCompact
+                            } else {
+                                LibrarySongRowPresentation.PadTable
+                            },
                             rowNumber = entry.ordinal,
                             title = metadataTitleLabel(entry.title),
                             isCurrentSong = current,
                             isPlaying = current && playerState.isPlaying,
+                            compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                                artist = metadataArtistLabel(entry.artist),
+                                highestKnownQuality = providerTruth?.highestKnownQuality ?: entry.quality,
+                                vipLabel = if (providerTruth?.playbackAccess == PlaybackAccess.VipRequired) "VIP" else null,
+                                durationLabel = formatLibraryDuration(entry.durationMs),
+                            ),
                             onRowPlayback = {
                                 dispatchListeningRankRowPlayback(
                                     entry = entry,
@@ -380,7 +520,13 @@ private fun ListeningRankContent(
                                     )
                                 }
                             },
-                            artwork = { ListeningRankArtwork(entry.providerListeningRankStableKey(), entry.artworkUrl) },
+                            artwork = {
+                                ListeningRankArtwork(
+                                    identity = entry.providerListeningRankStableKey(),
+                                    artworkUrl = entry.artworkUrl,
+                                    size = if (isPhone) 48.dp else 40.dp,
+                                )
+                            },
                             onMv = providerTruth?.mvTarget
                                 ?.takeIf { it.video != null && onRemoteVideoClick != null }
                                 ?.let { target -> { onRemoteVideoClick?.invoke(target) } },
@@ -436,52 +582,57 @@ internal fun listeningRankSongActionRequest(
 ).copy(playbackEntry = playbackEntry)
 
 @Composable
+private fun ListeningRankSummaryBar(
+    entryCount: Int,
+    accountPlayTotal: Long?,
+    dataDate: String?,
+    isPhone: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(
+                horizontal = if (isPhone) 4.dp else KcpSpacing.md,
+                vertical = if (isPhone) 6.dp else KcpSpacing.sm,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        val summaryText = buildString {
+            append("${entryCount} 首不同歌曲")
+            when {
+                accountPlayTotal != null -> append(" · 累计 ${accountPlayTotal} 次播放")
+                !dataDate.isNullOrBlank() -> append(" · 数据日期 $dataDate")
+                entryCount > 0 -> append(" · 账号排行数据")
+                else -> append(" · 暂无统计")
+            }
+        }
+        Text(
+            text = summaryText,
+            style = if (isPhone) {
+                MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp)
+            } else {
+                MaterialTheme.typography.bodyMedium
+            },
+            color = KcpTheme.colors.textSecondary,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
 private fun ListeningRankSummaryCard(
     period: ListeningRankPeriod,
     entryCount: Int,
     accountPlayTotal: Long?,
     dataDate: String?,
 ) {
-    KcpGlassSurface(
-        level = GlassLevel.Level1,
-        shape = RoundedCornerShape(KcpRadii.xl),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = KcpSpacing.xl, vertical = KcpSpacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xl),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = period.label,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = KcpTheme.colors.textPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "账号关联的听歌统计",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = KcpTheme.colors.textSecondary,
-                )
-            }
-            Text(
-                text = "${entryCount}首不同歌曲",
-                style = MaterialTheme.typography.titleMedium,
-                color = KcpTheme.colors.textPrimary,
-            )
-            Text(
-                text = when {
-                    accountPlayTotal != null -> "累计 ${accountPlayTotal} 次播放"
-                    !dataDate.isNullOrBlank() -> "数据日期 · $dataDate"
-                    entryCount > 0 -> "账号排行数据"
-                    else -> "暂无统计"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = KcpTheme.colors.textSecondary,
-            )
-        }
-    }
+    ListeningRankSummaryBar(
+        entryCount = entryCount,
+        accountPlayTotal = accountPlayTotal,
+        dataDate = dataDate,
+    )
 }
 
 internal fun listeningRankArtworkModel(artworkUrl: String?, loadFailed: Boolean = false): String? {
@@ -491,7 +642,11 @@ internal fun listeningRankArtworkModel(artworkUrl: String?, loadFailed: Boolean 
 }
 
 @Composable
-private fun ListeningRankArtwork(identity: String, artworkUrl: String?) {
+private fun ListeningRankArtwork(
+    identity: String,
+    artworkUrl: String?,
+    size: Dp = 40.dp,
+) {
     var artworkLoadFailed by remember(artworkUrl) { mutableStateOf(false) }
     val artworkModel = listeningRankArtworkModel(artworkUrl, artworkLoadFailed)
     if (artworkModel != null) {
@@ -499,18 +654,21 @@ private fun ListeningRankArtwork(identity: String, artworkUrl: String?) {
             model = artworkModel,
             contentDescription = null,
             modifier = Modifier
-                .size(40.dp)
+                .size(size)
                 .clip(RoundedCornerShape(KcpRadii.sm)),
             contentScale = ContentScale.Crop,
             onError = { artworkLoadFailed = true },
         )
     } else {
-        ListeningRankFallbackArtwork(identity)
+        ListeningRankFallbackArtwork(identity, size = size)
     }
 }
 
 @Composable
-private fun ListeningRankFallbackArtwork(identity: String) {
+private fun ListeningRankFallbackArtwork(
+    identity: String,
+    size: Dp = 40.dp,
+) {
     val seed = identity.hashCode() and Int.MAX_VALUE
     val palettes = listOf(
         listOf(Color(0xFF7E9FC1), Color(0xFFD6E8EF)),
@@ -520,19 +678,19 @@ private fun ListeningRankFallbackArtwork(identity: String) {
     )
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(size)
             .background(Brush.linearGradient(palettes[seed % palettes.size]), RoundedCornerShape(KcpRadii.sm)),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawCircle(
                 color = Color.White.copy(alpha = .58f),
-                radius = size.minDimension * .18f,
-                center = Offset(size.width * .68f, size.height * .34f),
+                radius = this.size.minDimension * .18f,
+                center = Offset(this.size.width * .68f, this.size.height * .34f),
             )
             drawCircle(
                 color = Color.White.copy(alpha = .34f),
-                radius = size.minDimension * .28f,
-                center = Offset(size.width * .30f, size.height * .78f),
+                radius = this.size.minDimension * .28f,
+                center = Offset(this.size.width * .30f, this.size.height * .78f),
             )
         }
     }

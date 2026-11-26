@@ -10,6 +10,7 @@ internal enum class KugouEndpointFamily {
     SEARCH_VIDEOS,
     SEARCH_ALBUMS,
     SEARCH_PUBLIC_PLAYLISTS,
+    SEARCH_ARTISTS,
     PLAYBACK_SOURCE,
     ACCOUNT_MEMBERSHIP,
     ACCOUNT_WRITE,
@@ -172,6 +173,24 @@ internal object KugouRequestProfiles {
         backend = KugouBackend.LITE,
         endpointFamily = KugouEndpointFamily.SEARCH_PUBLIC_PLAYLISTS,
         contractRevision = "accepted-lite-search-public-playlists-3116-11440-r1",
+        appId = "3116",
+        clientVersion = "11440",
+        signingProfile = KugouSigningProfile.LITE_ANDROID,
+    )
+
+    val STANDARD_SEARCH_ARTISTS_1005_20489 = profile(
+        backend = KugouBackend.STANDARD,
+        endpointFamily = KugouEndpointFamily.SEARCH_ARTISTS,
+        contractRevision = "standard-search-artists-1005-20489-r1",
+        appId = "1005",
+        clientVersion = "20489",
+        signingProfile = KugouSigningProfile.STANDARD_ANDROID,
+    )
+
+    val LITE_SEARCH_ARTISTS_3116_11440 = profile(
+        backend = KugouBackend.LITE,
+        endpointFamily = KugouEndpointFamily.SEARCH_ARTISTS,
+        contractRevision = "lite-search-artists-3116-11440-r1",
         appId = "3116",
         clientVersion = "11440",
         signingProfile = KugouSigningProfile.LITE_ANDROID,

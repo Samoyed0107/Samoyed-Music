@@ -110,6 +110,10 @@ class Media3PlaybackController private constructor(
         stateProvider = { state },
         surface = commandSurface,
         onRejected = ::onCommandRejected,
+        shouldPauseOnToggle = {
+            state.isPlaying || (state.currentOccurrence?.requiresRemoteSourceResolution() == true &&
+                mediaController?.let { it.playWhenReady && it.playbackState == Player.STATE_BUFFERING } == true)
+        },
     )
 
     init {

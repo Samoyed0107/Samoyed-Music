@@ -96,6 +96,25 @@ class StandardMvPrivilegeClientTest {
         assertEquals(0, calls)
     }
 
+    @Test fun sourceAlreadyAcceptsPlaceholderWithCurrentStandardSession() = runTest {
+        // Isolate the source policy from the separate login/restore registration contract.
+        val runtime = runtime(this, dfid = "-", registrationPolicy = AuthDeviceRegistrationPolicy { use, credential ->
+            use == AuthDeviceRegistrationUse.RestoreValidation && credential != null
+        }) { AuthenticatedResponse(200, grant) }
+        advanceUntilIdle()
+        assertNotNull(runtime.authenticatedRequestContext)
+        var captured: okhttp3.Request? = null
+        val source = StandardMvSessionSourceRepository(runtime) {
+            captured = it
+            RemoteDataResult.Success(KugouHttpResponse(200, sourceBody()))
+        }
+        assertTrue(source.resolve(sourceRendition()) is VideoSourceResolutionResult.Success)
+        assertEquals("-", captured!!.url.queryParameter("dfid"))
+        assertEquals("42", captured!!.url.queryParameter("userid"))
+        assertEquals("GET", captured!!.method)
+        assertEquals("/v2/interface/index", captured!!.url.encodedPath)
+    }
+
     @Test fun generationReplacementDuringSourceResponseRejectsSource() = runTest {
         val runtime = runtime(this) { AuthenticatedResponse(200, grant) }
         advanceUntilIdle()
@@ -173,7 +192,12 @@ class StandardMvPrivilegeClientTest {
         assertEquals(0, calls)
     }
 
-    private fun runtime(scope: CoroutineScope, execute: suspend (AuthenticatedRequest) -> AuthenticatedResponse): ProductionAuthRuntime {
+    private fun runtime(
+        scope: CoroutineScope,
+        dfid: String? = "dfid",
+        registrationPolicy: AuthDeviceRegistrationPolicy = AuthDeviceRegistrationPolicy.RequireProviderRegistration,
+        execute: suspend (AuthenticatedRequest) -> AuthenticatedResponse,
+    ): ProductionAuthRuntime {
         val credential = AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "42"), "synthetic-token", credentialVersion = 1)
         val credentials = object : AccountCredentialStore {
             var value: AccountCredentialEnvelope? = credential
@@ -182,7 +206,7 @@ class StandardMvPrivilegeClientTest {
             override fun clear() { value = null }
         }
         val device = object : InstallDeviceIdentityStore {
-            var value = InstallDeviceIdentity("install", "seed", "mid", "uuid", "device", "dfid")
+            var value = InstallDeviceIdentity("install", "seed", "mid", "uuid", "device", dfid)
             override fun load() = value
             override fun replace(identity: InstallDeviceIdentity) { value = identity }
         }
@@ -198,7 +222,7 @@ class StandardMvPrivilegeClientTest {
         }
         val controller = ProductionAuthController(
             InstallDeviceIdentityOwner(device, InstallDeviceIdentityFactory()), credentials, gateway,
-            gateway, SessionGenerationAuthority(),
+            gateway, SessionGenerationAuthority(), deviceRegistrationPolicy = registrationPolicy,
         )
         return ProductionAuthRuntime(controller, scope)
     }

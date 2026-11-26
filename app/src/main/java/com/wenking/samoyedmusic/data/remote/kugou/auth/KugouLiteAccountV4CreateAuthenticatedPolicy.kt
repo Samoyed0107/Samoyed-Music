@@ -26,14 +26,14 @@ import okio.BufferedSink
 internal fun productionLiteAccountCollectionWriteAuthenticatedPolicies(
     providerGate: LiteAccountCollectionWriteProviderGate = LiteAccountCollectionWriteProviderGate.PRODUCTION,
 ): Map<AuthenticatedRequestPurpose, KugouAuthenticatedRequestPolicy> =
-    mapOf(
-        LITE_V4_CREATE_OWNED_CONTRACT.purpose to
-            KugouLiteAccountV4CreateAuthenticatedPolicy(providerGate = providerGate),
-    ) + if (providerGate.debugBuild) {
-        productionLiteAccountCollectionDebugWriteAuthenticatedPolicies(providerGate)
+    (if (providerGate.accepts(LITE_V4_CREATE_OWNED_CONTRACT)) {
+        mapOf(
+            LITE_V4_CREATE_OWNED_CONTRACT.purpose to
+                KugouLiteAccountV4CreateAuthenticatedPolicy(providerGate = providerGate),
+        )
     } else {
         emptyMap()
-    }
+    }) + productionLiteAccountCollectionMutationAuthenticatedPolicies(providerGate)
 
 internal class KugouLiteAccountV4CreateAuthenticatedPolicy(
     private val providerGate: LiteAccountCollectionWriteProviderGate =
@@ -69,11 +69,7 @@ internal class KugouLiteAccountV4CreateAuthenticatedPolicy(
             logical.strictV4Int("list_create_userid") != 0 || logical.strictV4Int("list_create_listid") != 0
         ) rejectLiteV4Create("Lite V4 Create semantic values mismatch.")
 
-        val userId = credential.accountIdentity.nativeUserId.takeIf(LITE_V4_POSITIVE_ID::matches)?.toLongOrNull()
-            ?: rejectLiteV4Create("Lite V4 userid is invalid.")
-        if (credential.token.isBlank() || credential.token.any(Char::isISOControl)) rejectLiteV4Create("Lite V4 token invalid.")
-        val dfid = device.dfid?.takeIf { it.isNotBlank() && it != "-" } ?: rejectLiteV4Create("Lite V4 requires DFID.")
-        if (device.mid.isBlank() || device.uuid.isBlank()) rejectLiteV4Create("Lite V4 requires MID/UUID.")
+        val (userId, dfid) = validateLiteAccountWriteCredentialAndDevice(credential, device)
         val now = clockSeconds().also { if (it <= 0L) rejectLiteV4Create("Lite V4 clienttime invalid.") }
 
         val providerBody = JsonObject().apply {
@@ -141,8 +137,8 @@ internal fun validateLiteAccountWriteCredentialAndDevice(
         ?: throw UnacceptedAuthProviderWireException("Lite account write userid invalid.")
     if (credential.token.isBlank() || credential.token.any(Char::isISOControl))
         throw UnacceptedAuthProviderWireException("Lite account write token invalid.")
-    val dfid = device.dfid?.takeIf { it.isNotBlank() && it != "-" }
-        ?: throw UnacceptedAuthProviderWireException("Lite account write requires DFID.")
+    // Preserve the endpoint's signed DFID field without inventing a registered identity.
+    val dfid = device.dfid?.takeIf(String::isNotBlank) ?: "-"
     if (device.mid.isBlank() || device.uuid.isBlank())
         throw UnacceptedAuthProviderWireException("Lite account write requires MID/UUID.")
     return userId to dfid
@@ -192,7 +188,6 @@ internal const val LITE_ACCOUNT_WRITE_CONTENT_TYPE = "application/json;charset=u
 internal val LITE_ACCOUNT_WRITE_JSON = LITE_ACCOUNT_WRITE_CONTENT_TYPE.toMediaType()
 internal val LITE_ACCOUNT_WRITE_INTEGER = Regex("-?(?:0|[1-9][0-9]*)")
 internal val LITE_ACCOUNT_WRITE_POSITIVE_ID = Regex("[1-9][0-9]{0,18}")
-private val LITE_V4_POSITIVE_ID = LITE_ACCOUNT_WRITE_POSITIVE_ID
 private val LITE_V4_CREATE_LOGICAL_KEYS = setOf(
     "total_ver", "name", "type", "source", "list_create_userid", "list_create_listid",
 )

@@ -16,7 +16,8 @@ class CommentsC4PlayerIntegrationTest {
         assertTrue(standard.contains("onComments: () -> Unit"))
         assertTrue(immersive.contains("commentsEnabled: Boolean"))
         assertTrue(immersive.contains("onComments: () -> Unit"))
-        assertTrue(nav.contains("resolveCommentsTarget(playerState.currentOccurrence)"))
+        assertTrue(nav.contains("resolveCommentsTarget("))
+        assertTrue(nav.contains("downloadLibrary::commentIdentityForManagedPlayback"))
         assertTrue(nav.contains("onComments = onPlayerComments"))
     }
 

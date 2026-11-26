@@ -14,65 +14,88 @@ interface ValidatedNetworkMonitor {
 
 class AndroidValidatedNetworkMonitor(
     context: Context,
+    private val includeValidatedHandoffs: Boolean = false,
 ) : ValidatedNetworkMonitor {
-    private val connectivityManager = context.getSystemService(ConnectivityManager::class.java)
-    private val lock = Any()
-    private val validatedNetworks = linkedSetOf<Network>()
-    private var callback: ConnectivityManager.NetworkCallback? = null
+    private val observation = sharedObservation(context.applicationContext)
 
-    override fun start(onValidatedRegain: () -> Unit) {
-        val networkCallback = synchronized(lock) {
-            if (callback != null) return
-            connectivityManager.activeNetwork?.let { active ->
-                if (isValidated(connectivityManager.getNetworkCapabilities(active))) {
-                    validatedNetworks += active
-                }
-            }
-            object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) {
-                    updateNetwork(network, connectivityManager.getNetworkCapabilities(network), onValidatedRegain)
-                }
+    override fun start(onValidatedRegain: () -> Unit) = observation.start(this, onValidatedRegain)
 
-                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                    updateNetwork(network, capabilities, onValidatedRegain)
-                }
+    override fun stop() = observation.stop(this)
 
-                override fun onLost(network: Network) {
-                    synchronized(lock) { validatedNetworks.remove(network) }
-                }
-            }.also { callback = it }
-        }
-        connectivityManager.registerDefaultNetworkCallback(networkCallback)
-    }
+    internal fun hasValidatedNetwork(): Boolean = observation.hasValidatedNetwork()
 
-    override fun stop() {
-        val registered = synchronized(lock) {
-            callback?.also {
-                callback = null
-                validatedNetworks.clear()
-            }
-        } ?: return
-        connectivityManager.unregisterNetworkCallback(registered)
-    }
-
-    private fun updateNetwork(
-        network: Network,
-        capabilities: NetworkCapabilities?,
-        onValidatedRegain: () -> Unit,
+    private class DefaultNetworkObservation(
+        private val connectivityManager: ConnectivityManager,
     ) {
-        val regained = synchronized(lock) {
-            val hadValidatedNetwork = validatedNetworks.isNotEmpty()
-            if (isValidated(capabilities)) {
-                validatedNetworks += network
-            } else {
-                validatedNetworks -= network
-            }
-            !hadValidatedNetwork && validatedNetworks.isNotEmpty()
+        private val lock = Any()
+        private val subscribers = linkedMapOf<AndroidValidatedNetworkMonitor, () -> Unit>()
+        private var defaultNetwork: Network? = null
+        private var validatedNetwork: Network? = null
+        private var callback: ConnectivityManager.NetworkCallback? = null
+
+        fun hasValidatedNetwork(): Boolean = synchronized(lock) {
+            validatedNetwork != null && validatedNetwork == defaultNetwork
         }
-        if (regained) onValidatedRegain()
+
+        fun start(owner: AndroidValidatedNetworkMonitor, onValidatedRegain: () -> Unit) {
+            synchronized(lock) {
+                if (subscribers.putIfAbsent(owner, onValidatedRegain) != null || callback != null) return
+                defaultNetwork = connectivityManager.activeNetwork
+                validatedNetwork = defaultNetwork?.takeIf {
+                    isValidated(connectivityManager.getNetworkCapabilities(it))
+                }
+                val registered = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        synchronized(lock) {
+                            if (callback === this) defaultNetwork = network
+                        }
+                    }
+
+                    override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                        val listeners = synchronized(lock) {
+                            if (callback !== this || network != defaultNetwork) return
+                            val previous = validatedNetwork
+                            validatedNetwork = network.takeIf { isValidated(capabilities) }
+                            if (validatedNetwork == null || validatedNetwork == previous) return
+                            subscribers.filterKeys { previous == null || it.includeValidatedHandoffs }.values.toList()
+                        }
+                        listeners.forEach { it() }
+                    }
+
+                    override fun onLost(network: Network) {
+                        synchronized(lock) {
+                            if (callback !== this || network != defaultNetwork) return
+                            defaultNetwork = null
+                            validatedNetwork = null
+                        }
+                    }
+                }
+                callback = registered
+                connectivityManager.registerDefaultNetworkCallback(registered)
+            }
+        }
+
+        fun stop(owner: AndroidValidatedNetworkMonitor) {
+            synchronized(lock) {
+                subscribers.remove(owner)
+                if (subscribers.isNotEmpty()) return
+                val registered = callback ?: return
+                callback = null
+                defaultNetwork = null
+                validatedNetwork = null
+                connectivityManager.unregisterNetworkCallback(registered)
+            }
+        }
     }
 
     internal companion object {
+        private var shared: DefaultNetworkObservation? = null
+
+        @Synchronized
+        private fun sharedObservation(context: Context): DefaultNetworkObservation =
+            shared ?: DefaultNetworkObservation(context.getSystemService(ConnectivityManager::class.java))
+                .also { shared = it }
+
         fun isValidated(capabilities: NetworkCapabilities?): Boolean =
             capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true &&
                 capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)

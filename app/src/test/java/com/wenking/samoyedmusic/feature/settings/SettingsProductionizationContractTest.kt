@@ -21,7 +21,8 @@ class SettingsProductionizationContractTest {
         SettingsControl.DesktopLyricsFont,
         SettingsControl.DesktopLyricsSize,
         SettingsControl.MessageCenter,
-        SettingsControl.ProjectSource,
+        SettingsControl.ShowProfileBackground,
+        SettingsControl.VersionInformation,
     )
 
     @Test
@@ -32,7 +33,16 @@ class SettingsProductionizationContractTest {
                 is SettingsPanelContent.Deferred -> emptyList()
             }
         }
-        assertEquals(SettingsControl.entries.toSet(), visibleRows.map { it.control }.toSet())
+        assertEquals(
+            SettingsControl.entries.toSet() - setOf(
+                SettingsControl.PrivacySettings,
+                SettingsControl.PermissionExplanation,
+                SettingsControl.PersonalInformationCollection,
+                SettingsControl.ThirdPartySdkSharing,
+                SettingsControl.SimplifiedPrivacy,
+            ),
+            visibleRows.map { it.control }.toSet(),
+        )
 
         passiveControls.forEach { control ->
             val row = visibleRows.single { it.control == control }

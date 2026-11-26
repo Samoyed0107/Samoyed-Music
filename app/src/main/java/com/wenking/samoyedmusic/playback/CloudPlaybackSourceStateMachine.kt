@@ -2,10 +2,13 @@ package com.wenking.samoyedmusic.playback
 
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 internal sealed interface CloudPlaybackSourceFailure {
@@ -53,6 +56,18 @@ internal class CloudPlaybackSourceStateMachine(
     private val generations = mutableMapOf<PlaybackQueueEntryId, Long>()
     private var job: Job? = null
     private var observer: (() -> Unit)? = null
+    private var playWhenReady = false
+    private var retryFailure: CloudPlaybackSourceFailure? = null
+
+    fun onPlaybackIntentChanged(playWhenReady: Boolean) {
+        this.playWhenReady = playWhenReady
+        val failure = retryFailure ?: return
+        if (!playWhenReady) {
+            invalidate()
+            state = CloudPlaybackSourceState.Failed(failure)
+            observer?.invoke()
+        }
+    }
 
     fun setStateObserver(observer: (() -> Unit)?) { this.observer = observer }
     fun stateFor(id: PlaybackQueueEntryId): CloudPlaybackSourceState? = state.takeIf { id == current }
@@ -122,7 +137,11 @@ internal class CloudPlaybackSourceStateMachine(
         }
         onAuthChanged()
         if (state == CloudPlaybackSourceState.Unresolved) startResolution()
-        if (changed) observer?.invoke()
+        if (changed) {
+            CloudABTrace.emit("CURRENT_CHANGED", current, state = state?.javaClass?.simpleName,
+                backend = selectedSource()?.membershipId?.sessionNamespace?.backend?.name)
+            observer?.invoke()
+        }
     }
 
     fun onAuthChanged() {
@@ -138,9 +157,13 @@ internal class CloudPlaybackSourceStateMachine(
     }
 
     fun onReselected(id: PlaybackQueueEntryId): Boolean = id == current && onPlayRequested()
-    fun onPlayRequested(): Boolean = when (state) {
-        CloudPlaybackSourceState.Unresolved, is CloudPlaybackSourceState.Failed -> startResolution()
-        else -> false
+    fun onPlayRequested(): Boolean {
+        CloudABTrace.emit("MANUAL_PLAY", current, attempt = attemptId, state = state?.javaClass?.simpleName,
+            backend = selectedSource()?.membershipId?.sessionNamespace?.backend?.name)
+        return when (state) {
+            CloudPlaybackSourceState.Unresolved, is CloudPlaybackSourceState.Failed -> startResolution()
+            else -> false
+        }
     }
 
     fun onMediaSourceFailure(id: PlaybackQueueEntryId, expectedAttemptId: Long): Boolean {
@@ -148,6 +171,8 @@ internal class CloudPlaybackSourceStateMachine(
         job?.cancel()
         job = null
         state = CloudPlaybackSourceState.Failed(CloudPlaybackSourceFailure.MediaSourceFailed)
+        CloudABTrace.emit("MEDIA_SOURCE_FAILED", id, attempt = attemptId,
+            state = "MediaSourceFailed", backend = selectedSource()?.membershipId?.sessionNamespace?.backend?.name)
         observer?.invoke()
         return true
     }
@@ -159,7 +184,10 @@ internal class CloudPlaybackSourceStateMachine(
         boundContext = context
         val attempt = ++attemptId
         generations[id] = attempt
+        CloudABTrace.emit("RESOLVE_START", id, attempt = attempt, generation = attempt,
+            backend = source.membershipId.sessionNamespace.backend.name)
         job?.cancel()
+        retryFailure = null
         if (
             context == null ||
             context.accountIdentity != source.membershipId.accountIdentity ||
@@ -167,20 +195,60 @@ internal class CloudPlaybackSourceStateMachine(
             context.sessionGeneration.namespace != source.membershipId.sessionNamespace
         ) {
             state = CloudPlaybackSourceState.Failed(CloudPlaybackSourceFailure.AuthRequired)
+            CloudABTrace.emit("RESOLVE_REJECTED", id, attempt = attempt, state = "AuthRequired",
+                backend = source.membershipId.sessionNamespace.backend.name)
             observer?.invoke()
             return true
         }
         state = CloudPlaybackSourceState.Resolving(attempt)
         observer?.invoke()
         val nextJob = scope.launch(start = CoroutineStart.LAZY) {
-            val result = try {
+            val startedMs = System.nanoTime() / 1_000_000L
+            suspend fun resolve(): CloudPlaybackSourceResult = try {
                 repository.resolve(context, source)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                CloudPlaybackSourceResult.Failure(CloudPlaybackSourceFailure.Network)
+            } catch (error: Exception) {
+                CloudPlaybackSourceResult.Failure(when {
+                    source.membershipId.sessionNamespace != KugouSessionNamespace.LITE -> CloudPlaybackSourceFailure.Network
+                    error is java.net.SocketTimeoutException -> CloudPlaybackSourceFailure.Timeout
+                    error is java.io.IOException -> CloudPlaybackSourceFailure.Network
+                    else -> CloudPlaybackSourceFailure.InvalidResponse
+                })
             }
-            if (current != id || attemptId != attempt || selectedSource() != source) return@launch
+            var result = resolve()
+            coroutineContext.ensureActive()
+            val failure = (result as? CloudPlaybackSourceResult.Failure)?.failure
+            // One logical retry only, after the transport's connection recovery is exhausted.
+            // Keep the unresolved Deferred generation: no URL has been delivered yet.
+            if (source.membershipId.sessionNamespace == KugouSessionNamespace.LITE &&
+                queue[id]?.requiresPrivateMusicCloudResolution() == true &&
+                playWhenReady &&
+                (failure == CloudPlaybackSourceFailure.Network || failure == CloudPlaybackSourceFailure.Timeout) &&
+                current == id && attemptId == attempt && selectedSource() == source &&
+                sameAuthority(contextForSource(source), context)
+            ) {
+                retryFailure = failure
+                CloudABTrace.emit("RESOLVE_RETRY", id, attempt = attempt, generation = attempt,
+                    state = failure.javaClass.simpleName, backend = "LITE")
+                delay(500L)
+                coroutineContext.ensureActive()
+                if (current != id || attemptId != attempt || selectedSource() != source) return@launch
+                result = if (!sameAuthority(contextForSource(source), context)) {
+                    CloudPlaybackSourceResult.Failure(CloudPlaybackSourceFailure.StaleSession)
+                } else if (!playWhenReady) {
+                    CloudPlaybackSourceResult.Failure(failure)
+                } else {
+                    resolve()
+                }
+                coroutineContext.ensureActive()
+            }
+            if (current != id || attemptId != attempt || selectedSource() != source) {
+                CloudABTrace.emit("RESOLVE_STALE_DROP", id, attempt = attempt,
+                    elapsedMs = System.nanoTime() / 1_000_000L - startedMs)
+                return@launch
+            }
+            retryFailure = null
             if (!sameAuthority(contextForSource(source), context)) {
                 state = CloudPlaybackSourceState.Failed(CloudPlaybackSourceFailure.StaleSession)
             } else {
@@ -192,6 +260,13 @@ internal class CloudPlaybackSourceStateMachine(
                     )
                 }
             }
+            CloudABTrace.emit("RESOLVE_RESULT", id, attempt = attempt,
+                generation = generations[id], state = when (val finalState = state) {
+                    is CloudPlaybackSourceState.Failed -> finalState.failure.javaClass.simpleName
+                    is CloudPlaybackSourceState.Resolved -> "Resolved"
+                    else -> finalState?.javaClass?.simpleName
+                }, backend = source.membershipId.sessionNamespace.backend.name,
+                elapsedMs = System.nanoTime() / 1_000_000L - startedMs)
             observer?.invoke()
         }
         job = nextJob
@@ -212,6 +287,7 @@ internal class CloudPlaybackSourceStateMachine(
         ++attemptId
         job?.cancel()
         job = null
+        retryFailure = null
         state = null
     }
 

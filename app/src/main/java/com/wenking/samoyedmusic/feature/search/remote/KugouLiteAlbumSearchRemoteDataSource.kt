@@ -20,6 +20,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpClient
 import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpResponse
 import com.wenking.samoyedmusic.data.remote.kugou.KugouLiteAlbumSearchRequestFactory
 import com.wenking.samoyedmusic.data.remote.kugou.newKugouLiteAlbumSearchHttpClient
+import com.wenking.samoyedmusic.data.remote.kugou.normalizeKugouImageUrl
 import com.wenking.samoyedmusic.feature.search.SearchAlbumRepository
 import com.wenking.samoyedmusic.feature.search.SearchAlbumResult
 import com.wenking.samoyedmusic.feature.search.SearchAlbumResults
@@ -185,7 +186,7 @@ internal class KugouLiteAlbumSearchResponseParser {
             }
             val singerId = row.optionalProviderIdAllowZero("singerid")
                 ?: if (row.hasNonNull("singerid")) return invalid() else null
-            val image = row.optionalExactText("img") ?: if (row.hasNonNull("img")) return invalid() else null
+            val image = row.get("img")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
             val publishTime = row.optionalExactText("publish_time")
                 ?: if (row.hasNonNull("publish_time")) return invalid() else null
             val songCount = row.optionalExactInt("songcount")
@@ -416,7 +417,7 @@ private fun classifyLiteAlbumRejection(body: String): LiteAlbumRejection {
         ) {
             return problem("$path.singer", "optional string; blank means absent", singerValue, "display_text")
         }
-        for (key in listOf("img", "publish_time")) {
+        for (key in listOf("publish_time")) {
             if (row.hasNonNull(key) && row.optionalExactText(key) == null)
                 return problem("$path.$key", "optional nonempty string", row.get(key), "display_text")
         }
@@ -510,15 +511,13 @@ private fun JsonObject.hasNonNull(name: String): Boolean = has(name) && !get(nam
 
 internal fun safeLiteAlbumArtwork(raw: String?): String? {
     val source = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
-    if (
-        !source.startsWith("https://", ignoreCase = true) ||
-        source.any(Char::isWhitespace) ||
-        '{' in source ||
-        '}' in source
+    if ((!source.startsWith("https://", ignoreCase = true) && !source.startsWith("http://", ignoreCase = true)) ||
+        source.any { it.isWhitespace() || it.isISOControl() || it == '\\' } ||
+        '{' in source || '}' in source || Regex("(?i)%7b|%7d").containsMatchIn(source)
     ) return null
     val url = source.toHttpUrlOrNull() ?: return null
-    if (!url.isHttps || url.host.isBlank() || url.username.isNotEmpty() || url.password.isNotEmpty()) return null
-    return url.toString()
+    if (!url.isHttps && !(url.scheme == "http" && url.host == "imge.kugou.com" && url.port == 80)) return null
+    return normalizeKugouImageUrl(source)
 }
 
 private fun <T> invalid(): RemoteDataResult<T> =

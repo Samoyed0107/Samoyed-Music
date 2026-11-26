@@ -71,7 +71,8 @@ class ProductionLoginUiStateTest {
         ).forEach { prohibited -> assertFalse(screen.contains(prohibited)) }
         assertTrue(screen.contains("LoginMode.Qr -> ProductionQrLoginContent"))
         assertTrue(screen.contains("LoginMode.Phone -> ProductionPhoneLoginContent"))
-        assertTrue(screen.contains("candidate == LoginMode.Qr || phoneLoginEnabled"))
+        assertTrue(screen.contains("selected == LoginMode.Qr || owner.phoneLoginEnabled"))
+        assertTrue(screen.contains("PadLibrarySegmentedControl("))
         assertTrue(screen.contains("onRequestCode = { scope.launch { owner.sendSmsCode() } }"))
         assertTrue(screen.contains("onLogin = { scope.launch { owner.submitSmsLogin() } }"))
     }
@@ -83,11 +84,11 @@ class ProductionLoginUiStateTest {
         assertTrue(screen.contains("BoxWithConstraints("))
         assertTrue(screen.contains(".imePadding()"))
         assertTrue(screen.contains(".verticalScroll(loginScrollState)"))
-        assertTrue(screen.contains(".heightIn(min = maxHeight)"))
+        assertTrue(screen.contains(".align(Alignment.TopCenter)"))
         assertTrue(screen.contains("BringIntoViewRequester()"))
         assertTrue(screen.contains(".bringIntoViewRequester(phoneBringIntoViewRequester)"))
         assertTrue(screen.contains(".bringIntoViewRequester(codeBringIntoViewRequester)"))
-        assertTrue(screen.contains(".onFocusChanged { focusState ->"))
+        assertTrue(screen.contains(".onFocusChanged { focused ->"))
         assertTrue(screen.contains("phoneBringIntoViewRequester.bringIntoView()"))
         assertTrue(screen.contains("codeBringIntoViewRequester.bringIntoView()"))
         assertFalse(screen.contains(".requestFocus()"))

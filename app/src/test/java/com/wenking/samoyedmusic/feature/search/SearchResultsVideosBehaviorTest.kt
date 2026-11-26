@@ -30,7 +30,7 @@ class SearchResultsVideosBehaviorTest {
 
     @Test
     @Config(qualifiers = "w1200dp-h1600dp")
-    fun multipleResultsRenderAsIndependentFourThreeGridCardsWithRelationAuthorizedArtworkAndRealMetadata() {
+    fun multipleResultsRenderAsIndependentSixteenNineGridCardsWithRelationAuthorizedArtworkAndRealMetadata() {
         val resultA = result(
             id = "video-a",
             title = "西西里",
@@ -65,15 +65,15 @@ class SearchResultsVideosBehaviorTest {
             .fetchSemanticsNode()
             .boundsInRoot
 
-        assertEquals(4f / 3f, mediaA.width / mediaA.height, 0.03f)
-        assertEquals(4f / 3f, mediaB.width / mediaB.height, 0.03f)
+        assertEquals(16f / 9f, mediaA.width / mediaA.height, 0.03f)
+        assertEquals(16f / 9f, mediaB.width / mediaB.height, 0.03f)
         assertEquals(mediaA.top, mediaB.top, 2f)
         assertTrue("wide layout must place multiple cards in independent grid columns", mediaB.left > mediaA.left)
     }
 
     @Test
     @Config(qualifiers = "w600dp-h1600dp")
-    fun compactLayoutUsesTwoColumnsAndWrapsThirdCardWhileKeepingFourThreeMedia() {
+    fun compactLayoutUsesTwoColumnsAndWrapsThirdCardWhileKeepingSixteenNineMedia() {
         val resultA = result("compact-a", "紧凑 A", "歌手 A", 90_000L, null)
         val resultB = result("compact-b", "紧凑 B", "歌手 B", 120_000L, null)
         val resultC = result("compact-c", "紧凑 C", "歌手 C", 150_000L, null)
@@ -93,9 +93,9 @@ class SearchResultsVideosBehaviorTest {
             .fetchSemanticsNode()
             .boundsInRoot
 
-        assertEquals(4f / 3f, mediaA.width / mediaA.height, 0.03f)
-        assertEquals(4f / 3f, mediaB.width / mediaB.height, 0.03f)
-        assertEquals(4f / 3f, mediaC.width / mediaC.height, 0.03f)
+        assertEquals(16f / 9f, mediaA.width / mediaA.height, 0.03f)
+        assertEquals(16f / 9f, mediaB.width / mediaB.height, 0.03f)
+        assertEquals(16f / 9f, mediaC.width / mediaC.height, 0.03f)
         assertEquals(mediaA.top, mediaB.top, 2f)
         assertTrue("compact layout must place the second card in a second column", mediaB.left > mediaA.left)
         assertTrue("compact two-column layout must wrap the third card to a later row", mediaC.top > mediaA.bottom)

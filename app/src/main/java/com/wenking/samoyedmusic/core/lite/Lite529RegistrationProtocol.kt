@@ -230,6 +230,7 @@ class Lite529RegistrationOwner @JvmOverloads constructor(
         }
         check(store.preparedBinding(prepared.attempt) ==
             LitePreparedBinding(prepared.pSha256, prepared.signature, prepared.bodySha256))
+        check(store.claimTransport(prepared.attempt)) { "Registration dispatch was not durably claimed" }
         dispatchClaimed = true
     }
 

@@ -139,7 +139,7 @@ class LiteAlbumDirectQueryCompositionR8Test {
             assertTrue(content.songPage.members.all { it.nativeAlbumAudioId > 0L })
 
             val actions = liteAlbumHeaderActions(onShare = {})
-            assertNull(actions.single { it.label == "播放全部" }.onClick)
+            assertTrue(actions.none { it.label == "播放全部" })
             assertNull(actions.single { it.label == "下载" }.onClick)
             assertNotNull(actions.single { it.label == "分享" }.onClick)
             assertNull(actions.single { it.label == "收藏" }.onClick)

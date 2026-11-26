@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.comments
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
@@ -101,6 +102,7 @@ class PlayerCommentsStateOwner(
     private val repository: CommentsRepository,
     private val scope: CoroutineScope,
     private val pageSize: Int = 20,
+    private val nowMillis: () -> Long = { System.currentTimeMillis() },
 ) {
     private val generation = AtomicLong(0L)
     private val replyGeneration = AtomicLong(0L)
@@ -109,6 +111,11 @@ class PlayerCommentsStateOwner(
     private var replyJob: Job? = null
     private var nextPage = 2
     private var nextReplyPage = 2
+    // Completed results belong to the current song/backend target and sort.
+    // A lazy pager must not exchange Hot/Latest data or re-read a completed sort on return.
+    private val completedBySort = mutableStateMapOf<CommentSortMode, PlayerCommentsState>()
+    private val nextPageBySort = mutableMapOf<CommentSortMode, Int>()
+    private val cacheExpiresAtBySort = mutableMapOf<CommentSortMode, Long>()
 
     var state: PlayerCommentsState by mutableStateOf(PlayerCommentsState.Unavailable)
         private set
@@ -121,6 +128,10 @@ class PlayerCommentsStateOwner(
         job?.cancel()
         replyJob?.cancel()
         target = next
+        completedBySort.clear()
+        nextPageBySort.clear()
+        cacheExpiresAtBySort.clear()
+        nextPage = 2
         generation.incrementAndGet()
         replyGeneration.incrementAndGet()
         repliesState = PlayerRepliesState.Closed
@@ -144,7 +155,35 @@ class PlayerCommentsStateOwner(
         }
         if (currentSort == sort && state !is PlayerCommentsState.Error) return
         closeReplies()
+        val cached = completedBySort[sort]
+        if (cached?.target == currentTarget &&
+            (cacheExpiresAtBySort[sort] ?: 0L) > nowMillis()
+        ) {
+            job?.cancel()
+            generation.incrementAndGet()
+            state = cached
+            nextPage = nextPageBySort[sort] ?: 2
+            return
+        }
         load(currentTarget, sort, page = 1, append = false)
+    }
+
+    fun stateForSort(sort: CommentSortMode): PlayerCommentsState {
+        val currentTarget = target ?: return PlayerCommentsState.Unavailable
+        val activeSort = when (val active = state) {
+            is PlayerCommentsState.Loading -> active.sort
+            is PlayerCommentsState.Content -> active.sort
+            is PlayerCommentsState.Empty -> active.sort
+            is PlayerCommentsState.Error -> active.sort
+            is PlayerCommentsState.Appending -> active.sort
+            is PlayerCommentsState.AppendError -> active.sort
+            PlayerCommentsState.Unavailable -> null
+        }
+        if (activeSort == sort && state.target == currentTarget) return state
+        return completedBySort[sort]?.takeIf {
+            it.target == currentTarget && (cacheExpiresAtBySort[sort] ?: 0L) > nowMillis()
+        }
+            ?: PlayerCommentsState.Loading(currentTarget, sort)
     }
 
     fun retry() {
@@ -215,9 +254,9 @@ class PlayerCommentsStateOwner(
         job?.cancel()
         val token = generation.incrementAndGet()
         val prior = when (val current = state) {
-            is PlayerCommentsState.Content -> current.page
-            is PlayerCommentsState.Appending -> current.current
-            is PlayerCommentsState.AppendError -> current.current
+            is PlayerCommentsState.Content -> current.page.takeIf { current.sort == sort }
+            is PlayerCommentsState.Appending -> current.current.takeIf { current.sort == sort }
+            is PlayerCommentsState.AppendError -> current.current.takeIf { current.sort == sort }
             else -> null
         }
         state = if (append && prior != null) {
@@ -245,6 +284,7 @@ class PlayerCommentsStateOwner(
                         return@launch
                     }
                     nextPage = page + 1
+                    nextPageBySort[sort] = nextPage
                     val merged = if (append && prior != null) {
                         result.value.copy(
                             comments = (prior.comments + result.value.comments).distinctBy(PlayerComment::key),
@@ -257,6 +297,11 @@ class PlayerCommentsStateOwner(
                     } else {
                         PlayerCommentsState.Content(targetSnapshot, sort, merged)
                     }
+                    completedBySort[sort] = state
+                    // An expired appended page must revalidate from page 1 before
+                    // continuing; honor the provider TTL rather than retaining it forever.
+                    val lifetimeSeconds = result.value.cacheTimeSeconds?.coerceIn(1, 300) ?: 30
+                    cacheExpiresAtBySort[sort] = nowMillis() + lifetimeSeconds * 1_000L
                 }
             }
         }

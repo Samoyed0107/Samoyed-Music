@@ -1,6 +1,5 @@
 package com.wenking.samoyedmusic.feature.account.auth
 
-import com.wenking.samoyedmusic.BuildConfig
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 
 internal enum class LiteAccountCollectionWriteOperation(
@@ -78,19 +77,18 @@ internal data class LiteAccountCollectionWriteAdmission(
 
 internal data class LiteAccountCollectionWriteProviderGate(
     val releaseAcceptedContracts: Set<LiteAccountCollectionWriteContract>,
-    val debugTestableContracts: Set<LiteAccountCollectionWriteContract> = releaseAcceptedContracts,
-    val debugBuild: Boolean = BuildConfig.DEBUG,
 ) {
     fun accepts(contract: LiteAccountCollectionWriteContract): Boolean =
-        contract in releaseAcceptedContracts || (debugBuild && contract in debugTestableContracts)
+        contract in releaseAcceptedContracts
 
     fun isReleaseAccepted(contract: LiteAccountCollectionWriteContract): Boolean =
         contract in releaseAcceptedContracts
 
     companion object {
+        // These are the implemented production V4/V3 contracts. Historical V5 candidate
+        // identities remain excluded; build type is not a Provider permission signal.
         val PRODUCTION = LiteAccountCollectionWriteProviderGate(
-            releaseAcceptedContracts = setOf(LITE_V4_CREATE_OWNED_CONTRACT),
-            debugTestableContracts = setOf(
+            releaseAcceptedContracts = setOf(
                 LITE_V4_CREATE_OWNED_CONTRACT,
                 LITE_V4_SAVE_PLAYLIST_CONTRACT,
                 LITE_V4_COLLECT_ALBUM_CONTRACT,

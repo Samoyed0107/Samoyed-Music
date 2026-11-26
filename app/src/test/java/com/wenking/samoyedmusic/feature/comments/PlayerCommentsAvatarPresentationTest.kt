@@ -45,8 +45,10 @@ class PlayerCommentsAvatarPresentationTest {
         assertTrue(source.contains("model = presentation.url"))
         assertTrue(source.contains("onError = { avatarLoadFailed = true }"))
         assertTrue(source.contains("PlayerCommentAvatarPresentation.Placeholder"))
-        assertTrue(source.contains("Text(comment.author.displayName ?: \"Anonymous\")"))
-        assertTrue(source.contains("comment.body?.let { Text(it) }"))
+        // Visual styling may add fontWeight/padding; the provider-backed
+        // author and body must still be displayed without fake replacements.
+        assertTrue(source.contains("Text(comment.author.displayName ?: \"Anonymous\""))
+        assertTrue(source.contains("comment.body?.let { Text(it,"))
     }
 
     @Test

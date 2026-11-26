@@ -24,12 +24,22 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+/** A timed KRC word. Offsets are relative to the parent line's startPositionMs. */
+@Immutable
+data class TimedLyricWord(
+    val text: String,
+    val offsetMs: Long,
+    val durationMs: Long,
+)
+
 @Immutable
 data class TimedLyricLine(
     val text: String,
     val startPositionMs: Long,
     val translation: String? = null,
     val romanization: String? = null,
+    val lineDurationMs: Long? = null,
+    val words: List<TimedLyricWord> = emptyList(),
 )
 
 @Immutable
@@ -67,6 +77,8 @@ data class PresentedLyricLine(
     val startPositionMs: Long? = null,
     val translation: String? = null,
     val romanization: String? = null,
+    val lineDurationMs: Long? = null,
+    val words: List<TimedLyricWord> = emptyList(),
 )
 
 @Immutable
@@ -107,6 +119,8 @@ fun TimedLyricLine.toPresented(sourceIndex: Int): PresentedLyricLine = Presented
     startPositionMs = startPositionMs,
     translation = translation,
     romanization = romanization,
+    lineDurationMs = lineDurationMs,
+    words = words,
 )
 
 @Immutable
@@ -164,14 +178,27 @@ internal fun ParsedLyricDocument.toPlayerLyrics(): LyricsContent {
         val projected = timedRows
             .groupBy(ParsedLyricLine::startPositionMs)
             .map { (startPositionMs, equalTimestampRows) ->
+                val displayText = equalTimestampRows.map(ParsedLyricLine::text)
+                    .coalescedDisplayValue()!!
+                // If distinct source texts are merged for one timestamp, word
+                // offsets are no longer reliably aligned to the resulting text.
+                val timedSource = equalTimestampRows.firstOrNull { it.text.trim() == displayText }
+                val timedWords = timedSource?.words.orEmpty()
+                    .filter { word ->
+                        word.text.isNotBlank() && word.offsetMs >= 0L &&
+                            word.durationMs > 0L && word.offsetMs <= Long.MAX_VALUE - word.durationMs
+                    }
+                    .map { word -> TimedLyricWord(word.text, word.offsetMs, word.durationMs) }
                 TimedLyricLine(
-                    text = equalTimestampRows.map(ParsedLyricLine::text).coalescedDisplayValue()!!,
+                    text = displayText,
                     startPositionMs = checkNotNull(startPositionMs),
                     translation = equalTimestampRows.mapNotNull(ParsedLyricLine::translation)
                         .coalescedDisplayValue(),
                     romanization = equalTimestampRows
                         .mapNotNull { line -> line.romanization.coalescedRomanizationValue() }
                         .coalescedDisplayValue(),
+                    lineDurationMs = timedSource?.lineDurationMs?.takeIf { it >= 0L },
+                    words = timedWords,
                 )
             }
         return LyricsContent.Timed(projected)
@@ -282,8 +309,15 @@ sealed interface PlayerLyricsLoadState {
     data class Unavailable(override val songId: String) : PlayerLyricsLoadState
 }
 
+@Immutable
+internal data class PlayerLyricsMaterializationSnapshot(
+    val identity: QualifiedLyricsNotificationIdentity?,
+    val generation: Long,
+    val state: PlayerLyricsLoadState,
+)
+
 /**
- * The one shared PlayerLyrics materialization authority retained by the existing player ViewModel.
+ * The one shared PlayerLyrics materialization authority retained by process scope and observed by UI/service.
  * Playback position remains owned by PlayerUiState and seek requests remain PlayerController calls.
  *
  * Currentness contract: the Kugou lyrics transport is anonymous (userid=0, no account token), so
@@ -303,11 +337,54 @@ class PlayerLyrics internal constructor(
     private var currentQualifiedLyricsIdentity: QualifiedLyricsNotificationIdentity? = null
     private var requestJob: Job? = null
 
-    var state: PlayerLyricsLoadState by mutableStateOf(PlayerLyricsLoadState.Idle)
+    // Raw provider layers never escape through the visible state until the
+    // user explicitly chooses a supported mode. System/OEM publishers observe this raw holder.
+    private val sourceStateHolder = mutableStateOf<PlayerLyricsLoadState>(PlayerLyricsLoadState.Idle)
+    private var materializationObserver: ((PlayerLyricsMaterializationSnapshot) -> Unit)? = null
+    private var sourceState: PlayerLyricsLoadState
+        get() = sourceStateHolder.value
+        set(value) {
+            sourceStateHolder.value = value
+            materializationObserver?.invoke(materializationSnapshot())
+        }
+
+    var displaySelection: LyricsDisplaySelection by mutableStateOf(LyricsDisplaySelection())
         private set
+
+    val displayCapabilities: LyricsDisplayCapabilities
+        get() = (sourceState as? PlayerLyricsLoadState.Content)
+            ?.lyrics?.displayCapabilities() ?: LyricsDisplayCapabilities()
+
+    val displayMode: LyricsDisplayMode
+        get() = displaySelection.resolved(displayCapabilities)
+
+    val state: PlayerLyricsLoadState
+        get() = when (val loaded = sourceState) {
+            is PlayerLyricsLoadState.Content -> loaded.copy(
+                lyrics = loaded.lyrics.forDisplayMode(displayMode),
+            )
+            else -> loaded
+        }
+
+    /** Called by player UI controls, never by the Provider or the audio engine. */
+    fun toggleDisplayMode(requested: LyricsDisplayMode) {
+        displaySelection = displaySelection.toggle(requested, displayCapabilities)
+    }
 
     val content: LyricsContent?
         get() = (state as? PlayerLyricsLoadState.Content)?.lyrics
+
+    internal fun setMaterializationObserver(observer: ((PlayerLyricsMaterializationSnapshot) -> Unit)?) {
+        materializationObserver = observer
+        observer?.invoke(materializationSnapshot())
+    }
+
+    internal fun materializationSnapshot(): PlayerLyricsMaterializationSnapshot =
+        PlayerLyricsMaterializationSnapshot(
+            identity = currentQualifiedLyricsIdentity,
+            generation = generation.get(),
+            state = sourceState,
+        )
 
     internal fun acceptCurrentSong(song: Song?) {
         acceptCurrentPlaybackIdentity(
@@ -350,23 +427,24 @@ class PlayerLyrics internal constructor(
         requestJob?.cancel()
         requestJob = null
         generation.incrementAndGet()
+        displaySelection = LyricsDisplaySelection()
         currentSong = song
         currentPlaybackKey = playbackKey
         currentLookupEvidence = lookupEvidence
         currentQualifiedLyricsIdentity = qualifiedIdentity
 
         if (playbackKey == null) {
-            state = PlayerLyricsLoadState.Idle
+            sourceState = PlayerLyricsLoadState.Idle
             return
         }
 
         if (unavailable) {
-            state = PlayerLyricsLoadState.Unavailable(playbackKey)
+            sourceState = PlayerLyricsLoadState.Unavailable(playbackKey)
             return
         }
 
         if (lookupEvidence == null) {
-            state = PlayerLyricsLoadState.Content(
+            sourceState = PlayerLyricsLoadState.Content(
                 playbackKey,
                 song?.let { PlayerLyricsCatalog.forSong(it.id) } ?: LyricsContent.None,
             )
@@ -379,7 +457,7 @@ class PlayerLyrics internal constructor(
     internal fun retryCurrentSong() {
         val playbackKey = currentPlaybackKey ?: return
         val lookupEvidence = currentLookupEvidence ?: return
-        val currentState = state
+        val currentState = sourceState
         if (currentState !is PlayerLyricsLoadState.Error || currentState.songId != playbackKey) return
         startRemoteRequest(playbackKey, lookupEvidence, currentQualifiedLyricsIdentity)
     }
@@ -391,7 +469,7 @@ class PlayerLyrics internal constructor(
     ) {
         requestJob?.cancel()
         val requestGeneration = generation.incrementAndGet()
-        state = PlayerLyricsLoadState.Loading(playbackKey)
+        sourceState = PlayerLyricsLoadState.Loading(playbackKey)
         requestJob = requestScope.launch {
             val result = repository.load(lookupEvidence)
             if (
@@ -401,7 +479,7 @@ class PlayerLyrics internal constructor(
                 currentQualifiedLyricsIdentity != qualifiedIdentity
             ) return@launch
 
-            state = when (result) {
+            sourceState = when (result) {
                 is RemoteDataResult.Success -> PlayerLyricsLoadState.Content(playbackKey, result.value)
                 is RemoteDataResult.Failure -> PlayerLyricsLoadState.Error(playbackKey, result.error)
             }

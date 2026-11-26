@@ -10,6 +10,8 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -22,6 +24,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.KugouCloudFallbackCandidateRep
 import com.wenking.samoyedmusic.data.remote.kugou.KugouRemotePlaybackSourceRepository
 import com.wenking.samoyedmusic.data.remote.kugou.auth.KugouAuthenticatedTrackerClient
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
+import com.wenking.samoyedmusic.feature.account.auth.AndroidValidatedNetworkMonitor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
@@ -31,6 +34,8 @@ import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteUnifiedPlay
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteVipSourceResolver
 import com.wenking.samoyedmusic.feature.recent.AudioRecentPlaybackRecorder
 import com.wenking.samoyedmusic.feature.recent.ProductionPlaybackHistoryRepositoryProvider
+import com.wenking.samoyedmusic.feature.player.SharedPlayerLyricsRuntime
+import com.wenking.samoyedmusic.playback.oem.MultiOemLyricsPublisher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -40,21 +45,29 @@ import kotlinx.coroutines.delay
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.*
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 @UnstableApi
 internal fun createPlaybackMediaSourceFactory(
     defaultDataSourceFactory: DataSource.Factory,
     registry: DeferredRemoteMediaSourceRegistry,
     explicitlyUnsupportedProtectedVariant: (android.net.Uri) -> Boolean = { false },
-): MediaSource.Factory = DeferredRemoteMediaSourceFactory(
-    delegate = DefaultMediaSourceFactory(
-        LocalPlaybackDataSourceFactory(
-            delegate = defaultDataSourceFactory,
-            explicitlyUnsupportedProtectedVariant = explicitlyUnsupportedProtectedVariant,
-        ),
-    ),
-    registry = registry,
-)
+): MediaSource.Factory {
+    val playbackDataSource = LocalPlaybackDataSourceFactory(
+        delegate = defaultDataSourceFactory,
+        explicitlyUnsupportedProtectedVariant = explicitlyUnsupportedProtectedVariant,
+    )
+    val catalogFactory = DefaultMediaSourceFactory(
+        DataSource.Factory { RemoteHttpBodyDataSource(playbackDataSource.createDataSource()) },
+    ).setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy() {
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+            when (loadErrorInfo.exception.remoteMediaHttpStatus()) {
+                401, 403, 404, 410 -> C.TIME_UNSET
+                else -> super.getRetryDelayMsFor(loadErrorInfo)
+            }
+    })
+    return DeferredRemoteMediaSourceFactory(DefaultMediaSourceFactory(playbackDataSource), registry, catalogFactory)
+}
 
 /** Executable production assembly seam: a Lite source may never receive Standard authority. */
 internal data class PlaybackServiceAuthRuntimes(
@@ -108,6 +121,26 @@ internal fun playbackServiceCloudFallbackContext(
         context.sessionNamespace == namespace &&
             context.sessionGeneration.namespace == namespace
     }
+}
+
+/** Registered-device rebinding publishes a runtime context with its dispatch executor. */
+internal fun playbackServiceRegisteredLiteDeviceAuthority(
+    expected: AuthenticatedRequestContext,
+    rebound: AuthenticatedRequestContext,
+    published: AuthenticatedRequestContext?,
+    revision: Long,
+): LitePlaybackAuthAuthority? {
+    if (expected.sessionNamespace != KugouSessionNamespace.LITE ||
+        rebound.accountIdentity != expected.accountIdentity ||
+        rebound.sessionGeneration != expected.sessionGeneration ||
+        rebound.sessionNamespace != expected.sessionNamespace ||
+        published == null ||
+        published.accountIdentity != rebound.accountIdentity ||
+        published.sessionGeneration != rebound.sessionGeneration ||
+        published.sessionNamespace != rebound.sessionNamespace ||
+        published.deviceContext != rebound.deviceContext
+    ) return null
+    return LitePlaybackAuthAuthority(published, revision)
 }
 
 internal data class PlaybackAudioPolicy(val playWithOtherApps: Boolean) {
@@ -250,6 +283,8 @@ class PlaybackService : MediaSessionService() {
     private var serviceJob: Job? = null
     private var remoteSourceStateMachine: RemotePlaybackSourceStateMachine? = null
     private var cloudSourceStateMachine: CloudPlaybackSourceStateMachine? = null
+    private var oemLyricsPublisher: MultiOemLyricsPublisher? = null
+    private var networkMonitor: AndroidValidatedNetworkMonitor? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -268,7 +303,8 @@ class PlaybackService : MediaSessionService() {
             registry = remoteMaterializationRegistry,
             explicitlyUnsupportedProtectedVariant = contentResolver::isExplicitlyUnsupportedKgmPlaybackVariant,
         )
-        val servicePlayer = ExoPlayer.Builder(this)
+        val audioEffectPreference = AudioEffectPreferenceOwner.production(this)
+        val servicePlayer = ExoPlayer.Builder(this, AudioEffectRenderersFactory(this, audioEffectPreference.preset))
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
             .also { exoPlayer ->
@@ -319,14 +355,74 @@ class PlaybackService : MediaSessionService() {
                             requireNotNull(liteProductionAuthRuntime),
                             purchasedPlaybackEvidenceSource = litePurchasedPlaybackEvidenceSource,
                         )::resolve,
-                        // The canonical generation clock survives transient UI/Auth availability
-                        // changes. Never use the nullable availability projection as a fence.
+                        // Capture both generation and exact auth context before any 529 suspend.
                         sessionGeneration = {
                             requireNotNull(playbackAuthRuntimes).lite.currentSessionGeneration()
                         },
                         authenticatedAttempt = {
                             requireNotNull(playbackAuthRuntimes).lite.mediaAuthAvailability() is
                                 com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability.Available
+                        },
+                        authenticatedContext = {
+                            requireNotNull(liteProductionAuthRuntime).authenticatedRequestContext
+                        },
+                        authAuthorityRevision = {
+                            requireNotNull(liteProductionAuthRuntime).currentAuthTransitionRevision()
+                        },
+                        prepareLiteDeviceWithAuthority = { expectedAuthority, awaitAuthRefresh ->
+                            val registration = (application as? com.wenking.samoyedmusic.SamoyedApplication)
+                                ?.liteProductionRegistration
+                            if (registration == null) {
+                                LitePlaybackDevicePreparation(false)
+                            } else {
+                                val receipt = registration.ensureDeviceInitializedForLiteUseDetailed()
+                                val deviceReady = receipt.result in setOf(
+                                    com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.ALREADY_REGISTERED,
+                                    com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
+                                )
+                                val migratedAuthority =
+                                    if (
+                                        awaitAuthRefresh &&
+                                        deviceReady &&
+                                        expectedAuthority != null &&
+                                        expectedAuthority.revision != null
+                                    ) {
+                                        liteProductionAuthRuntime.recoverAfterLiteDeviceRegistration(
+                                            expected = expectedAuthority.context,
+                                            expectedRevision = expectedAuthority.revision,
+                                            registration = receipt,
+                                        )?.let { recovery ->
+                                            LitePlaybackAuthAuthority(
+                                                recovery.recoveredContext,
+                                                recovery.finalRevision.value,
+                                                recovery,
+                                            )
+                                        }
+                                    } else if (deviceReady && expectedAuthority != null &&
+                                        expectedAuthority.context.deviceContext.dfid != receipt.registeredDfid
+                                    ) {
+                                        liteProductionAuthRuntime.rebindRegisteredDeviceIfCurrent(
+                                            expectedAuthority.context,
+                                        )?.let { rebound ->
+                                            playbackServiceRegisteredLiteDeviceAuthority(
+                                                expectedAuthority.context,
+                                                rebound,
+                                                liteProductionAuthRuntime.authenticatedRequestContext,
+                                                liteProductionAuthRuntime.currentAuthTransitionRevision(),
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    }
+                                LitePlaybackDevicePreparation(
+                                    deviceReady = deviceReady,
+                                    authenticatedAuthority = migratedAuthority,
+                                    causedRegistration =
+                                        !awaitAuthRefresh &&
+                                            receipt.result ==
+                                                com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
+                                )
+                            }
                         },
                     )
                 } else {
@@ -335,12 +431,6 @@ class PlaybackService : MediaSessionService() {
             ),
             requestedQualityProvider = { playbackQualityPreferenceOwner.currentPreference.audioQuality },
         )
-        serviceScope.launch {
-            while (true) {
-                delay(250)
-                remoteSourceStateMachine.expireInvalidSources()
-            }
-        }
         val cloudSourceStateMachine = CloudPlaybackSourceStateMachine(
             scope = serviceScope,
             repository = com.wenking.samoyedmusic.data.remote.kugou.BackendCloudPlaybackSourceRepository(
@@ -389,6 +479,10 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         }
+        val playbackNetworkMonitor = if (providerNetworkAllowed &&
+            checkSelfPermission(android.Manifest.permission.ACCESS_NETWORK_STATE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) AndroidValidatedNetworkMonitor(application, includeValidatedHandoffs = true) else null
         val serviceCoordinator = ServicePlaybackCoordinator(
             engine = Media3PlaybackEngine(servicePlayer),
             remoteSourceStateMachine = remoteSourceStateMachine,
@@ -396,7 +490,25 @@ class PlaybackService : MediaSessionService() {
             cloudSourceStateMachine = cloudSourceStateMachine,
             remoteCloudFallbackOrchestrator = remoteCloudFallbackOrchestrator,
             publishDestructiveAuthority = PlaybackServiceOccurrenceAuthority::publish,
+            postRemoteRecovery = { recover ->
+                serviceScope.launch {
+                    yield() // Let Media3 finish delivering the failed state and releasing the old source.
+                    recover()
+                }
+            },
+            hasValidatedNetwork = { playbackNetworkMonitor?.hasValidatedNetwork() == true },
         )
+        playbackNetworkMonitor?.start {
+            serviceScope.launch {
+                if (playbackNetworkMonitor.hasValidatedNetwork()) serviceCoordinator.onValidatedNetworkAvailable()
+            }
+        }
+        serviceScope.launch {
+            while (true) {
+                delay(250)
+                serviceCoordinator.sampleAndExpireRemoteSources()
+            }
+        }
         val sessionCallback = PlaybackMediaSessionCallback(
             ownPackageName = packageName,
             ownUid = applicationInfo.uid,
@@ -404,15 +516,40 @@ class PlaybackService : MediaSessionService() {
             snapshotProvider = { serviceCoordinator.snapshot },
             playRequestHandler = serviceCoordinator::onPlayRequested,
         )
-        val serviceSession = MediaSession.Builder(this, servicePlayer)
+        // A single presentation wrapper exposes whole-document lyrics through MediaSession
+        // on every build/device without replacing the real ExoPlayer's deferred media sources.
+        val colorOsPresentation = com.wenking.samoyedmusic.playback.oem.ColorOsSessionMetadataPlayer(
+            servicePlayer,
+            deferPrepare = serviceCoordinator::shouldDeferNativePrepare,
+            onPauseRequested = serviceCoordinator::onPauseRequested,
+            pauseBeforeStop = serviceCoordinator::isOrdinaryRemotePlayback,
+            onStopRequested = serviceCoordinator::onStopRequested,
+        )
+        val serviceSession = MediaSession.Builder(this, colorOsPresentation)
             .setCallback(sessionCallback)
             .build()
         val recentPlaybackRecorder = AudioRecentPlaybackRecorder(
             ProductionPlaybackHistoryRepositoryProvider.get(this),
         )
+        val oemLyricsPublisher = MultiOemLyricsPublisher(
+            context = this,
+            player = servicePlayer,
+            playerLyrics = SharedPlayerLyricsRuntime.playerLyrics,
+            scope = serviceScope,
+            colorOsLineObserver = if (
+                com.wenking.samoyedmusic.BuildConfig.DEBUG &&
+                android.os.Build.MANUFACTURER.equals("OPPO", ignoreCase = true)
+            ) colorOsPresentation::updateLyricLine else null,
+            colorOsDocumentObserver = colorOsPresentation::updateLyricDocument,
+        )
         serviceCoordinator.setSnapshotObserver { snapshot ->
+            colorOsPresentation.updateRecoveringRemoteOccurrence(
+                serviceCoordinator.freshRemoteRecoveryOccurrenceId()?.value,
+                serviceCoordinator.isFreshRemoteRecoveryInProgress(),
+            )
             recentPlaybackRecorder.onSnapshot(snapshot)
             sessionCallback.publishSnapshot(serviceSession, snapshot)
+            oemLyricsPublisher.onPlaybackSnapshot(snapshot)
         }
 
         player = servicePlayer
@@ -422,11 +559,17 @@ class PlaybackService : MediaSessionService() {
         this.serviceJob = serviceJob
         this.remoteSourceStateMachine = remoteSourceStateMachine
         this.cloudSourceStateMachine = cloudSourceStateMachine
+        this.oemLyricsPublisher = oemLyricsPublisher
+        networkMonitor = playbackNetworkMonitor
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
+        networkMonitor?.stop()
+        networkMonitor = null
+        oemLyricsPublisher?.close()
+        oemLyricsPublisher = null
         cloudSourceStateMachine?.release()
         cloudSourceStateMachine = null
         remoteSourceStateMachine?.release()

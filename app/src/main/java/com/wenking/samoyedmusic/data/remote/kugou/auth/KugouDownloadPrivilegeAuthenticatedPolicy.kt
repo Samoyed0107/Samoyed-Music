@@ -50,7 +50,7 @@ internal class KugouDownloadPrivilegeAuthenticatedPolicy(
         val userId = positive(credential.accountIdentity.nativeUserId)
         val vip = request.query.getValue("vip").takeIf { it.matches(Regex("0|[1-9][0-9]*")) }
             ?.toIntOrNull() ?: reject()
-        val dfid = device.dfid?.takeIf { it.isNotBlank() && it != "-" } ?: reject()
+        val dfid = device.dfid?.takeIf(String::isNotBlank) ?: "-"
         val context = KugouAnonymousContext(mid = device.mid, uuid = device.uuid, dfid = dfid, userId = userId)
         val body = Gson().toJson(linkedMapOf<String, Any>(
             "source" to mapOf("page_id" to 857461132),

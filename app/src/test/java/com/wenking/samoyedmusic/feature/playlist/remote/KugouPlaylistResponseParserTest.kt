@@ -213,6 +213,20 @@ class KugouPlaylistResponseParserTest {
     }
 
     @Test
+    fun tracks_preserveOnlyExplicitAlbumAudioIdForMvRelation() {
+        val explicit = singleSong(
+            """{"mixsongid":"999","album_audio_id":12345,"hash":"HASH-A","name":"Song A"}""",
+        )
+        assertEquals("12345", explicit.providerAlbumAudioId)
+
+        val mixSongOnly = singleSong(
+            """{"mixsongid":"67890","hash":"HASH-B","name":"Song B"}""",
+        )
+        assertNull(mixSongOnly.providerAlbumAudioId)
+        assertEquals("HASH-B", mixSongOnly.hash)
+    }
+
+    @Test
     fun tracks_malformedSuccessAndProviderFailureAreNotEmpty() {
         assertEquals(
             RemoteDataResult.Failure(RemoteDataError.InvalidResponse),

@@ -11,8 +11,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.*
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadDeleteSummary
@@ -184,7 +187,13 @@ private fun LocalGroupedSongsScreen(
     val sortSpec = remember(section, model.kind) { groupedDetailSortSpec(section, model.kind) }
     val sortOptions = sortSpec.options
     var search by remember(detailId) { mutableStateOf(CollectionSearchState()) }
-    var sortState by remember(detailId) { mutableStateOf(sortSpec.state()) }
+    val sortPreferences = rememberCollectionSortPreferenceStore()
+    val sortPreferenceScope = remember(section, model.kind, detailId) {
+        collectionSortPreferenceScope("device-group", section.name, model.kind.name, detailId)
+    }
+    var sortState by remember(sortPreferenceScope) {
+        mutableStateOf(sortSpec.state(sortPreferences.read(sortPreferenceScope, sortOptions)))
+    }
     var sortExpanded by remember(detailId) { mutableStateOf(false) }
     var selection by remember(detailId) { mutableStateOf(CollectionSelectionState<String>()) }
     var confirmation by remember(detailId) { mutableStateOf<LocalConfirmationRequest?>(null) }
@@ -199,6 +208,7 @@ private fun LocalGroupedSongsScreen(
         .filter(LocalDownloadTrack::isPlaybackEligible)
         .map(LocalDownloadTrack::asPlaybackQueueEntry)
     val widthDp = LocalConfiguration.current.screenWidthDp
+    val isPhone = widthDp < CompactPageVisualPolicy.PhoneBreakpointDp
     val sortPresentation = collectionPickerPresentation(widthDp)
     val confirmationPresentation = collectionAdaptiveSurfacePresentation(widthDp)
 
@@ -213,32 +223,82 @@ private fun LocalGroupedSongsScreen(
         selection = selection.reconcile(visibleTracks.map(LocalDownloadTrack::id))
     }
 
-    KcpPage(modifier, KcpContentLane.Library) {
+    KcpPage(
+        modifier = modifier,
+        contentLane = KcpContentLane.Library,
+        compactHorizontalPadding = if (isPhone) 0.dp else null,
+    ) {
         DetailAtmosphere(Modifier.matchParentSize())
         Column(Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(bottom = KcpSpacing.xs),
+                contentPadding = PaddingValues(
+                    start = if (isPhone) 12.dp else 0.dp,
+                    end = if (isPhone) 12.dp else 0.dp,
+                    top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
+                    bottom = if (selection.isActive) KcpSpacing.sm else miniPlayerScrollClearance(
+                        if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else KcpSpacing.xs,
+                    ),
+                ),
             ) {
                 item("local-grouped-hero") {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = if (model.heroArtwork) 184.dp else 112.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        LibraryCircleAction(LibraryIconGraphic.Back, "返回本地音乐", onBack)
-                        Spacer(Modifier.width(KcpSpacing.xl))
-                        if (model.heroArtwork) {
-                            EntityArtwork(model.title, model.title, 148.dp)
-                            Spacer(Modifier.width(KcpSpacing.xxl))
+                    if (isPhone) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = if (model.heroArtwork) 96.dp else 64.dp)
+                                .padding(horizontal = 4.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            KcpRaisedBackButton(onClick = onBack, contentDescription = "返回本地音乐")
+                            Spacer(Modifier.width(12.dp))
+                            if (model.heroArtwork) {
+                                EntityArtwork(model.title, model.title, 72.dp)
+                                Spacer(Modifier.width(14.dp))
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    model.title,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = KcpTheme.colors.textPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    model.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = KcpTheme.colors.textSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                        Column(Modifier.weight(1f)) {
-                            Text(model.title, style = MaterialTheme.typography.displaySmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
-                            Text(model.subtitle, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary)
+                    } else {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = if (model.heroArtwork) 184.dp else 112.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LibraryCircleAction(LibraryIconGraphic.Back, "返回本地音乐", onBack)
+                            Spacer(Modifier.width(KcpSpacing.xl))
+                            if (model.heroArtwork) {
+                                EntityArtwork(model.title, model.title, 148.dp)
+                                Spacer(Modifier.width(KcpSpacing.xxl))
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(model.title, style = MaterialTheme.typography.displaySmall, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.Bold)
+                                Text(model.subtitle, style = MaterialTheme.typography.titleMedium, color = KcpTheme.colors.textSecondary)
+                            }
                         }
                     }
                 }
                 stickyHeader("local-grouped-toolbar") {
-                    Column(Modifier.background(KcpTheme.colors.background)) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(KcpTheme.colors.background)
+                            .padding(horizontal = if (isPhone) 4.dp else 0.dp),
+                    ) {
                         when {
                             search.isActive -> LibraryScopedSearchBar(search, { search = search.updateQuery(it) }, { search = search.cancel() })
                             selection.isActive -> LibrarySelectionHeader(
@@ -271,6 +331,9 @@ private fun LocalGroupedSongsScreen(
                                                 options = sortOptions,
                                                 onOptionSelected = { option ->
                                                     sortState = sortState.select(option.id, sortOptions)
+                                                    sortPreferences.write(
+                                                        sortPreferenceScope, sortState.selectedOptionId, sortOptions,
+                                                    )
                                                     sortExpanded = false
                                                 },
                                                 onDismissRequest = { sortExpanded = false },
@@ -284,7 +347,7 @@ private fun LocalGroupedSongsScreen(
                                 ),
                             )
                         }
-                        DetailSongTableHeader()
+                        if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) DetailSongTableHeader()
                     }
                 }
                 if (collection.isExplicitNoResult) {
@@ -296,11 +359,19 @@ private fun LocalGroupedSongsScreen(
                         val song = track.asPlaybackSong()
                         val current = playerState.currentSong?.id == song.id
                         LibrarySongRow(
+                            presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                             rowNumber = index + 1,
                             title = track.title,
                             titleMatchRanges = collection.titleMatches[track.id].orEmpty(),
                             isCurrentSong = current,
                             isPlaying = current && playerState.isPlaying,
+                            compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                                artist = if (track is LocalExternalTrack && !track.isPlayable) {
+                                    "${track.artist} · ${track.availabilityLabel ?: "不可播放"}"
+                                } else track.artist,
+                                highestKnownQuality = track.quality,
+                                durationLabel = formatLibraryDuration(track.durationMs),
+                            ),
                             onRowPlayback = {
                                 val request = localPlaybackRequest(visibleTracks, track.id)
                                 if (request != null) {
@@ -317,7 +388,12 @@ private fun LocalGroupedSongsScreen(
                                     onSongActionRequest = onSongActionRequest,
                                 )
                             },
-                            artwork = { LocalArtwork(track) },
+                            artwork = {
+                                LocalArtwork(
+                                    track = track,
+                                    size = if (isPhone) 48.dp else LibraryDensity.songArtworkSize,
+                                )
+                            },
                             titleTrailing = {
                                 if (track is LocalExternalTrack && !track.isPlayable) {
                                     Text(
@@ -327,9 +403,7 @@ private fun LocalGroupedSongsScreen(
                                     )
                                 }
                             },
-                            onMv = (track as? DownloadedKugouTrack)?.let {
-                                FakeEntityDetailCatalog.videoForSong(song.id)?.let { video -> ({ onVideoClick(video.id) }) }
-                            },
+                            onMv = null,
                             selection = selection.takeIf { it.isActive }?.let {
                                 LibrarySongRowSelection(track.id in it.selectedIds) { selection = selection.toggle(track.id) }
                             },

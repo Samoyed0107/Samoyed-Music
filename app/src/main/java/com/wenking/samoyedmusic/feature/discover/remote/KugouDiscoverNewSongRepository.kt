@@ -72,6 +72,7 @@ internal class KugouDiscoverNewSongResponseParser(
             val song = mapKugouDiscoverSong(
                 KugouDiscoverSongMappingInput(
                     nativeId = nativeId,
+                    albumAudioId = nativeId,
                     title = title,
                     artist = row.authorName,
                     album = row.albumName,

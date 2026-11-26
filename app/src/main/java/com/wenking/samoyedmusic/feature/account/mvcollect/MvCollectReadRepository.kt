@@ -27,6 +27,13 @@ class KugouMvCollectReadRepository(
     override suspend fun readState(
         context: AuthenticatedRequestContext,
         target: MvCollectIdentity,
+    ): MvCollectState = readTargetState(context, target).also {
+        traceMvCollect(profile.backendToken, "target_read", it.name)
+    }
+
+    private suspend fun readTargetState(
+        context: AuthenticatedRequestContext,
+        target: MvCollectIdentity,
     ): MvCollectState {
         if (profile !in gate.readAccepted ||
             pageSize !in 1..100 ||
@@ -73,7 +80,7 @@ class KugouMvCollectReadRepository(
             val total = requireNotNull(expectedTotal)
             val projectedRawCount = rawCount + page.rawRowCount
             val projectedUnresolved = unresolvedCount + page.unresolvedRowCount
-            if (projectedRawCount > total || projectedUnresolved != 0) return MvCollectState.Unknown
+            if (projectedRawCount > total) return MvCollectState.Unknown
 
             var duplicateConflict = false
             for (row in page.rows) {

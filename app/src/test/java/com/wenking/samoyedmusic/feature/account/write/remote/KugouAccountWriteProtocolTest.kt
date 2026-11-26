@@ -17,6 +17,75 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class KugouAccountWriteProtocolTest {
+    @Test fun albumUncollectCannotIgnoreConflictingProviderError() {
+        assertTrue(KugouAccountWriteResponseParser().parseAlbumUncollect(AuthenticatedResponse(200,
+            """{"status":1,"code":0,"error_code":9}""")) is KugouWriteResponseResult.Rejected)
+    }
+
+    @Test fun albumAckIgnoresOptionalCountersButHonorsResourceRejects() {
+        val parser = KugouAccountWriteResponseParser()
+        assertEquals(KugouWriteResponseResult.Accepted(), parser.parseAlbumCollect(AuthenticatedResponse(200,
+            """{"status":1,"data":{"info":{"code":1}}}""")))
+        assertTrue(parser.parseAlbumCollect(AuthenticatedResponse(200,
+            """{"status":1,"data":{"info":{"code":0,"listid":9001}}}""")) is KugouWriteResponseResult.Rejected)
+        assertTrue(parser.parseAlbumUncollect(AuthenticatedResponse(200,
+            """{"status":1,"code":0,"data":{"info":[{"listid":9001,"code":0}]}}""")) is KugouWriteResponseResult.Rejected)
+        assertEquals(KugouWriteResponseResult.Accepted(), parser.parseAlbumUncollect(AuthenticatedResponse(200,
+            """{"status":1,"code":0}""")))
+    }
+
+    @Test fun playlistSaveCannotIgnoreMalformedOrConflictingTopLevelCodes() {
+        val parser = KugouAccountWriteResponseParser()
+        for (fields in listOf("\"code\":\"bad\"", "\"code\":0,\"error_code\":42")) {
+            assertTrue(parser.parsePlaylistSave(AuthenticatedResponse(200,
+                """{"status":1,$fields,"data":{"info":{"code":1,"listid":9001}}}"""))
+                !is KugouWriteResponseResult.Accepted)
+        }
+    }
+
+    @Test fun playlistNativeSuccessDoesNotRequireOptionalTopLevelCode() {
+        val parser = KugouAccountWriteResponseParser()
+        assertEquals(KugouWriteResponseResult.Accepted("9001"), parser.parsePlaylistSave(
+            AuthenticatedResponse(200, """{"status":1,"data":{"info":{"code":1,"listid":9001}}}""")))
+        assertTrue(parser.parsePlaylistSave(AuthenticatedResponse(200,
+            """{"status":1,"code":42,"data":{"info":{"code":1,"listid":9001}}}"""))
+            is KugouWriteResponseResult.Rejected)
+    }
+
+    @Test fun playlistSaveAckCanOmitAssignedIdButCannotInventOneOrAcceptMalformedSuccess() {
+        val parser = KugouAccountWriteResponseParser()
+        assertEquals(KugouWriteResponseResult.Accepted(),
+            parser.parsePlaylistSave(AuthenticatedResponse(200, """{"status":1,"code":0}""")))
+        assertEquals(KugouWriteResponseResult.Accepted(),
+            parser.parsePlaylistSave(AuthenticatedResponse(200, """{"status":1,"code":0,"data":{"listid":9001}}""")))
+        assertEquals(KugouWriteResponseResult.Accepted("9001"),
+            parser.parsePlaylistSave(AuthenticatedResponse(200,
+                """{"status":1,"code":0,"data":{"info":{"code":1,"listid":9001}}}""")))
+        assertEquals(KugouWriteResponseResult.UnknownAcknowledgement,
+            parser.parsePlaylistSave(AuthenticatedResponse(200, """{"status":1,"code":0,"listid":0}""")))
+        assertTrue(parser.parsePlaylistSave(AuthenticatedResponse(200,
+            """{"status":0,"code":42}""")) is KugouWriteResponseResult.Rejected)
+        assertTrue(parser.parsePlaylistSave(AuthenticatedResponse(200,
+            """{"status":1}""")) !is KugouWriteResponseResult.Accepted)
+        assertTrue(parser.parsePlaylistSave(AuthenticatedResponse(200,
+            """{"status":1.5,"code":0}""")) !is KugouWriteResponseResult.Accepted)
+        assertTrue(parser.parsePlaylistSave(AuthenticatedResponse(200,
+            """{"status":1,"code":0,"data":{"info":{"code":0,"listid":9001}}}""")) is KugouWriteResponseResult.Rejected)
+        assertEquals(KugouWriteResponseResult.UnknownAcknowledgement,
+            parser.parsePlaylistSave(AuthenticatedResponse(200,
+                """{"status":1,"code":0,"listid":9001,"data":{"info":{"code":1,"listid":9002}}}""")))
+    }
+
+    @Test fun standardPlaylistSaveCarriesStructuredSourceOwnerAndListId() {
+        val request = KugouAccountWriteRequestFactory().savePlaylist(SavePlaylistCommand(
+            RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist,
+                "collection_3_99_1234_0"), "Public", 0))
+        val payload = JsonParser.parseString(request.body).asJsonObject
+        assertEquals(99L, payload["list_create_userid"].asLong)
+        assertEquals(1234L, payload["list_create_listid"].asLong)
+        assertEquals("collection_3_99_1234_0", payload["list_create_gid"].asString)
+    }
+
     @Test
     fun logicalRequests_useFourNarrowPurposesExactStandardEndpointsAndNoCredentials() {
         val factory = KugouAccountWriteRequestFactory()
@@ -57,6 +126,18 @@ class KugouAccountWriteProtocolTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun standardCooperationAlbumV5OmitsUnknownCreatorWithoutChangingSourceIdentity() {
+        val album = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, "220042")
+        val request = KugouAccountWriteRequestFactory().collectAlbum(CollectAlbumCommand(album, "合作专辑", null))
+        val body = json(request.body)
+        assertEquals("/cloudlist.service/v5/add_list", request.endpoint)
+        assertEquals(2, body["source"].asInt)
+        assertEquals(1, body["type"].asInt)
+        assertEquals(220042L, body["list_create_listid"].asLong)
+        assertFalse(body.has("list_create_userid"))
     }
 
     @Test

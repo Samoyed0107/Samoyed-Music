@@ -34,6 +34,18 @@ class AccountPlaylistPresentationTest {
     private val accountB = AccountIdentity(AccountProvider.KUGOU, "account-b")
     private val canonical = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Playlist, "catalog-9")
 
+    @Test fun absentOrInvalidMembershipArtworkPreservesExactDetailCover() = runBlocking {
+        for (raw in listOf(null, "", "not-an-image", "https://user:pass@cdn.example/a.jpg")) {
+            val projected = AccountPlaylistPresentation.from(accountA,
+                membership(AccountPlaylistRelationship.Saved).copy(artworkUrl = raw))
+            val original = detail(canonical).copy(artworkUrl = "https://cdn.example/real.jpg")
+            val result = AccountPlaylistHydrator(RemotePlaylistRepository { RemoteDataResult.Success(original) })
+                .hydrate(projected) as AccountPlaylistHydrationResult.Hydrated
+            assertEquals(original.artworkUrl, result.detail.artworkUrl)
+            assertEquals(original.tracks, result.detail.tracks)
+        }
+    }
+
     @Test fun routeRoundTripsAccountAndOpaqueProviderId() {
         val ref = AccountPlaylistRouteRef(accountA, "file/part?x=1 #雪")
         assertTrue(ref.segment.isNotBlank())
@@ -75,6 +87,7 @@ class AccountPlaylistPresentationTest {
         assertEquals("Account description", projected.summary.description)
         assertEquals(8, projected.summary.songCount)
         assertEquals("https://account/art", projected.artworkUrl)
+        assertEquals(projected.artworkUrl, projected.summary.artworkUrl)
         assertEquals("Creator", projected.creator?.displayName)
         assertEquals(AccountPlaylistSystemKind.Favorites, projected.membership.systemKind)
     }

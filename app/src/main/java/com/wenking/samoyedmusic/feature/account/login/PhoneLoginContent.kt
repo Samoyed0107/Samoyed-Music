@@ -87,8 +87,6 @@ internal fun PhoneLoginContent(
             enabled = uiState.canLogin,
             onClick = { uiState.submitFakeLogin(onLoginSuccess) },
         )
-        Spacer(modifier = Modifier.height(KcpSpacing.md))
-        LoginAgreement()
     }
 }
 

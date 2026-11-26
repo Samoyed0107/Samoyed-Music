@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
 
 import android.content.Context
 import com.wenking.samoyedmusic.core.model.AudioQuality
+import com.wenking.samoyedmusic.core.lite.Lite529MidDeriver
 import com.wenking.samoyedmusic.core.remote.*
 import java.net.URI
 import java.security.MessageDigest
@@ -9,7 +10,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
 
-/** Read-only authority facts. This reader never calls an identity-creating registration API. */
+/** Read-only Free request context, including unregistered anonymous requests. */
 internal data class LiteAudioRegistrationSnapshot(
     val installKey: String,
     val credentialEpoch: Long,
@@ -29,12 +30,15 @@ internal fun readExistingLiteAudioRegistration(context: Context): LiteAudioRegis
 
 internal fun readExistingLiteAudioRegistrationCredentials(context: Context): LiteAudioRegistrationCredentials? {
     val prefs = context.getSharedPreferences("samoyed_lite_registration_v1", Context.MODE_PRIVATE)
-    val install = prefs.getString("install_uuid", null)?.takeIf(String::isNotBlank) ?: return null
-    val dfid = prefs.getString("dfid", null)?.takeIf { it.isNotBlank() && it != "-" } ?: return null
-    val mid = prefs.getString("mid", null)
+    val install = prefs.getString("install_uuid", null).orEmpty()
+    val existingMid = prefs.getString("mid", null)
         ?.takeIf { it.matches(Regex("[0-9]{15,42}")) }
-        ?: return null
-    if (prefs.getString("mid_provenance", null) != "SOURCE_VERIFIED_SAMOYED") return null
+    val mid = existingMid ?: Lite529MidDeriver.privacyDenied()
+    // Do not pair a persisted DFID with a replacement MID. Anonymous values are request-local;
+    // only a real Provider challenge may trigger the existing registration coordinator.
+    val dfid = prefs.getString("dfid", null)
+        ?.takeIf { existingMid != null && it.isNotBlank() && it.none(Char::isISOControl) }
+        ?: "-"
     val epoch = prefs.getLong("credential_epoch", 0)
     val generation = maxOf(prefs.getLong("generation", 0), prefs.getLong("recovery_generation", 0))
     val credentialBinding = sha256("$install\u0000$epoch\u0000$generation\u0000$mid\u0000$dfid")
@@ -42,8 +46,8 @@ internal fun readExistingLiteAudioRegistrationCredentials(context: Context): Lit
         installKey = install,
         credentialEpoch = epoch,
         generation = generation,
-        dfidPresent = true,
-        sourceVerifiedMid = true,
+        dfidPresent = dfid != "-",
+        sourceVerifiedMid = existingMid != null && prefs.getString("mid_provenance", null) == "SOURCE_VERIFIED_SAMOYED",
         credentialBindingSha256 = credentialBinding,
     )
     return runCatching {
@@ -99,7 +103,7 @@ internal class KugouLitePlaybackSourceRepository(
         val captured = credentials()
             ?: run {
                 mark(LiteAudioPlaybackDiagnostics.Stage.CREDENTIAL_MISSING)
-                return failure(RemotePlaybackSourceFailure.DeviceValidationRequired)
+                return failure(RemotePlaybackSourceFailure.SourceMissing)
             }
         mark(LiteAudioPlaybackDiagnostics.Stage.CREDENTIAL_AVAILABLE)
         val port = provider ?: run {

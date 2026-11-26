@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.playlist.remote
 
 import android.content.Context
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpClient
 import com.wenking.samoyedmusic.data.remote.kugou.KugouLitePlaylistDetailRequestFactory
@@ -40,6 +41,11 @@ class LitePlaylistOwnedRuntimeVerticalTest {
                 val repo = defaultKugouLitePlaylistDetailRepository(
                     context, KugouHttpClient(client),
                     KugouLitePlaylistDetailRequestFactory(server.endpoint.toHttpUrl()) { 1700000000 },
+                    // Hermetic test: a missing independent Membership must not
+                    // call a real Provider or erase accepted public metadata.
+                    membershipSource = LitePlaylistMembershipSource {
+                        RemoteDataResult.Failure(RemoteDataError.NotFound)
+                    },
                 )
                 val result = repo.loadMetadata(target) as RemoteDataResult.Success
                 assertEquals("生产上下文离线验证", result.value.title)
@@ -50,9 +56,13 @@ class LitePlaylistOwnedRuntimeVerticalTest {
                 assertTrue(wire.line.contains("mid=123456789012345678901"))
                 assertTrue(wire.headers["user-agent"]!!.endsWith("-PlaylistInfoNewProtocol"))
                 assertEquals("0", wire.headers["kg-rfb"])
-                // Production public Playlist UI is still gated until actual Membership.
-                assertTrue(repo.loadPlaylist(target.searchId) is RemoteDataResult.Failure)
-                assertEquals(1, server.requests.size)
+                // A public Detail page is allowed without separately authorized
+                // Membership rows. The second request verifies metadata again;
+                // it does NOT invent a songs payload or membership authority.
+                val page = repo.loadPlaylist(target.searchId) as RemoteDataResult.Success
+                assertEquals("生产上下文离线验证", page.value.playlist.title)
+                assertTrue(page.value.tracks.isEmpty())
+                assertEquals(2, server.requests.size)
             } finally {
                 client.connectionPool.evictAll()
                 client.dispatcher.executorService.shutdown()
@@ -61,7 +71,7 @@ class LitePlaylistOwnedRuntimeVerticalTest {
         }
     }
 
-    @Test fun absentOrUnqualifiedCurrentOwnedIdentityCannotDispatch() = runBlocking {
+    @Test fun publicMetadataUsesSourceDerivedAnonymousContextWithoutRegisteredIdentity() = runBlocking {
         prefs.edit().clear().commit()
         KugouLitePlaylistDetailVerticalTest.Loopback(body).use { server ->
             val client = com.wenking.samoyedmusic.data.remote.kugou.newKugouLitePlaylistDetailHttpClient()
@@ -70,14 +80,17 @@ class LitePlaylistOwnedRuntimeVerticalTest {
                     context, KugouHttpClient(client),
                     KugouLitePlaylistDetailRequestFactory(server.endpoint.toHttpUrl()) { 1700000000 },
                 )
-                assertTrue(repo.loadMetadata(target) is RemoteDataResult.Failure)
-                assertTrue(server.requests.isEmpty())
+                assertTrue(repo.loadMetadata(target) is RemoteDataResult.Success)
+                assertEquals(1, server.requests.size)
+                val anonymous = requireNotNull(LitePlaylistOwnedRuntime(context).currentDetailContext())
+                assertEquals(com.wenking.samoyedmusic.core.lite.Lite529MidDeriver.privacyDenied(), anonymous.mid)
+                assertEquals("-", anonymous.dfid)
                 prefs.edit().putString("mid", "12345")
                     .putString("install_uuid", "01234567-89ab-4cde-8123-456789abcdef")
                     .putString("mid_provenance", "UNKNOWN").commit()
-                assertNull(LitePlaylistOwnedRuntime(context).currentDetailContext())
-                assertTrue(repo.loadMetadata(target) is RemoteDataResult.Failure)
-                assertTrue(server.requests.isEmpty())
+                assertEquals(anonymous.mid, LitePlaylistOwnedRuntime(context).currentDetailContext()?.mid)
+                assertTrue(repo.loadMetadata(target) is RemoteDataResult.Success)
+                assertEquals(2, server.requests.size)
             } finally {
                 client.connectionPool.evictAll()
                 client.dispatcher.executorService.shutdown()

@@ -5,7 +5,47 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.feature.account.write.LitePlaylistSourceIdentity
 import com.wenking.samoyedmusic.feature.account.write.verifiedLitePlaylistSourceIdentity
+import com.wenking.samoyedmusic.feature.account.write.AccountLiteRemotePlaylistWriteAction
+import com.wenking.samoyedmusic.feature.account.write.AccountWriteState
 import com.wenking.samoyedmusic.feature.search.SearchPlaylistResult
+
+enum class LiteGidOnlyPlaylistSaveUiState {
+    NotSaved,
+    PendingSave,
+    ConfirmedSaved,
+    Failed,
+    Ambiguous,
+    Unavailable,
+}
+
+internal fun liteGidOnlyPlaylistSaveUiState(
+    relationshipAction: AccountLiteRemotePlaylistWriteAction,
+    writeState: AccountWriteState?,
+): LiteGidOnlyPlaylistSaveUiState {
+    if (writeState is AccountWriteState.Ambiguous &&
+        writeState.operationScope?.operationKind == "lite_playlist_unsave"
+    ) {
+        return if (relationshipAction is AccountLiteRemotePlaylistWriteAction.Save) {
+            LiteGidOnlyPlaylistSaveUiState.NotSaved
+        } else LiteGidOnlyPlaylistSaveUiState.Ambiguous
+    }
+    if (relationshipAction is AccountLiteRemotePlaylistWriteAction.Unsave) {
+        return LiteGidOnlyPlaylistSaveUiState.ConfirmedSaved
+    }
+    return when (writeState) {
+        is AccountWriteState.Pending -> LiteGidOnlyPlaylistSaveUiState.PendingSave
+        is AccountWriteState.Succeeded -> if (writeState.operationScope?.operationKind == "lite_playlist_unsave") {
+            if (relationshipAction is AccountLiteRemotePlaylistWriteAction.Save) {
+                LiteGidOnlyPlaylistSaveUiState.NotSaved
+            } else LiteGidOnlyPlaylistSaveUiState.Unavailable
+        } else LiteGidOnlyPlaylistSaveUiState.ConfirmedSaved
+        is AccountWriteState.Failed -> LiteGidOnlyPlaylistSaveUiState.Failed
+        is AccountWriteState.Ambiguous, is AccountWriteState.Partial -> LiteGidOnlyPlaylistSaveUiState.Ambiguous
+        else -> if (relationshipAction is AccountLiteRemotePlaylistWriteAction.Save) {
+            LiteGidOnlyPlaylistSaveUiState.NotSaved
+        } else LiteGidOnlyPlaylistSaveUiState.Unavailable
+    }
+}
 
 /**
  * Single search-row-qualified, GID-only public playlist Save candidate.

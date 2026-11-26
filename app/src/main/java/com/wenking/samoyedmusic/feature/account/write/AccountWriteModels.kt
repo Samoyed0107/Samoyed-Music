@@ -49,6 +49,10 @@ data class LitePlaylistSourceIdentity(
     }
 }
 
+fun litePlaylistWriteScopeTargetKey(source: LitePlaylistSourceIdentity): String =
+    source.sourceGlobalId?.let { "lite-gid:" + it }
+        ?: "lite-list:" + source.creatorUserId + ":" + source.sourceListId
+
 /**
  * Canonical Lite public-playlist source normalization shared by Search Save, Account UI
  * capability projection and the fresh Root mutation preflight.
@@ -58,11 +62,17 @@ internal fun verifiedLitePlaylistSourceIdentity(
     explicitSourceListId: String?,
     sourceGlobalId: String?,
 ): LitePlaylistSourceIdentity? {
-    val creator = creatorUserId?.toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
-    val explicitList = explicitSourceListId?.let { raw ->
-        raw.toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
+    val creator = creatorUserId?.toLongOrNull()?.takeIf { it > 0L }?.toString()
+    if (!creatorUserId.isNullOrBlank() && creatorUserId != "0" && creator == null) return null
+    val gid = sourceGlobalId?.takeIf { it.isNotBlank() && it != "0" }
+    val explicitList = explicitSourceListId?.takeIf(String::isNotBlank)?.let { raw ->
+        val value = raw.toLongOrNull() ?: return null
+        when {
+            value > 0L -> value.toString()
+            value == 0L && gid != null -> null
+            else -> return null
+        }
     }
-    val gid = sourceGlobalId?.takeIf(String::isNotBlank)
     if (gid != null) {
         if (gid.length !in 16..120 ||
             !Regex("collection_[0-9]+_[0-9]+_[0-9]+_[0-9]+").matches(gid)
@@ -70,11 +80,11 @@ internal fun verifiedLitePlaylistSourceIdentity(
         val parts = gid.split('_')
         val gidCreator = parts[2].toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
         val gidList = parts[3].toLongOrNull()?.takeIf { it > 0L }?.toString() ?: return null
-        if (gidCreator != creator || (explicitList != null && explicitList != gidList)) return null
-        return LitePlaylistSourceIdentity(creator, gidList, gid)
+        if ((creator != null && gidCreator != creator) || (explicitList != null && explicitList != gidList)) return null
+        return LitePlaylistSourceIdentity(gidCreator, gidList, gid)
     }
     val sourceList = explicitList ?: return null
-    return LitePlaylistSourceIdentity(creator, sourceList)
+    return LitePlaylistSourceIdentity(creator ?: return null, sourceList)
 }
 
 data class CreatePlaylistCommand(
@@ -92,14 +102,14 @@ data class CreatePlaylistCommand(
 data class CollectAlbumCommand(
     val canonicalAlbum: RemoteCatalogRef,
     val albumName: String,
-    val artistProviderId: Long,
+    val artistProviderId: Long? = null,
 ) {
     init {
         require(canonicalAlbum.provider == RemoteCatalogProvider.Kugou)
         require(canonicalAlbum.entityKind == RemoteCatalogEntityKind.Album)
         require(canonicalAlbum.nativeId.toLongOrNull()?.let { it > 0L } == true)
         require(albumName.isNotBlank())
-        require(artistProviderId > 0)
+        require(artistProviderId == null || artistProviderId > 0)
     }
 }
 

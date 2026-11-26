@@ -693,7 +693,7 @@ internal class KugouAccountReadRepository(
             title = title,
             artist = artist,
             album = base.albumName,
-            artworkUrl = null,
+            artworkUrl = normalizeKugouPlaylistArtwork(row.song?.albumInfo?.cover),
             durationMs = null,
             quality = AudioQuality.Unknown,
             playbackAccess = PlaybackAccess.Unresolved,
@@ -829,6 +829,10 @@ internal class KugouAccountReadRepository(
             providerType != 1 -> AccountSavedResourceKind.Unknown
             providerSource == 1 -> AccountSavedResourceKind.Playlist
             providerSource == 2 -> AccountSavedResourceKind.Album
+            (providerSource == null || providerSource == 0) &&
+                listOf("list_create_gid", "global_collection_id").any {
+                    row.stringOrNull(it)?.startsWith("collection_") == true
+                } -> AccountSavedResourceKind.Playlist
             else -> AccountSavedResourceKind.Unknown
         }
         val canProjectGlobalCollectionAsPlaylist =
@@ -876,7 +880,7 @@ internal class KugouAccountReadRepository(
             providerListVersion = providerListVersion,
             title = title,
             description = row.stringOrNull("intro"),
-            artworkUrl = row.stringOrNull("pic"),
+            artworkUrl = normalizeKugouPlaylistArtwork(row.stringOrNull("pic")),
             creator = creator,
             providerPrivateFlag = row.intOrNull("is_pri"),
             providerPublishFlag = row.intOrNull("is_publish"),

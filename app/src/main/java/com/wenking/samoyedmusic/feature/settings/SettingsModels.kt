@@ -5,8 +5,11 @@ import androidx.compose.runtime.saveable.listSaver
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.download.data.mediastore.MANAGED_DOWNLOAD_RELATIVE_PATH
+import com.wenking.samoyedmusic.playback.AudioEffectPreset
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
 import com.wenking.samoyedmusic.playback.PlaybackAudioPreference
+import com.wenking.samoyedmusic.feature.player.PlayerAppearance
+import com.wenking.samoyedmusic.feature.player.PlayerAppearanceAvailability
 
 enum class SettingsCategory(val label: String) {
     Playback("播放"), SoundEffects("音效"), DownloadsAndStorage("下载与存储"),
@@ -24,12 +27,15 @@ enum class SettingsControlInteraction { Passive, Toggle, Choice, Action, Navigat
 enum class SettingsControl(val title: String, val interaction: SettingsControlInteraction) {
     PlayWithOtherApps("与其它应用同时播放", SettingsControlInteraction.Toggle),
     OnlinePlaybackQuality("在线播放音质", SettingsControlInteraction.Choice),
+    AudioEffectMode("音效模式", SettingsControlInteraction.Choice),
     SleepTimer("定时关闭", SettingsControlInteraction.Passive),
     DownloadQuality("下载音质", SettingsControlInteraction.Passive),
     DownloadLocation("下载位置", SettingsControlInteraction.Passive),
     ClearCache("清除缓存", SettingsControlInteraction.Passive),
     DefaultMusicService("默认音乐服务", SettingsControlInteraction.Choice),
     ThemeStyle("主题风格", SettingsControlInteraction.Passive),
+    ShowProfileBackground("显示个人背景图", SettingsControlInteraction.Passive),
+    PlayerAppearance("播放器外观", SettingsControlInteraction.Choice),
     Language("语言", SettingsControlInteraction.Passive),
     AppNotificationStyle("使用 App 通知栏样式", SettingsControlInteraction.Passive),
     CarBluetoothLyrics("车载蓝牙歌词", SettingsControlInteraction.Passive),
@@ -46,9 +52,9 @@ enum class SettingsControl(val title: String, val interaction: SettingsControlIn
     PermissionExplanation("应用权限说明", SettingsControlInteraction.Navigation),
     PersonalInformationCollection("个人信息收集清单", SettingsControlInteraction.Navigation),
     ThirdPartySdkSharing("第三方共享及 SDK 清单", SettingsControlInteraction.Navigation),
-    VersionInformation("版本信息", SettingsControlInteraction.Navigation),
+    VersionInformation("版本信息", SettingsControlInteraction.Passive),
     Changelog("更新日志", SettingsControlInteraction.Navigation),
-    ProjectSource("项目源码（GitHub）", SettingsControlInteraction.Passive),
+    ProjectSource("项目源码（GitHub）", SettingsControlInteraction.Navigation),
     Disclaimer("免责声明", SettingsControlInteraction.Navigation),
     SimplifiedPrivacy("简版隐私说明", SettingsControlInteraction.Navigation),
 }
@@ -89,6 +95,7 @@ object SettingsPanelLayoutContract {
 data class SettingsUiState(
     val selectedCategory: SettingsCategory = SettingsCategory.default,
     val playWithOtherApps: Boolean = true,
+    val showProfileBackground: Boolean = true,
     // Compatibility-only until Audio Download exposes an authoritative quality owner.
     // This field is not user-editable or persisted by Settings.
     val downloadQuality: DownloadQualityPreference = DownloadQualityPreference.Standard,
@@ -96,11 +103,45 @@ data class SettingsUiState(
     val pageLyricsSize: LyricSizeLevel = LyricSizeLevel.Standard,
     val playbackQualityPreference: GlobalPlaybackQualityPreference = GlobalPlaybackQualityPreference.Default,
     val defaultMusicServiceBackend: KugouBackend = KugouBackend.STANDARD,
+    val playerAppearance: PlayerAppearance = PlayerAppearance.Native,
+    // Compatibility field: appearance-renderer availability for the current
+    // device class, now including both Pad and Phone Apple implementations.
+    val applePadRendererReady: Boolean = false,
+    val audioEffectPreset: AudioEffectPreset = AudioEffectPreset.OFF,
+    val versionName: String = "1.0.0",
 )
+
+fun SettingsUiState.projectPlayerAppearance(
+    appearance: PlayerAppearance,
+    available: PlayerAppearanceAvailability = PlayerAppearanceAvailability(),
+): SettingsUiState = if (
+    playerAppearance == appearance && applePadRendererReady == available.appleRendererReady
+) this else copy(
+    playerAppearance = appearance,
+    applePadRendererReady = available.appleRendererReady,
+)
+
+fun SettingsAction.playerAppearanceEditOrNull(
+    available: PlayerAppearanceAvailability = PlayerAppearanceAvailability(),
+): PlayerAppearance? =
+    (this as? SettingsAction.SelectChoice)
+        ?.takeIf { it.control == SettingsControl.PlayerAppearance }
+        ?.let { action -> PlayerAppearance.entries.firstOrNull { it.name == action.optionId } }
+        ?.takeIf(available::permits)
 
 internal fun SettingsUiState.projectDefaultMusicService(
     backend: KugouBackend,
 ): SettingsUiState = if (defaultMusicServiceBackend == backend) this else copy(defaultMusicServiceBackend = backend)
+
+/** The visibility preference is owned by app-local durable storage, not by Settings saveable state. */
+fun SettingsUiState.projectProfileBackgroundVisibility(
+    visible: Boolean,
+): SettingsUiState = if (showProfileBackground == visible) this else copy(showProfileBackground = visible)
+
+fun SettingsAction.profileBackgroundVisibilityEditOrNull(current: Boolean): Boolean? =
+    (this as? SettingsAction.Toggle)
+        ?.takeIf { it.control == SettingsControl.ShowProfileBackground }
+        ?.let { !current }
 
 fun SettingsUiState.projectPlaybackQualityPreference(
     preference: GlobalPlaybackQualityPreference,
@@ -126,6 +167,11 @@ fun SettingsAction.globalPlaybackQualityPreferenceEditOrNull(): GlobalPlaybackQu
     (this as? SettingsAction.SelectChoice)
         ?.takeIf { it.control == SettingsControl.OnlinePlaybackQuality }
         ?.let { GlobalPlaybackQualityPreference.fromOptionId(it.optionId) }
+
+internal fun SettingsAction.audioEffectPresetEditOrNull(): AudioEffectPreset? =
+    (this as? SettingsAction.SelectChoice)
+        ?.takeIf { it.control == SettingsControl.AudioEffectMode }
+        ?.let { AudioEffectPreset.fromId(it.optionId) }
 
 internal fun SettingsAction.defaultMusicServiceBackendEditOrNull(): KugouBackend? =
     (this as? SettingsAction.SelectChoice)
@@ -188,7 +234,24 @@ data class SettingsChoiceOption(
     val available: Boolean = true,
 )
 
-fun choiceOptionsFor(control: SettingsControl): List<SettingsChoiceOption> = when (control) {
+fun choiceOptionsFor(
+    control: SettingsControl,
+    available: PlayerAppearanceAvailability = PlayerAppearanceAvailability(),
+): List<SettingsChoiceOption> = when (control) {
+    SettingsControl.PlayerAppearance -> PlayerAppearance.entries.map { appearance ->
+        SettingsChoiceOption(
+            id = appearance.name,
+            label = appearance.label,
+            supportingText = if (appearance == PlayerAppearance.AppleMusic && !available.appleRendererReady) {
+                "Apple 风格播放器在当前设备上尚不可用"
+            } else if (appearance == PlayerAppearance.AppleMusic) {
+                "使用 Apple Music 风格播放器外观"
+            } else {
+                "当前可用的原生播放器视觉"
+            },
+            available = available.permits(appearance),
+        )
+    }
     SettingsControl.DefaultMusicService -> listOf(
         SettingsChoiceOption(KugouBackend.STANDARD.name, "酷狗音乐"),
         SettingsChoiceOption(KugouBackend.LITE.name, "酷狗概念版"),
@@ -204,14 +267,17 @@ fun choiceOptionsFor(control: SettingsControl): List<SettingsChoiceOption> = whe
             },
         )
     }
+    SettingsControl.AudioEffectMode -> AudioEffectPreset.entries.map { SettingsChoiceOption(it.name, it.label) }
     SettingsControl.PageLyricsFont -> LyricFontChoice.entries.map { SettingsChoiceOption(it.name, it.label) }
     SettingsControl.PageLyricsSize -> LyricSizeLevel.entries.map { SettingsChoiceOption(it.name, it.label) }
     else -> emptyList()
 }
 
 fun selectedChoiceId(state: SettingsUiState, control: SettingsControl): String? = when (control) {
+    SettingsControl.PlayerAppearance -> state.playerAppearance.name
     SettingsControl.DefaultMusicService -> state.defaultMusicServiceBackend.name
     SettingsControl.OnlinePlaybackQuality -> state.playbackQualityPreference.name
+    SettingsControl.AudioEffectMode -> state.audioEffectPreset.name
     SettingsControl.PageLyricsFont -> state.pageLyricsFont.name
     SettingsControl.PageLyricsSize -> state.pageLyricsSize.name
     else -> null
@@ -230,7 +296,9 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
             ),
             unavailableRow(SettingsControl.SleepTimer),
         ))
-        SettingsCategory.SoundEffects -> SettingsPanelContent.Deferred("音效", "当前版本暂不支持")
+        SettingsCategory.SoundEffects -> SettingsPanelContent.Rows(listOf(
+            SettingsRowUiModel(SettingsControl.AudioEffectMode, value = state.audioEffectPreset.label),
+        ))
         SettingsCategory.DownloadsAndStorage -> SettingsPanelContent.Rows(listOf(
             SettingsRowUiModel(
                 SettingsControl.DownloadQuality,
@@ -256,6 +324,15 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
         ))
         SettingsCategory.Personalization -> SettingsPanelContent.Rows(listOf(
             SettingsRowUiModel(SettingsControl.ThemeStyle, value = "浅色", supportingText = "当前运行时仅支持浅色主题"),
+            SettingsRowUiModel(
+                SettingsControl.ShowProfileBackground,
+                value = "暂未开放",
+            ),
+            SettingsRowUiModel(
+                SettingsControl.PlayerAppearance,
+                value = state.playerAppearance.label,
+                supportingText = "切换播放器外观；不会改变正在播放的歌曲或队列",
+            ),
             SettingsRowUiModel(SettingsControl.Language, value = "简体中文", supportingText = "当前版本暂不支持切换"),
         ))
         SettingsCategory.LyricsAndSystem -> SettingsPanelContent.Rows(listOf(
@@ -272,17 +349,12 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
         SettingsCategory.AccountAndPrivacy -> SettingsPanelContent.Rows(listOf(
             SettingsRowUiModel(SettingsControl.AccountBinding),
             unavailableRow(SettingsControl.MessageCenter),
-            SettingsRowUiModel(SettingsControl.PrivacySettings),
-            SettingsRowUiModel(SettingsControl.PermissionExplanation),
-            SettingsRowUiModel(SettingsControl.PersonalInformationCollection),
-            SettingsRowUiModel(SettingsControl.ThirdPartySdkSharing),
         ))
         SettingsCategory.About -> SettingsPanelContent.Rows(listOf(
-            SettingsRowUiModel(SettingsControl.VersionInformation),
+            SettingsRowUiModel(SettingsControl.VersionInformation, value = state.versionName),
             SettingsRowUiModel(SettingsControl.Changelog),
-            SettingsRowUiModel(SettingsControl.ProjectSource, value = projectSourcePresentation(null).value),
+            SettingsRowUiModel(SettingsControl.ProjectSource, value = "GitHub"),
             SettingsRowUiModel(SettingsControl.Disclaimer),
-            SettingsRowUiModel(SettingsControl.SimplifiedPrivacy),
         ))
     }
 

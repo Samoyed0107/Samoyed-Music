@@ -21,48 +21,37 @@ internal sealed interface AlbumRelationshipTruthValidation {
     data object Incomplete : AlbumRelationshipTruthValidation
 }
 
-/**
- * Album relationship absence is authoritative only when every regular Saved row that
- * could affect the relationship is classified, and every source=2 Album identity is
- * complete and unique. System/Favorites rows are outside the saved remote-resource
- * relationship namespace.
- */
+/** Only the requested Album and its membership aliases can veto this relationship. */
 internal fun validateAlbumRelationshipTruth(
     playlists: List<AccountPlaylistMembership>,
+    catalogAlbumId: String,
+    membershipListId: String? = null,
 ): AlbumRelationshipTruthValidation {
-    val regularSaved = playlists.filter {
+    val targetId = catalogAlbumId.toLongOrNull()?.takeIf { it > 0L }
+        ?: return AlbumRelationshipTruthValidation.Incomplete
+    val saved = playlists.filter {
         it.relationship == AccountPlaylistRelationship.Saved &&
             it.systemKind == AccountPlaylistSystemKind.Regular
     }
-    val source2Albums = mutableListOf<ValidatedAlbumSource2Identity>()
-    for (row in regularSaved) {
-        when {
-            row.savedResourceKind == AccountSavedResourceKind.Playlist && row.providerSource == 1 -> Unit
-            row.savedResourceKind == AccountSavedResourceKind.Album &&
-                row.providerSource == 2 &&
-                row.providerType == 1 -> {
-                row.providerListId.toLongOrNull()?.takeIf { it > 0L }
-                    ?: return AlbumRelationshipTruthValidation.Incomplete
-                val sourceAlbumId = row.creator?.providerListId?.toLongOrNull()?.takeIf { it > 0L }
-                    ?: return AlbumRelationshipTruthValidation.Incomplete
-                source2Albums += ValidatedAlbumSource2Identity(
-                    membership = row,
-                    catalogAlbum = RemoteCatalogRef(
-                        RemoteCatalogProvider.Kugou,
-                        RemoteCatalogEntityKind.Album,
-                        sourceAlbumId.toString(),
-                    ),
-                )
-            }
-            else -> return AlbumRelationshipTruthValidation.Incomplete
-        }
+    fun isTarget(row: AccountPlaylistMembership): Boolean =
+        row.creator?.providerListId?.toLongOrNull() == targetId &&
+            (row.providerSource == 2 || row.savedResourceKind == AccountSavedResourceKind.Album ||
+                (row.providerSource == null && row.savedResourceKind == AccountSavedResourceKind.Unknown))
+    val targetMembershipIds = saved.filter(::isTarget).map { it.providerListId }.toSet()
+    val relevant = saved.filter {
+        isTarget(it) || it.providerListId in targetMembershipIds ||
+            (membershipListId != null && it.providerListId == membershipListId)
     }
-    // A complete, correctly classified empty Root proves no Album membership.
-    // Neither a prior Album anchor nor an arbitrary 100-row cap is Provider semantics.
-    if (source2Albums.map { it.membership.providerListId }.distinct().size != source2Albums.size ||
-        source2Albums.map { it.catalogAlbum.nativeId }.distinct().size != source2Albums.size
-    ) {
-        return AlbumRelationshipTruthValidation.Incomplete
+    val albums = relevant.map { row ->
+        if (row.savedResourceKind != AccountSavedResourceKind.Album ||
+            row.providerSource != 2 || row.providerType != 1 ||
+            row.providerListId.toLongOrNull()?.let { it > 0L } != true ||
+            row.creator?.providerListId?.toLongOrNull() != targetId
+        ) return AlbumRelationshipTruthValidation.Incomplete
+        ValidatedAlbumSource2Identity(row, RemoteCatalogRef(
+            RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Album, targetId.toString(),
+        ))
     }
-    return AlbumRelationshipTruthValidation.Complete(source2Albums)
+    if (albums.size > 1) return AlbumRelationshipTruthValidation.Incomplete
+    return AlbumRelationshipTruthValidation.Complete(albums)
 }

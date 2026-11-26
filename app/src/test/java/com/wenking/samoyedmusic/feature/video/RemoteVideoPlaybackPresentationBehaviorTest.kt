@@ -247,6 +247,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
 
             composeRule.mainClock.advanceTimeBy(2_900L)
             composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
+            composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
             val before = fixture.owner.state
             tapSingleBarePlaybackArea()
@@ -258,6 +260,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertExists()
             composeRule.mainClock.advanceTimeBy(200L)
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
         }
@@ -273,6 +277,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
             val before = fixture.owner.state
             tapSingleBarePlaybackArea()
             settleComposeFrame()
+            composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
+            composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
             assertPlaybackAuthorityUnchanged(before, fixture.owner.state)
         }
@@ -326,6 +332,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
             composeRule.onNodeWithContentDescription("暂停视频").assertExists()
             composeRule.mainClock.advanceTimeBy(200L)
             composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
+            composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
         }
     }
@@ -352,6 +360,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
             composeRule.onNodeWithContentDescription("暂停视频").assertExists()
             composeRule.mainClock.advanceTimeBy(2_500L)
             composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
+            composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
         }
     }
@@ -369,6 +379,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
             assertEquals(1, fullscreen)
             composeRule.onNodeWithContentDescription("暂停视频").assertExists()
             composeRule.mainClock.advanceTimeBy(2_900L)
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
         }
@@ -592,6 +604,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
 
             composeRule.mainClock.advanceTimeBy(2_900L)
             composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
+            composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
 
             composeRule.onNodeWithContentDescription("视频播放区域").performClick()
@@ -605,6 +619,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertExists()
             composeRule.mainClock.advanceTimeBy(200L)
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
         }
@@ -629,6 +645,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
 
             tapFullscreenBarePlaybackArea()
             settleComposeFrame()
+            composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
+            composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
             assertEquals(before.phase, fixture.owner.state.phase)
             assertEquals(before.userPlayIntent, fixture.owner.state.userPlayIntent)
@@ -726,6 +744,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
 
             composeRule.mainClock.advanceTimeBy(2_900L)
             composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
+            composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
 
             composeRule.runOnIdle { fixture.owner.pause() }
@@ -743,6 +763,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertExists()
             composeRule.mainClock.advanceTimeBy(200L)
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
         }
@@ -780,6 +802,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
             composeRule.onNodeWithContentDescription("暂停视频").assertExists()
             composeRule.mainClock.advanceTimeBy(2_500L)
             composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
+            composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
         }
     }
@@ -814,6 +838,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertExists()
             composeRule.mainClock.advanceTimeBy(2_500L)
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
         }
@@ -926,6 +952,8 @@ class RemoteVideoPlaybackPresentationBehaviorTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertExists()
             composeRule.mainClock.advanceTimeBy(200L)
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
             composeRule.waitForIdle()
             composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
         }

@@ -53,25 +53,22 @@ internal fun productionAuthenticatedRequestPolicies(): Map<AuthenticatedRequestP
         ACCOUNT_WRITE_DELETE_SONGS_PURPOSE to KugouAccountDeleteSongsAuthenticatedPolicy(),
         ACCOUNT_WRITE_DELETE_LIST_PURPOSE to KugouAccountDeleteListAuthenticatedPolicy(),
         ACCOUNT_WRITE_RENAME_PLAYLIST_PURPOSE to KugouAccountModifyListAuthenticatedPolicy(),
-        // Relationship READs are available in both release and debug. Write policies
-        // remain intentionally absent from Release until operation-specific acceptance.
+        // Relationship writes use the same production registry as their reads.
+        // Their individual policies still enforce exact backend/profile, endpoint,
+        // credential ownership, one-shot mutation, and response/read-back contracts.
         com.wenking.samoyedmusic.feature.account.artist.ARTIST_FOLLOW_EXACT_READ_PURPOSE to KugouArtistFollowInfoAuthenticatedPolicy(),
         com.wenking.samoyedmusic.feature.account.artist.ARTIST_FOLLOW_LIST_READ_PURPOSE to KugouArtistFollowListAuthenticatedPolicy(),
+        com.wenking.samoyedmusic.feature.account.artist.ARTIST_FOLLOW_SINGER_PURPOSE to KugouArtistFollowSingerAuthenticatedPolicy(),
+        com.wenking.samoyedmusic.feature.account.artist.ARTIST_UNFOLLOW_SINGER_PURPOSE to KugouArtistUnfollowSingerAuthenticatedPolicy(),
         com.wenking.samoyedmusic.feature.account.mvcollect.MV_COLLECT_READ_PURPOSE to KugouMvCollectStandardReadPolicy(),
+        com.wenking.samoyedmusic.feature.account.mvcollect.MV_COLLECT_MUTATE_PURPOSE to KugouMvCollectStandardCollectPolicy(),
+        com.wenking.samoyedmusic.feature.account.mvcollect.MV_CANCEL_MUTATE_PURPOSE to KugouMvCollectStandardCancelPolicy(),
         KUGOU_TRACKER_SOURCE_AUTHENTICATED_PURPOSE to KugouTrackerAuthenticatedPolicy(),
         STANDARD_DOWNLOAD_PRIVILEGE_PURPOSE to KugouDownloadPrivilegeAuthenticatedPolicy(),
         com.wenking.samoyedmusic.data.remote.kugou.KUGOU_AUDIO_IDENTITY_PURPOSE to KugouAudioIdentityAuthenticatedPolicy(),
         com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior.PLAY.purpose to StandardMvAuthenticatedPolicy(),
         com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvBehavior.DOWNLOAD.purpose to StandardMvAuthenticatedPolicy(),
-    ) + if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
-        // Controlled debug-only real Provider operations; never present in release registry.
-        mapOf(
-            com.wenking.samoyedmusic.feature.account.artist.ARTIST_FOLLOW_SINGER_PURPOSE to KugouArtistFollowSingerAuthenticatedPolicy(),
-            com.wenking.samoyedmusic.feature.account.artist.ARTIST_UNFOLLOW_SINGER_PURPOSE to KugouArtistUnfollowSingerAuthenticatedPolicy(),
-            com.wenking.samoyedmusic.feature.account.mvcollect.MV_COLLECT_MUTATE_PURPOSE to KugouMvCollectStandardCollectPolicy(),
-            com.wenking.samoyedmusic.feature.account.mvcollect.MV_CANCEL_MUTATE_PURPOSE to KugouMvCollectStandardCancelPolicy(),
-        )
-    } else emptyMap()
+    )
 
 internal class KugouCloudReadAuthenticatedPolicy(
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1_000L },

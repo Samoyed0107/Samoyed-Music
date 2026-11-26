@@ -133,8 +133,9 @@ class KugouAuthGatewayTest {
         val gateway = KugouAuthProviderGateway(requests, crypto, transport,
             authenticatedRequestPolicies = mapOf(PROFILE_READ_AUTHENTICATED_PURPOSE to KugouProfileReadAuthenticatedPolicy()))
         val credential = AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "42"), "fixture-token", credentialVersion = 1)
-        assertTrue(KugouStandardSecureSessionValidator(gateway).validate(credential, device) is AuthGatewayResult.Success)
+        assertTrue(KugouStandardSecureSessionValidator(gateway).validate(credential, device.copy(dfid = null)) is AuthGatewayResult.Success)
         assertEquals(1, transport.requests.size)
+        assertEquals("-", transport.requests.single().url.queryParameter("dfid"))
     }
 
     @Test
@@ -220,15 +221,28 @@ class KugouAuthGatewayTest {
     }
 
     @Test
-    fun smsSend_pendingProviderField_failsClosedBeforeTransport() = runTest {
-        val transport = RecordingTransport(KugouAuthHttpResponse(200, "must-not-be-used"))
+    fun smsSend_explicitProviderAcceptance_returnsReceiptAfterOneTransportCall() = runTest {
+        val transport = RecordingTransport(KugouAuthHttpResponse(200, """{"status":1,"error_code":0,"data":{"retry_after":45}}"""))
         val gateway = KugouAuthProviderGateway(requests, crypto, transport)
 
-        val result = gateway.sendSmsCode(MainlandChinaPhone.parse("13800138000")!!, device)
+        val result = gateway.sendSmsCode(MainlandChinaPhone.parse("13800138000")!!, device.copy(dfid = null))
 
-        val failure = (result as AuthGatewayResult.Failure).error as AuthFailure.ProviderFailure
-        assertTrue(failure.message!!.contains("AUTH_SMS_MASK_FORMAT_EVIDENCE_PENDING"))
-        assertTrue(transport.requests.isEmpty())
+        assertEquals(45, successValue(result).resendAfterSeconds)
+        assertEquals(1, transport.requests.size)
+        assertEquals(KugouNoAutomaticReplay, transport.requests.single().tag(KugouNoAutomaticReplay::class.java))
+        assertTrue(transport.requests.single().body!!.isOneShot())
+    }
+
+    @Test
+    fun smsSend_missingOrMalformedStatus_neverReportsSuccess() {
+        val parser = KugouAuthResponseParser(crypto)
+        for (body in listOf("{}", """{"error_code":0}""", """{"status":1.5}""", """{"status":[1]}""")) {
+            assertTrue(parser.parseSmsSend(KugouAuthHttpResponse(200, body), null) is AuthGatewayResult.Failure)
+        }
+        val risk = parser.parseSmsSend(KugouAuthHttpResponse(200, """{"status":0,"error_code":20028,"ssaCode":"fixture-event"}"""), null)
+        assertEquals(AuthFailure.RiskVerificationRequired("fixture-event"), (risk as AuthGatewayResult.Failure).error)
+        val receipt = successValue(parser.parseSmsSend(KugouAuthHttpResponse(200, """{"status":1,"error_code":0}"""), null))
+        assertEquals(null, receipt.resendAfterSeconds)
     }
 
     @Test
@@ -240,6 +254,58 @@ class KugouAuthGatewayTest {
         val failure = (result as AuthGatewayResult.Failure).error
         assertTrue(failure is AuthFailure.ProviderFailure)
         assertTrue((failure as AuthFailure.ProviderFailure).message!!.contains("accepted account identity"))
+    }
+
+    @Test
+    fun smsCredentialParser_rejectsMissingSuccessAndInvalidOrConflictingIdentity() {
+        val parser = KugouAuthResponseParser(crypto)
+        val malformed = listOf(
+            """{"data":{"userid":"42","token":"fixture"}}""",
+            """{"status":1,"data":{"userid":"0","token":"fixture"}}""",
+            """{"status":1,"data":{"userid":"not-a-number","token":"fixture"}}""",
+            """{"status":1,"data":{"userid":"42","uid":"43","token":"fixture"}}""",
+            """{"status":1,"data":{"userid":"42","token":42}}""",
+            """{"status":1,"data":{"userid":"42","token":""}}""",
+        )
+        for (body in malformed) {
+            assertTrue(parser.parseCredential(KugouAuthHttpResponse(200, body), null, 1L) is AuthGatewayResult.Failure)
+        }
+    }
+
+    @Test
+    fun smsCredentialParser_decryptionRequiresConsistentIdentity() {
+        val parser = KugouAuthResponseParser(crypto)
+        val response = KugouAuthHttpResponse(200, """{"status":1,"data":{"userid":"42","secu_params":"offline-fixture"}}""")
+        crypto.decryptedResponse = """{"userid":"43","token":"fixture"}"""
+        assertTrue(parser.parseCredential(response, "fixture-context", 1L) is AuthGatewayResult.Failure)
+        crypto.decryptedResponse = null
+        assertTrue(parser.parseCredential(response, "fixture-context", 1L) is AuthGatewayResult.Failure)
+        crypto.decryptedResponse = "offline-token"
+        assertEquals("offline-token", successValue(parser.parseCredential(response, "fixture-context", 1L)).token)
+        val missingAccount = KugouAuthHttpResponse(200, """{"status":1,"data":{"secu_params":"offline-fixture"}}""")
+        assertTrue(parser.parseCredential(missingAccount, "fixture-context", 1L) is AuthGatewayResult.Failure)
+    }
+
+    @Test
+    fun smsCredentialParser_rejectsDecryptedJsonNonStringScalars() {
+        val parser = KugouAuthResponseParser(crypto)
+        val response = KugouAuthHttpResponse(200,
+            """{"status":1,"data":{"userid":"42","secu_params":"offline-fixture"}}""")
+        for (plaintext in listOf("12345", "1e3", "true", "false", "null", "[]", "{}")) {
+            crypto.decryptedResponse = plaintext
+            assertTrue(plaintext, parser.parseCredential(response, "fixture-context", 1L) is AuthGatewayResult.Failure)
+        }
+        for (plaintext in listOf("offline-token", "\"12345\"", "\"offline-token\"")) {
+            crypto.decryptedResponse = plaintext
+            assertTrue(plaintext, parser.parseCredential(response, "fixture-context", 1L) is AuthGatewayResult.Success)
+        }
+    }
+
+    @Test
+    fun smsCredentialParser_rejectsOuterAccountChoicesAlongsideNestedCredential() {
+        val response = KugouAuthHttpResponse(200,
+            """{"status":1,"accounts":[{"userid":"42"},{"userid":"43"}],"data":{"userid":"42","token":"fixture"}}""")
+        assertTrue(KugouAuthResponseParser(crypto).parseCredential(response, null, 1L) is AuthGatewayResult.Failure)
     }
 
     @Test
@@ -418,6 +484,9 @@ private class GatewayCrypto : KugouAuthCrypto {
         clientTimeMillis: Long,
     ): KugouEncryptedLoginPayload =
         KugouEncryptedLoginPayload("encrypted-login", "ENCRYPTEDPK", "response-secret")
+
+    override fun encryptSmsSendPayload(plaintextJson: String, clientTimeSeconds: Long): KugouEncryptedLoginPayload =
+        encryptLoginPayload(plaintextJson, clientTimeSeconds)
 
     override fun encryptDeviceRegistration(
         plaintextJson: String,

@@ -17,6 +17,47 @@ import org.junit.Test
 
 class KugouLiteAlbumSearchRemoteDataSourceTest {
     @Test
+    fun artworkRequiresAnExplicitCompleteSchemeBeforeSafeUpgrade() {
+        for (raw in listOf("https:imge.kugou.com/a.jpg", "https:/imge.kugou.com/a.jpg", "http:imge.kugou.com/a.jpg", "https:\\imge.kugou.com/a.jpg")) {
+            assertNull("must reject malformed scheme $raw", safeLiteAlbumArtwork(raw))
+        }
+    }
+
+    @Test
+    fun runtimeArtworkPreservesAlbumIdentityAndPaginationWithOptionalBadImages() {
+        val http = "http://imge.kugou.com/stdmusic/240/20241118/20241118160622508429.jpg"
+        val candidates = listOf(
+            com.google.gson.JsonPrimitive(http).toString() to http.replace("http:", "https:"),
+            "\"https://img.example.test/a%2fb.jpg\"" to "https://img.example.test/a%2fb.jpg",
+            "\"http://imge.kugou.com.evil.test/a.jpg\"" to null,
+            "\"http://evilkugou.com/a.jpg\"" to null,
+            "\"http://user@imge.kugou.com/a.jpg\"" to null,
+            "\"https://imge.kugou.com/a%ZZ.jpg\"" to null,
+            "\"https://imge.kugou.com/a%G0.jpg\"" to null,
+            "\"https://imge.kugou.com/a%\"" to null,
+            "\"https://imge.kugou.com/{size}/a.jpg\"" to null,
+            "\"https://imge.kugou.com/a b.jpg\"" to null,
+            "\"\"" to null, "null" to null, "{}" to null, "[]" to null, "true" to null, "17" to null,
+        )
+        for ((image, expected) in candidates) {
+            val body = """{"status":1,"error_code":0,"data":{"page":1,"pagesize":20,"from":0,"size":20,"total":21,"lists":[{"albumid":960399,"albumname":"魔杰座","singer":"周杰伦","songcount":11,"img":$image}]}}"""
+            val parsed = KugouLiteAlbumSearchResponseParser().parse(body, 1)
+            assertTrue("optional img $image", parsed is RemoteDataResult.Success)
+            val mapped = KugouLiteAlbumSearchAdapter().map((parsed as RemoteDataResult.Success).value) as RemoteDataResult.Success
+            val row = mapped.value.rows.single()
+            assertEquals(21, mapped.value.total)
+            assertEquals("960399", row.binding.nativeIdentity.value)
+            assertEquals(KugouBackendProvenance.Known(KugouBackend.LITE), row.binding.provenance)
+            assertEquals("960399", row.album.id)
+            assertEquals("魔杰座", row.album.title)
+            assertEquals("周杰伦", row.album.artist)
+            assertEquals(11, row.album.songCount)
+            assertEquals("img $image", expected, row.album.artworkUrl)
+        }
+        assertNull((KugouLiteAlbumSearchAdapter().map(successPage("""{"albumid":960399,"albumname":"魔杰座"}""")) as RemoteDataResult.Success).value.rows.single().album.artworkUrl)
+    }
+
+    @Test
     fun rejectionDiagnostic_reportsFirstInvalidRowWithoutExposingValues() {
         val parser = KugouLiteAlbumSearchResponseParser()
         val reports = mutableListOf<LiteAlbumRejection>()

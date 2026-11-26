@@ -100,6 +100,14 @@ internal class SearchUiState(
         return true
     }
 
+    fun rebindBackend(preference: KugouBackendPreferenceState) {
+        val operation = submittedOperation ?: return
+        submittedOperation = operation.copy(
+            requestedBackend = preference.backend,
+            preferenceRevision = preference.preferenceRevision,
+        )
+    }
+
     fun selectResultCategory(
         category: SearchResultCategory,
         enabledCategories: Set<SearchResultCategory>,

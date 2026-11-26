@@ -23,9 +23,22 @@ internal fun AccountPlaylistMembership.matchesSavedPlaylistSource(target: Remote
         savedResourceKind == AccountSavedResourceKind.Album
     ) return false
 
-    val originalSourceGid = if (providerSource == 1) creator?.providerGid
+    val originalSourceGid = creator?.providerGid
         ?.takeIf { it.isNotBlank() && it == it.trim() && it != "0" }
-    else null
     return if (originalSourceGid != null) originalSourceGid == target.nativeId
     else canonicalPlaylist == target
+}
+
+/** Optional GID absence does not invalidate an exact creator/list pair. */
+internal fun AccountPlaylistMembership.matchesSavedPlaylistSource(source: LitePlaylistSourceIdentity): Boolean {
+    if (relationship != AccountPlaylistRelationship.Saved || providerType != 1 ||
+        providerSource == 2 || savedResourceKind == AccountSavedResourceKind.Album ||
+        (providerSource != null && providerSource !in 0..1)
+    ) return false
+    val normalized = verifiedLitePlaylistSourceIdentity(
+        creator?.providerUserId, creator?.providerListId, creator?.providerGid,
+    ) ?: return false
+    return normalized.creatorUserId == source.creatorUserId && normalized.sourceListId == source.sourceListId &&
+        (source.sourceGlobalId == null || normalized.sourceGlobalId == null ||
+            normalized.sourceGlobalId == source.sourceGlobalId)
 }

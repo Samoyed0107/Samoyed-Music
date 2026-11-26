@@ -33,7 +33,7 @@ internal class KugouAudioIdentityAuthenticatedPolicy(
             reject()
         }
         if (request.body != audioIdentityBody(locator)) reject()
-        val dfid = device.dfid?.trim()?.takeIf { it.isNotEmpty() && it != "-" } ?: reject()
+        val dfid = device.dfid?.trim()?.takeIf(String::isNotEmpty) ?: "-"
         val userId = credential.accountIdentity.nativeUserId.trim().takeIf { positiveKugouIdentity(it) != null } ?: reject()
         val context = KugouAnonymousContext(mid = device.mid, uuid = device.uuid, dfid = dfid, userId = userId)
         return KugouPreparedAuthenticatedRequest(KugouAudioIdentityRequestFactory(context, clockSeconds).create(locator))

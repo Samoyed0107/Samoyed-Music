@@ -53,7 +53,7 @@ class LiteAlbumCollectionReadResolverTest {
     @Test fun completeEmptyRootAllowsFirstLiteAlbumAttempt() = runBlocking {
         assertEquals(
             AlbumRelationshipTruthValidation.Complete(emptyList()),
-            validateAlbumRelationshipTruth(emptyList()),
+            validateAlbumRelationshipTruth(emptyList(), "789"),
         )
         assertEquals(
             LiteAlbumCollectionRelation.NotCollected,
@@ -61,10 +61,58 @@ class LiteAlbumCollectionReadResolverTest {
         )
     }
 
+    @Test fun explicitSourceThreeDoesNotHideCollectedOrAbsentAlbum() = runBlocking {
+        val unrelated = row(3).copy(
+            providerSource = 3,
+            savedResourceKind = AccountSavedResourceKind.Unknown,
+        )
+        assertEquals(
+            LiteAlbumCollectionRelation.Collected("9001"),
+            LiteAlbumCollectionReadResolver(repository(listOf(row(1), unrelated))).resolve(context, candidate),
+        )
+        assertEquals(
+            LiteAlbumCollectionRelation.NotCollected,
+            LiteAlbumCollectionReadResolver(repository(listOf(unrelated))).resolve(context, candidate),
+        )
+    }
+
+    @Test fun onlyProvenNonAlbumRowsAreExcludedAndAlbumUniquenessRemainsRequired() = runBlocking {
+        val exact = row(1)
+        val unsafeRoots = listOf(
+            listOf(exact.copy(providerSource = null, savedResourceKind = AccountSavedResourceKind.Unknown)),
+            listOf(exact.copy(providerListId = "0")),
+            listOf(exact, exact.copy(providerListId = "9011")),
+            listOf(exact, row(2).copy(providerListId = exact.providerListId)),
+        )
+        unsafeRoots.forEach { rows ->
+            assertEquals(
+                LiteAlbumCollectionRelation.Unknown,
+                LiteAlbumCollectionReadResolver(repository(rows)).resolve(context, candidate),
+            )
+        }
+    }
+
+    @Test fun unrelatedUnclassifiedAndMalformedSavedRowsNeverHideThisAlbum() = runBlocking {
+        val unrelated = listOf(
+            row(2).copy(providerSource = null, savedResourceKind = AccountSavedResourceKind.Unknown),
+            row(3).copy(creator = null),
+            row(4).copy(providerListId = "0"),
+            row(5).copy(providerSource = 4, savedResourceKind = AccountSavedResourceKind.Unknown),
+            row(6).copy(providerSource = 1, savedResourceKind = AccountSavedResourceKind.Playlist,
+                creator = AccountPlaylistCreatorIdentity(null, null, "789", null)),
+        )
+        assertEquals(LiteAlbumCollectionRelation.Collected("9001"),
+            LiteAlbumCollectionReadResolver(repository(unrelated + row(1))).resolve(context, candidate))
+        assertEquals(LiteAlbumCollectionRelation.NotCollected,
+            LiteAlbumCollectionReadResolver(repository(unrelated)).resolve(context, candidate))
+        assertEquals(LiteAlbumCollectionRelation.Collected("9001"),
+            LiteAlbumCollectionReadResolver(repository(listOf(row(1)))).resolve(context, candidate.copy(creatorAuthorId = null)))
+    }
+
     @Test fun moreThan100Source2RowsAreNotArbitrarilyRejected() = runBlocking {
         val rows = (1..125).map(::row)
-        val truth = validateAlbumRelationshipTruth(rows) as AlbumRelationshipTruthValidation.Complete
-        assertEquals(125, truth.albums.size)
+        val truth = validateAlbumRelationshipTruth(rows, "789") as AlbumRelationshipTruthValidation.Complete
+        assertEquals(1, truth.albums.size)
         assertEquals(
             LiteAlbumCollectionRelation.Collected("9001"),
             LiteAlbumCollectionReadResolver(repository(rows)).resolve(context, candidate),

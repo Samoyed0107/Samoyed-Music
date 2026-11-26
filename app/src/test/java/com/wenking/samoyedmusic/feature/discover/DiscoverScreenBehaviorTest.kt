@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.discover
 
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -66,6 +67,18 @@ class DiscoverScreenBehaviorTest {
             assertEquals(listOf(1), songClicks)
             assertEquals(listOf(playlist), playlistClicks)
         }
+    }
+
+    @Test fun landingErrorHasNoExtraNewSongHeaderEntry() {
+        val targets = mutableListOf<DiscoverTarget>()
+        render(DiscoverLandingPresentationState.Error("发现内容加载失败"), onHeroClick = { targets += it })
+        composeRule.onNodeWithText("新歌推荐").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(emptyList<DiscoverTarget>(), targets) }
+    }
+
+    @Test fun newSongHeroRemainsTheOnlyNewSongRecommendationLabel() {
+        render(content.copy(heroes = content.heroes.filter { it.target is DiscoverTarget.Song }))
+        composeRule.onAllNodesWithText("新歌推荐").assertCountEquals(1)
     }
 
     @Test fun loadingHidesProviderCards() {

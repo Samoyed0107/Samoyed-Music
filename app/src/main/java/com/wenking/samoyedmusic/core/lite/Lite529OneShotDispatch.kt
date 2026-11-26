@@ -23,7 +23,7 @@ data class Lite529DispatchResult(
         "verdict=$verdict\nhttpStatus=$httpStatus\nreason=$reason\ndiagnostic=${diagnostic?.name ?: "NONE"}\n"
 }
 
-/** Explicit transport, called only by the separately authorized instrumentation harness. */
+/** Explicit transport; ordinary production invokes it only after a visible consent action. */
 class Lite529OneShotDispatch internal constructor(
     private val owner: Lite529RegistrationOwner,
     private val client: OkHttpClient,

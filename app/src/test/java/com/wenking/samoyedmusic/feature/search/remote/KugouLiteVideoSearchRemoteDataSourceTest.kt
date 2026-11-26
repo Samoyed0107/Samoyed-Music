@@ -25,6 +25,72 @@ class KugouLiteVideoSearchRemoteDataSourceTest {
     private val factory = KugouLiteVideoSearchRequestFactory(context) { 1_760_000_000L }
 
     @Test
+    fun nativePicResourcesStayBoundToExactRowsAcrossArtistsAndDates() {
+        val samples = listOf(
+            Triple("117613", "晴天", "20200620174316264397.jpg"),
+            Triple("592096", "青花瓷", "20231213174015731863.jpg"),
+            Triple("579265", "美人鱼", "20201111223952355746.jpg"),
+            Triple("758538", "江南", "20201124113212190972.jpg"),
+        )
+        val rows = samples.joinToString(",") { (id, title, pic) ->
+            """{"MvID":$id,"MvName":"$title","Pic":"$pic","Duration":317}"""
+        }
+        val result = parse("""{"status":1,"error_code":0,"data":{"total":500,"lists":[$rows]}}""") as RemoteDataResult.Success
+        assertEquals(500, result.value.totalCount)
+        samples.zip(result.value.videos).forEach { (sample, row) ->
+            val (id, title, pic) = sample
+            assertEquals(id, row.video.providerVideoId)
+            assertEquals(title, row.video.title)
+            assertEquals(pic, row.artworkToken)
+            assertEquals("https://imge.kugou.com/mvhdpic/480/${pic.take(8)}/$pic", row.relationArtworkUrl)
+            assertNull(row.relatedSongRef)
+        }
+    }
+
+    @Test
+    fun optionalPicFailuresKeepValidMvEntitiesAndFullProviderUrlsKeepPriority() {
+        val images = listOf(
+            "\"https://imge.kugou.com/mvhdpic/480/20200620/20200620174316264397.jpg\"" to "https://imge.kugou.com/mvhdpic/480/20200620/20200620174316264397.jpg",
+            "\"http://imge.kugou.com/mvhdpic/{size}/20200620/20200620174316264397.jpg\"" to "https://imge.kugou.com/mvhdpic/400/20200620/20200620174316264397.jpg",
+            "null" to null, "\"\"" to null, "17" to null, "true" to null, "{}" to null, "[]" to null,
+            "\"../../20200620174316264397.jpg\"" to null,
+            "\"20200620174316264397.jpg?x=1\"" to null,
+            "\"https://user@imge.kugou.com/a.jpg\"" to null,
+            "\"https://imge.kugou.com/a%ZZ.jpg\"" to null,
+            "\"https://imge.kugou.com/{unknown}/a.jpg\"" to null,
+        )
+        for ((image, expected) in images) {
+            val result = parse("""{"status":1,"error_code":0,"data":{"total":500,"lists":[{"MvID":117613,"MvName":"晴天","SingerName":"周杰伦","MvHash":"3B1F32C55F9774501794213C09168A18","Pic":$image}]}}""")
+            assertTrue("optional Pic $image", result is RemoteDataResult.Success)
+            val row = (result as RemoteDataResult.Success).value.videos.single()
+            assertEquals("117613", row.video.providerVideoId)
+            assertEquals("晴天", row.video.title)
+            assertEquals(listOf("周杰伦"), row.video.artistDisplayNames)
+            assertEquals("3B1F32C55F9774501794213C09168A18", row.searchMvHash)
+            assertEquals("Pic $image", expected, row.relationArtworkUrl)
+        }
+    }
+
+    @Test
+    fun appendedPageMapsItsOwnArtworkWithOnlyTheOriginalLiteSearchRequest() = runBlocking {
+        val requests = mutableListOf<okhttp3.Request>()
+        val repository = KugouLiteVideoSearchRemoteDataSource(factory, executeRequest = { request ->
+            requests += request
+            RemoteDataResult.Success(KugouHttpResponse(200,
+                """{"status":1,"error_code":0,"data":{"page":2,"pagesize":30,"from":30,"size":30,"total":500,"lists":[{"MvID":592096,"MvName":"青花瓷","Pic":"20231213174015731863.jpg"}]}}"""))
+        })
+        val result = repository.searchVideos("周杰伦", 2) as RemoteDataResult.Success
+        assertEquals("592096", result.value.videos.single().video.providerVideoId)
+        assertEquals("https://imge.kugou.com/mvhdpic/480/20231213/20231213174015731863.jpg", result.value.videos.single().relationArtworkUrl)
+        assertEquals(500, result.value.totalCount)
+        assertEquals(1, requests.size)
+        assertEquals("/v1/search/mv", requests.single().url.encodedPath)
+        assertEquals("3116", requests.single().url.queryParameter("appid"))
+        assertEquals("11440", requests.single().url.queryParameter("clientver"))
+        assertEquals("2", requests.single().url.queryParameter("page"))
+    }
+
+    @Test
     fun frozenRequestHasExactVideoKeysHeadersAndSourceSignature() {
         val request = factory.create("周杰伦")
         val url = request.url
@@ -64,7 +130,7 @@ class KugouLiteVideoSearchRemoteDataSourceTest {
     }
 
     @Test
-    fun mapsEvidenceToScopedVideoIdentityAndSecondsWithoutInventingRelationsOrArtwork() {
+    fun mapsEvidenceToScopedVideoIdentityAndSecondsWithVerifiedPicArtwork() {
         val result = parse(sample) as RemoteDataResult.Success<com.wenking.samoyedmusic.feature.search.SearchVideoResults>
         assertEquals(500, result.value.totalCount)
         assertEquals(2, result.value.videos.size)
@@ -77,7 +143,7 @@ class KugouLiteVideoSearchRemoteDataSourceTest {
         assertEquals(listOf("周杰伦"), first.video.artistDisplayNames)
         assertTrue(first.video.artistRefs.isEmpty())
         assertNull(first.relatedSongRef)
-        assertNull(first.relationArtworkUrl)
+        assertEquals("https://imge.kugou.com/mvhdpic/480/20200620/20200620174316264397.jpg", first.relationArtworkUrl)
         assertEquals("20200620174316264397.jpg", first.artworkToken)
         assertEquals("3B1F32C55F9774501794213C09168A18", first.searchMvHash)
         assertEquals("592096", result.value.videos[1].video.providerVideoId)
@@ -134,7 +200,6 @@ class KugouLiteVideoSearchRemoteDataSourceTest {
             """{"MvID":12,"MvName":3}""",
             """{"MvID":12,"MvName":"   "}""",
             """{"MvID":12,"MvName":"name","Duration":"317"}""",
-            """{"MvID":12,"MvName":"name","Pic":42}""",
         )
         variants.forEachIndexed { i, row ->
             assertEquals("row variant $i", invalid(), parse("""{"status":1,"error_code":0,"data":{"total":1,"lists":[$row]}}"""))

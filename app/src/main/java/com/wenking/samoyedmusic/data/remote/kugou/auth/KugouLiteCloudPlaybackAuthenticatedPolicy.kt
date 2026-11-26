@@ -73,7 +73,8 @@ internal class KugouLiteCloudPlaybackAuthenticatedPolicy(
             Request.Builder()
                 .url(url)
                 .get()
-                .tag(KugouNoAutomaticReplay::class.java, KugouNoAutomaticReplay)
+                // Idempotent lookup; signed query credentials must never follow redirects.
+                .tag(KugouNoRedirects::class.java, KugouNoRedirects)
                 .tag(KugouAuthResponseLimit::class.java, KugouAuthResponseLimit(262_144L))
                 .build(),
         )

@@ -10,6 +10,8 @@ data class ProfileProviderSnapshot(
     val providerReturnedUserId: String? = null,
     val nickname: String? = null,
     val avatarUrl: String? = null,
+    val backgroundUrl: String? = null,
+    val staticBackgroundUrl: String? = null,
     val signature: String? = null,
     val gender: ProfileGender? = null,
     val birthday: String? = null,

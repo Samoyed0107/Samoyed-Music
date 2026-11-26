@@ -8,6 +8,34 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.write.AccountWriteFailure
 
 internal class KugouLiteAccountCollectionWriteResponseParser {
+    /** Playlist Save needs the native success code and membership ID, not optional counters. */
+    fun parsePlaylistSave(response: AuthenticatedResponse): KugouWriteResponseResult {
+        staleOrHttpFailure(response)?.let { return it }
+        val root = strictRoot(response) ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        val info = root.objectOrNullLite("data")?.objectOrNullLite("info")
+            ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        val result = KugouAccountWriteResponseParser().parsePlaylistSave(response)
+        return if (result is KugouWriteResponseResult.Accepted && info.positiveLongOrNull("listid") == null) {
+            KugouWriteResponseResult.UnknownAcknowledgement
+        } else result
+    }
+
+    fun parseAlbumCollect(response: AuthenticatedResponse): KugouWriteResponseResult =
+        KugouAccountWriteResponseParser().parseAlbumCollect(response)
+
+    /** Single V3 delete needs its business envelope, not local cache counters. */
+    fun parseAlbumUncollect(response: AuthenticatedResponse): KugouWriteResponseResult {
+        staleOrHttpFailure(response)?.let { return it }
+        val root = strictRoot(response) ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        val status = root.strictIntOrNull("status") ?: return KugouWriteResponseResult.UnknownAcknowledgement
+        if (status != 1) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        for (name in listOf("error_code", "code").filter(root::has)) {
+            val code = root.strictIntOrNull(name) ?: return KugouWriteResponseResult.UnknownAcknowledgement
+            if (code != 0) return KugouWriteResponseResult.Rejected(AccountWriteFailure.GenericProviderFailure)
+        }
+        return KugouWriteResponseResult.Accepted()
+    }
+
     fun parseAddList(response: AuthenticatedResponse): KugouWriteResponseResult {
         staleOrHttpFailure(response)?.let { return it }
         val root = strictRoot(response) ?: return KugouWriteResponseResult.UnknownAcknowledgement

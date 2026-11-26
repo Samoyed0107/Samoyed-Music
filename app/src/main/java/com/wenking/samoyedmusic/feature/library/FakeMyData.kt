@@ -28,6 +28,8 @@ data class MyMusicEntry(
     val id: String,
     val title: String,
     val countLabel: String,
+    // True count for compact My display; preserve legacy countLabel semantics elsewhere.
+    val numericCount: Int?,
     val source: MyMusicSource,
     val artworkStyle: MyArtworkStyle,
 )
@@ -37,6 +39,8 @@ data class MyMusicSummaryProjection(
     val recentSongCount: Int,
     val localTrackCount: Int,
     val cloudUploadedCount: Int?,
+    /** Up to three top-of-list, authority-scoped real Song artwork models per category. */
+    val artworkUrlsBySource: Map<MyMusicSource, List<String?>> = emptyMap(),
 ) {
     init {
         require(favoriteSongCount == null || favoriteSongCount >= 0)
@@ -50,6 +54,7 @@ data class MyMusicSummaryProjection(
             id = "favorites",
             title = "收藏",
             countLabel = favoriteSongCount?.let { "${it}首" } ?: "—",
+            numericCount = favoriteSongCount,
             source = MyMusicSource.AccountCollection,
             artworkStyle = MyArtworkStyle.CloudDay,
         ),
@@ -57,6 +62,7 @@ data class MyMusicSummaryProjection(
             id = "recent",
             title = "最近",
             countLabel = "本设备 · ${recentSongCount}首",
+            numericCount = recentSongCount,
             source = MyMusicSource.DevicePlaybackHistory,
             artworkStyle = MyArtworkStyle.Sunset,
         ),
@@ -64,6 +70,7 @@ data class MyMusicSummaryProjection(
             id = "local",
             title = "本地",
             countLabel = "本设备 · ${localTrackCount}首",
+            numericCount = localTrackCount,
             source = MyMusicSource.DeviceLocalMedia,
             artworkStyle = MyArtworkStyle.Glacier,
         ),
@@ -71,6 +78,7 @@ data class MyMusicSummaryProjection(
             id = "cloud",
             title = "云盘",
             countLabel = cloudUploadedCount?.let { "${it}首" } ?: "—",
+            numericCount = cloudUploadedCount,
             source = MyMusicSource.AccountPrivateCloud,
             artworkStyle = MyArtworkStyle.Sky,
         ),
@@ -91,7 +99,7 @@ object FakeMyData {
 
     val listeningRank = ListeningRankSummary(
         title = "我的听歌排行",
-        summary = "最近7天统计 · 查看全部时间",
+        summary = "", // Secondary promotional time hint intentionally hidden on My.
     )
 
     private val playlistArtworkStyles = mapOf(

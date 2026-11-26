@@ -28,6 +28,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerMetadataPresentationTest {
+    @Test fun localThumbnailUriReachesSharedMiniAndFullMetadataWithoutNewPlaybackAuthority() {
+        val uri = "content://com.wenking.samoyedmusic.artwork/audio/external_primary/17?revision=20"
+        val presentation = requireNotNull(playerMetadataPresentation(state(song(artwork = uri))))
+        assertEquals(uri, presentation.artworkUrl)
+        assertFalse(presentation.createsPlaybackOrDownloadAuthority)
+    }
+
     @Test
     fun knownIdentityFieldsAndDurationReachPlayerPresentation() {
         val song = song(

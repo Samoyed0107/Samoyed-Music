@@ -273,11 +273,9 @@ internal class KugouLiteSearchAdapter {
         val fileHash = dto.fileHash.providerHashOrNull()
         val highQualityFileHash = dto.highQualityFileHash.providerHashOrNull()
         val superQualityFileHash = dto.superQualityFileHash.providerHashOrNull()
-        val artworkUrl = normalizeKugouArtwork(
-            dto.albumImage?.takeIf(String::isNotBlank)
-                ?: dto.image?.takeIf(String::isNotBlank)
-                ?: dto.transParam?.unionCover?.takeIf(String::isNotBlank),
-        )
+        val artworkUrl = sequenceOf(dto.albumImage, dto.image, dto.transParam?.unionCover)
+            .mapNotNull(::normalizeKugouArtwork)
+            .firstOrNull()
         // Search-provided HQ/SQ hashes are rendition candidates, not authoritative proof of
         // the highest currently playable Provider tier. Row presentation is qualified later by
         // the playback privilege endpoint, which also owns the Free/VIP distinction.

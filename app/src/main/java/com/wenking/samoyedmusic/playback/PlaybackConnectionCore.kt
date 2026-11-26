@@ -151,13 +151,14 @@ internal class PlaybackControllerCommandRouter(
     private val stateProvider: () -> PlayerUiState,
     private val surface: PlaybackControllerCommandSurface,
     private val onRejected: (String) -> Unit,
+    private val shouldPauseOnToggle: () -> Boolean = { stateProvider().isPlaying },
 ) {
     fun play() = standard("play", surface::play)
 
     fun pause() = standard("pause", surface::pause)
 
     fun togglePlayPause() {
-        if (stateProvider().isPlaying) pause() else play()
+        if (shouldPauseOnToggle()) pause() else play()
     }
 
     fun playQueue(songs: List<Song>, startIndex: Int) =

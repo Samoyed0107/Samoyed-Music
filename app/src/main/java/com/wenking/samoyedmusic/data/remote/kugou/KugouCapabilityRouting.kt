@@ -7,6 +7,7 @@ internal enum class KugouCapability {
     SEARCH_VIDEOS,
     SEARCH_ALBUMS,
     SEARCH_PUBLIC_PLAYLISTS,
+    SEARCH_ARTISTS,
     RECOGNIZE_AUDIO,
     READ_ACCOUNT_MEMBERSHIP,
 }

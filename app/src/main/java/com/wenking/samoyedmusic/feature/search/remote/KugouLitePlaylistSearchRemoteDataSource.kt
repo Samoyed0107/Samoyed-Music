@@ -140,10 +140,7 @@ private fun JsonObject.textField(key: String): String? =
     }
 /** Do not trim image URL whitespace before applying the artwork security filter. */
 private fun JsonObject.rawArtworkField(key: String): String? =
-    get(key)?.takeUnless { it.isJsonNull }?.let {
-        require(it.isJsonPrimitive && it.asJsonPrimitive.isString)
-        it.asString
-    }
+    get(key)?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }?.asString
 
 private fun JsonObject.scalarId(key: String): String? =
     get(key)?.takeUnless { it.isJsonNull }?.let {
@@ -185,10 +182,11 @@ internal class KugouLitePlaylistSearchAdapter {
     )
 }
 
-/** Only intact direct HTTPS URLs, never inferred CDN paths or expanded templates. */
+/** Intact HTTPS URLs, plus runtime-verified provider HTTP hosts upgraded through the shared helper. */
 internal fun safeLitePlaylistArtwork(candidate: String?): String? {
     if (candidate.isNullOrEmpty() ||
-        candidate.any { it.isWhitespace() || it.isISOControl() } ||
+        !Regex("(?i)^https?://[^/]").containsMatchIn(candidate) ||
+        candidate.any { it.isWhitespace() || it.isISOControl() || it == '\\' } ||
         '{' in candidate || '}' in candidate ||
         Regex("(?i)%7b|%7d").containsMatchIn(candidate)
     ) return null
@@ -202,8 +200,11 @@ internal fun safeLitePlaylistArtwork(candidate: String?): String? {
         ) return null
     }
     val parsed = candidate.toHttpUrlOrNull() ?: return null
-    if (!parsed.isHttps || parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return null
-    return candidate.takeIf { parsed.toString() == it }
+    if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return null
+    // Preserve existing HTTPS bytes; safe HTTP upgrades may canonicalize host case and default :80.
+    if (parsed.isHttps) return candidate.takeIf { parsed.toString() == it }
+    if (parsed.scheme != "http" || parsed.host !in setOf("imge.kugou.com", "c1.kgimg.com") || parsed.port != 80) return null
+    return normalizeKugouImageUrl(candidate)
 }
 
 /** Deliberately injectable: no shared transport/registry files are touched. */

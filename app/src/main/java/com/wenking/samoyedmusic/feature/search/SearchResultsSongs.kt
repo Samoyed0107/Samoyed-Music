@@ -1,4 +1,9 @@
 package com.wenking.samoyedmusic.feature.search
+import androidx.compose.foundation.selection.selectable
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
+import com.wenking.samoyedmusic.core.design.MeasuredSelection
+import com.wenking.samoyedmusic.core.design.selectionLabelColor
+
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -31,8 +37,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -40,7 +49,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -53,9 +64,12 @@ import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
 import com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnostics
 import com.wenking.samoyedmusic.feature.library.components.LibraryDensity
+import com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader
+import com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay
 import com.wenking.samoyedmusic.feature.library.components.LibraryMetadataCell
 import com.wenking.samoyedmusic.feature.library.components.LibraryQualityVipCell
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
+import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowPresentation
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
 import com.wenking.samoyedmusic.feature.metadata.MetadataQualityEvidence
@@ -76,28 +90,47 @@ internal fun SearchResultTabs(
     onCategorySelected: (SearchResultCategory) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = KcpSpacing.md)
-            .height(52.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.Bottom,
-    ) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
         Row(
-            modifier = Modifier
-                .widthIn(max = 520.dp)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            modifier = if (isPhone) {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 6.dp)
+                    .heightIn(min = 36.dp)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+                    .height(36.dp)
+            },
+            horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.Bottom,
         ) {
-            visibleSearchResultCategories.forEach { category ->
-                ResultTabLabel(
-                    category = category,
-                    selected = category == selectedCategory,
-                    enabled = category in enabledCategories,
-                    onClick = { onCategorySelected(category) },
-                )
+            MeasuredSelection(
+                selectedCategory,
+                Modifier
+                    .widthIn(max = 480.dp)
+                    .fillMaxWidth(),
+                indicatorHeight = 2.dp,
+                bottomInset = (-6).dp,
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    visibleSearchResultCategories.forEach { category ->
+                        ResultTabLabel(
+                            category = category,
+                            selected = category == selectedCategory,
+                            enabled = category in enabledCategories,
+                            onClick = { onCategorySelected(category) },
+                            modifier = Modifier.selectionTarget(category),
+                            isPhone = isPhone,
+                        )
+                    }
+                }
             }
         }
     }
@@ -109,37 +142,52 @@ private fun ResultTabLabel(
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier,
+    isPhone: Boolean = false,
 ) {
     Column(
-        modifier = Modifier
-            .width(72.dp)
-            .fillMaxHeight()
-            .then(
-                if (enabled) {
-                    Modifier.clickable(role = Role.Tab, onClick = onClick)
-                } else {
-                    Modifier
-                },
-            ),
+        modifier = if (isPhone) {
+            Modifier
+                .widthIn(min = 52.dp)
+                .heightIn(min = 34.dp)
+                .selectable(selected, enabled = enabled, role = Role.Tab, onClick = onClick)
+                .padding(horizontal = 6.dp)
+        } else {
+            Modifier
+                .width(64.dp)
+                .fillMaxHeight()
+                .selectable(selected, enabled = enabled, role = Role.Tab, onClick = onClick)
+        },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Bottom,
     ) {
-        Text(
-            text = category.label,
-            style = MaterialTheme.typography.titleMedium,
-            color = if (selected) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Box(
-            modifier = Modifier
-                .width(46.dp)
-                .height(2.dp)
-                .background(
-                    if (selected) KcpTheme.colors.accent.copy(alpha = 0.82f) else Color.Transparent,
-                    RoundedCornerShape(KcpRadii.pill),
+        if (isPhone) {
+            Text(
+                category.label,
+                modifier = modifier,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = if (selected) 15.sp else 14.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 ),
-        )
+                color = selectionLabelColor(selected, Color(0xFF00A8FF), Color(0xFF64748B)),
+                maxLines = 1,
+                softWrap = false,
+            )
+        } else {
+            Text(
+                category.label,
+                modifier = modifier,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = selectionLabelColor(selected, Color(0xFF00A8FF), Color(0xFF64748B)),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.width(14.dp).height(2.dp))
     }
 }
 
@@ -160,60 +208,110 @@ internal fun SearchResultsSongs(
     pagination: SearchPaginationState? = null,
     onLoadMore: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    scrollHeader: (@Composable () -> Unit)? = null,
 ) {
     if (results.songs.isEmpty()) {
-        SearchNoResults(
-            submittedQuery = submittedQuery,
-            modifier = modifier,
-        )
+        Column(modifier = modifier.fillMaxWidth()) {
+            scrollHeader?.invoke()
+            SearchNoResults(
+                submittedQuery = submittedQuery,
+                modifier = Modifier.weight(1f),
+            )
+        }
         return
     }
 
     val rowProviderTruthState = rememberSearchSongRowProviderTruth(results)
     val rowProviderTruth = rowProviderTruthState.rows
+    // Provider search rows are already trustworthy enough to render and operate.
+    // Privilege/MV/duration are optional per-row enrichment and must never gate visibility.
+    val visibleSongs = results.songs
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = KcpSpacing.md),
-    ) {
-        SearchResultsActionRow(
-            totalCount = results.totalCount,
-            onPlayAll = onPlayAll,
-            audioPlaybackEnabled = audioPlaybackEnabled,
-        )
-        Spacer(modifier = Modifier.height(KcpSpacing.sm))
-        SearchSongTableHeader()
-        if (rowProviderTruthState.loading) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "正在加载歌曲详情…",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = KcpTheme.colors.textSecondary,
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = if (isPhone) 2.dp else 4.dp),
+            contentPadding = if (isPhone) {
+                PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    bottom = miniPlayerScrollClearance(CompactPageVisualPolicy.PhoneBottomContentInset),
                 )
-            }
-        } else {
-            val visibleSongs = results.songs.takeWhile { result ->
-                rowProviderTruth.containsKey(result.song.id)
-            }
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                itemsIndexed(
-                    items = visibleSongs,
-                    key = { index, result ->
-                        routedResults?.songs?.getOrNull(index)?.qualifiedRowKey ?: result.id
-                    },
-                ) { index, result ->
-                    val isCurrentSong = isSearchResultCurrentSong(
-                        currentSongId = playerState.currentSong?.id,
-                        resultSongId = result.song.id,
-                        routedResult = routedResults?.songs?.getOrNull(index),
-                    )
-                    val artistTarget = remoteArtistTargetFor(result).takeIf {
-                        routedResults?.routeBinding?.let(::searchArtistDetailActionsEnabled) == true
+            } else {
+                PaddingValues(bottom = miniPlayerScrollClearance())
+            },
+        ) {
+            item(key = "search-results-scrollable-header") {
+                Column {
+                    scrollHeader?.invoke()
+                    if (isPhone) {
+                        SearchResultsActionRow(
+                            totalCount = results.totalCount,
+                            onPlayAll = onPlayAll,
+                            audioPlaybackEnabled = audioPlaybackEnabled,
+                            isPhone = true,
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                                .background(Color.White.copy(alpha = 0.70f))
+                                .drawBehind {
+                                    val strokeWidth = 1.dp.toPx()
+                                    val halfStroke = strokeWidth / 2f
+                                    drawLine(
+                                        color = Color.White.copy(alpha = 0.90f),
+                                        start = Offset(0f, halfStroke),
+                                        end = Offset(size.width, halfStroke),
+                                        strokeWidth = strokeWidth,
+                                    )
+                                    drawLine(
+                                        color = Color.White.copy(alpha = 0.90f),
+                                        start = Offset(halfStroke, 0f),
+                                        end = Offset(halfStroke, size.height),
+                                        strokeWidth = strokeWidth,
+                                    )
+                                    drawLine(
+                                        color = Color.White.copy(alpha = 0.90f),
+                                        start = Offset(size.width - halfStroke, 0f),
+                                        end = Offset(size.width - halfStroke, size.height),
+                                        strokeWidth = strokeWidth,
+                                    )
+                                },
+                        ) {
+                            Column {
+                                SearchResultsActionRow(
+                                    totalCount = results.totalCount,
+                                    onPlayAll = onPlayAll,
+                                    audioPlaybackEnabled = audioPlaybackEnabled,
+                                    isPhone = false,
+                                )
+                                SearchSongTableHeader()
+                            }
+                        }
                     }
+                }
+            }
+            itemsIndexed(
+                items = visibleSongs,
+                key = { index, result ->
+                    routedResults?.songs?.getOrNull(index)?.qualifiedRowKey ?: result.id
+                },
+            ) { index, result ->
+                val isCurrentSong = isSearchResultCurrentSong(
+                    currentSongId = playerState.currentSong?.id,
+                    resultSongId = result.song.id,
+                    routedResult = routedResults?.songs?.getOrNull(index),
+                )
+                val artistTarget = remoteArtistTargetFor(result).takeIf {
+                    routedResults?.routeBinding?.let(::searchArtistDetailActionsEnabled) == true
+                }
+                val renderSongRow: @Composable () -> Unit = {
                     SearchSongRow(
                         rowNumber = index + 1,
                         result = result,
@@ -250,22 +348,128 @@ internal fun SearchResultsSongs(
                         onArtistClick = onArtistClick,
                         playbackEnabled = audioPlaybackEnabled,
                         providerTruth = rowProviderTruth[result.song.id],
+                        isPhone = isPhone,
                     )
                 }
-                if (pagination != null && onLoadMore != null) {
-                    item(key = "search-songs-pagination-footer") {
-                        SearchPaginationFooter(
-                            pagination = pagination,
-                            onLoadMore = onLoadMore,
-                            metadataAppending = searchPaginationMetadataPending(
-                                visibleLoadedCount = visibleSongs.size,
-                                resultCount = results.songs.size,
-                                appending = rowProviderTruthState.appending,
+                if (isPhone) {
+                    renderSongRow()
+                } else {
+                    val isLastRow = index == visibleSongs.lastIndex && pagination == null
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (isLastRow) {
+                                    Modifier
+                                        .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp))
+                                        .background(Color.White.copy(alpha = 0.70f))
+                                        .drawBehind {
+                                            val strokeWidth = 1.dp.toPx()
+                                            val halfStroke = strokeWidth / 2f
+                                            drawLine(
+                                                color = Color.White.copy(alpha = 0.90f),
+                                                start = Offset(halfStroke, 0f),
+                                                end = Offset(halfStroke, size.height),
+                                                strokeWidth = strokeWidth,
+                                            )
+                                            drawLine(
+                                                color = Color.White.copy(alpha = 0.90f),
+                                                start = Offset(size.width - halfStroke, 0f),
+                                                end = Offset(size.width - halfStroke, size.height),
+                                                strokeWidth = strokeWidth,
+                                            )
+                                            drawLine(
+                                                color = Color.White.copy(alpha = 0.90f),
+                                                start = Offset(0f, size.height - halfStroke),
+                                                end = Offset(size.width, size.height - halfStroke),
+                                                strokeWidth = strokeWidth,
+                                            )
+                                        }
+                                } else {
+                                    Modifier
+                                        .background(Color.White.copy(alpha = 0.70f))
+                                        .drawBehind {
+                                            val strokeWidth = 1.dp.toPx()
+                                            val halfStroke = strokeWidth / 2f
+                                            drawLine(
+                                                color = Color.White.copy(alpha = 0.90f),
+                                                start = Offset(halfStroke, 0f),
+                                                end = Offset(halfStroke, size.height),
+                                                strokeWidth = strokeWidth,
+                                            )
+                                            drawLine(
+                                                color = Color.White.copy(alpha = 0.90f),
+                                                start = Offset(size.width - halfStroke, 0f),
+                                                end = Offset(size.width - halfStroke, size.height),
+                                                strokeWidth = strokeWidth,
+                                            )
+                                        }
+                                },
                             ),
-                            visibleLoadedCount = visibleSongs.size,
-                        )
+                    ) {
+                        renderSongRow()
                     }
                 }
+            }
+            if (pagination != null && onLoadMore != null) {
+                item(key = "search-songs-pagination-footer") {
+                    if (isPhone) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                        ) {
+                            SearchPaginationFooter(
+                                pagination = pagination,
+                                onLoadMore = onLoadMore,
+                                // Optional row metadata must not own Provider pagination.
+                                metadataAppending = false,
+                                visibleLoadedCount = visibleSongs.size,
+                            )
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp))
+                                .background(Color.White.copy(alpha = 0.70f))
+                                .drawBehind {
+                                    val strokeWidth = 1.dp.toPx()
+                                    val halfStroke = strokeWidth / 2f
+                                    drawLine(
+                                        color = Color.White.copy(alpha = 0.90f),
+                                        start = Offset(halfStroke, 0f),
+                                        end = Offset(halfStroke, size.height),
+                                        strokeWidth = strokeWidth,
+                                    )
+                                    drawLine(
+                                        color = Color.White.copy(alpha = 0.90f),
+                                        start = Offset(size.width - halfStroke, 0f),
+                                        end = Offset(size.width - halfStroke, size.height),
+                                        strokeWidth = strokeWidth,
+                                    )
+                                    drawLine(
+                                        color = Color.White.copy(alpha = 0.90f),
+                                        start = Offset(0f, size.height - halfStroke),
+                                        end = Offset(size.width, size.height - halfStroke),
+                                        strokeWidth = strokeWidth,
+                                    )
+                                }
+                                .padding(vertical = 12.dp),
+                        ) {
+                            SearchPaginationFooter(
+                                pagination = pagination,
+                                onLoadMore = onLoadMore,
+                                // Optional row metadata must not own Provider pagination.
+                                metadataAppending = false,
+                                visibleLoadedCount = visibleSongs.size,
+                            )
+                        }
+                    }
+                }
+            }
+            item(key = "search-songs-bottom-spacing") {
+                Spacer(modifier = Modifier.height(if (isPhone) 0.dp else 36.dp))
             }
         }
     }
@@ -276,24 +480,64 @@ private fun SearchResultsActionRow(
     totalCount: Int,
     onPlayAll: () -> Unit,
     audioPlaybackEnabled: Boolean,
+    isPhone: Boolean = false,
 ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+    if (isPhone) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp)
+                .heightIn(min = 34.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (audioPlaybackEnabled) {
+                SearchPlayAllButton(onClick = onPlayAll)
+            } else {
+                PassiveResultControl(label = "仅支持查看", glyph = SearchResultGlyph.Play)
+            }
+            Text(
+                text = "${totalCount}首相关歌曲",
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                color = Color(0xFF64748B),
+                modifier = Modifier.weight(1f, fill = false),
+            )
+        }
+        return
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+    ) {
         val compact = maxWidth < 820.dp
         val leftContent: @Composable () -> Unit = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = "共 $totalCount 首",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = KcpTheme.colors.textSecondary,
-                )
                 if (audioPlaybackEnabled) {
                     SearchPlayAllButton(onClick = onPlayAll)
                 } else {
                     PassiveResultControl(label = "仅支持查看", glyph = SearchResultGlyph.Play)
                 }
+                Text(
+                    text = "${totalCount}首相关歌曲",
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = Color(0xFF1E293B),
+                )
             }
         }
         val rightContent: @Composable () -> Unit = {
@@ -318,7 +562,7 @@ private fun SearchResultsActionRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = KcpDimensions.minimumTouchTarget),
+                    .heightIn(min = 32.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 leftContent()
@@ -333,28 +577,38 @@ private fun SearchResultsActionRow(
 private fun SearchPlayAllButton(onClick: () -> Unit) {
     Row(
         modifier = Modifier
-            .height(KcpDimensions.minimumTouchTarget)
-            .clip(RoundedCornerShape(KcpRadii.pill))
-            .background(KcpTheme.colors.glassStrong.copy(alpha = 0.88f))
+            .heightIn(min = 30.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.90f))
+            .border(
+                width = 1.dp,
+                color = Color(0xFF00A8FF).copy(alpha = 0.35f),
+                shape = RoundedCornerShape(14.dp),
+            )
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
-                contentDescription = "播放已加载搜索结果"
+                contentDescription = "播放全部搜索结果"
             }
-            .padding(horizontal = KcpSpacing.md),
+            .padding(horizontal = 12.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         SearchResultIcon(
             glyph = SearchResultGlyph.Play,
-            tint = KcpTheme.colors.textPrimary,
-            modifier = Modifier.size(18.dp),
+            tint = Color(0xFF00A8FF),
+            modifier = Modifier.size(13.dp),
         )
         Text(
-            text = "播放已加载歌曲",
-            style = MaterialTheme.typography.bodyMedium,
-            color = KcpTheme.colors.textPrimary,
-            fontWeight = FontWeight.Medium,
+            text = "播放全部",
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            color = Color(0xFF00A8FF),
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -364,39 +618,43 @@ private fun PassiveResultControl(
     label: String,
     glyph: SearchResultGlyph,
 ) {
-    KcpGlassSurface(
-        level = GlassLevel.Level1,
-        shape = RoundedCornerShape(KcpRadii.pill),
-        modifier = Modifier.height(KcpDimensions.minimumTouchTarget),
+    Row(
+        modifier = Modifier
+            .heightIn(min = 30.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.70f))
+            .border(
+                width = 1.dp,
+                color = Color(0xFFE2E8F0),
+                shape = RoundedCornerShape(14.dp),
+            )
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = KcpSpacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
-        ) {
-            SearchResultIcon(
-                glyph = glyph,
-                tint = KcpTheme.colors.textSecondary,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                color = KcpTheme.colors.textSecondary,
-            )
-        }
+        SearchResultIcon(
+            glyph = glyph,
+            tint = Color(0xFF94A3B8),
+            modifier = Modifier.size(13.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = Color(0xFF94A3B8),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
 @Composable
 private fun SearchSongTableHeader() {
-    LibrarySongTableHeader {
-        LibraryTableHeaderCell(text = "#", modifier = Modifier.width(LibraryDensity.indexColumnWidth))
-        LibraryTableHeaderCell(text = "歌曲", modifier = Modifier.weight(2.2f))
-        LibraryTableHeaderCell(text = "歌手", modifier = Modifier.weight(1.2f))
-        LibraryTableHeaderCell(text = "音质", modifier = Modifier.weight(0.72f))
-        LibraryTableHeaderCell(text = "时长", modifier = Modifier.weight(0.72f))
-        LibraryTableHeaderCell(text = "操作", modifier = Modifier.width(LibraryDensity.actionsColumnWidth))
+    if (LocalConfiguration.current.screenWidthDp >= 600) {
+        CanonicalCompactSongTableHeader()
     }
 }
 
@@ -414,6 +672,7 @@ private fun SearchSongRow(
     onArtistClick: (ArtistRef) -> Unit,
     playbackEnabled: Boolean,
     providerTruth: SearchSongRowProviderTruth?,
+    isPhone: Boolean = false,
 ) {
     val truthfulSong = result.song.copy(
         quality = providerTruth?.highestKnownQuality ?: com.wenking.samoyedmusic.core.model.AudioQuality.Unknown,
@@ -424,6 +683,7 @@ private fun SearchSongRow(
         qualityEvidence = MetadataQualityEvidence.CatalogWithoutDefaultStandard,
     )
     LibrarySongRow(
+        presentation = if (isPhone) LibrarySongRowPresentation.PhoneCompact else LibrarySongRowPresentation.PadTable,
         rowNumber = rowNumber,
         title = debugSearchFavoriteIdentityTitle(presentation.title, routedResult),
         isCurrentSong = isCurrentSong,
@@ -432,23 +692,15 @@ private fun SearchSongRow(
         onOverflow = onOverflow,
         onMv = onMv,
         playbackEnabled = playbackEnabled,
+        compactDisplay = CanonicalSongRowDisplay(
+            artist = presentation.artist,
+            highestKnownQuality = presentation.highestKnownQuality,
+            vipLabel = presentation.vipLabel,
+            durationLabel = presentation.durationLabel,
+        ),
+        onArtistClick = artistTarget?.let { verifiedArtist -> { onArtistClick(verifiedArtist) } },
         artwork = {
-            SearchSongArtwork(result)
-        },
-        metadata = {
-            SearchArtistMetadataCell(
-                artist = result.song.artist,
-                artistTarget = artistTarget,
-                onArtistClick = onArtistClick,
-                modifier = Modifier.weight(1.2f),
-            )
-            LibraryQualityVipCell(
-                quality = presentation.highestKnownQuality,
-                vipLabel = presentation.vipLabel,
-                modifier = Modifier.weight(0.72f),
-                showStandard = false,
-            )
-            LibraryMetadataCell(presentation.durationLabel, Modifier.weight(0.72f))
+            SearchSongArtwork(result, isPhone = isPhone)
         },
     )
 }
@@ -469,23 +721,30 @@ internal fun debugSearchFavoriteIdentityTitle(
 }
 
 @Composable
-private fun SearchSongArtwork(result: SearchSongResult) {
+private fun SearchSongArtwork(
+    result: SearchSongResult,
+    isPhone: Boolean = false,
+) {
     var artworkLoadFailed by remember(result.song.artworkUrl) { mutableStateOf(false) }
     val artworkModel = searchSongArtworkModel(result.song.artworkUrl, artworkLoadFailed)
+    val artworkSize = if (isPhone) 48.dp else 36.dp
+    val shape = RoundedCornerShape(if (isPhone) 8.dp else 6.dp)
     if (artworkModel != null) {
         AsyncImage(
             model = artworkModel,
             contentDescription = null,
             modifier = Modifier
-                .size(LibraryDensity.songArtworkSize)
-                .clip(RoundedCornerShape(9.dp)),
+                .size(artworkSize)
+                .clip(shape),
             contentScale = ContentScale.Crop,
             onError = { artworkLoadFailed = true },
         )
     } else {
         SearchResultArtwork(
             identity = result.artworkIdentity,
-            modifier = Modifier.size(LibraryDensity.songArtworkSize),
+            modifier = Modifier
+                .size(artworkSize)
+                .clip(shape),
         )
     }
 }
@@ -532,16 +791,19 @@ private fun SearchArtistMetadataCell(
 
 @Composable
 private fun SearchQualityBadge(label: String) {
-    val badgeColor = if (label == "SQ") Color(0xFF708567) else Color(0xFFB08248)
+    val badgeColor = if (label == "SQ") Color(0xFF0AA4EC) else Color(0xFFB08248)
     Box(
         modifier = Modifier
-            .border(1.dp, badgeColor.copy(alpha = 0.62f), RoundedCornerShape(4.dp))
+            .border(1.dp, badgeColor.copy(alpha = 0.62f), RoundedCornerShape(3.dp))
             .padding(horizontal = 5.dp, vertical = 1.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+            ),
             color = badgeColor,
             maxLines = 1,
         )
@@ -556,6 +818,7 @@ private fun SearchNoResults(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = 16.dp)
             .padding(top = KcpSpacing.giant),
         contentAlignment = Alignment.TopCenter,
     ) {

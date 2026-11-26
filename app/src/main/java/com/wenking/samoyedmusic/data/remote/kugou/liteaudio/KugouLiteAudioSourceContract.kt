@@ -35,8 +35,8 @@ internal data class OwnKugouLiteAudioNamespaceBinding(
 
     init {
         require(mid.matches(DECIMAL_MID)) { "Lite Audio MID must be a decimal Lite identity." }
-        require(dfid.isNotBlank() && dfid != "-") {
-            "Lite Audio source construction requires an explicit non-placeholder DFID."
+        require(dfid.isNotBlank()) {
+            "Lite Audio source construction requires a DFID field (use '-' when absent)."
         }
         require(dfid.none(Char::isISOControl)) {
             "Lite Audio DFID must not contain control characters."

@@ -92,7 +92,7 @@ class RealLocalUnionPlaybackTest {
         assertEquals(canonicalLocalSongId(durable.key), song.id)
         assertNull(song.hash)
         assertNull(song.album)
-        assertNull(song.artworkUrl)
+        assertEquals(com.wenking.samoyedmusic.feature.localmusic.artwork.localEmbeddedArtworkUri(durable.key, 0L), song.artworkUrl)
         assertNull(song.artistRef)
         assertEquals(AudioQuality.Unknown, song.quality)
         assertTrue(track.membershipAuthoritative)

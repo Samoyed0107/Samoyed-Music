@@ -1,9 +1,21 @@
 package com.wenking.samoyedmusic.feature.search
+import com.wenking.samoyedmusic.core.design.LocalMiniPlayerClearance
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
+import com.wenking.samoyedmusic.core.design.tabContentMotion
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,11 +34,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -40,6 +59,10 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
+import com.wenking.samoyedmusic.core.design.ComposePolishRole
+import com.wenking.samoyedmusic.core.design.ComposePolishSurface
 import com.wenking.samoyedmusic.core.design.KcpDimensions
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
@@ -49,11 +72,13 @@ import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.model.ArtistRef
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.KugouBackend
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.KugouBackendPreferenceState
 import com.wenking.samoyedmusic.diagnostics.LiteCdCampaignDiagnostics
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun SearchScreen(
@@ -69,7 +94,10 @@ internal fun SearchScreen(
     onAlbumClick: (SearchAlbumResult) -> Unit,
     onPlaylistClick: (SearchPlaylistResult) -> Unit,
     canSaveLiteGidOnlyPlaylist: ((com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate) -> Boolean)? = null,
+    liteGidOnlyPlaylistSaveState: ((com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate) -> com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState)? = null,
     onSaveLiteGidOnlyPlaylist: ((com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate) -> Unit)? = null,
+    onVerifyLiteGidOnlyPlaylist: (() -> Unit)? = null,
+    onLiteGidOnlyPlaylistMembershipObserved: ((com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate) -> Unit)? = null,
     backendPreferenceState: KugouBackendPreferenceState = KugouBackendPreferenceState(),
     modifier: Modifier = Modifier,
     onCanonicalVideoClick: ((SearchVideoResult) -> Unit)? = null,
@@ -80,36 +108,69 @@ internal fun SearchScreen(
     val albumStateOwner: SearchAlbumStateOwner = viewModel()
     val playlistStateOwner: SearchPlaylistStateOwner = viewModel()
     val videoStateOwner: SearchVideoStateOwner = viewModel()
+    videoStateOwner.artworkRepository = com.wenking.samoyedmusic.feature.video.remote.standardVideoArtworkRepository
+    val artistStateOwner: SearchArtistStateOwner = viewModel()
     val suggestionStateOwner: SearchSuggestionStateOwner = viewModel(
         factory = SearchSuggestionStateOwner.factory(LocalContext.current.applicationContext),
     )
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val isShowingResults = state.contentState == SearchContentState.Results
-    val submittedOperation = state.submittedOperation
+    val submittedOperation = state.submittedOperation?.takeIf {
+        it.requestedBackend == backendPreferenceState.backend &&
+            it.preferenceRevision == backendPreferenceState.preferenceRevision
+    }
+    val artistGridState = rememberSaveable(submittedOperation, saver = LazyGridState.Saver) { LazyGridState() }
     val enabledCategoriesForOperation = enabledSearchResultCategoriesFor(submittedOperation)
     val effectiveResultCategory = effectiveSearchResultCategoryFor(
         operation = submittedOperation,
         selectedCategory = state.selectedResultCategory,
     )
+    val pagerState = rememberPagerState(
+        initialPage = visibleSearchResultCategories.indexOf(effectiveResultCategory).coerceAtLeast(0),
+        pageCount = { visibleSearchResultCategories.size },
+    )
+    val pagerScope = rememberCoroutineScope()
+    val selectCategory: (SearchResultCategory) -> Unit = { category ->
+        if (state.selectResultCategory(category, enabledCategoriesForOperation)) {
+            pagerScope.launch { pagerState.animateScrollToPage(visibleSearchResultCategories.indexOf(category)) }
+        }
+    }
+    LaunchedEffect(submittedOperation, isShowingResults) {
+        val expectedPage = visibleSearchResultCategories.indexOf(state.selectedResultCategory).coerceAtLeast(0)
+        if (pagerState.currentPage != expectedPage) pagerState.scrollToPage(expectedPage)
+    }
+    LaunchedEffect(isShowingResults, pagerState.settledPage) {
+        if (isShowingResults) {
+            state.selectResultCategory(visibleSearchResultCategories[pagerState.settledPage], enabledCategoriesForOperation)
+        }
+    }
+    val resultContentMotion = if (isShowingResults) Modifier
+        else Modifier.tabContentMotion(visibleSearchResultCategories.indexOf(effectiveResultCategory))
     LaunchedEffect(backendPreferenceState.backend, backendPreferenceState.preferenceRevision) {
+        state.rebindBackend(backendPreferenceState)
         videoStateOwner.updateLiteVideo1Authority(backendPreferenceState)
     }
     LaunchedEffect(submittedOperation) {
         submittedOperation?.let(songStateOwner::ensureSubmittedOperation)
     }
+    DisposableEffect(videoStateOwner, submittedOperation, isShowingResults, effectiveResultCategory) {
+        videoStateOwner.setArtworkActive(isShowingResults && submittedOperation != null &&
+            effectiveResultCategory == SearchResultCategory.Videos)
+        onDispose { videoStateOwner.setArtworkActive(false) }
+    }
     LaunchedEffect(submittedOperation, effectiveResultCategory) {
-        val albumOperation = submittedOperation.takeIf { effectiveResultCategory == SearchResultCategory.Albums }
-        val playlistOperation = submittedOperation.takeIf { effectiveResultCategory == SearchResultCategory.Playlists }
-        val videoOperation = submittedOperation.takeIf { effectiveResultCategory == SearchResultCategory.Videos }
-        albumStateOwner.acceptSubmittedOperation(albumOperation)
-        playlistStateOwner.acceptSubmittedOperation(playlistOperation)
-        videoStateOwner.acceptSubmittedOperation(videoOperation)
+        // Keep inactive categories' completed results for the same request identity.
+        albumStateOwner.acceptSubmittedOperation(submittedOperation)
+        playlistStateOwner.acceptSubmittedOperation(submittedOperation)
+        videoStateOwner.acceptSubmittedOperation(submittedOperation)
+        artistStateOwner.acceptSubmittedOperation(submittedOperation)
         submittedOperation?.let { operation ->
             when (effectiveResultCategory) {
                 SearchResultCategory.Albums -> albumStateOwner.ensureSubmittedOperation(operation)
                 SearchResultCategory.Playlists -> playlistStateOwner.ensureSubmittedOperation(operation)
                 SearchResultCategory.Videos -> videoStateOwner.ensureSubmittedOperation(operation)
+                SearchResultCategory.Artists -> artistStateOwner.ensureSubmittedOperation(operation)
                 SearchResultCategory.Songs -> Unit
             }
         }
@@ -131,6 +192,7 @@ internal fun SearchScreen(
         val previousOperation = state.submittedOperation
         val changed = value != state.query
         state.updateQuery(value)
+        if (changed) artistStateOwner.acceptSubmittedOperation(null)
         if (changed && previousOperation != null) {
             songStateOwner.invalidateSubmittedOperation(previousOperation)
         }
@@ -139,6 +201,7 @@ internal fun SearchScreen(
         val previousOperation = state.submittedOperation
         val changed = state.query.isNotEmpty()
         state.clearQuery()
+        artistStateOwner.acceptSubmittedOperation(null)
         if (changed && previousOperation != null) {
             songStateOwner.invalidateSubmittedOperation(previousOperation)
         }
@@ -151,14 +214,14 @@ internal fun SearchScreen(
         onBack = onBack,
         onCancel = onCancel,
         onSubmit = submitSelectedText,
+        // A single stable header stays outside the five horizontally moving result pages.
+        headerInContent = false,
         resultTabs = if (isShowingResults) {
             {
                 SearchResultTabs(
-                    selectedCategory = effectiveResultCategory,
+                    selectedCategory = visibleSearchResultCategories[pagerState.currentPage],
                     enabledCategories = enabledCategoriesForOperation,
-                    onCategorySelected = { category ->
-                        state.selectResultCategory(category, enabledCategoriesForOperation)
-                    },
+                    onCategorySelected = selectCategory,
                 )
             }
         } else {
@@ -171,7 +234,7 @@ internal fun SearchScreen(
                 recentSearches = searchHistoryStateOwner.recentSearches,
                 onClearHistory = searchHistoryStateOwner::clear,
                 onRecentSearchClick = submitSelectedText,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).then(resultContentMotion),
             )
 
             SearchContentState.Suggestions -> {
@@ -184,34 +247,71 @@ internal fun SearchScreen(
                     suggestions = (remoteState as? SearchSuggestionRemoteState.Content)
                         ?.suggestions
                         .orEmpty(),
-                    showEmptyState = remoteState is SearchSuggestionRemoteState.Empty ||
-                        remoteState is SearchSuggestionRemoteState.Failure,
+                    showEmptyState = remoteState is SearchSuggestionRemoteState.Empty,
+                    failure = (remoteState as? SearchSuggestionRemoteState.Failure)?.error,
+                    identityNotReady = remoteState is SearchSuggestionRemoteState.IdentityNotReady,
+                    onRetry = suggestionStateOwner::retryCurrentQuery,
                     onSuggestionClick = { suggestion -> submitSelectedText(suggestion.text) },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).then(resultContentMotion),
                 )
+
             }
 
-            SearchContentState.Results -> when (effectiveResultCategory) {
+            SearchContentState.Results -> HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                key = { visibleSearchResultCategories[it].name },
+            ) { page ->
+                Column(Modifier.fillMaxSize()) {
+            when (visibleSearchResultCategories[page]) {
+                SearchResultCategory.Artists -> {
+                    val remoteState = artistStateOwner.state
+                    val operation = submittedOperation
+                    val matches = operation != null &&
+                        remoteState.requestIdentity?.matches(operation, SearchResultCategory.Artists) == true
+                    when {
+                        !matches -> SearchRemoteSongStatus("正在搜索…", modifier = Modifier.weight(1f))
+                        remoteState is SearchArtistRemoteState.Content -> SearchResultsArtists(
+                            content = remoteState,
+                            gridState = artistGridState,
+                            onArtistClick = onArtistClick,
+                            onLoadMore = { operation?.let(artistStateOwner::loadMoreSubmittedOperation) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        remoteState is SearchArtistRemoteState.Empty -> SearchRemoteSongStatus(
+                            "暂无相关歌手", modifier = Modifier.weight(1f),
+                        )
+                        remoteState is SearchArtistRemoteState.Error -> SearchRemoteSongStatus(
+                            "歌手搜索失败，请稍后重试",
+                            onRetry = { operation?.let(artistStateOwner::retrySubmittedOperation) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        remoteState is SearchArtistRemoteState.Unavailable -> SearchRemoteSongStatus(
+                            "当前默认音乐服务暂不支持歌手搜索", modifier = Modifier.weight(1f),
+                        )
+                        else -> SearchRemoteSongStatus("正在搜索…", modifier = Modifier.weight(1f))
+                    }
+                }
                 SearchResultCategory.Songs -> {
                     val remoteState = songStateOwner.state
-                    val activeOperation = state.submittedOperation
+                    val activeOperation = submittedOperation
                     val matchesActiveRequest = activeOperation != null &&
                         remoteState.requestIdentity?.matches(activeOperation) == true
                     if (!matchesActiveRequest) {
                         SearchRemoteSongStatus(
                             message = "正在搜索…",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).then(resultContentMotion),
                         )
                     } else {
                         when (remoteState) {
                             SearchSongRemoteState.Idle -> SearchRemoteSongStatus(
                                 message = "正在搜索…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
 
                             is SearchSongRemoteState.Loading -> SearchRemoteSongStatus(
                                 message = "正在搜索…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
 
                             is SearchSongRemoteState.Empty -> SearchResultsSongs(
@@ -222,7 +322,8 @@ internal fun SearchScreen(
                                 onPlayResult = {},
                                 onSongActionRequest = onSongActionRequest,
                                 onArtistClick = onArtistClick,
-                                modifier = Modifier.weight(1f),
+                                scrollHeader = null,
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
 
                             is SearchSongRemoteState.Error -> SearchRemoteSongStatus(
@@ -230,12 +331,12 @@ internal fun SearchScreen(
                                 onRetry = {
                                     activeOperation?.let(songStateOwner::retrySubmittedOperation)
                                 },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
 
                             is SearchSongRemoteState.Unavailable -> SearchRemoteSongStatus(
                                 message = "当前默认音乐服务暂不支持歌曲搜索",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
 
                             is SearchSongRemoteState.Content -> {
@@ -295,29 +396,23 @@ internal fun SearchScreen(
                                                 val qualified = playbackEntry?.let {
                                                     request.copy(playbackEntry = it)
                                                 } ?: request
-                                                // Lite collection writes are testable in Debug; the production
-                                                // action owner still checks Root, identity, metadata and gate.
-                                                val bounded = if (routeBinding.actualBackend == KugouBackend.LITE &&
-                                                    !com.wenking.samoyedmusic.BuildConfig.DEBUG
-                                                ) {
-                                                    qualified.copy(
-                                                        capabilities = qualified.capabilities.copy(
-                                                            favoriteSong = null,
-                                                            playlistSong = null,
-                                                            canAddToPlaylist = false,
-                                                            favoriteUnavailableReason = null,
-                                                            addToPlaylistUnavailableReason = null,
-                                                        ),
-                                                    )
-                                                } else {
-                                                    qualified
-                                                }
-                                                onSongActionRequest(bounded)
+                                                // Build type is not a Provider capability. The qualified
+                                                // action owner still validates backend, account/session,
+                                                // exact song/playlist identity and pending write state.
+                                                onSongActionRequest(qualified)
                                             }
                                         }
                                     },
                                     onMvResult = if (binding?.actualBackend == KugouBackend.LITE) {
-                                        onLiteCanonicalVideoClick
+                                        { result ->
+                                            videoStateOwner.prepareLiteVideo1ForegroundNavigationFromCanonicalRelation(
+                                                result = result,
+                                                onPrepared = { prepared ->
+                                                    onLiteCanonicalVideoClick?.invoke(prepared)
+                                                },
+                                            )
+                                            Unit
+                                        }
                                     } else {
                                         onCanonicalVideoClick
                                     },
@@ -332,10 +427,11 @@ internal fun SearchScreen(
                                         }
                                     },
                                     pagination = remoteState.pagination,
+                                    scrollHeader = null,
                                     onLoadMore = {
                                         songStateOwner.loadMoreSubmittedOperation(activeOperation)
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).then(resultContentMotion),
                                 )
                             }
                         }
@@ -343,45 +439,46 @@ internal fun SearchScreen(
                 }
 
                 SearchResultCategory.Albums -> {
-                    val activeOperation = state.submittedOperation
+                    val activeOperation = submittedOperation
                     val remoteState = albumStateOwner.state
                     val matchesActiveRequest = activeOperation != null &&
                         remoteState.requestIdentity?.matches(activeOperation, SearchResultCategory.Albums) == true
                     if (!matchesActiveRequest) {
                         SearchRemoteAlbumStatus(
                             message = "正在搜索专辑…",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).then(resultContentMotion),
                         )
                     } else {
                         when (remoteState) {
                             SearchAlbumRemoteState.Idle -> SearchRemoteAlbumStatus(
                                 message = "正在搜索专辑…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchAlbumRemoteState.Loading -> SearchRemoteAlbumStatus(
                                 message = "正在搜索专辑…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchAlbumRemoteState.Empty -> SearchResultsAlbums(
                                 submittedQuery = activeOperation.query,
                                 results = SearchAlbumResults.Empty,
                                 onAlbumClick = null,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchAlbumRemoteState.Error -> SearchRemoteAlbumStatus(
                                 message = "专辑搜索失败，请稍后重试",
                                 onRetry = { albumStateOwner.retrySubmittedOperation(activeOperation) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchAlbumRemoteState.Unavailable -> SearchRemoteAlbumStatus(
                                 message = "当前默认音乐服务暂不支持专辑搜索",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchAlbumRemoteState.Content -> {
                                 val routed = remoteState.routedResults
                                 SearchResultsAlbums(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results,
+                                    scrollHeader = null,
                                     onAlbumClick = routed?.let { routedResults ->
                                         { album ->
                                             val row = routedResults.albums.singleOrNull {
@@ -399,7 +496,7 @@ internal fun SearchScreen(
                                     onLoadMore = {
                                         albumStateOwner.loadMoreSubmittedOperation(activeOperation)
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).then(resultContentMotion),
                                 )
                             }
                         }
@@ -407,39 +504,39 @@ internal fun SearchScreen(
                 }
 
                 SearchResultCategory.Playlists -> {
-                    val activeOperation = state.submittedOperation
+                    val activeOperation = submittedOperation
                     val remoteState = playlistStateOwner.state
                     val matchesActiveRequest = activeOperation != null &&
                         remoteState.requestIdentity?.matches(activeOperation, SearchResultCategory.Playlists) == true
                     if (!matchesActiveRequest) {
                         SearchRemotePlaylistStatus(
                             message = "正在搜索歌单…",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).then(resultContentMotion),
                         )
                     } else {
                         when (remoteState) {
                             SearchPlaylistRemoteState.Idle -> SearchRemotePlaylistStatus(
                                 message = "正在搜索歌单…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchPlaylistRemoteState.Loading -> SearchRemotePlaylistStatus(
                                 message = "正在搜索歌单…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchPlaylistRemoteState.Empty -> SearchResultsPlaylists(
                                 submittedQuery = activeOperation.query,
                                 results = emptyList(),
                                 onPlaylistClick = null,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchPlaylistRemoteState.Error -> SearchRemotePlaylistStatus(
                                 message = "歌单搜索失败，请稍后重试",
                                 onRetry = { playlistStateOwner.retrySubmittedOperation(activeOperation) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchPlaylistRemoteState.Unavailable -> SearchRemotePlaylistStatus(
                                 message = "当前默认音乐服务暂不支持公开歌单搜索",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchPlaylistRemoteState.Content -> {
                                 val routed = remoteState.routedResults
@@ -447,20 +544,39 @@ internal fun SearchScreen(
                                 val liteDetail = routed?.routeBinding?.actualBackend == KugouBackend.LITE
                                 val gidOnlySaveCandidates = if (
                                     liteDetail && routed != null &&
-                                    canSaveLiteGidOnlyPlaylist != null && onSaveLiteGidOnlyPlaylist != null
+                                    (liteGidOnlyPlaylistSaveState != null || onSaveLiteGidOnlyPlaylist != null)
                                 ) {
                                     routed.playlists.mapNotNull { row ->
-                                        val candidate = com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate
-                                            .fromQualifiedSearchRow(row.result, row.qualifiedRowKey, activeOperation.query)
+                                        val candidate =
+                                            com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveCandidate
+                                                .fromQualifiedSearchRow(
+                                                    row.result,
+                                                    row.qualifiedRowKey,
+                                                    activeOperation.query,
+                                                )
                                         if (candidate != null &&
-                                            row.remoteBinding.nativeIdentity.value == candidate.canonicalPlaylist.nativeId &&
-                                            canSaveLiteGidOnlyPlaylist(candidate)
+                                            row.remoteBinding.nativeIdentity.value ==
+                                                candidate.canonicalPlaylist.nativeId
                                         ) row.result.playlist.id to candidate else null
                                     }.toMap()
                                 } else emptyMap()
+                                val gidOnlySaveStates = gidOnlySaveCandidates.mapValues { (_, candidate) ->
+                                    liteGidOnlyPlaylistSaveState?.invoke(candidate)
+                                        ?: if (canSaveLiteGidOnlyPlaylist?.invoke(candidate) == true) {
+                                            com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.NotSaved
+                                        } else {
+                                            com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Unavailable
+                                        }
+                                }
+                                androidx.compose.runtime.SideEffect {
+                                    gidOnlySaveCandidates.values.forEach { candidate ->
+                                        onLiteGidOnlyPlaylistMembershipObserved?.invoke(candidate)
+                                    }
+                                }
                                 SearchResultsPlaylists(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results.playlists,
+                                    scrollHeader = null,
                                     onPlaylistClick = when {
                                         standardActions -> onPlaylistClick
                                         liteDetail -> { result ->
@@ -477,10 +593,18 @@ internal fun SearchScreen(
                                         }
                                         else -> null
                                     },
-                                    gidOnlySaveEligible = gidOnlySaveCandidates.keys,
+                                    gidOnlySaveStates = gidOnlySaveStates,
+                                    onGidOnlyVerify = onVerifyLiteGidOnlyPlaylist,
                                     onGidOnlySave = if (onSaveLiteGidOnlyPlaylist != null) { result ->
                                         val candidate = gidOnlySaveCandidates[result.playlist.id]
-                                        if (candidate != null && canSaveLiteGidOnlyPlaylist?.invoke(candidate) == true) {
+                                        val saveState = gidOnlySaveStates[result.playlist.id]
+                                        if (candidate != null &&
+                                            saveState in setOf(
+                                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.NotSaved,
+                                                com.wenking.samoyedmusic.feature.playlist.LiteGidOnlyPlaylistSaveUiState.Failed,
+                                            ) &&
+                                            canSaveLiteGidOnlyPlaylist?.invoke(candidate) == true
+                                        ) {
                                             onSaveLiteGidOnlyPlaylist(candidate)
                                         }
                                     } else null,
@@ -491,7 +615,7 @@ internal fun SearchScreen(
                                     onLoadMore = {
                                         playlistStateOwner.loadMoreSubmittedOperation(activeOperation)
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).then(resultContentMotion),
                                 )
                             }
                         }
@@ -499,39 +623,39 @@ internal fun SearchScreen(
                 }
 
                 SearchResultCategory.Videos -> {
-                    val activeOperation = state.submittedOperation
+                    val activeOperation = submittedOperation
                     val remoteState = videoStateOwner.state
                     val matchesActiveRequest = activeOperation != null &&
                         remoteState.requestIdentity?.matches(activeOperation, SearchResultCategory.Videos) == true
                     if (!matchesActiveRequest) {
                         SearchRemoteVideoStatus(
                             message = "正在搜索视频…",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).then(resultContentMotion),
                         )
                     } else {
                         when (remoteState) {
                             SearchVideoRemoteState.Idle -> SearchRemoteVideoStatus(
                                 message = "正在搜索视频…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchVideoRemoteState.Loading -> SearchRemoteVideoStatus(
                                 message = "正在搜索视频…",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchVideoRemoteState.Empty -> SearchResultsVideos(
                                 submittedQuery = activeOperation.query,
                                 results = SearchVideoResults.Empty,
                                 onCanonicalVideoClick = null,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchVideoRemoteState.Error -> SearchRemoteVideoStatus(
                                 message = "视频搜索失败，请稍后重试",
                                 onRetry = { videoStateOwner.retrySubmittedOperation(activeOperation) },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchVideoRemoteState.Unavailable -> SearchRemoteVideoStatus(
                                 message = "当前默认音乐服务暂不支持视频搜索",
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).then(resultContentMotion),
                             )
                             is SearchVideoRemoteState.Content -> {
                                 val routed = remoteState.routedResults
@@ -555,6 +679,7 @@ internal fun SearchScreen(
                                 SearchResultsVideos(
                                     submittedQuery = activeOperation.query,
                                     results = remoteState.results,
+                                    scrollHeader = null,
                                     onCanonicalVideoClick = routedClick,
                                     qualifiedRowKeys = routed?.videos
                                         ?.associate { row -> row.result.video.id to row.qualifiedRowKey }
@@ -563,11 +688,14 @@ internal fun SearchScreen(
                                     onLoadMore = {
                                         videoStateOwner.loadMoreSubmittedOperation(activeOperation)
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    onVisibleVideoIdsChanged = videoStateOwner::loadVisibleArtwork,
+                                    modifier = Modifier.weight(1f).then(resultContentMotion),
                                 )
                             }
                         }
                     }
+                }
+            }
                 }
             }
         }
@@ -581,10 +709,13 @@ private fun SearchRemoteSongStatus(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().padding(bottom = LocalMiniPlayerClearance.current),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyLarge,
@@ -604,10 +735,13 @@ private fun SearchRemoteAlbumStatus(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().padding(bottom = LocalMiniPlayerClearance.current),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyLarge,
@@ -629,10 +763,13 @@ private fun SearchRemotePlaylistStatus(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().padding(bottom = LocalMiniPlayerClearance.current),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyLarge,
@@ -648,74 +785,116 @@ private fun SearchRemotePlaylistStatus(
 }
 
 @Composable
-private fun SearchInitialContent(
+internal fun SearchInitialContent(
     recentSearches: List<RecentSearch>,
     onClearHistory: () -> Unit,
     onRecentSearchClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = KcpSpacing.xxl),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = KcpDimensions.minimumTouchTarget),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "最近搜索",
-                style = MaterialTheme.typography.titleLarge,
-                color = KcpTheme.colors.textPrimary,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            if (recentSearches.isNotEmpty()) {
-                TextButton(
-                    onClick = onClearHistory,
-                    modifier = Modifier
-                        .height(KcpDimensions.minimumTouchTarget)
-                        .semantics { contentDescription = "清空最近搜索" },
-                ) {
-                    Text(
-                        text = "清空",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = KcpTheme.colors.textSecondary,
-                    )
-                }
-            }
-        }
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
 
-        if (recentSearches.isEmpty()) {
-            Box(
+        ComposePolishSurface(
+            role = ComposePolishRole.SearchHistory,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    start = if (isPhone) 16.dp else 0.dp,
+                    end = if (isPhone) 16.dp else 0.dp,
+                    top = if (isPhone) 10.dp else 12.dp,
+                ),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(160.dp),
-                contentAlignment = Alignment.Center,
+                    .heightIn(min = if (isPhone) 44.dp else 52.dp)
+                    .padding(
+                        horizontal = if (isPhone) 16.dp else 24.dp,
+                        vertical = if (isPhone) 4.dp else 8.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "暂无最近搜索",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = KcpTheme.colors.textSecondary,
+                    text = "最近搜索",
+                    style = TextStyle(
+                        fontFamily = FontFamily.Default,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (isPhone) 16.sp else 18.sp,
+                        color = Color(0xFF0F172A),
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = 8.dp),
                 )
+                if (recentSearches.isNotEmpty()) {
+                    TextButton(
+                        onClick = onClearHistory,
+                        modifier = Modifier
+                            // The Pad uses font_scale=1.6; a fixed 36.dp button clips its label.
+                            // Keep the original typography and allow the button to measure its text.
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = "清空最近搜索" },
+                    ) {
+                        Text(
+                            text = "清空",
+                            style = TextStyle(
+                                fontFamily = FontFamily.Default,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.sp,
+                                color = Color(0xFF64748B),
+                            ),
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(vertical = KcpSpacing.xs),
-                verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
-            ) {
-                items(
-                    items = recentSearches,
-                    key = RecentSearch::id,
-                ) { recentSearch ->
-                    RecentSearchRow(
-                        recentSearch = recentSearch,
-                        onClick = { onRecentSearchClick(recentSearch.text) },
+
+            if (recentSearches.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "暂无最近搜索",
+                        style = TextStyle(
+                            fontFamily = FontFamily.Default,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 16.sp,
+                            color = Color(0xFF94A3B8),
+                        ),
                     )
                 }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        bottom = miniPlayerScrollClearance(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else KcpSpacing.sm),
+                    ),
+                ) {
+                    items(
+                        items = recentSearches,
+                        key = RecentSearch::id,
+                    ) { recentSearch ->
+                        RecentSearchRow(
+                            recentSearch = recentSearch,
+                            onClick = { onRecentSearchClick(recentSearch.text) },
+                            isPhone = isPhone,
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = if (isPhone) 16.dp else 24.dp),
+                            color = Color(0x52E2E8F0),
+                            thickness = 1.dp,
+                        )
+                    }
+                }
+            }
             }
         }
     }
@@ -726,37 +905,48 @@ private fun RecentSearchRow(
     recentSearch: RecentSearch,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isPhone: Boolean = false,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .clip(RoundedCornerShape(KcpRadii.lg))
-            .background(KcpTheme.colors.glassSubtle.copy(alpha = 0.72f))
+            .heightIn(min = if (isPhone) 46.dp else 52.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = "使用最近搜索：${recentSearch.text}"
             }
-            .padding(horizontal = KcpSpacing.md),
+            .then(
+                if (isPhone) {
+                    Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                } else {
+                    Modifier.padding(horizontal = 24.dp)
+                },
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 14.dp),
     ) {
         SearchGlyphIcon(
             glyph = SearchGlyph.History,
-            tint = KcpTheme.colors.textSecondary.copy(alpha = 0.78f),
-            modifier = Modifier.size(22.dp),
+            tint = Color(0xFF94A3B8),
+            modifier = Modifier.size(if (isPhone) 18.dp else 20.dp),
         )
         Text(
             text = recentSearch.text,
-            style = MaterialTheme.typography.bodyLarge,
-            color = KcpTheme.colors.textPrimary,
+            style = TextStyle(
+                fontFamily = FontFamily.Default,
+                fontWeight = FontWeight.Normal,
+                fontSize = if (isPhone) 15.sp else 17.sp,
+                color = Color(0xFF0F172A),
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         SearchGlyphIcon(
             glyph = SearchGlyph.Enter,
-            tint = KcpTheme.colors.textSecondary.copy(alpha = 0.72f),
-            modifier = Modifier.size(22.dp),
+            tint = Color(0xFF94A3B8),
+            modifier = Modifier.size(if (isPhone) 16.dp else 18.dp),
         )
     }
 }
@@ -766,46 +956,107 @@ private fun SearchSuggestionsContent(
     query: String,
     suggestions: List<SearchSuggestion>,
     showEmptyState: Boolean,
+    failure: RemoteDataError? = null,
+    identityNotReady: Boolean = false,
+    onRetry: (() -> Unit)? = null,
     onSuggestionClick: (SearchSuggestion) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (suggestions.isEmpty()) {
-        if (showEmptyState) {
-            Box(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .padding(top = KcpSpacing.giant),
-                contentAlignment = Alignment.TopCenter,
-            ) {
-                Text(
-                    text = "暂无相关搜索建议",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = KcpTheme.colors.textSecondary,
-                )
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
+        val cardShape = RoundedCornerShape(if (isPhone) 16.dp else 20.dp)
+
+        if (suggestions.isEmpty()) {
+            if (showEmptyState || failure != null || identityNotReady) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = LocalMiniPlayerClearance.current)
+                        .verticalScroll(rememberScrollState())
+                        .padding(
+                            start = if (isPhone) 16.dp else 0.dp,
+                            end = if (isPhone) 16.dp else 0.dp,
+                            top = if (isPhone) 10.dp else 12.dp,
+                        )
+                        .shadow(
+                            elevation = 6.dp,
+                            shape = cardShape,
+                            ambientColor = Color(0x0A0D1A33),
+                            spotColor = Color(0x1400CCD1),
+                        )
+                        .clip(cardShape)
+                        .background(Color(0xD9FFFFFF))
+                        .border(1.2.dp, Color(0xBFE0E8F2), cardShape)
+                        .height(180.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = if (isPhone) 16.dp else 0.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = if (identityNotReady) {
+                                "搜索建议暂不可用，请重试"
+                            } else when (failure) {
+                                RemoteDataError.Network, RemoteDataError.Timeout -> "网络连接失败，请重试"
+                                RemoteDataError.AuthRequired -> "登录状态需要重新验证"
+                                RemoteDataError.InvalidResponse -> "搜索建议解析失败"
+                                RemoteDataError.RateLimited -> "请求过于频繁，请稍后重试"
+                                null -> "暂无相关搜索建议"
+                                else -> "搜索建议服务暂不可用"
+                            },
+                            style = TextStyle(
+                                fontFamily = FontFamily.Default,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 16.sp,
+                                color = Color(0xFF64748B),
+                            ),
+                        )
+                        if (failure != null || identityNotReady) {
+                            onRetry?.let { retry -> TextButton(onClick = retry) { Text("重试") } }
+                        }
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.fillMaxSize())
             }
         } else {
-            Spacer(modifier = modifier.fillMaxWidth())
-        }
-    } else {
-        LazyColumn(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(top = KcpSpacing.xl),
-            contentPadding = PaddingValues(bottom = KcpSpacing.xl),
-        ) {
-            items(
-                items = suggestions,
-                key = SearchSuggestion::id,
-            ) { suggestion ->
-                SuggestionRow(
-                    query = query,
-                    suggestion = suggestion,
-                    onClick = { onSuggestionClick(suggestion) },
-                )
-                HorizontalDivider(
-                    color = KcpTheme.colors.divider,
-                    thickness = 1.dp,
-                )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = if (isPhone) 16.dp else 0.dp,
+                        end = if (isPhone) 16.dp else 0.dp,
+                        top = if (isPhone) 10.dp else 12.dp,
+                    )
+                    .shadow(
+                        elevation = 6.dp,
+                        shape = cardShape,
+                        ambientColor = Color(0x0A0D1A33),
+                        spotColor = Color(0x1400CCD1),
+                    )
+                    .clip(cardShape)
+                    .background(Color(0xD9FFFFFF))
+                    .border(1.2.dp, Color(0xBFE0E8F2), cardShape),
+                contentPadding = PaddingValues(
+                    bottom = miniPlayerScrollClearance(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else KcpSpacing.sm),
+                ),
+            ) {
+                items(
+                    items = suggestions,
+                    key = SearchSuggestion::id,
+                ) { suggestion ->
+                    SuggestionRow(
+                        query = query,
+                        suggestion = suggestion,
+                        onClick = { onSuggestionClick(suggestion) },
+                        isPhone = isPhone,
+                    )
+                    HorizontalDivider(
+                        color = Color(0x80E2E8F0),
+                        thickness = 1.dp,
+                    )
+                }
             }
         }
     }
@@ -817,32 +1068,43 @@ private fun SuggestionRow(
     suggestion: SearchSuggestion,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isPhone: Boolean = false,
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 62.dp)
+            .heightIn(min = if (isPhone) 48.dp else 58.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
                 role = Role.Button
                 contentDescription = "搜索建议：${suggestion.text}"
             }
-            .padding(horizontal = KcpSpacing.xxs),
+            .then(
+                if (isPhone) {
+                    Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                } else {
+                    Modifier.padding(horizontal = 24.dp)
+                },
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 14.dp),
     ) {
         KcpIcon(
             graphic = KcpIconGraphic.Search,
-            tint = KcpTheme.colors.textSecondary.copy(alpha = 0.55f),
-            modifier = Modifier.size(22.dp),
+            tint = Color(0xFF64748B),
+            modifier = Modifier.size(if (isPhone) 18.dp else 20.dp),
         )
         Text(
             text = highlightedSuggestionText(
                 text = suggestion.text,
                 query = query,
             ),
-            style = MaterialTheme.typography.bodyLarge,
-            color = KcpTheme.colors.textPrimary,
+            style = TextStyle(
+                fontFamily = FontFamily.Default,
+                fontSize = if (isPhone) 15.sp else 17.sp,
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
     }
@@ -853,19 +1115,45 @@ private fun highlightedSuggestionText(
     text: String,
     query: String,
 ): AnnotatedString {
-    val match = findSearchTextMatch(text, query) ?: return AnnotatedString(text)
-    val accent = KcpTheme.colors.accent
-
-    return buildAnnotatedString {
-        append(text.substring(0, match.start))
+    val match = findSearchTextMatch(text, query) ?: return buildAnnotatedString {
         withStyle(
             SpanStyle(
-                color = accent,
-                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF111827),
+                fontWeight = FontWeight.Normal,
+            ),
+        ) {
+            append(text)
+        }
+    }
+
+    return buildAnnotatedString {
+        if (match.start > 0) {
+            withStyle(
+                SpanStyle(
+                    color = Color(0xFF111827),
+                    fontWeight = FontWeight.Normal,
+                ),
+            ) {
+                append(text.substring(0, match.start))
+            }
+        }
+        withStyle(
+            SpanStyle(
+                color = Color(0xFF0AA4EC),
+                fontWeight = FontWeight.Medium,
             ),
         ) {
             append(text.substring(match.start, match.endExclusive))
         }
-        append(text.substring(match.endExclusive))
+        if (match.endExclusive < text.length) {
+            withStyle(
+                SpanStyle(
+                    color = Color(0xFF111827),
+                    fontWeight = FontWeight.Normal,
+                ),
+            ) {
+                append(text.substring(match.endExclusive))
+            }
+        }
     }
 }

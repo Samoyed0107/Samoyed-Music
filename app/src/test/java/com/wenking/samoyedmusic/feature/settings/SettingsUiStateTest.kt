@@ -3,6 +3,8 @@ package com.wenking.samoyedmusic.feature.settings
 import androidx.compose.runtime.saveable.SaverScope
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.player.PageLyricsPresentationPreferenceStore
+import com.wenking.samoyedmusic.feature.player.PlayerAppearance
+import com.wenking.samoyedmusic.feature.player.PlayerAppearanceAvailability
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
 import com.wenking.samoyedmusic.playback.PlaybackAudioPreference
 import java.io.File
@@ -31,13 +33,13 @@ class SettingsUiStateTest {
         assertEquals(listOf("与其它应用同时播放", "在线播放音质", "定时关闭"), titles(state, SettingsCategory.Playback))
         assertEquals(listOf("下载音质", "下载位置", "清除缓存"), titles(state, SettingsCategory.DownloadsAndStorage))
         assertEquals(listOf("默认音乐服务"), titles(state, SettingsCategory.MusicService))
-        assertEquals(listOf("主题风格", "语言"), titles(state, SettingsCategory.Personalization))
+        assertEquals(listOf("主题风格", "显示个人背景图", "播放器外观", "语言"), titles(state, SettingsCategory.Personalization))
         assertEquals(listOf("使用 App 通知栏样式", "车载蓝牙歌词", "桌面歌词", "锁屏歌词", "状态栏歌词",
             "页面歌词字体", "页面歌词字号", "桌面歌词字体", "桌面歌词字号"),
             titles(state, SettingsCategory.LyricsAndSystem))
-        assertEquals(listOf("账号和绑定设置", "消息中心", "隐私设置", "应用权限说明", "个人信息收集清单", "第三方共享及 SDK 清单"),
+        assertEquals(listOf("账号和绑定设置", "消息中心"),
             titles(state, SettingsCategory.AccountAndPrivacy))
-        assertEquals(listOf("版本信息", "更新日志", "项目源码（GitHub）", "免责声明", "简版隐私说明"),
+        assertEquals(listOf("版本信息", "更新日志", "项目源码（GitHub）", "免责声明"),
             titles(state, SettingsCategory.About))
     }
 
@@ -159,6 +161,42 @@ class SettingsUiStateTest {
         val rows = rows(initial, SettingsCategory.Personalization)
         assertEquals("浅色", rows.single { it.control == SettingsControl.ThemeStyle }.value)
         assertEquals("简体中文", rows.single { it.control == SettingsControl.Language }.value)
+    }
+
+    @Test fun playerAppearanceIsOwnerProjectedAndAppleCannotBeChosenBeforeRendererIsReady() {
+        val state = SettingsUiState()
+        val row = rows(state, SettingsCategory.Personalization)
+            .single { it.control == SettingsControl.PlayerAppearance }
+        assertEquals(SettingsControlInteraction.Choice, row.interaction)
+        assertEquals("Samoyed Native", row.value)
+        val choices = choiceOptionsFor(SettingsControl.PlayerAppearance)
+        assertEquals(listOf(PlayerAppearance.Native.name, PlayerAppearance.AppleMusic.name), choices.map { it.id })
+        assertTrue(choices[0].available)
+        assertFalse(choices[1].available)
+        assertTrue(
+            choiceOptionsFor(SettingsControl.PlayerAppearance, PlayerAppearanceAvailability(applePadRendererReady = true))
+                .last().available,
+        )
+        val appleAction = SettingsAction.SelectChoice(SettingsControl.PlayerAppearance, PlayerAppearance.AppleMusic.name)
+        assertEquals(null, appleAction.playerAppearanceEditOrNull())
+        assertEquals(
+            PlayerAppearance.AppleMusic,
+            appleAction.playerAppearanceEditOrNull(PlayerAppearanceAvailability(applePadRendererReady = true)),
+        )
+        assertEquals(state, updateSettingsState(state, appleAction))
+        val projected = state.projectPlayerAppearance(PlayerAppearance.AppleMusic)
+        assertEquals(PlayerAppearance.AppleMusic.name, selectedChoiceId(projected, SettingsControl.PlayerAppearance))
+        assertEquals(
+            PlayerAppearance.AppleMusic.label,
+            rows(projected, SettingsCategory.Personalization)
+                .single { it.control == SettingsControl.PlayerAppearance }.value,
+        )
+        val ready = state.projectPlayerAppearance(
+            PlayerAppearance.AppleMusic,
+            PlayerAppearanceAvailability(applePadRendererReady = true),
+        )
+        assertTrue(ready.applePadRendererReady)
+        assertEquals(PlayerAppearance.AppleMusic, ready.playerAppearance)
     }
 
     @Test fun pageLyricsEditsAreDurableStoreEditsRatherThanDetachedLocalMutation() {
@@ -334,23 +372,21 @@ class SettingsUiStateTest {
         }
     }
 
-    @Test fun messageAndProjectSource_arePassiveWhileRealDocumentsRemainNavigation() {
+    @Test fun versionAndMessagesArePassiveWhileGithubOpensExternally() {
         val interactive = setOf(SettingsControl.AccountBinding,
-            SettingsControl.VersionInformation, SettingsControl.Changelog,
-            SettingsControl.Disclaimer, SettingsControl.SimplifiedPrivacy)
+            SettingsControl.Changelog, SettingsControl.Disclaimer, SettingsControl.ProjectSource)
         interactive.forEach { assertEquals(SettingsControlInteraction.Navigation, it.interaction) }
         assertEquals(SettingsControlInteraction.Passive, SettingsControl.MessageCenter.interaction)
-        assertEquals(SettingsControlInteraction.Passive, SettingsControl.ProjectSource.interaction)
+        assertEquals(SettingsControlInteraction.Passive, SettingsControl.VersionInformation.interaction)
+        assertEquals("1.0.0", (settingsContentFor(SettingsUiState(), SettingsCategory.About) as SettingsPanelContent.Rows)
+            .rows.single { it.control == SettingsControl.VersionInformation }.value)
         assertFalse(SettingsControl.entries.any { it.title in setOf("检查更新", "版本与更新", "应用内更新") })
     }
 
-    @Test fun passiveDeferredAndInteractiveRows_haveExplicitStage1Behavior() {
+    @Test fun passiveAndInteractiveRows_haveExplicitBehavior() {
         assertEquals(SettingsControlInteraction.Passive, SettingsControl.DownloadLocation.interaction)
         assertEquals(SettingsControlInteraction.Passive, SettingsControl.Language.interaction)
-        val sound = settingsContentFor(SettingsUiState(), SettingsCategory.SoundEffects)
-            as SettingsPanelContent.Deferred
-        assertEquals("当前版本暂不支持", sound.message)
-        SettingsCategory.entries.filterNot { it == SettingsCategory.SoundEffects }.forEach { category ->
+        SettingsCategory.entries.forEach { category ->
             val rows = (settingsContentFor(SettingsUiState(), category) as SettingsPanelContent.Rows).rows
             rows.filter { it.interaction != SettingsControlInteraction.Passive }.forEach {
                 assertTrue(it.interaction in setOf(

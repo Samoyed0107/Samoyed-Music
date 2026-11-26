@@ -46,15 +46,15 @@ class SearchScreenRepairBehaviorTest {
 
     @After fun close() { store.clear(); scope.cancel() }
 
-    @Test fun liteFailure_buttonRetryPreservesCapturedBackendAfterPreferenceChange() {
-        retryThroughButton(KugouBackend.LITE)
+    @Test fun liteFailure_preferenceChangeLoadsNewBackend() {
+        rebindAfterFailure(KugouBackend.LITE)
     }
 
-    @Test fun standardFailure_buttonRetryPreservesCapturedBackendAfterPreferenceChange() {
-        retryThroughButton(KugouBackend.STANDARD)
+    @Test fun standardFailure_preferenceChangeLoadsNewBackend() {
+        rebindAfterFailure(KugouBackend.STANDARD)
     }
 
-    private fun retryThroughButton(backend: KugouBackend) {
+    private fun rebindAfterFailure(backend: KugouBackend) {
         preference.value = KugouBackendPreferenceState(backend, 7L)
         render { _, _ -> if (calls.size == 1) failure() else success("retry-success") }
         submit("Q")
@@ -67,16 +67,14 @@ class SearchScreenRepairBehaviorTest {
             preference.value = KugouBackendPreferenceState(other(backend), 8L)
         }
         compose.waitForIdle()
-        assertEquals(listOf("Q" to backend), calls.toList())
-        compose.onNodeWithText("重试").performClick()
         compose.onNodeWithText("retry-success").assertExists()
         val second = songOwner.state.requestIdentity!!
         assertEquals("Q", second.normalizedQuery)
-        assertEquals(backend, second.requestedBackend)
-        assertEquals(7L, second.preferenceRevision)
+        assertEquals(other(backend), second.requestedBackend)
+        assertEquals(8L, second.preferenceRevision)
         assertTrue(second.requestEpoch > first.requestEpoch)
-        assertEquals(listOf("Q" to backend, "Q" to backend), calls.toList())
-        compose.runOnIdle { songOwner.ensureSubmittedOperation(SearchSubmittedOperation("Q", backend, 7L)) }
+        assertEquals(listOf("Q" to backend, "Q" to other(backend)), calls.toList())
+        compose.runOnIdle { songOwner.ensureSubmittedOperation(SearchSubmittedOperation("Q", other(backend), 8L)) }
         compose.waitForIdle()
         assertEquals(2, calls.size)
     }
@@ -91,27 +89,27 @@ class SearchScreenRepairBehaviorTest {
         assertTrue(songOwner.state.requestIdentity!!.requestEpoch > first.requestEpoch)
     }
 
-    @Test fun sameKeywordImeAfterPreferenceChange_isNewSubmissionUsingCurrentDefault() {
+    @Test fun sameKeywordImeAfterPreferenceRebind_reusesCurrentCompletedResult() {
         render { _, backend -> if (backend == KugouBackend.LITE) failure() else success("new-standard") }
         submit("Q")
         compose.runOnIdle { preference.value = KugouBackendPreferenceState(KugouBackend.STANDARD, 8L) }
         compose.waitForIdle()
-        assertEquals(1, calls.size)
+        assertEquals(2, calls.size)
         input().performImeAction()
         compose.onNodeWithText("new-standard").assertExists()
         assertEquals(listOf("Q" to KugouBackend.LITE, "Q" to KugouBackend.STANDARD), calls.toList())
         assertEquals(8L, songOwner.state.requestIdentity!!.preferenceRevision)
     }
 
-    @Test fun pendingPreferenceSwitch_andReverseCompletion_doNotRebindOrOverwrite() {
+    @Test fun pendingPreferenceSwitch_rebindsAndRejectsReverseCompletion() {
         val old = CompletableDeferred<RemoteDataResult<SearchSongResults>>()
         render { _, backend -> if (backend == KugouBackend.LITE) old.await() else success("new-standard") }
         submit("Q")
         val first = songOwner.state.requestIdentity!!
         compose.runOnIdle { preference.value = KugouBackendPreferenceState(KugouBackend.STANDARD, 8L) }
         compose.waitForIdle()
-        assertEquals(1, calls.size)
-        assertEquals(first, songOwner.state.requestIdentity)
+        assertEquals(2, calls.size)
+        assertTrue(songOwner.state.requestIdentity!!.requestEpoch > first.requestEpoch)
         input().performImeAction()
         compose.onNodeWithText("new-standard").assertExists()
         compose.runOnIdle { old.complete(success("late-lite")) }
@@ -128,13 +126,14 @@ class SearchScreenRepairBehaviorTest {
         submit("Q")
         compose.runOnIdle { preference.value = KugouBackendPreferenceState(KugouBackend.LITE, 8L) }
         compose.waitForIdle()
-        assertEquals(1, calls.size)
+        assertEquals(2, calls.size)
         input().performImeAction()
         compose.onNodeWithText("new-lite").assertExists()
         compose.runOnIdle { old.complete(success("late-standard")) }
         compose.waitForIdle()
         compose.onNodeWithText("late-standard").assertDoesNotExist()
-        compose.onNodeWithText("仅支持查看").assertExists()
+        // Lite now supports qualified audio playback; a late Standard response must not replace it.
+        compose.onNodeWithText("播放全部").assertExists()
         assertEquals(KugouBackend.LITE, songOwner.state.requestIdentity!!.requestedBackend)
     }
 
@@ -235,34 +234,31 @@ class SearchScreenRepairBehaviorTest {
         render(restoration) { _, _ -> success("restored-lite") }
         submit("Q")
         val before = songOwner.state.requestIdentity!!
-        compose.runOnIdle { preference.value = KugouBackendPreferenceState(KugouBackend.STANDARD, 8L) }
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("restored-lite").assertExists()
         assertEquals(1, calls.size)
         assertEquals(before, songOwner.state.requestIdentity)
-        compose.onNodeWithText("仅支持查看").assertExists()
+        compose.onNodeWithText("播放全部").assertExists()
     }
 
-    @Test fun freeHashBearingLiteRow_hasNoPlaybackMutationDetailOrVideoControls() {
+    @Test fun preferenceChange_rebindsQualifiedPlaybackAndKeepsCategoryReads() {
         render { _, _ -> success("free-lite") }
         submit("Q")
         compose.runOnIdle { preference.value = KugouBackendPreferenceState(KugouBackend.STANDARD, 8L) }
         compose.waitForIdle()
-        compose.onNodeWithText("仅支持查看").assertExists()
+        compose.onNodeWithText("播放全部").assertExists()
+        compose.onNodeWithContentDescription("播放free-lite").assertIsEnabled()
         compose.onNodeWithText("free-lite").performClick()
-        compose.onNodeWithText("播放全部").assertDoesNotExist()
-        compose.onAllNodes(hasContentDescription("更多操作", substring = true)).assertCountEquals(0)
-        compose.onNodeWithContentDescription("free-lite 不可播放").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("free-lite 不可播放")
-            .performSemanticsAction(SemanticsActions.OnClick) { it.invoke() }
-        compose.onAllNodes(hasContentDescription("打开歌手", substring = true)).assertCountEquals(0)
+        assertEquals(listOf("queue:STANDARD:0"), rootEvents.toList())
+        compose.onAllNodes(hasContentDescription("更多操作", substring = true)).assertCountEquals(1)
+        compose.onAllNodes(hasContentDescription("打开歌手", substring = true)).assertCountEquals(1)
         listOf("专辑", "歌单", "视频").forEach {
             compose.onAllNodesWithText(it)[0].performClick()
         }
         compose.onNodeWithText("free-lite").assertDoesNotExist()
-        assertEquals(1, calls.size)
+        assertEquals(2, calls.size)
         assertEquals(listOf("albums:Q", "playlists:Q", "videos:Q"), categoryCalls.toList())
-        assertTrue(rootEvents.isEmpty())
+        assertEquals(listOf("queue:STANDARD:0"), rootEvents.toList())
     }
 
     @Test fun standardFourCategories_stillDispatchActualOwners() {
@@ -277,6 +273,21 @@ class SearchScreenRepairBehaviorTest {
         assertEquals(listOf("Q" to KugouBackend.STANDARD), calls.toList())
     }
 
+    @Test fun originalSongArtistEntryStillUsesExistingCallback() {
+        render { _, _ -> success("artist-entry") }
+        submit("Q")
+        compose.onNode(hasContentDescription("打开歌手", substring = true)).performClick()
+        assertEquals(listOf("artist"), rootEvents.toList())
+    }
+
+    @Test fun failureRetryButtonWithoutPreferenceChangeKeepsBackendAndQuery() {
+        render { _, _ -> if (calls.size == 1) failure() else success("button-retry") }
+        submit("Q")
+        compose.onNodeWithText("重试").performClick()
+        compose.onNodeWithText("button-retry").assertExists()
+        assertEquals(listOf("Q" to KugouBackend.LITE, "Q" to KugouBackend.LITE), calls.toList())
+    }
+
     @Test fun standardPlayAll_stillHandsQualifiedQueueToRoot() {
         preference.value = KugouBackendPreferenceState(KugouBackend.STANDARD, 7L)
         render { _, _ -> success("standard") }
@@ -285,7 +296,7 @@ class SearchScreenRepairBehaviorTest {
         assertEquals(listOf("queue:STANDARD:0"), rootEvents.toList())
     }
 
-    @Test fun litePlaylistDetailClickRetainsSearch4IdentityAfterPreferenceChanges() {
+    @Test fun litePlaylistDetailClickRetainsSearch4IdentityOnSourceBackend() {
         val playlistId = "lite-public-search-specialid:6409645"
         val rows = SearchPlaylistResults(1, listOf(SearchPlaylistResult(
             PlaylistSummary(playlistId, "Lite Detail Route", 1, null, PlaylistOrigin.RemoteCatalog, PlaylistWriteOwnership.ReadOnly),
@@ -293,7 +304,6 @@ class SearchScreenRepairBehaviorTest {
         )))
         render(playlistResults = rows) { _, _ -> success("lite-song") }
         submit("Q")
-        compose.runOnIdle { preference.value = KugouBackendPreferenceState(KugouBackend.STANDARD, 8L) }
         compose.onNode(hasText("歌单") and hasClickAction()).performClick()
         compose.onNodeWithText("Lite Detail Route").performClick()
         assertEquals(listOf("playlist:$playlistId"), rootEvents.toList())

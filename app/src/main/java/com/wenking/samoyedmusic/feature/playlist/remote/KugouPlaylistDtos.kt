@@ -85,6 +85,7 @@ private data class KugouPlaylistTrackDto(
     val shield: Int?,
     val fileid: String?,
     @SerializedName("audio_id") val audioId: String?,
+    @SerializedName("album_audio_id") val albumAudioId: String?,
 )
 
 private data class KugouPlaylistSingerDto(
@@ -275,6 +276,11 @@ internal class KugouPlaylistTracksResponseParser(
                 providerAlbumId = (dto.albumId ?: dto.albuminfo?.albumId ?: dto.albuminfo?.id)
                     ?.trim()?.takeIf(String::isNotEmpty),
                 providerAudioId = dto.audioId?.trim()?.takeIf(String::isNotEmpty),
+                // MV relation authority must come from an explicit Provider AlbumAudioID.
+                // Never substitute MixSong/native identity for this field.
+                providerAlbumAudioId = dto.albumAudioId
+                    ?.trim()
+                    ?.takeIf { it.matches(Regex("[1-9][0-9]*")) },
             ),
         )
     }
@@ -293,17 +299,8 @@ private fun normalizeKugouPlaylistTrackTitle(rawTitle: String, artist: String): 
     return rawTitle.removePrefix(prefix).trim().takeIf(String::isNotBlank) ?: rawTitle
 }
 
-internal fun normalizeKugouPlaylistArtwork(raw: String?): String? {
-    val source = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
-    val sized = source.replace("{size}", "400")
-    val url = sized.toHttpUrlOrNull() ?: return null
-    return when {
-        url.isHttps -> url.toString()
-        url.host.equals("imge.kugou.com", ignoreCase = true) ->
-            url.newBuilder().scheme("https").build().toString()
-        else -> null
-    }
-}
+internal fun normalizeKugouPlaylistArtwork(raw: String?): String? =
+    com.wenking.samoyedmusic.data.remote.kugou.normalizeKugouImageUrl(raw)
 
 private fun extractTags(element: JsonElement?): List<String> {
     if (element == null || element.isJsonNull) return emptyList()

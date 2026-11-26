@@ -395,6 +395,7 @@ sealed interface AppDestination {
             PrivateMusicCloud,
             PrivateMusicCloudSearch,
             PrivateMusicCloudUpload,
+            PrivateMusicCloudUploads,
             ListeningRank,
             Profile,
             Login,

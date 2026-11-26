@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.data.remote.kugou
 
 import android.content.Context
+import com.wenking.samoyedmusic.core.lite.Lite529MidDeriver
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -21,7 +22,7 @@ internal data class KugouLiteSearchSuggestionIdentity(
 ) {
     init {
         require(mid.isNotEmpty() && mid.all(Char::isDigit)) {
-            "Lite Suggestions requires a source-verified decimal MID."
+            "Lite Suggestions requires a decimal MID."
         }
         require(dfid.isNotBlank() && dfid.length <= 256 && dfid.none(Char::isISOControl)) {
             "Lite Suggestions DFID must be a bounded nonblank value or '-'."
@@ -37,9 +38,17 @@ internal fun ownedLiteSearchSuggestionIdentity(
     midProvenance: String?,
     dfid: String?,
 ): KugouLiteSearchSuggestionIdentity? {
-    if (midProvenance != "SOURCE_VERIFIED_SAMOYED") return null
-    val ownedMid = mid?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) } ?: return null
-    val ownedDfid = dfid
+    // The on-wire fields include uuid='-' and permit dfid='-'. There is no
+    // evidence that this local provenance tag must reject a public read before
+    // Provider can evaluate it. Provider may still refuse an anonymous request.
+    // Use a stored MID/DFID only when they are owned and source-verified; otherwise
+    // use the source-derived privacy-denied Lite MID with anonymous dfid='-'.
+    val verifiedMid = mid?.takeIf {
+        midProvenance == "SOURCE_VERIFIED_SAMOYED" &&
+            it.isNotEmpty() && it.all(Char::isDigit)
+    }
+    val ownedMid = verifiedMid ?: Lite529MidDeriver.privacyDenied()
+    val ownedDfid = (if (verifiedMid != null) dfid else null)
         ?.takeIf { it.isNotBlank() && it.length <= 256 && it.none(Char::isISOControl) }
         ?: "-"
     return runCatching {

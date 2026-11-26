@@ -17,7 +17,7 @@ class CommentsSevenP2ReviewerRegressionTest {
  }
  @Test fun topCachedFirstPageExpiredAppend()=runBlocking {
   var now=0L;val repo=KugouSongCommentsRepository(Source()){now};val scope=CoroutineScope(Dispatchers.Unconfined+SupervisorJob())
-  try {val owner=PlayerCommentsStateOwner(repo,scope);owner.acceptCurrentTarget(target);owner.append();assertEquals(40,(owner.state as PlayerCommentsState.Content).page.comments.size)
+  try {val owner=PlayerCommentsStateOwner(repo,scope,nowMillis={now});owner.acceptCurrentTarget(target);owner.append();assertEquals(40,(owner.state as PlayerCommentsState.Content).page.comments.size)
    owner.selectSort(CommentSortMode.Latest);now=2000;owner.selectSort(CommentSortMode.Hot);owner.append()
    val p=(owner.state as PlayerCommentsState.Content).page;println("TOP_TTL rows=${p.comments.size}, end=${p.endReached}; expected40,false");assertEquals(40,p.comments.size)
   }finally{scope.cancel()}

@@ -32,14 +32,36 @@ data class PlaylistDetail(
     val creatorVerified: Boolean = true,
     val searchReportedSongCount: Int? = null,
     val songListUnavailable: Boolean = false,
+    /** True only when the playable canonical queue covers every Provider row. */
+    val tracksComplete: Boolean = true,
+    /** Raw Provider-reported row total; never fabricate missing canonical songs from it. */
+    val providerReportedSongCount: Int? = null,
+    /** Raw rows consumed across successful Provider pages. */
+    val providerRawRowsLoaded: Int = tracks.size,
+    /** Provider pagination exhausted, independent of canonical mapping completeness. */
+    val providerPagesComplete: Boolean = tracksComplete,
+    /** Next Provider offset proven by the last accepted page; null once pagination is complete. */
+    val providerResumeCursor: Int? = null,
+    /** Fingerprints of accepted Provider pages, retained across bounded Resume attempts. */
+    val providerPageFingerprints: Set<String> = emptySet(),
 ) {
     val id: String get() = playlist.id
     val title: String get() = playlist.title
     val songCountLabel: String get() = when {
         songListUnavailable -> "歌曲列表暂不可用"
-        searchReportedSongCount != null -> "${sourceTrackCount}首已验证 · 搜索报告${searchReportedSongCount}首"
+        providerRawRowsLoaded > 0 && tracks.isEmpty() ->
+            "Provider 已返回${providerRawRowsLoaded}条歌曲记录 · 暂无可验证播放身份"
+        !providerPagesComplete ->
+            "已加载${tracks.size}首 · 共${providerReportedSongCount ?: searchReportedSongCount ?: sourceTrackCount}条"
+        providerReportedSongCount != null && sourceTrackCount != providerReportedSongCount ->
+            "${tracks.size}首可用 · 来源共${providerReportedSongCount}条"
+        searchReportedSongCount != null && tracks.size != searchReportedSongCount ->
+            "${tracks.size}首可用 · 搜索共${searchReportedSongCount}条"
         else -> "${sourceTrackCount}首歌曲"
     }
+
+    val hasCompletePlayableCoverage: Boolean
+        get() = tracksComplete && providerPagesComplete
     val artworkIdentity: String get() = artworkUrl ?: "playlist-cover-$id"
 
     val playAllSelection: PlaylistPlaybackSelection

@@ -76,7 +76,7 @@ object LoginCopy {
     const val qrMode = "扫码登录"
     const val phoneMode = "手机号登录"
     const val brand = "Samoyed Music"
-    const val qrTitle = "使用酷狗音乐 / 酷狗概念版扫码登录"
+    const val qrTitle = "使用酷狗音乐 / 概念版扫码登录"
     const val qrWaiting = "二维码有效，请使用手机扫码"
     const val qrConfirming = "已扫码，请在手机上确认"
     const val qrExpired = "二维码已过期"

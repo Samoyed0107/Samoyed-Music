@@ -1,16 +1,8 @@
 package com.wenking.samoyedmusic.feature.video
 
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
@@ -31,46 +23,50 @@ internal data class RealMvCollectUi(
 @Composable
 internal fun rememberRealMvCollectUi(
     video: Video?,
-    relationSongRef: RemoteCatalogRef?,
+    entryKey: Any?,
     owner: MvCollectOwner,
     context: AuthenticatedRequestContext?,
     selectedBackend: KugouBackend?,
 ): RealMvCollectUi {
-    val ref = video?.remoteRef
+    val sharedEntryKey = remember(entryKey) { entryKey ?: Any() }
     val selectedNamespace = when (selectedBackend) {
         KugouBackend.STANDARD -> KugouSessionNamespace.STANDARD
         KugouBackend.LITE -> KugouSessionNamespace.LITE
         null -> null
     }
-    val authorizedDebug = com.wenking.samoyedmusic.BuildConfig.DEBUG &&
+    val readAuthorized =
         selectedNamespace != null && context != null &&
         context.sessionNamespace == selectedNamespace &&
         context.sessionGeneration.namespace == selectedNamespace
-    val target by produceState<MvCollectIdentity?>(
-        null, ref, relationSongRef, video?.title, authorizedDebug,
-    ) {
-        value = if (!authorizedDebug || ref == null) null else {
-            // A real provider song-to-MV relation is stronger than a catalog
-            // title search. Search is a bounded fallback and requires exact ID equality.
-            if (relationSongRef != null) {
-                MvCollectIdentity.fromTrustedProviderSongRelation(relationSongRef, ref)
-            } else {
-                selectedBackend?.let { backend ->
-                    video?.title?.let { MvCollectIdentity.fromTrustedSearch(it, backend, ref) }
-                }
-            }
-        }
+    // The Provider relation contract already owns auth, identity, admission, ACK and
+    // semantic ACK correctness. Build type is not a Provider permission.
+    val writesEnabled = readAuthorized
+    val target = remember(video, readAuthorized) {
+        video?.takeIf { readAuthorized }?.let(MvCollectIdentity::fromProviderVideo)
     }
     LaunchedEffect(
         target,
+        sharedEntryKey,
         context?.accountIdentity,
         context?.sessionGeneration,
         context?.sessionNamespace,
     ) {
         owner.refreshAuthBinding()
-        if (authorizedDebug && target != null) owner.refresh(requireNotNull(target))
+        if (readAuthorized && target != null) {
+            owner.refreshForEntry(target, sharedEntryKey)
+        }
     }
-    val current = owner.state
+    return realMvCollectUi(target, owner, readAuthorized, writesEnabled)
+}
+
+/** Shared by Single and Fullscreen; all callbacks consult the current Owner state. */
+internal fun realMvCollectUi(
+    target: MvCollectIdentity?,
+    owner: MvCollectOwner,
+    readAuthorized: Boolean,
+    writesEnabled: Boolean = readAuthorized,
+): RealMvCollectUi {
+    val current = target?.let(owner::projectedState) ?: MvCollectOwnerState.Idle
     val matching = when (current) {
         is MvCollectOwnerState.Relation -> current.target == target
         is MvCollectOwnerState.Pending -> current.target == target
@@ -78,53 +74,62 @@ internal fun rememberRealMvCollectUi(
         is MvCollectOwnerState.Ambiguous -> current.target == target
         MvCollectOwnerState.Idle -> false
     }
-    val known = if (matching && current is MvCollectOwnerState.Relation) current.state else null
-    var confirm by remember(ref, context?.accountIdentity, context?.sessionGeneration) {
-        mutableStateOf<MvCollectState?>(null)
+    val known = when {
+        matching && current is MvCollectOwnerState.Relation -> current.state
+        matching && current is MvCollectOwnerState.Failed && current.observedState != MvCollectState.Unknown ->
+            current.observedState
+        target != null -> target?.let(owner::lastConfirmedState)
+        else -> null
     }
-    if (confirm != null && authorizedDebug && target != null) {
-        val previous = confirm
-        AlertDialog(
-            onDismissRequest = { confirm = null },
-            title = { Text(if (previous == MvCollectState.Collected) "确认取消 MV 收藏" else "确认收藏 MV") },
-            text = { Text("Debug 受控实测：这将真实修改当前 ${selectedBackend?.name} 账号的 MV 收藏关系。仅针对已授权的测试 MV 继续。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirm = null
-                    val exact = target ?: return@TextButton
-                    if (previous == MvCollectState.Collected) owner.cancel(exact)
-                    else if (previous == MvCollectState.NotCollected) owner.collect(exact)
-                }) { Text("执行真实操作") }
-            },
-            dismissButton = { TextButton(onClick = { confirm = null }) { Text("取消") } },
-        )
-    }
-    val pending = matching && current is MvCollectOwnerState.Pending
+    val pending = matching && current is MvCollectOwnerState.Pending && current.desired != null
+    val unresolved = current as? MvCollectOwnerState.Ambiguous
     val pendingDesired = if (pending) (current as MvCollectOwnerState.Pending).desired else null
+    val visualDesired = pendingDesired ?: unresolved?.desired
     // Visual intent only; the authoritative relation remains in Owner.Relation.
-    val displayedCollected = if (pendingDesired != null) pendingDesired == MvCollectState.Collected
+    val displayedCollected = if (visualDesired != null) visualDesired == MvCollectState.Collected
         else known == MvCollectState.Collected
     val label = when {
-        !authorizedDebug -> "收藏状态未开放"
+        !readAuthorized -> "收藏状态不可读取"
         target == null -> "MV 关系待验证"
         pending -> if (pendingDesired == MvCollectState.Collected) "收藏中 · 待确认"
             else if (pendingDesired == MvCollectState.NotCollected) "取消中 · 待确认"
             else "读取中"
+        unresolved != null -> "结果未确认 · 点击重试"
+        current is MvCollectOwnerState.Failed -> "操作失败 · 点击重试"
         known == MvCollectState.Collected -> "已收藏"
         known == MvCollectState.NotCollected -> "收藏"
-        current is MvCollectOwnerState.Ambiguous && matching -> "结果待核对"
-        else -> "状态未知·重试"
+        else -> "状态未知 · 点此收藏"
     }
     return RealMvCollectUi(
         label = label,
         collected = displayedCollected,
-        enabled = authorizedDebug && target != null && !pending,
+        enabled = writesEnabled && target != null && !pending,
         onToggle = {
             val exact = target
-            if (authorizedDebug && exact != null && !pending) {
-                when (known) {
-                    MvCollectState.Collected, MvCollectState.NotCollected -> confirm = known
-                    else -> owner.refresh(exact)
+            if (writesEnabled && exact != null) {
+                // A callback can outlive its composition frame. Re-read Pending and
+                // the confirmed relation before deciding whether or which write to send.
+                when (val latest = owner.projectedState(exact)) {
+                    is MvCollectOwnerState.Pending -> if (latest.desired == null) {
+                        if (owner.lastConfirmedState(exact) == MvCollectState.Collected) owner.cancel(exact)
+                        else owner.collect(exact)
+                    }
+                    is MvCollectOwnerState.Ambiguous -> when (latest.desired) {
+                        MvCollectState.Collected -> owner.collect(exact)
+                        MvCollectState.NotCollected -> owner.cancel(exact)
+                        MvCollectState.Unknown, null -> owner.refresh(exact)
+                    }
+                    else -> {
+                        val latestKnown = when (latest) {
+                            is MvCollectOwnerState.Relation -> latest.state
+                            is MvCollectOwnerState.Failed -> latest.observedState.takeUnless {
+                                it == MvCollectState.Unknown
+                            } ?: owner.lastConfirmedState(exact)
+                            else -> owner.lastConfirmedState(exact)
+                        }
+                        if (latestKnown == MvCollectState.Collected) owner.cancel(exact)
+                        else owner.collect(exact)
+                    }
                 }
             }
         },

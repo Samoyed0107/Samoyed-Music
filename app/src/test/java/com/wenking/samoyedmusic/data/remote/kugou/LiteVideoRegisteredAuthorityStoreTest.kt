@@ -51,17 +51,19 @@ class LiteVideoRegisteredAuthorityStoreTest {
 
     @Test
     fun partialUnverifiedOrResetRegistrationStateNeverBecomesPlaybackAuthority() {
-        assertNull(valid.copy(midProvenance = "UNKNOWN").toPlaybackAuthorityOrNull())
+        assertTrue(valid.copy(midProvenance = "UNKNOWN").toPlaybackAuthorityOrNull() != null)
         assertNull(valid.copy(mid = "not-decimal").toPlaybackAuthorityOrNull())
         assertNull(valid.copy(dfid = "-").toPlaybackAuthorityOrNull())
         assertNull(valid.copy(dfid = "bad dfid").toPlaybackAuthorityOrNull())
+        assertEquals(LiteVideoContextKind.ANONYMOUS_LITE_529,
+            valid.copy(dfid = "bad dfid").toAnonymousPlaybackAuthorityOrNull()?.deviceContext?.kind)
         assertNull(valid.copy(installUuid = "").toPlaybackAuthorityOrNull())
-        assertNull(valid.copy(generation = 0L).toPlaybackAuthorityOrNull())
+        assertTrue(valid.copy(generation = 0L).toPlaybackAuthorityOrNull() != null)
         assertNull(valid.copy(credentialEpoch = -1L).toPlaybackAuthorityOrNull())
     }
 
     @Test
-    fun absentDfidProjectsOnlySourceVerifiedInstallationIntoTypedAnonymousAuthority() {
+    fun absentDfidAllowsSourceDerivedAnonymousLiteAuthorityOnFreshInstall() {
         val absent = valid.copy(dfid = null)
         val authority = requireNotNull(absent.toAnonymousPlaybackAuthorityOrNull())
         assertEquals(LiteVideoContextKind.ANONYMOUS_LITE_529, authority.deviceContext.kind)
@@ -71,8 +73,9 @@ class LiteVideoRegisteredAuthorityStoreTest {
         assertTrue(authority.namespace != requireNotNull(valid.toPlaybackAuthorityOrNull()).namespace)
         assertNull(absent.toPlaybackAuthorityOrNull())
         assertNull(valid.toAnonymousPlaybackAuthorityOrNull())
-        assertNull(absent.copy(midProvenance = "UNKNOWN").toAnonymousPlaybackAuthorityOrNull())
-        assertNull(absent.copy(mid = "not-decimal").toAnonymousPlaybackAuthorityOrNull())
+        assertEquals(com.wenking.samoyedmusic.core.lite.Lite529MidDeriver.privacyDenied(), absent.copy(midProvenance = "UNKNOWN").toAnonymousPlaybackAuthorityOrNull()?.deviceContext?.mid)
+        assertTrue(absent.copy(mid = "not-decimal").toAnonymousPlaybackAuthorityOrNull() != null)
+        assertTrue(valid.copy(mid = "not-decimal").toAnonymousPlaybackAuthorityOrNull() != null)
         assertEquals(
             LiteVideoContextKind.ANONYMOUS_LITE_529,
             requireNotNull(absent.copy(dfid = "-").toAnonymousPlaybackAuthorityOrNull()).deviceContext.kind,

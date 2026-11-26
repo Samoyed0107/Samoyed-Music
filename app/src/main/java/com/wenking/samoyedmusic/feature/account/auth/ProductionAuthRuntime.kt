@@ -7,7 +7,9 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
 import com.wenking.samoyedmusic.core.lite.Lite529MidDeriver
+import com.wenking.samoyedmusic.core.lite.LiteDeviceRegistrationReceipt
 import com.wenking.samoyedmusic.core.lite.LiteDfidRules
+import com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationResult
 import com.wenking.samoyedmusic.core.lite.MidProvenance
 import com.wenking.samoyedmusic.core.lite.SamoyedLiteRegistrationStore
 import com.wenking.samoyedmusic.data.remote.kugou.auth.JcaKugouAuthCrypto
@@ -30,6 +32,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface ProductionMediaAuthAvailability {
@@ -105,6 +109,9 @@ class ProductionAuthRuntime internal constructor(
     val authenticatedRequestContext: AuthenticatedRequestContext?
         get() = (mutableState.value as? ProductionAuthState.LoggedIn)?.context
 
+    internal fun currentAuthTransitionRevision(): Long =
+        controller.currentSnapshot().revision.value
+
     val loginOperations: ProductionLoginOperations = object : ProductionLoginOperations {
         override suspend fun createQrChallenge(): AuthGatewayResult<QrLoginChallenge> =
             controller.createQrChallenge().also { publishAndReconcileInteractiveAuth() }
@@ -124,6 +131,8 @@ class ProductionAuthRuntime internal constructor(
             verificationCode: String,
         ): AuthGatewayResult<AccountCredentialEnvelope> =
             controller.loginBySms(phone, verificationCode).also { publishAndReconcileInteractiveAuth() }
+
+        override fun cancelSmsAttempt() = controller.cancelSmsAttempt()
     }
 
     private val restoreStarted = AtomicBoolean(false)
@@ -135,6 +144,10 @@ class ProductionAuthRuntime internal constructor(
     private var retryAuthority: AuthCredentialAuthority? = null
     private var consecutiveTransientFailures = 0
     private var nextRevalidationAtMillis = 0L
+    private val liteRegistrationRecoveryMutex = Mutex()
+    @Volatile
+    private var activeLiteRegistrationRecoveryCause: LiteRegistrationAuthRecoveryCause? = null
+    private var lastLiteRegistrationRecoveryReceipt: LiteRegistrationAuthRecoveryReceipt? = null
 
     init {
         if (restoreOnConstruction) startRestore()
@@ -143,6 +156,106 @@ class ProductionAuthRuntime internal constructor(
     internal fun startRestore() {
         if (!restoreStarted.compareAndSet(false, true)) return
         launchValidation(delayMillis = 0L, bootstrap = true, reservation = null)
+    }
+
+    internal fun isLiteRegistrationRecoveryInFlight(
+        accountIdentity: AccountIdentity,
+        sourceGeneration: SessionGeneration,
+    ): Boolean {
+        val cause = activeLiteRegistrationRecoveryCause ?: return false
+        return cause.accountIdentity == accountIdentity &&
+            cause.sourceGeneration == sourceGeneration
+    }
+
+    internal fun isLiteRegistrationRecoveryContinuation(
+        accountIdentity: AccountIdentity,
+        sourceGeneration: SessionGeneration,
+        current: AuthenticatedRequestContext?,
+    ): Boolean {
+        val active = activeLiteRegistrationRecoveryCause
+        if (
+            current == null &&
+            active?.accountIdentity == accountIdentity &&
+            active.sourceGeneration == sourceGeneration
+        ) {
+            return true
+        }
+        val receipt = lastLiteRegistrationRecoveryReceipt ?: return false
+        return receipt.cause.accountIdentity == accountIdentity &&
+            receipt.cause.sourceGeneration == sourceGeneration &&
+            current != null &&
+            current == receipt.recoveredContext &&
+            authenticatedRequestContext == receipt.recoveredContext &&
+            currentAuthTransitionRevision() == receipt.finalRevision.value
+    }
+
+    /**
+     * Revalidates the exact Lite session that requested device registration and returns a causal
+     * receipt for that restore operation. The receipt is reusable only while its recovered context
+     * is still the live authority; logout/relogin/account switch cannot satisfy this contract.
+     */
+    internal suspend fun recoverAfterLiteDeviceRegistration(
+        expected: AuthenticatedRequestContext,
+        expectedRevision: Long,
+        registration: LiteDeviceRegistrationReceipt,
+    ): LiteRegistrationAuthRecoveryReceipt? {
+        require(sessionNamespace == KugouSessionNamespace.LITE)
+        if (registration.result !in setOf(
+                LiteProductionRegistrationResult.PROVIDER_ACCEPTED,
+                LiteProductionRegistrationResult.ALREADY_REGISTERED,
+            )
+        ) {
+            return null
+        }
+        val registeredDfid = registration.registeredDfid
+            ?.takeIf(LiteDfidRules::isValid)
+            ?: return null
+        val cause = LiteRegistrationAuthRecoveryCause(
+            accountIdentity = expected.accountIdentity,
+            sourceGeneration = expected.sessionGeneration,
+            sourceRevision = AuthTransitionRevision(expectedRevision),
+            registeredDfid = registeredDfid,
+            registrationAttemptId = registration.registrationAttemptId,
+        )
+        return liteRegistrationRecoveryMutex.withLock {
+            lastLiteRegistrationRecoveryReceipt
+                ?.takeIf { receipt ->
+                    receipt.cause == cause &&
+                        authenticatedRequestContext == receipt.recoveredContext &&
+                        currentAuthTransitionRevision() == receipt.finalRevision.value
+                }
+                ?.let { return@withLock it }
+
+            activeLiteRegistrationRecoveryCause = cause
+            try {
+                val controllerReceipt = controller.restoreAfterLiteDeviceRegistration(
+                    expected = expected,
+                    expectedRevision = cause.sourceRevision,
+                    registeredDfid = registeredDfid,
+                    registrationAttemptId = registration.registrationAttemptId,
+                    onTransition = { publishControllerState() },
+                ) ?: return@withLock null
+                val publishedContext = publishControllerState() ?: return@withLock null
+                if (
+                    publishedContext.accountIdentity != controllerReceipt.cause.accountIdentity ||
+                    publishedContext.sessionGeneration != controllerReceipt.recoveredContext.sessionGeneration ||
+                    publishedContext.sessionNamespace != controllerReceipt.recoveredContext.sessionNamespace ||
+                    publishedContext.deviceContext != controllerReceipt.recoveredContext.deviceContext ||
+                    currentAuthTransitionRevision() != controllerReceipt.finalRevision.value
+                ) {
+                    return@withLock null
+                }
+                controllerReceipt.copy(
+                    recoveredContext = publishedContext,
+                ).also { receipt ->
+                    lastLiteRegistrationRecoveryReceipt = receipt
+                }
+            } finally {
+                if (activeLiteRegistrationRecoveryCause == cause) {
+                    activeLiteRegistrationRecoveryCause = null
+                }
+            }
+        }
     }
 
     fun requestRevalidation(@Suppress("UNUSED_PARAMETER") trigger: AuthRevalidationTrigger): Boolean {
@@ -306,6 +419,18 @@ class ProductionAuthRuntime internal constructor(
             generationAuthority.isCurrent(context.sessionGeneration)
     }
 
+    /**
+     * Rebinds a newly registered Lite device without rotating session generation.
+     * The controller performs the exact-current check and replacement under its transition lock.
+     */
+    internal fun rebindRegisteredDeviceIfCurrent(
+        context: AuthenticatedRequestContext,
+    ): AuthenticatedRequestContext? {
+        val rebound = controller.rebindRegisteredDeviceIfCurrent(context) ?: return null
+        publishControllerState()
+        return rebound
+    }
+
     internal fun currentSessionGeneration(): SessionGeneration = generationAuthority.current()
 
     internal fun isCurrentSessionGeneration(generation: SessionGeneration): Boolean =
@@ -410,22 +535,24 @@ class ProductionAuthRuntime internal constructor(
         else -> state
     }
 
-    private fun publishControllerState() {
+    private fun publishControllerState(): AuthenticatedRequestContext? {
         val snapshot = controller.currentSnapshot()
         publicationProbe.beforePublish(snapshot.state)
-        synchronized(publicationLock) {
+        return synchronized(publicationLock) {
             val published = lastPublishedSnapshot
             when {
-                snapshot.revision.value < published.revision.value -> return
+                snapshot.revision.value < published.revision.value -> authenticatedRequestContext
                 snapshot.revision == published.revision -> {
                     check(snapshot.state == published.state) {
                         "Canonical Auth revision was reused for a different state."
                     }
-                    return
+                    authenticatedRequestContext
                 }
                 else -> {
                     lastPublishedSnapshot = snapshot
-                    mutableState.value = dispatchState(snapshot.state)
+                    val dispatched = dispatchState(snapshot.state)
+                    mutableState.value = dispatched
+                    (dispatched as? ProductionAuthState.LoggedIn)?.context
                 }
             }
         }
@@ -477,7 +604,6 @@ class ProductionAuthRuntimes private constructor(
                     val mid = registered.mid
                     val dfid = registered.dfid
                     if (
-                        registered.midProvenance == MidProvenance.SOURCE_VERIFIED_SAMOYED &&
                         mid != null && mid.isNotEmpty() && mid.all(Char::isDigit) &&
                         dfid != null && LiteDfidRules.isValid(dfid)
                     ) {
@@ -514,6 +640,7 @@ class ProductionAuthRuntimes private constructor(
                 gateway = standardGateway,
                 secureSessionValidator = KugouStandardSecureSessionValidator(standardGateway),
                 generationAuthority = SessionGenerationAuthority(namespace = KugouSessionNamespace.STANDARD),
+                deviceRegistrationPolicy = AuthDeviceRegistrationPolicy.StandardSession,
             )
             val liteController = ProductionAuthController(
                 installIdentityOwner = liteIdentityOwner,

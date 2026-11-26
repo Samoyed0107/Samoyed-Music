@@ -16,6 +16,26 @@ class KugouArtistResponseParserTest {
     private val songsParser = KugouArtistSongsResponseParser()
     private val albumsParser = KugouArtistAlbumsResponseParser()
 
+    @Test fun malformedOptionalAlbumArtworkDoesNotInvalidateArtistSongs() {
+        val result = songsParser.parse(
+            """{"status":1,"error_code":0,"data":{"total":2,"songs":[{"album_audio_id":1,"audio_name":"Song","author_name":"Artist","album_id":99,"album_info":[]},{"album_audio_id":2,"audio_name":"Other","author_name":"Artist","album_id":100,"album_info":{"cover":{},"album_name":"Album"}}]}}""", 30,
+        ) as RemoteDataResult.Success
+        assertEquals(2, result.value.songs.size)
+        assertEquals(listOf("99", "100"), result.value.songs.map { it.song.providerAlbumId })
+        assertTrue(result.value.songs.all { it.song.artworkUrl == null })
+    }
+
+    @Test fun songsRetainActualAlbumInfoCoverWithoutUsingArtistAvatar() {
+        val result = songsParser.parse(
+            """{"status":1,"error_code":0,"data":{"total":2,"songs":[{"album_audio_id":1,"audio_name":"Song","author_name":"Artist","album_id":99,"album_info":{"album_name":"Album","cover":"http://imge.kugou.com/a/{size}.jpg"}},{"album_audio_id":2,"audio_name":"No Cover","author_name":"Artist","album_id":100}]}}""", 30,
+        ) as RemoteDataResult.Success
+        assertEquals("https://imge.kugou.com/a/400.jpg", result.value.songs.first().song.artworkUrl)
+        assertEquals("Album", result.value.songs.first().song.album)
+        assertEquals("99", result.value.songs.first().song.providerAlbumId)
+        assertNull(result.value.songs.last().song.artworkUrl)
+        assertEquals(2, result.value.songs.size)
+    }
+
     @Test
     fun detail_mapsNumericIdentityAndTruthfulOptionalMetadata() {
         val result = detailParser.parse(

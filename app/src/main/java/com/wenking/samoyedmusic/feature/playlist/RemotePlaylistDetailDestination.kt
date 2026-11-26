@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.playlist
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.LocalMiniPlayerClearance
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
 
@@ -55,10 +58,22 @@ internal fun RemotePlaylistDetailDestination(
             modifier = modifier,
         )
         is RemotePlaylistState.Content -> {
-            if (state.detail.songListUnavailable) {
+            if (state.detail.songListUnavailable || state.appendError != null) {
                 Column(modifier = modifier.fillMaxSize()) {
-                    Text("歌曲列表暂时不可用；歌单简介来自搜索结果。", color = KcpTheme.colors.textSecondary)
-                    TextButton(onClick = { stateOwner.retry(canonicalPlaylistId) }) { Text("重试歌曲列表") }
+                    if (state.detail.songListUnavailable) {
+                        Text(
+                            "歌曲列表暂时不可用；歌单简介来自搜索结果。",
+                            color = KcpTheme.colors.textSecondary,
+                        )
+                    } else {
+                        Text(
+                            "后续歌曲加载失败；已加载歌曲仍可使用。",
+                            color = KcpTheme.colors.textSecondary,
+                        )
+                    }
+                    TextButton(onClick = { stateOwner.retry(canonicalPlaylistId) }) {
+                        Text(if (state.detail.songListUnavailable) "重试歌曲列表" else "继续加载")
+                    }
                     androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
                         content(state.detail.withTrustedArtworkHint(artworkUrlHint))
                     }
@@ -92,7 +107,11 @@ private fun RemotePlaylistStatus(
 ) {
     KcpPage(modifier = modifier) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.xl),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = LocalMiniPlayerClearance.current)
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = KcpSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {

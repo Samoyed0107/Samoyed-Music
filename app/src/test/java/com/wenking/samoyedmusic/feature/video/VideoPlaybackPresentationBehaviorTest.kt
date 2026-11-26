@@ -131,7 +131,9 @@ class VideoPlaybackPresentationBehaviorTest {
         composeRule.onNodeWithContentDescription("暂停视频").assertExists()
         playbackArea.performTouchInput { click(barePoint) }
         settleComposeFrame()
-        composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
         playbackArea.performTouchInput { click(barePoint) }
         settleComposeFrame()
         composeRule.onNodeWithContentDescription("暂停视频").assertExists()
@@ -158,7 +160,9 @@ class VideoPlaybackPresentationBehaviorTest {
         composeRule.onNodeWithContentDescription("暂停视频").assertExists()
         composeRule.mainClock.advanceTimeBy(200L)
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(160L) // Wait for the 115ms exit fade and one Compose frame
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("暂停视频").assertDoesNotExist()
     }
 
     private fun settleComposeFrame() {

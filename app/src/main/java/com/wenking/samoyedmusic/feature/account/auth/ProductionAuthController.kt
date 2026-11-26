@@ -24,6 +24,15 @@ internal fun interface AuthDeviceRegistrationPolicy {
 
     companion object {
         val RequireProviderRegistration = AuthDeviceRegistrationPolicy { _, _ -> false }
+        val StandardSession = AuthDeviceRegistrationPolicy { use, credential ->
+            credential?.protocolProfile == "kugou-standard-android" &&
+                credential.accountIdentity.provider == AccountProvider.KUGOU &&
+                use in setOf(
+                    AuthDeviceRegistrationUse.SmsLogin,
+                    AuthDeviceRegistrationUse.QrAuthorization,
+                    AuthDeviceRegistrationUse.RestoreValidation,
+                )
+        }
     }
 }
 
@@ -51,6 +60,21 @@ internal data class AuthRevalidationReservation(
     val generation: SessionGeneration get() = credentialAuthority.generation
     val credential: AccountCredentialEnvelope get() = credentialAuthority.credential
 }
+
+internal data class LiteRegistrationAuthRecoveryCause(
+    val accountIdentity: AccountIdentity,
+    val sourceGeneration: SessionGeneration,
+    val sourceRevision: AuthTransitionRevision,
+    val registeredDfid: String,
+    val registrationAttemptId: Long?,
+)
+
+internal data class LiteRegistrationAuthRecoveryReceipt(
+    val cause: LiteRegistrationAuthRecoveryCause,
+    val recoveryOperationId: Long,
+    val recoveredContext: AuthenticatedRequestContext,
+    val finalRevision: AuthTransitionRevision,
+)
 
 internal sealed interface AuthenticatedSessionSideEffectResult<out T> {
     data class Current<T>(val value: T) : AuthenticatedSessionSideEffectResult<T>
@@ -167,6 +191,67 @@ class ProductionAuthController internal constructor(
         executeDurableValidation(start)
     }
 
+    internal suspend fun restoreAfterLiteDeviceRegistration(
+        expected: AuthenticatedRequestContext,
+        expectedRevision: AuthTransitionRevision,
+        registeredDfid: String,
+        registrationAttemptId: Long?,
+        onTransition: () -> Unit = {},
+    ): LiteRegistrationAuthRecoveryReceipt? {
+        if (sessionNamespace != KugouSessionNamespace.LITE) return null
+        val started = withTransition {
+            val current = (state as? ProductionAuthState.LoggedIn)?.context
+                ?: return@withTransition null
+            val credential = credentialStore.load() ?: return@withTransition null
+            if (
+                current.accountIdentity != expected.accountIdentity ||
+                current.sessionGeneration != expected.sessionGeneration ||
+                current.sessionNamespace != expected.sessionNamespace ||
+                !generationAuthority.isCurrent(expected.sessionGeneration) ||
+                credential.accountIdentity != expected.accountIdentity ||
+                AuthTransitionRevision(transitionRevision) != expectedRevision
+            ) {
+                return@withTransition null
+            }
+            val restoreStart = beginValidationLocked(requireTransientState = false)
+                ?: return@withTransition null
+            LiteRegistrationRecoveryStart(
+                cause = LiteRegistrationAuthRecoveryCause(
+                    accountIdentity = expected.accountIdentity,
+                    sourceGeneration = expected.sessionGeneration,
+                    sourceRevision = expectedRevision,
+                    registeredDfid = registeredDfid,
+                    registrationAttemptId = registrationAttemptId,
+                ),
+                restoreStart = restoreStart,
+            )
+        } ?: return null
+
+        onTransition()
+        val commit = executeDurableValidation(started.restoreStart) ?: return null
+        return withTransition {
+            val current = (state as? ProductionAuthState.LoggedIn)?.context
+                ?: return@withTransition null
+            if (
+                commit.operationId != started.restoreStart.operationId ||
+                current != commit.context ||
+                current.accountIdentity != started.cause.accountIdentity ||
+                current.sessionNamespace != sessionNamespace ||
+                current.deviceContext.dfid != started.cause.registeredDfid ||
+                !generationAuthority.isCurrent(current.sessionGeneration) ||
+                AuthTransitionRevision(transitionRevision) != commit.revision
+            ) {
+                return@withTransition null
+            }
+            LiteRegistrationAuthRecoveryReceipt(
+                cause = started.cause,
+                recoveryOperationId = commit.operationId,
+                recoveredContext = current,
+                finalRevision = commit.revision,
+            )
+        }
+    }
+
     internal fun revalidationReservationOrNull(): AuthRevalidationReservation? = withTransition {
         val unavailable = state as? ProductionAuthState.ValidationUnavailable ?: return@withTransition null
         if (!unavailable.error.isRetryableSessionValidationFailure()) return@withTransition null
@@ -278,8 +363,8 @@ class ProductionAuthController internal constructor(
         )
     }
 
-    private suspend fun executeDurableValidation(start: RestoreStart) {
-        try {
+    private suspend fun executeDurableValidation(start: RestoreStart): ValidationCommit? {
+        return try {
             executeDurableValidationCurrent(start)
         } catch (cancelled: CancellationException) {
             withTransition {
@@ -296,10 +381,10 @@ class ProductionAuthController internal constructor(
         }
     }
 
-    private suspend fun executeDurableValidationCurrent(start: RestoreStart) {
+    private suspend fun executeDurableValidationCurrent(start: RestoreStart): ValidationCommit? {
         if (!secureSessionValidator.isConfiguredByEvidence) {
             withTransition {
-                if (!isValidationCurrentLocked(start)) return
+                if (!isValidationCurrentLocked(start)) return@withTransition
                 activeValidationOperationId = null
                 activeValidationAdmissionRevision = null
                 state = ProductionAuthState.ValidationUnavailable(
@@ -307,12 +392,12 @@ class ProductionAuthController internal constructor(
                     AuthFailure.SecureValidationUnavailable,
                 )
             }
-            return
+            return null
         }
 
         val initialDevice = installIdentityOwner.getOrCreate()
         val mayRegister = withTransition { isValidationCurrentLocked(start) }
-        if (!mayRegister) return
+        if (!mayRegister) return null
         val device = when (
             val registration = registerDeviceIfNeeded(
                 initialDevice,
@@ -323,12 +408,12 @@ class ProductionAuthController internal constructor(
             is AuthGatewayResult.Success -> registration.value
             is AuthGatewayResult.Failure -> {
                 withTransition {
-                    if (!isValidationCurrentLocked(start)) return
+                    if (!isValidationCurrentLocked(start)) return@withTransition
                     activeValidationOperationId = null
                     activeValidationAdmissionRevision = null
                     handleRegistrationFailureLocked(start.credential.accountIdentity, registration.error)
                 }
-                return
+                return null
             }
         }
         val mayValidate = withTransition {
@@ -339,14 +424,14 @@ class ProductionAuthController internal constructor(
                 true
             }
         }
-        if (!mayValidate) return
+        if (!mayValidate) return null
 
-        when (val result = secureSessionValidator.validate(start.credential, device)) {
+        return when (val result = secureSessionValidator.validate(start.credential, device)) {
             is AuthGatewayResult.Success -> {
                 commitProbe.beforeCommit(AuthCommitKind.RestoreValidation, result.value.accountIdentity)
                 val providerExecutor = gateway.authenticatedExecutor(result.value, device)
                 withTransition {
-                    if (!isValidationCurrentLocked(start)) return
+                    if (!isValidationCurrentLocked(start)) return@withTransition null
                     activeValidationOperationId = null
                     activeValidationAdmissionRevision = null
                     acceptValidatedCredentialLocked(
@@ -355,14 +440,24 @@ class ProductionAuthController internal constructor(
                         device = device,
                         providerExecutor = providerExecutor,
                     )
+                    val context = (state as? ProductionAuthState.LoggedIn)?.context
+                        ?: return@withTransition null
+                    ValidationCommit(
+                        operationId = start.operationId,
+                        context = context,
+                        revision = AuthTransitionRevision(transitionRevision),
+                    )
                 }
             }
 
-            is AuthGatewayResult.Failure -> withTransition {
-                if (!isValidationCurrentLocked(start)) return
-                activeValidationOperationId = null
-                activeValidationAdmissionRevision = null
-                handleValidationFailureLocked(start.credential.accountIdentity, result.error)
+            is AuthGatewayResult.Failure -> {
+                withTransition {
+                    if (!isValidationCurrentLocked(start)) return@withTransition
+                    activeValidationOperationId = null
+                    activeValidationAdmissionRevision = null
+                    handleValidationFailureLocked(start.credential.accountIdentity, result.error)
+                }
+                null
             }
         }
     }
@@ -732,12 +827,57 @@ class ProductionAuthController internal constructor(
         publishLoggedInLocked(credential, device, providerExecutor)
     }
 
+    /**
+     * A successful external 529 registration changes only device authority. Rebind it to the
+     * exact still-current session without creating a new session generation, so an account write
+     * can continue once while logout/relogin or account replacement still invalidates it.
+     */
+    internal fun rebindRegisteredDeviceIfCurrent(
+        expected: AuthenticatedRequestContext,
+    ): AuthenticatedRequestContext? = withTransition {
+        val current = (state as? ProductionAuthState.LoggedIn)?.context ?: return@withTransition null
+        val credential = credentialStore.load() ?: return@withTransition null
+        if (
+            expected.sessionNamespace != sessionNamespace ||
+            current.accountIdentity != expected.accountIdentity ||
+            current.sessionGeneration != expected.sessionGeneration ||
+            current.sessionNamespace != expected.sessionNamespace ||
+            !generationAuthority.isCurrent(expected.sessionGeneration) ||
+            credential.accountIdentity != expected.accountIdentity
+        ) return@withTransition null
+
+        val device = installIdentityOwner.getOrCreate()
+        if (device.dfid?.let(com.wenking.samoyedmusic.core.lite.LiteDfidRules::isValid) != true) {
+            return@withTransition null
+        }
+        val rebound = loggedInContextLocked(
+            credential = credential,
+            device = device,
+            generation = expected.sessionGeneration,
+            providerExecutor = gateway.authenticatedExecutor(credential, device),
+        )
+        state = ProductionAuthState.LoggedIn(rebound)
+        rebound
+    }
+
     private fun publishLoggedInLocked(
         credential: AccountCredentialEnvelope,
         device: InstallDeviceIdentity,
         providerExecutor: AuthenticatedRequestExecutor,
     ) {
         val generation = advanceGenerationLocked()
+        state = ProductionAuthState.LoggedIn(
+            loggedInContextLocked(credential, device, generation, providerExecutor),
+        )
+    }
+
+    private fun loggedInContextLocked(
+        credential: AccountCredentialEnvelope,
+        device: InstallDeviceIdentity,
+        generation: SessionGeneration,
+        providerExecutor: AuthenticatedRequestExecutor,
+    ): AuthenticatedRequestContext {
+        check(Thread.holdsLock(transitionLock))
         val generationGuardedExecutor = AuthenticatedRequestExecutor { request ->
             if (!generationAuthority.isCurrent(generation)) {
                 return@AuthenticatedRequestExecutor staleAuthenticatedResponse()
@@ -752,15 +892,13 @@ class ProductionAuthController internal constructor(
             }
             if (generationAuthority.isCurrent(generation)) response else staleAuthenticatedResponse()
         }
-        state = ProductionAuthState.LoggedIn(
-            AuthenticatedRequestContext(
-                accountIdentity = credential.accountIdentity,
-                sessionGeneration = generation,
-                provider = credential.accountIdentity.provider,
-                deviceContext = device.authenticatedDeviceContext(),
-                executor = generationGuardedExecutor,
-                sessionNamespace = sessionNamespace,
-            ),
+        return AuthenticatedRequestContext(
+            accountIdentity = credential.accountIdentity,
+            sessionGeneration = generation,
+            provider = credential.accountIdentity.provider,
+            deviceContext = device.authenticatedDeviceContext(),
+            executor = generationGuardedExecutor,
+            sessionNamespace = sessionNamespace,
         )
     }
 
@@ -875,6 +1013,17 @@ class ProductionAuthController internal constructor(
         val namespace: KugouSessionNamespace,
         val operationId: Long,
         val admissionRevision: AuthTransitionRevision?,
+    )
+
+    private data class LiteRegistrationRecoveryStart(
+        val cause: LiteRegistrationAuthRecoveryCause,
+        val restoreStart: RestoreStart,
+    )
+
+    private data class ValidationCommit(
+        val operationId: Long,
+        val context: AuthenticatedRequestContext,
+        val revision: AuthTransitionRevision,
     )
 
     private data class QrReservation(

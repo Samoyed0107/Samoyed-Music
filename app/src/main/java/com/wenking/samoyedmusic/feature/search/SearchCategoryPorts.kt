@@ -93,3 +93,19 @@ internal class SearchPlaylistsPort(
 internal fun defaultSearchVideosPort(): SearchVideosPort = SearchVideosPort()
 internal fun defaultSearchAlbumsPort(): SearchAlbumsPort = SearchAlbumsPort()
 internal fun defaultSearchPlaylistsPort(): SearchPlaylistsPort = SearchPlaylistsPort()
+
+internal class SearchArtistsPort(
+    private val registry: KugouRepositoryRegistry = KugouRepositoryRegistry(),
+) {
+    private val router = KugouCapabilityRouter(registry)
+
+    suspend fun search(query: String, requestedBackend: KugouBackend, page: Int = 1): SearchCategoryPortResult<SearchArtistResults> =
+        when (val route = router.route(KugouCapability.SEARCH_ARTISTS, requestedBackend)) {
+            is KugouRouteOutcome.Unavailable -> SearchCategoryPortResult.Unavailable(route)
+            is KugouRouteOutcome.Ready -> SearchCategoryPortResult.Routed(
+                binding = route.binding,
+                result = registry.searchArtistsRepository(route.binding.actualBackend)
+                    ?.searchArtists(query, page) ?: missingAdapter(route.binding),
+            )
+        }
+}

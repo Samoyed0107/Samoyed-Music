@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
+import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntryId
@@ -44,9 +45,16 @@ data class CommentsTargetKey(
 
 fun CommentsTarget.key(): CommentsTargetKey = CommentsTargetKey(backend, locator)
 
-fun resolveCommentsTarget(entry: PlaybackQueueEntry?): CommentsTarget? {
+fun resolveCommentsTarget(
+    entry: PlaybackQueueEntry?,
+    managedCommentIdentity: KugouRemoteBinding? = null,
+): CommentsTarget? {
     entry ?: return null
-    val binding = entry.remoteBinding ?: return null
+    val binding = if (entry.source == PlaybackQueueSource.ManagedDownload) {
+        managedCommentIdentity
+    } else {
+        entry.remoteBinding
+    } ?: return null
     val backend = (binding.provenance as? KugouBackendProvenance.Known)?.backend ?: return null
     val identity = binding.nativeIdentity
     val locator = when (entry.source) {
@@ -76,9 +84,28 @@ fun resolveCommentsTarget(entry: PlaybackQueueEntry?): CommentsTarget? {
             if (identity.value != context.providerAlbumAudioId || !identity.value.isPositiveProviderId()) return null
             CommentSongLocator.AlbumAudioId(identity.value)
         }
+        PlaybackQueueSource.ManagedDownload -> {
+            // The matched download supplies comment identity without converting
+            // a local audio source into a remote playback source.
+            if (entry.remoteBinding != null || entry.sourceContext !is PlaybackSourceContext.LocalMediaLocation) return null
+            val song = entry.song ?: return null
+            when (identity.role) {
+                KugouNativeIdentityRole.MIX_SONG_ID -> {
+                    val canonical = RemoteCatalogRef.parseCanonicalId(song.id)
+                        ?.takeIf {
+                            it.provider == RemoteCatalogProvider.Kugou &&
+                                it.entityKind == RemoteCatalogEntityKind.Song
+                        } ?: return null
+                    if (canonical.nativeId != identity.value || !identity.value.isPositiveProviderId()) return null
+                    CommentSongLocator.MixSongId(identity.value)
+                }
+                KugouNativeIdentityRole.ALBUM_AUDIO_ID ->
+                    CommentSongLocator.AlbumAudioId(identity.value)
+                else -> return null
+            }
+        }
         PlaybackQueueSource.PrivateMusicCloud,
         PlaybackQueueSource.LocalLibrary,
-        PlaybackQueueSource.ManagedDownload,
         -> return null
     }
     return CommentsTarget(backend, locator, entry.occurrenceId)

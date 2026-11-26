@@ -1,0 +1,33 @@
+Samoyed Music DSP third-party material
+
+MIT KEMAR measured HRTF data
+Copyright 1994 MIT Media Laboratory.
+Authors: Bill Gardner and Keith Martin.
+Gardner, W. G. and Martin, K. D. (1995), HRTF Measurements of a KEMAR
+Dummy-Head Microphone, MIT Media Lab Perceptual Computing Technical Report #280.
+Source: https://sound.media.mit.edu/resources/KEMAR.html
+Archive: https://sound.media.mit.edu/resources/KEMAR/compact.zip
+The data is provided free with no restrictions on use, provided the authors
+are cited when the data is used in any research or commercial application.
+Used data: compact elev0/H0e000a.wav through H0e180a.wav, 5-degree steps,
+128 stereo int16 samples at 44100Hz. Full taps retained, opposite hemisphere
+mirrors ear channels according to the compact dataset documentation.
+Archive SHA-256: 0bcd69f8e8760cf8eacff4a89594ceca7d44fb94f28ecf0bf19970003bbfb3e0
+Packed data SHA-256: 51af27ec1ff4353876dfe42711fd6df0140f32ca689b7ce175d2576ee2e5c0aa
+Runtime adaptation: windowed-sinc sample-rate conversion and spectral
+interpolation between measured angles. These are not personalized HRTFs.
+
+Freeverb reverberator
+Written by Jezar at Dreampoint, June 2000. This code is public domain.
+Original Components/comb.hpp, allpass.hpp, revmodel.cpp, tuning.h.
+Pinned source: https://github.com/sinshu/freeverb/tree/cfcea55553fb59ac57ebf2a237f72cad4296f2b0
+Kotlin adaptation: FreeverbRoom.kt, preserving all 8 comb and 4 diffusion
+stages per ear; sample-rate scaling, decay/damping, early reflections and
+predelay are Samoyed changes. Original release statement and disclaimer
+are bundled in FREEVERB_PUBLIC_DOMAIN.txt.
+
+No MusicEffect, starman-sound, SoundOrbit, nagare-dsp or Resonance Audio
+code or HRTF assets are included. They were read as algorithm references.
+Biquad coefficients follow Robert Bristow-Johnson's published Audio EQ
+Cookbook formulas. The FFT, convolution adapter, dynamics and preset
+processing are implemented locally.

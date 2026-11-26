@@ -29,7 +29,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
@@ -45,6 +48,7 @@ import com.wenking.samoyedmusic.feature.library.components.CollectionSearchState
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionActionId
 import com.wenking.samoyedmusic.feature.library.components.CollectionSelectionState
 import com.wenking.samoyedmusic.feature.library.components.CollectionSortState
+import com.wenking.samoyedmusic.feature.library.components.rememberCollectionSortPreferenceStore
 import com.wenking.samoyedmusic.feature.library.components.CanonicalCollectionSongTableHeader
 import com.wenking.samoyedmusic.feature.library.components.CanonicalSongColumnMetrics
 import com.wenking.samoyedmusic.feature.library.components.LibraryCollectionBackHandler
@@ -82,6 +86,7 @@ import com.wenking.samoyedmusic.feature.songaction.SongActionContext
 import com.wenking.samoyedmusic.feature.songaction.SongActionRequest
 import com.wenking.samoyedmusic.feature.songaction.SongCollectionAccess
 import com.wenking.samoyedmusic.feature.songaction.SongDownloadState
+import com.wenking.samoyedmusic.feature.songaction.isDownloadStructurallyRequestable
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemoval
 import com.wenking.samoyedmusic.feature.songaction.SongSourceRemovalKind
 import com.wenking.samoyedmusic.feature.songaction.remoteSongActionRequest
@@ -107,6 +112,8 @@ fun PlaylistDetailScreen(
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
     onRemoveFromPlaylist: (Collection<String>) -> Int = { 0 },
     showSaveAction: Boolean? = null,
+    saveActionEnabled: Boolean = true,
+    saveActionLabel: String? = null,
     showDeleteAction: Boolean = false,
     deleteConfirmEnabled: Boolean = showDeleteAction,
     onDeletePlaylistConfirmed: () -> Unit = {},
@@ -125,6 +132,8 @@ fun PlaylistDetailScreen(
         ManagedDownloadBatchResult(songs.size, 0, 0, 0, songs.size, 0)
     },
     qualifiedPlaybackEntries: ((List<Song>) -> List<PlaybackQueueEntry>)? = null,
+    /** Qualified by backend, account, and route ID; absent for legacy synthetic previews. */
+    sortPreferenceScope: String? = null,
     presentationState: PlaylistDetailPresentationState =
         rememberPlaylistDetailPresentationState("screen:${detail.id}"),
     listState: LazyListState = rememberPlaylistDetailListState("screen:${detail.id}"),
@@ -136,6 +145,11 @@ fun PlaylistDetailScreen(
     }
     val effectiveCanRemoveFromSource = canRemoveFromSource ?: capabilities.canRemoveFromSource
     val sortOptions = remember(detail.id) { playlistSortOptions(detail.tracks) }
+    // Local browsing does not mutate a remote/read-only playlist. Keep the source-write
+    // capabilities unchanged while allowing search/sort of tracks already in memory.
+    val canBrowseSearch = capabilities.canSearch || detail.tracks.isNotEmpty()
+    val canBrowseSort = capabilities.canSort ||
+        (detail.tracks.isNotEmpty() && sortOptions.count { it.isSelectable } > 1)
     val selectionPolicy = remember(detail.id, canAddToPlaylist, effectiveCanRemoveFromSource) {
         playlistSelectionPolicy(detail.playlist).copy(
             actions = playlistSelectionPolicy(detail.playlist).actions.map { action ->
@@ -151,12 +165,20 @@ fun PlaylistDetailScreen(
     val providerTruthState = rememberProviderSongTruthForSongs(
         displayedTracks,
         enrichMissingDuration = downloadQualityPolicy != PlaylistDownloadQualityPolicy.LiteSingleTruthful,
+        incrementalAppendOnly = true,
     )
     val playlistIndexWidth = remember(detail.sourceTrackCount, displayedTracks.size) {
         songIndexColumnWidthForTotal(maxOf(detail.sourceTrackCount, displayedTracks.size))
     }
     var searchState by presentationState.searchState
-    val sortState = CollectionSortState.create(sortOptions, presentationState.selectedSortOptionId.value)
+    val sortPreferences = rememberCollectionSortPreferenceStore()
+    var persistedSortId by remember(sortPreferenceScope) {
+        mutableStateOf(sortPreferenceScope?.let { sortPreferences.read(it, sortOptions) })
+    }
+    val sortState = CollectionSortState.create(
+        sortOptions,
+        if (sortPreferenceScope == null) presentationState.selectedSortOptionId.value else persistedSortId,
+    )
     var sortPickerOpen by remember(detail.id) { mutableStateOf(false) }
     var selectionState by remember(detail.id) { mutableStateOf(CollectionSelectionState<String>()) }
     var interactionState by remember(detail.id) { mutableStateOf(PlaylistInteractionState()) }
@@ -206,7 +228,7 @@ fun PlaylistDetailScreen(
         selectedPlaylistTracks(displayedTracks, selectionState.selectedIds)
     }
     LibraryCollectionSearchActivity(
-        isActive = capabilities.canSearch && searchState.isActive,
+        isActive = canBrowseSearch && searchState.isActive,
         onActiveChange = onCollectionSearchActiveChange,
     )
 
@@ -229,47 +251,64 @@ fun PlaylistDetailScreen(
         onExitSelection = { selectionState = selectionState.exit() },
     )
 
-    KcpPage(modifier = modifier, contentLane = KcpContentLane.Library) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val windowWidthDp = maxWidth.value.toInt()
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val windowWidthDp = maxWidth.value.toInt()
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
+        val phoneChromeInset = if (isPhone) 4.dp else 0.dp
+        KcpPage(
+            modifier = Modifier.fillMaxSize(),
+            contentLane = KcpContentLane.Library,
+            compactHorizontalPadding = if (isPhone) 12.dp else null,
+        ) {
             Column(Modifier.fillMaxSize()) {
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     state = listState,
-                    contentPadding = PaddingValues(bottom = KcpSpacing.xs),
+                    contentPadding = PaddingValues(
+                        top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
+                        bottom = if (selectionState.isActive) KcpSpacing.sm else miniPlayerScrollClearance(
+                            if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp,
+                        ),
+                    ),
                 ) {
                 item("playlist-hero") {
-                PlaylistHeader(
-                    detail = detail,
-                    onBack = onBack,
-                    onPlayAll = {
-                        if (displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
-                    },
-                    onDownload = { openDownload(PlaylistDownloadScope.WholePlaylist, displayedTracks) },
-                    onShare = { interactionState = interactionState.openShare() },
-                    showSaveAction = showSaveAction ?: (capabilities.access == CollectionAccess.READ_ONLY),
-                    isSaved = isSaved,
-                    onToggleSaved = onToggleSaved,
-                    showDeleteAction = showDeleteAction,
-                    onDeletePlaylist = {
-                        interactionState = interactionState.openPlaylistDeleteConfirmation()
-                    },
-                    catalogActionsEnabled = catalogActionsEnabled,
-                )
+                Box(Modifier.fillMaxWidth().padding(horizontal = phoneChromeInset)) {
+                    PlaylistHeader(
+                        detail = detail,
+                        onBack = onBack,
+                        onPlayAll = {
+                            if (detail.providerPagesComplete && displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
+                        },
+                        onDownload = {
+                            if (detail.providerPagesComplete) {
+                                openDownload(
+                                    PlaylistDownloadScope.WholePlaylist,
+                                    displayedTracks.filter { isDownloadStructurallyRequestable(it) },
+                                )
+                            } else {
+                                interactionState = interactionState.complete("歌曲仍在加载，完整后可下载全部")
+                            }
+                        },
+                        onShare = { interactionState = interactionState.openShare() },
+                        showSaveAction = showSaveAction ?: (capabilities.access == CollectionAccess.READ_ONLY),
+                        isSaved = isSaved,
+                        saveActionEnabled = saveActionEnabled,
+                        saveActionLabel = saveActionLabel,
+                        onToggleSaved = onToggleSaved,
+                        showDeleteAction = showDeleteAction,
+                        onDeletePlaylist = {
+                            interactionState = interactionState.openPlaylistDeleteConfirmation()
+                        },
+                        catalogActionsEnabled = catalogActionsEnabled,
+                    )
+                }
                 if (onOpenOriginalPublicPlaylist != null) {
                     androidx.compose.material3.TextButton(
                         onClick = onOpenOriginalPublicPlaylist,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.md),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = if (isPhone) phoneChromeInset else KcpSpacing.md),
                     ) {
                         Text("查看原始公开歌单歌曲（当前收藏副本仍为 0 首）")
                     }
-                }
-                if (detail.searchReportedSongCount != null) {
-                    Text(
-                        text = detail.songCountLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = KcpTheme.colors.textSecondary,
-                    )
                 }
                 }
                 interactionState.feedback?.let { message ->
@@ -277,13 +316,13 @@ fun PlaylistDetailScreen(
                     PlaylistFeedbackBanner(
                         message = message,
                         onDismiss = { interactionState = interactionState.clearFeedback() },
-                        modifier = Modifier.padding(bottom = KcpSpacing.xxs),
+                        modifier = Modifier.padding(horizontal = phoneChromeInset).padding(bottom = KcpSpacing.xxs),
                     )
                     }
                 }
-                stickyHeader("playlist-toolbar") {
-                    Column(Modifier.background(KcpTheme.colors.background)) {
-                    Box(Modifier.fillMaxWidth()) {
+                item("playlist-toolbar") {
+                    Column(if (isPhone) Modifier else Modifier.background(KcpTheme.colors.background)) {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = phoneChromeInset)) {
                     when {
                         selectionState.isActive -> LibrarySelectionHeader(
                             selectedCount = selectionState.selectedCount,
@@ -304,48 +343,81 @@ fun PlaylistDetailScreen(
                             onCancel = { searchState = searchState.cancel() },
                         )
 
-                        else -> LibraryListToolbar(
-                            songCount = displayedTracks.size,
-                            playAllEnabled = catalogActionsEnabled && displayedTracks.isNotEmpty(),
-                            onPlayAll = {
-                                if (displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
-                            },
-                            actions = buildList {
-                                if (capabilities.canSearch) {
-                                    add(LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = {
+                        else -> {
+                            val playAllToolbarEnabled =
+                                catalogActionsEnabled && detail.providerPagesComplete && displayedTracks.isNotEmpty()
+                            val onToolbarPlayAll = {
+                                if (detail.providerPagesComplete && displayedTracks.isNotEmpty()) onPlayQueue(sortedTracks, 0)
+                            }
+                            val sortPickerPopup: @Composable () -> Unit = {
+                                LibrarySortPicker(
+                                    expanded = sortPickerOpen && !searchState.isActive && !selectionState.isActive,
+                                    presentation = collectionPickerPresentation(windowWidthDp),
+                                    state = sortState,
+                                    options = sortOptions,
+                                    onOptionSelected = { option ->
+                                        val acceptedId = sortState.select(option.id, sortOptions).selectedOptionId
+                                        presentationState.selectedSortOptionId.value = acceptedId
+                                        if (sortPreferenceScope != null) {
+                                            persistedSortId = acceptedId
+                                            sortPreferences.write(sortPreferenceScope, acceptedId, sortOptions)
+                                        }
+                                        sortPickerOpen = false
+                                    },
+                                    onDismissRequest = { sortPickerOpen = false },
+                                )
+                            }
+                            if (isPhone) {
+                                PhonePlaylistToolbar(
+                                    songCount = displayedTracks.size,
+                                    playAllEnabled = playAllToolbarEnabled,
+                                    onPlayAll = onToolbarPlayAll,
+                                    canSearch = canBrowseSearch,
+                                    onSearchClick = {
                                         sortPickerOpen = false
                                         searchState = searchState.activate()
-                                    }))
-                                }
-                                if (capabilities.canSort) {
-                                    add(LibraryToolbarAction("排序", LibraryIconGraphic.Sort, onClick = {
-                                        sortPickerOpen = true
-                                    }, triggerAnchoredContent = {
-                                        LibrarySortPicker(
-                                            expanded = sortPickerOpen && !searchState.isActive && !selectionState.isActive,
-                                            presentation = collectionPickerPresentation(windowWidthDp),
-                                            state = sortState,
-                                            options = sortOptions,
-                                            onOptionSelected = { option ->
-                                                presentationState.selectedSortOptionId.value =
-                                                    sortState.select(option.id, sortOptions).selectedOptionId
-                                                sortPickerOpen = false
-                                            },
-                                            onDismissRequest = { sortPickerOpen = false },
-                                        )
-                                    }))
-                                }
-                                if (capabilities.canMultiSelect && catalogActionsEnabled) {
-                                    add(LibraryToolbarAction("多选", LibraryIconGraphic.Manage, onClick = {
+                                    },
+                                    canSort = canBrowseSort,
+                                    onSortClick = {
+                                        sortPickerOpen = !sortPickerOpen
+                                    },
+                                    sortPickerContent = sortPickerPopup,
+                                    canMultiSelect = capabilities.canMultiSelect && catalogActionsEnabled,
+                                    onMultiSelectClick = {
                                         sortPickerOpen = false
                                         selectionState = selectionState.enter()
-                                    }))
-                                }
-                            },
-                        )
+                                    },
+                                )
+                            } else {
+                                LibraryListToolbar(
+                                    songCount = displayedTracks.size,
+                                    playAllEnabled = playAllToolbarEnabled,
+                                    onPlayAll = onToolbarPlayAll,
+                                    actions = buildList {
+                                        if (canBrowseSearch) {
+                                            add(LibraryToolbarAction("搜索", LibraryIconGraphic.Search, onClick = {
+                                                sortPickerOpen = false
+                                                searchState = searchState.activate()
+                                            }))
+                                        }
+                                        if (canBrowseSort) {
+                                            add(LibraryToolbarAction("排序", LibraryIconGraphic.Sort, onClick = {
+                                                sortPickerOpen = true
+                                            }, triggerAnchoredContent = sortPickerPopup))
+                                        }
+                                        if (capabilities.canMultiSelect && catalogActionsEnabled) {
+                                            add(LibraryToolbarAction("多选", LibraryIconGraphic.Manage, onClick = {
+                                                sortPickerOpen = false
+                                                selectionState = selectionState.enter()
+                                            }))
+                                        }
+                                    },
+                                )
+                            }
+                        }
                     }
                     }
-                    CanonicalCollectionSongTableHeader(indexWidth = playlistIndexWidth)
+                    if (!isPhone) com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader(indexWidth = playlistIndexWidth)
                     }
                 }
                 if (searchResults.isExplicitNoResult) {
@@ -354,16 +426,8 @@ fun PlaylistDetailScreen(
                         LibrarySearchNoResults(searchResults.query, Modifier.fillMaxWidth())
                     }
                     }
-                } else if (providerTruthState.loading) {
-                    item("playlist-provider-metadata-loading") {
-                        Text(
-                            "正在加载歌曲详情…",
-                            modifier = Modifier.fillMaxWidth().padding(KcpSpacing.md),
-                            color = KcpTheme.colors.textSecondary,
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
                 } else {
+                    // Render known base tracks immediately; optional metadata must not gate the list.
                         itemsIndexed(visibleResults, key = { _, result -> result.item.id }) { _, result ->
                             val row = result.item.value
                             val track = row.song
@@ -385,12 +449,24 @@ fun PlaylistDetailScreen(
                             val titlePresentation = metadataTitlePresentation(track.title, result.titleMatchRanges)
                             val artistPresentation = metadataArtistPresentation(track.artist, result.artistMatchRanges)
                             LibrarySongRow(
+                                presentation = if (isPhone) {
+                                    com.wenking.samoyedmusic.feature.library.components.LibrarySongRowPresentation.PhoneCompact
+                                } else {
+                                    com.wenking.samoyedmusic.feature.library.components.LibrarySongRowPresentation.PadTable
+                                },
                                 rowNumber = playlistDisplayedIndex(collectionIndex),
                                 indexWidth = playlistIndexWidth,
                                 title = titlePresentation.label,
+                                titleMatchRanges = titlePresentation.matchRanges,
                                 isCurrentSong = current,
                                 isPlaying = current && playerState.isPlaying,
                                 playbackEnabled = catalogActionsEnabled,
+                                compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                                    artist = artistPresentation.label,
+                                    highestKnownQuality = presentation.highestKnownQuality,
+                                    vipLabel = presentation.vipLabel,
+                                    durationLabel = presentation.durationLabel,
+                                ),
                                 onRowPlayback = {
                                     dispatchCollectionSongRowPlayback(
                                         collectionQueue = sortedTracks,
@@ -440,7 +516,7 @@ fun PlaylistDetailScreen(
                                     PlaylistArtwork(
                                         identity = track.id,
                                         title = track.title,
-                                        size = LibraryDensity.songArtworkSize,
+                                        size = if (isPhone) 48.dp else LibraryDensity.songArtworkSize,
                                         cornerRadius = KcpRadii.sm,
                                         artworkUrl = track.artworkUrl,
                                         neutralFallback = detail.playlist.origin == PlaylistOrigin.RemoteCatalog,
@@ -512,6 +588,7 @@ fun PlaylistDetailScreen(
                     )
                 }
             }
+        }
 
             val request = interactionState.downloadRequest
             if (interactionState.surface == PlaylistInteractionSurface.DownloadQuality && request != null) {
@@ -631,6 +708,5 @@ fun PlaylistDetailScreen(
             }
         }
     }
-}
 
 internal fun formatDuration(durationMs: Long?): String = formatLibraryDuration(durationMs)

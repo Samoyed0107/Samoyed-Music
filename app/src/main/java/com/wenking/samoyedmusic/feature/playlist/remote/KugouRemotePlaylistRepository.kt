@@ -63,7 +63,28 @@ internal class KugouRemotePlaylistRepository(
     private val detailDataSource: KugouPlaylistDetailDataSource,
     private val tracksDataSource: KugouPlaylistTracksDataSource,
 ) : RemotePlaylistRepository {
-    override suspend fun loadPlaylist(canonicalPlaylistId: String): RemoteDataResult<PlaylistDetail> {
+    override suspend fun loadPlaylist(canonicalPlaylistId: String): RemoteDataResult<PlaylistDetail> =
+        loadPlaylistIncrementally(canonicalPlaylistId, onPartial = {})
+
+    override suspend fun loadPlaylistIncrementally(
+        canonicalPlaylistId: String,
+        onPartial: (PlaylistDetail) -> Unit,
+    ): RemoteDataResult<PlaylistDetail> =
+        loadInternal(canonicalPlaylistId, resume = null, onPartial = onPartial)
+
+    override suspend fun resumePlaylistIncrementally(
+        canonicalPlaylistId: String,
+        partial: PlaylistDetail,
+        snapshot: com.wenking.samoyedmusic.feature.playlist.LitePlaylistSearchSnapshot?,
+        onPartial: (PlaylistDetail) -> Unit,
+    ): RemoteDataResult<PlaylistDetail> =
+        loadInternal(canonicalPlaylistId, resume = partial, onPartial = onPartial)
+
+    private suspend fun loadInternal(
+        canonicalPlaylistId: String,
+        resume: PlaylistDetail?,
+        onPartial: (PlaylistDetail) -> Unit,
+    ): RemoteDataResult<PlaylistDetail> {
         val catalogRef = RemoteCatalogRef.parseCanonicalId(canonicalPlaylistId)
             ?.takeIf { ref ->
                 ref.provider == RemoteCatalogProvider.Kugou &&
@@ -77,12 +98,60 @@ internal class KugouRemotePlaylistRepository(
         }
         if (detail.nativeId != nativePlaylistId) return invalid()
 
-        val tracks = mutableListOf<com.wenking.samoyedmusic.core.model.Song>()
+        val playlist = PlaylistSummary(
+            id = canonicalPlaylistId,
+            title = detail.title,
+            songCount = detail.detailCount,
+            description = detail.description,
+            origin = PlaylistOrigin.RemoteCatalog,
+            writeOwnership = PlaylistWriteOwnership.ReadOnly,
+        )
+        val resumeCandidate = resume?.takeIf {
+            it.id == canonicalPlaylistId &&
+                !it.providerPagesComplete &&
+                it.providerRawRowsLoaded > 0 &&
+                it.providerReportedSongCount != null &&
+                it.providerResumeCursor == it.providerRawRowsLoaded
+        }
+        // A Provider total change is recoverable when fresh metadata independently agrees.
+        // Growth can continue from the validated cursor. Shrink invalidates the old cursor and
+        // restarts pagination from page zero rather than retrying a stale cursor forever.
+        val resumeAccepted = resumeCandidate?.takeIf {
+            detail.detailCount >= it.providerRawRowsLoaded
+        }
+        val tracks = resumeAccepted?.tracks?.toMutableList()
+            ?: mutableListOf<com.wenking.samoyedmusic.core.model.Song>()
         val seenBeginIndexes = hashSetOf<Int>()
-        val seenPageFingerprints = hashSetOf<String>()
-        var beginIndex = 0
-        var expectedTotal: Int? = null
-        var rawAccounted = 0
+        val seenPageFingerprints = resumeAccepted?.providerPageFingerprints?.toMutableSet()
+            ?: hashSetOf()
+        var beginIndex = resumeAccepted?.providerResumeCursor ?: 0
+        var expectedTotal: Int? = resumeAccepted?.providerReportedSongCount
+            ?.takeIf { it == detail.detailCount }
+        var rawAccounted = beginIndex
+
+        fun snapshot(
+            rawTotal: Int,
+            pagesComplete: Boolean,
+            resumeCursor: Int?,
+        ): PlaylistDetail = PlaylistDetail(
+            playlist = playlist,
+            creator = detail.creatorName,
+            description = detail.description,
+            tags = detail.tags,
+            tracks = tracks.toList(),
+            downloadCapabilities = tracks.map(::playlistTrackDownloadCapabilityFor),
+            artworkUrl = detail.artworkUrl,
+            creatorArtworkUrl = detail.creatorArtworkUrl,
+            creatorId = detail.creatorId,
+            sourceTrackCount = tracks.size,
+            creatorVerified = false,
+            tracksComplete = pagesComplete && tracks.size == rawAccounted,
+            providerReportedSongCount = rawTotal,
+            providerRawRowsLoaded = rawAccounted,
+            providerPagesComplete = pagesComplete,
+            providerResumeCursor = resumeCursor,
+            providerPageFingerprints = seenPageFingerprints.toSet(),
+        )
 
         while (true) {
             if (!seenBeginIndexes.add(beginIndex)) return invalid()
@@ -94,50 +163,42 @@ internal class KugouRemotePlaylistRepository(
             }
             if (page.beginIndex != beginIndex || page.pageSize != KUGOU_PLAYLIST_PAGE_SIZE) return invalid()
             val total = expectedTotal ?: page.totalCount.also { expectedTotal = it }
-            if (page.totalCount != total) return invalid()
-            if (total == 0) {
-                // A positive detail count with a zero-row source response is not
-                // trustworthy evidence that the published playlist is empty.
+            if (page.totalCount != total) {
+                val metadataConfirmsDrift = page.totalCount == detail.detailCount
+                val safeGrowth =
+                    page.totalCount > total &&
+                        page.totalCount >= rawAccounted + page.rawRowCount
+                if (!metadataConfirmsDrift || !safeGrowth) return invalid()
+                expectedTotal = page.totalCount
+            }
+            val effectiveTotal = expectedTotal ?: page.totalCount
+            if (effectiveTotal == 0) {
                 if (detail.detailCount > 0 || page.rawRowCount != 0 || beginIndex != 0) return invalid()
-                break
+                return RemoteDataResult.Success(
+                    snapshot(rawTotal = 0, pagesComplete = true, resumeCursor = null),
+                )
             }
             if (page.rawRowCount <= 0) return invalid()
             if (!seenPageFingerprints.add(page.rawPageFingerprint)) return invalid()
             val nextAccounted = rawAccounted + page.rawRowCount
-            if (nextAccounted <= rawAccounted || nextAccounted > total) return invalid()
+            if (nextAccounted <= rawAccounted || nextAccounted > effectiveTotal) return invalid()
             tracks += page.songs
             rawAccounted = nextAccounted
-            if (rawAccounted == total) break
-            if (page.rawRowCount < page.pageSize) return invalid()
-            val nextBeginIndex = page.beginIndex + page.rawRowCount
-            if (nextBeginIndex <= beginIndex) return invalid()
-            beginIndex = nextBeginIndex
-        }
 
-        val sourceTrackCount = expectedTotal ?: return invalid()
-        val playlist = PlaylistSummary(
-            id = canonicalPlaylistId,
-            title = detail.title,
-            songCount = detail.detailCount,
-            description = detail.description,
-            origin = PlaylistOrigin.RemoteCatalog,
-            writeOwnership = PlaylistWriteOwnership.ReadOnly,
-        )
-        return RemoteDataResult.Success(
-            PlaylistDetail(
-                playlist = playlist,
-                creator = detail.creatorName,
-                description = detail.description,
-                tags = detail.tags,
-                tracks = tracks,
-                downloadCapabilities = tracks.map(::playlistTrackDownloadCapabilityFor),
-                artworkUrl = detail.artworkUrl,
-                creatorArtworkUrl = detail.creatorArtworkUrl,
-                creatorId = detail.creatorId,
-                sourceTrackCount = sourceTrackCount,
-                creatorVerified = false,
-            ),
-        )
+            val pagesComplete = rawAccounted == effectiveTotal
+            val nextBeginIndex = if (pagesComplete) null else page.beginIndex + page.rawRowCount
+            if (nextBeginIndex != null && nextBeginIndex <= beginIndex) return invalid()
+            val partial = snapshot(
+                rawTotal = effectiveTotal,
+                pagesComplete = pagesComplete,
+                resumeCursor = nextBeginIndex,
+            )
+            onPartial(partial)
+            if (pagesComplete) return RemoteDataResult.Success(partial)
+
+            if (page.rawRowCount < page.pageSize) return invalid()
+            beginIndex = requireNotNull(nextBeginIndex)
+        }
     }
 }
 

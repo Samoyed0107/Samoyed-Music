@@ -30,6 +30,14 @@ import org.junit.Test
 class ListeningRankProviderCoreTest {
     private val context = context("7", 1)
 
+    @Test fun rankNormalizesEachRealArtworkCandidateAndKeepsMissingImagesOptional() {
+        val body = success("""{"lists":[{"mixsongid":11,"SongName":"A","Image":"relative.jpg","album_sizable_cover":"http://imge.kugou.com/rank/{size}.jpg"},{"mixsongid":12,"SongName":"B"}]}""")
+        val entries = (KugouListeningRankProtocol().parse(body, context, ListeningRankPeriod.RecentWeek) as RemoteDataResult.Success).value.entries
+        assertEquals("https://imge.kugou.com/rank/400.jpg", entries.first().artworkUrl)
+        assertEquals(entries.first().artworkUrl, entries.first().canonicalSong?.artworkUrl)
+        assertNull(entries.last().artworkUrl)
+    }
+
     @Test fun physicalAlbumAudioIdOnlyRankShapeIsAccepted() {
         val body = success("""{"lists":[{"album_audio_id":222,"hash":"0123456789abcdef0123456789abcdef","duration":245000,"SongName":"Provider Only","SingerName":"Artist"}]}""")
 
@@ -319,6 +327,40 @@ class ListeningRankProviderCoreTest {
         }
     }
 
+    @Test fun pagerReusesCompletedPeriodsButExplicitRefreshAndAccountChangeStillFetch() = runBlocking {
+        var current = context
+        var calls = 0
+        val owner = ListeningRankStateOwner(
+            ListeningRankRepository { ctx, period ->
+                calls++
+                ListeningRankLoadResult.Success(nonEmptySnapshot(ctx, period, "attempt-$calls"))
+            },
+            { current },
+            this,
+        )
+        owner.load(ListeningRankPeriod.RecentWeek, reuseCompleted = true)
+        yield()
+        owner.load(ListeningRankPeriod.Cumulative, reuseCompleted = true)
+        yield()
+        assertEquals(2, calls)
+        owner.load(ListeningRankPeriod.RecentWeek, reuseCompleted = true)
+        yield()
+        assertEquals(2, calls)
+        assertEquals("attempt-1", (owner.state as ListeningRankState.Content).snapshot.entries.single().title)
+
+        // A normal explicit load still refreshes and remains able to surface auth rejection.
+        owner.load(ListeningRankPeriod.RecentWeek)
+        yield()
+        assertEquals(3, calls)
+
+        current = context("8", 2)
+        owner.refreshAuthBinding()
+        owner.load(ListeningRankPeriod.RecentWeek, reuseCompleted = true)
+        yield()
+        assertEquals(4, calls)
+        assertEquals(current.accountIdentity, (owner.state as ListeningRankState.Content).snapshot.accountIdentity)
+    }
+
     @Test fun bF03_cumulativeContentSurvivesRecreationAndLateRecentWeekResult() = runBlocking {
         val pendingRecent = CompletableDeferred<ListeningRankLoadResult>()
         var calls = 0
@@ -351,7 +393,8 @@ class ListeningRankProviderCoreTest {
         val root = java.io.File("src/main/java/com/wenking/samoyedmusic/SamoyedMusicApp.kt").readText()
         val screen = java.io.File("src/main/java/com/wenking/samoyedmusic/feature/listeningrank/ListeningRankScreen.kt").readText()
         assertFalse(root.contains("listeningRankStateOwner.load(ProviderListeningRankPeriod.RecentWeek)"))
-        assertTrue(screen.contains("LaunchedEffect(sessionState, state is ListeningRankState.Idle)"))
+        assertTrue(screen.contains("LaunchedEffect(sessionState, selectedPeriod)"))
+        assertTrue(screen.contains("val selectedPeriod = ListeningRankPeriod.entries[pagerState.settledPage]"))
         assertTrue(screen.contains("onLoadPeriod(selectedPeriod.toProviderPeriod())"))
     }
 

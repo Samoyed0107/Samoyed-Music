@@ -1,4 +1,5 @@
 package com.wenking.samoyedmusic.feature.favorite
+import com.wenking.samoyedmusic.core.design.tabContentMotion
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -60,6 +61,7 @@ import com.wenking.samoyedmusic.feature.library.components.LibrarySongRow
 import com.wenking.samoyedmusic.feature.library.components.LibrarySongRowSelection
 import com.wenking.samoyedmusic.feature.library.components.ResponsiveCanonicalCollectionSongTableHeader
 import com.wenking.samoyedmusic.feature.library.components.LibrarySortPicker
+import com.wenking.samoyedmusic.feature.library.components.rememberCollectionSortPreferenceStore
 import com.wenking.samoyedmusic.feature.library.components.LibraryToolbarAction
 import com.wenking.samoyedmusic.feature.library.components.collectionPickerPresentation
 import com.wenking.samoyedmusic.feature.library.components.canonicalResponsiveSongColumnPolicy
@@ -98,6 +100,7 @@ fun FavoritesScreen(
     onSongActionRequest: (SongActionRequest) -> Unit,
     downloadLibrary: ProductionDownloadLibrary,
     modifier: Modifier = Modifier,
+    sortPreferenceScope: String? = null,
     onArtistSelected: ((FavoriteArtist) -> Unit)? = null,
     onAlbumSelected: ((FavoriteAlbum) -> Unit)? = null,
     onVideoSelected: ((FavoriteVideo) -> Unit)? = null,
@@ -105,8 +108,13 @@ fun FavoritesScreen(
     onAddToPlaylist: (PlaylistAddRequest) -> Unit = {},
 ) {
     val state = rememberFavoritesUiState()
-    var songsState by rememberSaveable(stateSaver = FavoriteSongsCollectionState.Saver) {
-        mutableStateOf(FavoriteSongsCollectionState())
+    val sortPreferences = rememberCollectionSortPreferenceStore()
+    var songsState by rememberSaveable(sortPreferenceScope, stateSaver = FavoriteSongsCollectionState.Saver) {
+        mutableStateOf(FavoriteSongsCollectionState(
+            selectedSortOptionId = sortPreferenceScope?.let {
+                sortPreferences.read(it, favoriteSongSortOptions)
+            } ?: favoriteSongSortOptions.first().id,
+        ))
     }
     var sortExpanded by remember { mutableStateOf(false) }
     val songsVisible = state.selectedCollection == FavoriteCollectionSegment.Favorites &&
@@ -142,6 +150,7 @@ fun FavoritesScreen(
         )
     }
 
+    val contentMotion = Modifier.tabContentMotion(FavoriteContentCategory.entries.indexOf(state.selectedCategory))
     Box(modifier = modifier.fillMaxSize()) {
         FavoritesBackground(Modifier.fillMaxSize())
         KcpPage(contentLane = KcpContentLane.Library) {
@@ -175,7 +184,7 @@ fun FavoritesScreen(
                         category = state.selectedCategory,
                         header = header,
                         categoryTabs = categoryTabs,
-                        modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs),
+                        modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs).then(contentMotion),
                     )
                 }
 
@@ -185,7 +194,14 @@ fun FavoritesScreen(
                             songs = favoriteState.favoriteSongs,
                             playerState = playerState,
                             sortExpanded = sortExpanded,
-                            onStateChange = { songsState = it },
+                            onStateChange = { next ->
+                                if (sortPreferenceScope != null &&
+                                    next.selectedSortOptionId != songsState.selectedSortOptionId
+                                ) sortPreferences.write(
+                                    sortPreferenceScope, next.selectedSortOptionId, favoriteSongSortOptions,
+                                )
+                                songsState = next
+                            },
                             onSortExpandedChange = { sortExpanded = it },
                             onPlayQueue = onPlayQueue,
                             onQueueNext = onQueueNext,
@@ -198,7 +214,7 @@ fun FavoritesScreen(
                             onAddToPlaylist = onAddToPlaylist,
                         header = header,
                         categoryTabs = categoryTabs,
-                        modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs),
+                        modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs).then(contentMotion),
                     )
                 }
 
@@ -218,7 +234,7 @@ fun FavoritesScreen(
                     },
                     header = header,
                     categoryTabs = categoryTabs,
-                    modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs),
+                    modifier = Modifier.fillMaxSize().padding(top = KcpSpacing.xs).then(contentMotion),
                 )
             }
         }
@@ -301,6 +317,7 @@ private fun FavoriteSongsContent(
 
                             else -> LibraryListToolbar(
                     songCount = songs.size,
+                    raisedMaterial = true,
                     onPlayAll = {
                         displayedSongs.takeIf { it.isNotEmpty() }?.let { onPlayQueue(it, 0) }
                     },
@@ -332,7 +349,7 @@ private fun FavoriteSongsContent(
                     playAllContentDescription = "播放全部收藏歌曲",
                             )
                         }
-                        ResponsiveCanonicalCollectionSongTableHeader(columnPolicy)
+                        if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600) com.wenking.samoyedmusic.feature.library.components.CanonicalCompactSongTableHeader()
                     }
                 }
                 when {
@@ -435,11 +452,18 @@ private fun LazyListScope.favoriteSongRows(
                     val titlePresentation = metadataTitlePresentation(song.title, result.titleMatchRanges)
                     val artistPresentation = metadataArtistPresentation(song.artist, result.artistMatchRanges)
                     LibrarySongRow(
+                        presentation = com.wenking.samoyedmusic.feature.library.components.responsiveLibrarySongRowPresentation(),
                         rowNumber = index + 1,
                         title = titlePresentation.label,
                         titleMatchRanges = titlePresentation.matchRanges,
                         isCurrentSong = playback.isCurrent,
                         isPlaying = playback.isPlaying,
+                        compactDisplay = com.wenking.samoyedmusic.feature.library.components.CanonicalSongRowDisplay(
+                            artist = artistPresentation.label,
+                            highestKnownQuality = presentation.highestKnownQuality,
+                            vipLabel = presentation.vipLabel,
+                            durationLabel = presentation.durationLabel,
+                        ),
                         onRowPlayback = {
                             dispatchCollectionSongRowPlayback(
                                 collectionQueue = displayedSongs,
@@ -458,8 +482,7 @@ private fun LazyListScope.favoriteSongRows(
                                 ),
                             )
                         },
-                        onMv = FakeEntityDetailCatalog.videoForSong(song.id)
-                            ?.let { video -> ({ onVideoClick(video.id) }) },
+                        onMv = null,
                         selection = state.selection.takeIf { it.isActive }?.let { selection ->
                             LibrarySongRowSelection(
                                 selected = song.id in selection.selectedIds,

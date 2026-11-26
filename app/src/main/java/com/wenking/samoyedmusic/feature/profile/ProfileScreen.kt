@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.profile
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,21 +20,29 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -41,7 +50,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
+import com.wenking.samoyedmusic.core.design.LocalMiniPlayerClearance
+import com.wenking.samoyedmusic.core.design.miniPlayerScrollClearance
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -57,14 +69,15 @@ import com.wenking.samoyedmusic.feature.account.session.AccountSessionState
 import com.wenking.samoyedmusic.feature.account.session.LoginRequest
 import com.wenking.samoyedmusic.feature.library.MyIdentityAvatar
 import com.wenking.samoyedmusic.feature.library.MyCapabilityAccess
-import com.wenking.samoyedmusic.feature.library.components.LibraryCategoryTabs
 import com.wenking.samoyedmusic.feature.library.components.LibraryCircleAction
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
+import com.wenking.samoyedmusic.feature.library.components.PadLibrarySegmentedControl
 import com.wenking.samoyedmusic.feature.listeningrank.entriesFor
 import com.wenking.samoyedmusic.feature.profile.provider.ProfileState
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankEntry
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankPeriod
 import com.wenking.samoyedmusic.feature.account.rank.ListeningRankState
+import kotlinx.coroutines.launch
 
 @Composable
 fun ProfileScreen(
@@ -78,53 +91,79 @@ fun ProfileScreen(
     onLoginRequested: (LoginRequest) -> Unit,
     onListeningRankClick: () -> Unit,
     onPlaylistClick: (PlaylistSummary) -> Unit,
+    favoriteCount: Int? = null,
+    favoriteArtworkUrls: List<String> = emptyList(),
+    onFavoriteSongsClick: () -> Unit = {},
     modifier: Modifier = Modifier,
+    showProfileBackground: Boolean = true,
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(ProfileTab.Music) }
+    val pagerState = rememberPagerState(pageCount = { ProfileTab.entries.size })
+    val pagerScope = rememberCoroutineScope()
+    val isPhone = CompactPageVisualPolicy.isPhoneCompact(LocalConfiguration.current.screenWidthDp.dp)
+    val verticalGap = if (isPhone) KcpSpacing.xs else KcpSpacing.md
     val effectiveAccess = capabilityAccess ?: when (val legacy = resolveProfileAccess(sessionState)) {
         ProfileAccess.Available -> MyCapabilityAccess.Available
         ProfileAccess.Unavailable -> MyCapabilityAccess.ValidationPending
         is ProfileAccess.LoginRequired -> MyCapabilityAccess.LoginRequired(legacy.request)
     }
-    KcpPage(modifier = modifier, contentLane = KcpContentLane.Editorial) {
+    KcpPage(
+        modifier = modifier,
+        contentLane = KcpContentLane.Editorial,
+        compactHorizontalPadding = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else null,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(vertical = KcpSpacing.md),
+                .padding(top = verticalGap),
         ) {
             ProfilePageHeader(onBack = onBack)
-            Spacer(modifier = Modifier.height(KcpSpacing.md))
+            Spacer(modifier = Modifier.height(verticalGap))
             when (val access = effectiveAccess) {
                 MyCapabilityAccess.Available -> {
                     val verifiedIdentity = checkNotNull(accountIdentity) {
                         "LoggedIn profile projection requires a verified provider identity."
                     }
                     val identityProjection = profileIdentityProjection(verifiedIdentity, profileState)
-                    ProfileIdentityHeader(identityProjection)
-                    Spacer(modifier = Modifier.height(KcpSpacing.md))
-                    LibraryCategoryTabs(
-                        items = ProfileTab.entries,
-                        selectedItem = selectedTab,
-                        label = ProfileTab::label,
-                        onItemSelected = { selectedTab = it },
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(320.dp),
+                    ProfileIdentityHeader(
+                        projection = identityProjection,
+                        showProfileBackground = showProfileBackground,
+                        isPhone = isPhone,
                     )
-                    Spacer(modifier = Modifier.height(KcpSpacing.sm))
-                    when (selectedTab) {
+                    Spacer(modifier = Modifier.height(verticalGap))
+                    PadLibrarySegmentedControl(
+                        items = ProfileTab.entries,
+                        selected = ProfileTab.entries[pagerState.currentPage],
+                        label = ProfileTab::label,
+                        onSelected = { tab ->
+                            pagerScope.launch { pagerState.animateScrollToPage(tab.ordinal) }
+                        },
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    )
+                    Spacer(modifier = Modifier.height(verticalGap))
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        key = { ProfileTab.entries[it].name },
+                    ) { page ->
+                    when (ProfileTab.entries[page]) {
                         ProfileTab.Music -> ProfileMusicContent(
                             rankPreview = listeningRankState.entriesFor(ListeningRankPeriod.RecentWeek).take(3),
                             publicPlaylists = publicPlaylists,
                             onListeningRankClick = onListeningRankClick,
                             onPlaylistClick = onPlaylistClick,
-                            modifier = Modifier.weight(1f),
+                            favoriteCount = favoriteCount,
+                            favoriteArtworkUrls = favoriteArtworkUrls,
+                            onFavoriteSongsClick = onFavoriteSongsClick,
+                            isPhone = isPhone,
+                            modifier = Modifier.fillMaxSize(),
                         )
 
                         ProfileTab.Information -> ProfileInformationContent(
                             fields = profileInformationProjection(verifiedIdentity, profileState),
-                            modifier = Modifier.weight(1f),
+                            isPhone = isPhone,
+                            modifier = Modifier.fillMaxSize(),
                         )
+                    }
                     }
                 }
 
@@ -132,8 +171,12 @@ fun ProfileScreen(
                     val verifiedIdentity = checkNotNull(accountIdentity) {
                         "Authenticated unsupported profile projection requires a verified provider identity."
                     }
-                    ProfileIdentityHeader(profileIdentityProjection(verifiedIdentity, profileState))
-                    Spacer(modifier = Modifier.height(KcpSpacing.md))
+                    ProfileIdentityHeader(
+                        projection = profileIdentityProjection(verifiedIdentity, profileState),
+                        showProfileBackground = showProfileBackground,
+                        isPhone = isPhone,
+                    )
+                    Spacer(modifier = Modifier.height(verticalGap))
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -173,7 +216,8 @@ fun ProfileScreen(
                 -> Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .padding(bottom = LocalMiniPlayerClearance.current),
                     contentAlignment = Alignment.Center,
                 ) {
                     AccountCapabilityGate(
@@ -187,7 +231,7 @@ fun ProfileScreen(
                             }
                             onLoginRequested(request)
                         },
-                        modifier = Modifier.widthIn(max = 620.dp),
+                        modifier = Modifier.widthIn(max = 620.dp).verticalScroll(rememberScrollState()),
                     )
                 }
             }
@@ -196,67 +240,120 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun ProfilePageHeader(onBack: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+private fun ProfilePageHeader(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp),
+        contentAlignment = Alignment.Center,
     ) {
         LibraryCircleAction(
             graphic = LibraryIconGraphic.Back,
             contentDescription = "返回我的",
             onClick = onBack,
+            modifier = Modifier.align(Alignment.CenterStart),
         )
         Text(
             text = "个人主页",
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.titleLarge,
             color = KcpTheme.colors.textPrimary,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.Center),
         )
     }
 }
 
 @Composable
-private fun ProfileIdentityHeader(projection: ProfileIdentityProjection) {
-    val identity = projection.identity
-    KcpGlassSurface(
-        level = GlassLevel.Level1,
-        shape = RoundedCornerShape(KcpRadii.xl),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = KcpSpacing.xl, vertical = KcpSpacing.lg),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
-        ) {
-            MyIdentityAvatar(
-                modifier = Modifier.size(72.dp),
-                avatarUrl = projection.avatarUrl,
+private fun ProfileIdentityHeader(
+    projection: ProfileIdentityProjection,
+    showProfileBackground: Boolean,
+    isPhone: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (isPhone) {
+                    Modifier.heightIn(min = 128.dp)
+                } else {
+                    Modifier.height(180.dp)
+                },
             )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
-                ) {
-                    Text(
-                        text = identity.nickname,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = KcpTheme.colors.textPrimary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    ProfileBadge(identity.vipLabel)
-                    ProfileBadge(identity.levelLabel)
-                }
-                Text(
-                    text = projection.statusMessage,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = KcpTheme.colors.textSecondary,
+            .shadow(
+                elevation = 6.dp,
+                shape = RoundedCornerShape(KcpRadii.xl),
+                ambientColor = Color(0x1400A8FF),
+                spotColor = Color(0x1400A8FF),
+            )
+            .clip(RoundedCornerShape(KcpRadii.xl))
+            .background(Color.White)
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = 0.85f),
+                shape = RoundedCornerShape(KcpRadii.xl),
+            ),
+    ) {
+        Box(modifier = Modifier.matchParentSize()) {
+            if (showProfileBackground) {
+                ProfileBackgroundLayer(
+                    backgroundUrl = projection.backgroundUrl,
+                    staticBackgroundUrl = projection.staticBackgroundUrl,
+                    scrimColor = Color.White.copy(alpha = 0.65f),
+                    modifier = Modifier.matchParentSize(),
                 )
             }
-            ProfileBadge("账号 ID 已验证")
+        }
+        // Soft gradient mist overlay at bottom
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (isPhone) 72.dp else 100.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0f),
+                            Color.White.copy(alpha = 0.12f),
+                            Color.White.copy(alpha = 0.35f),
+                        ),
+                    ),
+                ),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.CenterStart)
+                .padding(
+                    horizontal = if (isPhone) 16.dp else KcpSpacing.xl,
+                    vertical = if (isPhone) 14.dp else KcpSpacing.lg,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (isPhone) KcpSpacing.md else KcpSpacing.lg),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (isPhone) 64.dp else 80.dp)
+                    .shadow(elevation = 6.dp, shape = CircleShape, ambientColor = Color.Black.copy(alpha = 0.12f))
+                    .border(width = if (isPhone) 2.5.dp else 3.dp, color = Color.White, shape = CircleShape),
+            ) {
+                MyIdentityAvatar(
+                    modifier = Modifier.fillMaxSize(),
+                    avatarUrl = projection.avatarUrl,
+                )
+            }
+            Text(
+                text = projection.identity.nickname,
+                modifier = Modifier.weight(1f),
+                style = if (isPhone) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                color = Color(0xFF1E293B),
+                fontWeight = FontWeight.Bold,
+                maxLines = if (isPhone) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -280,27 +377,64 @@ private fun ProfileMusicContent(
     publicPlaylists: List<PlaylistSummary>?,
     onListeningRankClick: () -> Unit,
     onPlaylistClick: (PlaylistSummary) -> Unit,
+    favoriteCount: Int? = null,
+    favoriteArtworkUrls: List<String> = emptyList(),
+    onFavoriteSongsClick: () -> Unit = {},
+    isPhone: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(bottom = KcpSpacing.sm),
-        verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
-    ) {
-        item(key = "profile-rank") {
-            ListeningRankPreviewCard(rankPreview, onListeningRankClick)
+    val scrollState = rememberScrollState()
+    if (isPhone) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(
+                    top = KcpSpacing.xs,
+                    bottom = miniPlayerScrollClearance(CompactPageVisualPolicy.PhoneBottomContentInset),
+                ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            ProfileListenRankCard(
+                onListeningRankClick = onListeningRankClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 124.dp),
+            )
+            ProfileFavoriteSongsCard(
+                favoriteCount = favoriteCount,
+                artworkUrls = favoriteArtworkUrls,
+                onFavoriteSongsClick = onFavoriteSongsClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 124.dp),
+            )
         }
-        if (publicPlaylists != null) {
-            item(key = "profile-playlist-heading") {
-                Text(
-                    text = "我的公开歌单",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = KcpTheme.colors.textPrimary,
-                    fontWeight = FontWeight.SemiBold,
+    } else {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(top = KcpSpacing.sm, bottom = miniPlayerScrollClearance(88.dp)),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                ProfileListenRankCard(
+                    onListeningRankClick = onListeningRankClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(180.dp),
                 )
-            }
-            items(publicPlaylists, key = PlaylistSummary::id) { playlist ->
-                ProfilePlaylistRow(playlist = playlist, onClick = { onPlaylistClick(playlist) })
+                ProfileFavoriteSongsCard(
+                    favoriteCount = favoriteCount,
+                    artworkUrls = favoriteArtworkUrls,
+                    onFavoriteSongsClick = onFavoriteSongsClick,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(180.dp),
+                )
             }
         }
     }
@@ -458,52 +592,55 @@ private fun ProfilePlaylistArtwork(identity: String) {
 @Composable
 private fun ProfileInformationContent(
     fields: List<ProfileInformationField>,
+    isPhone: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(bottom = KcpSpacing.sm),
-    ) {
-        item(key = "profile-info-disclosure") {
-            KcpGlassSurface(
-                level = GlassLevel.Level1,
-                shape = RoundedCornerShape(KcpRadii.xl),
+    val scrollState = rememberScrollState()
+    if (isPhone) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(
+                    top = KcpSpacing.sm,
+                    bottom = miniPlayerScrollClearance(CompactPageVisualPolicy.PhoneBottomContentInset),
+                ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            ProfileAccountDataCard(
+                fields = fields,
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(modifier = Modifier.padding(KcpSpacing.xl)) {
-                    ProfileBadge("账号资料")
-                    Spacer(modifier = Modifier.height(KcpSpacing.sm))
-                    Text(
-                        text = "仅账号提供方与账号 ID 来自已验证登录；其余资料尚未接入。",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = KcpTheme.colors.textSecondary,
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(KcpSpacing.sm))
+            )
+            ProfilePersonalStatisticsCard(
+                fields = fields,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
-        items(fields, key = ProfileInformationField::label) { field ->
+    } else {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(top = KcpSpacing.sm, bottom = miniPlayerScrollClearance(96.dp)),
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .padding(horizontal = KcpSpacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.Top,
             ) {
-                Text(
-                    text = field.label,
-                    modifier = Modifier.width(120.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = KcpTheme.colors.textSecondary,
+                ProfileAccountDataCard(
+                    fields = fields,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 320.dp),
                 )
-                Text(
-                    text = field.value,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = KcpTheme.colors.textPrimary,
-                    fontWeight = FontWeight.Medium,
+                ProfilePersonalStatisticsCard(
+                    fields = fields,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 320.dp),
                 )
             }
-            HorizontalDivider(color = KcpTheme.colors.divider.copy(alpha = .5f))
         }
     }
 }

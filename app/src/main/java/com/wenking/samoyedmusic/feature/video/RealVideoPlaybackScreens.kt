@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -179,17 +180,54 @@ fun RemoteSingleVideoPlaybackScreen(
     }
 
     val displayVideo = ready?.video ?: owner.state.video?.takeIf { it.remoteRef == request?.videoRef }
+    var moreMenuExpanded by remember { mutableStateOf(false) }
     KcpPage(modifier, KcpContentLane.Default) {
         Column(
             modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
         ) {
-            LibraryCircleAction(
-                graphic = LibraryIconGraphic.Back,
-                contentDescription = "返回",
-                onClick = onBack,
-                glass = false,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().videoRouteChromeEntrance(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LibraryCircleAction(
+                    graphic = LibraryIconGraphic.Back,
+                    contentDescription = "返回",
+                    onClick = onBack,
+                    glass = false,
+                )
+                if (displayVideo != null) {
+                    Box {
+                        LibraryCircleAction(
+                            graphic = LibraryIconGraphic.More,
+                            contentDescription = "视频更多操作",
+                            onClick = { moreMenuExpanded = true },
+                            glass = false,
+                        )
+                        DropdownMenu(
+                            expanded = moreMenuExpanded,
+                            onDismissRequest = { moreMenuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("分享视频") },
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onShare()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isFavorite) "取消收藏" else "收藏视频") },
+                                enabled = favoriteEnabled,
+                                onClick = {
+                                    moreMenuExpanded = false
+                                    onFavoriteToggle()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 val preferredFrameHeight = maxWidth / REMOTE_VIDEO_ASPECT_RATIO
                 val verticalBudget = maxHeight * 0.70f
@@ -226,7 +264,7 @@ fun RemoteSingleVideoPlaybackScreen(
                                 }
                             },
                             onShare = onShare,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().videoRouteChromeEntrance(),
                         )
                         if (downloadOwner?.state?.phase == VideoDownloadProductPhase.ChoosingRendition) {
                             VideoDownloadRenditionChooser(
@@ -253,6 +291,7 @@ fun RemoteFullscreenVideoPlaybackScreen(
     showPlaybackQualityControl: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    VideoFullscreenWindowEffect()
     DisposableEffect(owner) {
         owner.enterFullscreen()
         onDispose { owner.enterSingle() }
@@ -414,7 +453,7 @@ internal fun RemoteVideoMetadataActions(
         val metadata: @Composable () -> Unit = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(72.dp).clip(RoundedCornerShape(KcpRadii.md))
+                    Modifier.size(80.dp).clip(RoundedCornerShape(KcpRadii.md))
                         .background(KcpTheme.colors.glassStrong.copy(alpha = .78f))
                         .semantics { contentDescription = "视频封面不可用：${video.title}" },
                     contentAlignment = Alignment.Center,
@@ -456,8 +495,11 @@ internal fun RemoteVideoMetadataActions(
             }
         }
         val actions: @Composable () -> Unit = {
-            Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
-                RemoteVideoCompactAction(
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+            ) {
+                VideoMetadataPillAction(
                     label = favoriteLabel ?: if (isFavorite) "已收藏" else "收藏",
                     contentDescription = favoriteLabel ?: if (isFavorite) "已收藏视频" else "收藏视频",
                     graphic = LibraryIconGraphic.EmptyCollection,
@@ -465,14 +507,14 @@ internal fun RemoteVideoMetadataActions(
                     enabled = favoriteEnabled,
                     onClick = onFavoriteToggle,
                 )
-                RemoteVideoCompactAction(
+                VideoMetadataPillAction(
                     label = downloadLabel,
                     contentDescription = "下载视频",
                     graphic = LibraryIconGraphic.Download,
                     enabled = downloadEnabled,
                     onClick = onDownload,
                 )
-                RemoteVideoCompactAction(
+                VideoMetadataPillAction(
                     label = "分享",
                     contentDescription = "分享视频",
                     graphic = LibraryIconGraphic.Share,
@@ -496,7 +538,7 @@ internal fun RemoteVideoMetadataActions(
 }
 
 @Composable
-private fun RemoteVideoCompactAction(
+private fun VideoMetadataPillAction(
     label: String,
     contentDescription: String,
     graphic: LibraryIconGraphic,
@@ -505,6 +547,7 @@ private fun RemoteVideoCompactAction(
     emphasized: Boolean = false,
 ) {
     val foreground = when {
+        emphasized && graphic == LibraryIconGraphic.EmptyCollection -> Color(0xFFE84C64)
         !enabled -> KcpTheme.colors.textSecondary.copy(alpha = .52f)
         emphasized -> KcpTheme.colors.accent
         else -> KcpTheme.colors.textPrimary

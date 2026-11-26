@@ -446,6 +446,61 @@ class AuthDomainContractTest {
     }
 
     @Test
+    fun liteRegistrationRecoveryUsesActualControllerDoubleAdvanceAndReturnsCausalReceipt() = runTest {
+        val identity = AccountIdentity(AccountProvider.KUGOU, "user-a")
+        val credential = AccountCredentialEnvelope(identity, "token-a", credentialVersion = 1)
+        val gateway = object : FakeGatewayBase(), SecureSessionValidator {
+            override val isConfiguredByEvidence: Boolean = true
+
+            override suspend fun loginBySms(
+                phone: MainlandChinaPhone,
+                verificationCode: String,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<AccountCredentialEnvelope> =
+                AuthGatewayResult.Success(credential)
+
+            override suspend fun validate(
+                credential: AccountCredentialEnvelope,
+                device: InstallDeviceIdentity,
+            ): AuthGatewayResult<AccountCredentialEnvelope> =
+                AuthGatewayResult.Success(credential)
+        }
+        val controller = productionController(
+            credentials = AuthDomainNamespacedCredentialStore(),
+            gateway = gateway,
+            secureSessionValidator = gateway,
+            sessionNamespace = KugouSessionNamespace.LITE,
+        )
+        val phone = requireNotNull(MainlandChinaPhone.parse("13800138000"))
+        assertTrue(controller.loginBySms(phone, "123456") is AuthGatewayResult.Success)
+        val before = (controller.state as ProductionAuthState.LoggedIn).context
+        val beforeRevision = controller.currentSnapshot().revision
+        var transitionGeneration: SessionGeneration? = null
+
+        val receipt = controller.restoreAfterLiteDeviceRegistration(
+            expected = before,
+            expectedRevision = beforeRevision,
+            registeredDfid = "dfid-test",
+            registrationAttemptId = 529L,
+            onTransition = {
+                transitionGeneration = controller.sessionGeneration
+                assertTrue(controller.state is ProductionAuthState.Restoring)
+            },
+        )
+
+        val recovered = requireNotNull(receipt).recoveredContext
+        assertEquals(before.sessionGeneration.value + 1L, transitionGeneration?.value)
+        assertEquals(before.sessionGeneration.value + 2L, recovered.sessionGeneration.value)
+        assertEquals(before.sessionGeneration.runtimeIncarnation, recovered.sessionGeneration.runtimeIncarnation)
+        assertEquals(529L, receipt.cause.registrationAttemptId)
+        assertEquals(before.sessionGeneration, receipt.cause.sourceGeneration)
+        assertEquals(beforeRevision, receipt.cause.sourceRevision)
+        assertEquals("dfid-test", recovered.deviceContext.dfid)
+        assertTrue(receipt.finalRevision.value > beforeRevision.value)
+        assertEquals(recovered, (controller.state as ProductionAuthState.LoggedIn).context)
+    }
+
+    @Test
     fun temporaryValidationFailure_preservesCredential_andPublishesUnavailable() = runTest {
         val credential = AccountCredentialEnvelope(
             AccountIdentity(AccountProvider.KUGOU, "user-42"),
@@ -1794,6 +1849,7 @@ class AuthDomainContractTest {
         invalidationProbe: (AuthInvalidationStage) -> Unit = {},
         secureSessionValidator: SecureSessionValidator =
             (gateway as? SecureSessionValidator) ?: SecureSessionValidator.Unavailable,
+        sessionNamespace: KugouSessionNamespace = KugouSessionNamespace.STANDARD,
     ): ProductionAuthController {
         val installStore = MemoryInstallStore(preRegisteredTestDevice())
         return ProductionAuthController(
@@ -1807,6 +1863,7 @@ class AuthDomainContractTest {
             ),
             credentialStore = credentials,
             gateway = gateway,
+            generationAuthority = SessionGenerationAuthority(namespace = sessionNamespace),
             commitProbe = commitProbe,
             invalidationProbe = invalidationProbe,
             secureSessionValidator = secureSessionValidator,
@@ -2007,6 +2064,28 @@ private class MemoryCredentialStore(initial: AccountCredentialEnvelope? = null) 
     override fun load(): AccountCredentialEnvelope? = value.get()
     override fun replace(envelope: AccountCredentialEnvelope) { value.set(envelope) }
     override fun clear() { value.set(null) }
+}
+
+private class AuthDomainNamespacedCredentialStore(
+    initial: Map<KugouSessionNamespace, AccountCredentialEnvelope> = emptyMap(),
+) : NamespacedAccountCredentialStore {
+    private val values = initial.toMutableMap()
+
+    @Synchronized
+    override fun load(namespace: KugouSessionNamespace): AccountCredentialEnvelope? = values[namespace]
+
+    @Synchronized
+    override fun replace(namespace: KugouSessionNamespace, envelope: AccountCredentialEnvelope) {
+        values[namespace] = envelope
+    }
+
+    @Synchronized
+    override fun clear(namespace: KugouSessionNamespace) {
+        values.remove(namespace)
+    }
+
+    @Synchronized
+    override fun snapshot(): Map<KugouSessionNamespace, AccountCredentialEnvelope> = values.toMap()
 }
 
 private open class FakeGatewayBase : AuthProviderGateway {

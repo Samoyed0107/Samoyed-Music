@@ -82,6 +82,9 @@ class DiscoverLandingProviderStateOwner(
     var state: DiscoverLandingProviderState by mutableStateOf(DiscoverLandingProviderState.Idle)
         private set
 
+    internal var newSongFeed: RemoteDataResult<List<DiscoverNewSongProviderItem>>? by mutableStateOf(null)
+        private set
+
     fun ensureLoaded() {
         if (state != DiscoverLandingProviderState.Idle) return
         startRequest()
@@ -99,10 +102,15 @@ class DiscoverLandingProviderStateOwner(
     private fun startRequest() {
         val requestGeneration = generation.incrementAndGet()
         state = DiscoverLandingProviderState.Loading
+        newSongFeed = null
         (requestScope ?: viewModelScope).launch {
             val results = coroutineScope {
                 val album = async { albumRepository.loadAlbums() }
-                val newSong = async { newSongRepository.loadNewSongs() }
+                val newSong = async {
+                    val result = newSongRepository.loadNewSongs()
+                    if (generation.get() == requestGeneration) newSongFeed = result
+                    result
+                }
                 val today = async { todayRepository.loadTodaySongs() }
                 Triple(album.await(), newSong.await(), today.await())
             }

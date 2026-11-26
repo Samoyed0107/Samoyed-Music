@@ -7,19 +7,29 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 
+internal const val SEARCH_HISTORY_LIMIT = 21
+
 class SearchHistoryStateOwner(
     private val repository: SearchHistoryRepository = InMemorySearchHistoryRepository(),
 ) : ViewModel() {
-    var recentSearches by mutableStateOf(repository.load().map(::recentSearch))
+    private val persistedQueries = repository.load()
+    var recentSearches by mutableStateOf(persistedQueries.take(SEARCH_HISTORY_LIMIT).map(::recentSearch))
         private set
+
+    init {
+        // Legacy history was uncapped. Compact its durable file in place.
+        if (persistedQueries.size > SEARCH_HISTORY_LIMIT) {
+            runCatching { repository.replace(recentSearches.map(RecentSearch::text)) }
+        }
+    }
 
     fun recordSubmittedQuery(rawText: String): Boolean {
         val normalizedQuery = rawText.trim()
         if (normalizedQuery.isEmpty()) return false
 
-        val updated = listOf(recentSearch(normalizedQuery)) + recentSearches.filterNot { recentSearch ->
+        val updated = (listOf(recentSearch(normalizedQuery)) + recentSearches.filterNot { recentSearch ->
             recentSearch.text == normalizedQuery
-        }
+        }).take(SEARCH_HISTORY_LIMIT)
         if (runCatching { repository.replace(updated.map(RecentSearch::text)) }.isFailure) return false
         recentSearches = updated
         return true

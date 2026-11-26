@@ -16,7 +16,7 @@ android {
         minSdk = 33
         targetSdk = 36
         versionCode = 1
-        versionName = "1.0"
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -62,6 +62,8 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
+    implementation("com.xzakota.hyper.notification:focus-api:1.4")
+    implementation("com.github.HChenX:SuperLyricApi:4.0")
     implementation(libs.okhttp)
     implementation(libs.gson)
     implementation("com.google.zxing:core:3.5.3")

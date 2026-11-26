@@ -279,7 +279,7 @@ class CloudDeleteUiConvergenceTest {
         assertTrue(screens.contains("CloudReadSearchResults("))
         assertTrue(screens.contains("CloudProviderRow("))
 
-        assertTrue(screens.contains("LibraryToolbarAction(\"上传\", LibraryIconGraphic.Download, onClick = onUpload)"))
+        assertTrue(screens.contains("LibraryToolbarAction(\"上传\", LibraryIconGraphic.Upload, onClick = onUpload, showLabel = !isPhone)"))
         assertTrue(screens.contains("fun CloudUploadManagerScreen("))
         assertTrue(screens.contains("确认上传"))
         assertTrue(screens.contains("上传成功 · 已在云盘中确认"))

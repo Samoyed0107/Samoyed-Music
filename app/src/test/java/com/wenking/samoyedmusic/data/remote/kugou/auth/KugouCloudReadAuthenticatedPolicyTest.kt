@@ -373,16 +373,11 @@ class KugouCloudReadAuthenticatedPolicyTest {
                 AuthenticatedRequestPurpose("standard-download-privilege"),
                 AuthenticatedRequestPurpose("standard-mv-privilege-play"),
                 AuthenticatedRequestPurpose("standard-mv-privilege-download"),
-            ) + if (com.wenking.samoyedmusic.BuildConfig.DEBUG) {
-                setOf(
-                    AuthenticatedRequestPurpose("artist-follow-singer"),
-                    AuthenticatedRequestPurpose("artist-unfollow-singer"),
-                    AuthenticatedRequestPurpose("mv-collect"),
-                    AuthenticatedRequestPurpose("mv-cancel-collect"),
-                )
-            } else {
-                emptySet()
-            }
+                AuthenticatedRequestPurpose("artist-follow-singer"),
+                AuthenticatedRequestPurpose("artist-unfollow-singer"),
+                AuthenticatedRequestPurpose("mv-collect"),
+                AuthenticatedRequestPurpose("mv-cancel-collect"),
+            )
         assertEquals(
             expected,
             policies.keys,

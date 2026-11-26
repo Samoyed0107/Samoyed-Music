@@ -32,6 +32,96 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AccountProductionWriteCapabilitiesTest {
+    @Test
+    fun confirmedUnfavoriteOverridesOldPresentSnapshotForNextCollect() {
+        val stale = AccountPlaylistMembershipPresentationState.Content(
+            trackSnapshot("favorites", listOf(trackPresentation(songRef, song, metadata))),
+        )
+        val evidence = AccountWriteSong(songRef, "quality-hash", "Song 1", 210_000L, 123_456L, 320_000)
+        val membership = accountSongFavoriteMembership(stale, songRef, songRef to false,
+            AccountWriteState.Succeeded(AccountWritePublishedResult.Single(AccountWriteOutcome.Succeeded())))
+        assertEquals(AccountFavoriteMembership.NotFavorite, membership)
+        assertEquals(AccountFavoriteWriteAction.Favorite(evidence), accountFavoriteWriteAction(
+            true, false, stale, songRef, evidence, favoriteMembership = membership,
+        ))
+        // Confirmation of absence cannot supply a missing current-source ADD tuple.
+        assertEquals(AccountFavoriteWriteAction.Unavailable, accountFavoriteWriteAction(
+            true, false, stale, songRef, evidence, currentPlaybackWriteSongEvidence = null,
+            favoriteMembership = membership,
+        ))
+    }
+
+    @Test
+    fun confirmedFavoriteOverridesOldAbsentSnapshotForNextUncollect() {
+        val stale = AccountPlaylistMembershipPresentationState.Empty
+        val membership = accountSongFavoriteMembership(stale, songRef, songRef to true,
+            AccountWriteState.Succeeded(AccountWritePublishedResult.Single(AccountWriteOutcome.Succeeded())))
+        assertEquals(AccountFavoriteMembership.Favorite, membership)
+        assertEquals(AccountFavoriteWriteAction.Unfavorite(songRef), accountFavoriteWriteAction(
+            true, false, stale, songRef, null, currentPlaybackWriteSongEvidence = null,
+            favoriteMembership = membership,
+        ))
+    }
+
+    @Test
+    fun sourcePreflightCompletesUsingConfirmedAbsenceWhileLibraryMembershipReloads() {
+        val canonical = songRef.copy(nativeId = "32100650")
+        val source = song.copy(id = canonical.canonicalId(), hash = "B3A52A7A958BF0AED0EBFBA2E9A818B7")
+        val evidence = AccountWriteSong(canonical, source.hash!!, source.title, 210_000L, 123_456L, 320_000)
+        val reloading = AccountPlaylistMembershipPresentationState.Loading
+        val projected = accountSongFavoriteMembership(reloading, canonical, canonical to false,
+            AccountWriteState.Succeeded(AccountWritePublishedResult.Single(AccountWriteOutcome.Succeeded())))
+        assertTrue(accountFavoriteSourcePreflightAllowed(source, projected, true, false))
+        assertEquals(AccountFavoriteWriteAction.Favorite(evidence), accountFavoriteWriteAction(
+            true, false, reloading, canonical, evidence, favoriteMembership = projected,
+        ))
+        // Incomplete membership alone never proves absence.
+        assertEquals(AccountFavoriteWriteAction.Unavailable, accountFavoriteWriteAction(
+            true, false, reloading, canonical, evidence,
+        ))
+    }
+
+    @Test
+    fun rapidTapsUsePendingIntentAndCannotAdmitDuplicateOrOppositeWrite() {
+        for (desired in listOf(true, false)) {
+            val projected = accountSongFavoriteMembership(AccountPlaylistMembershipPresentationState.Empty,
+                songRef, songRef to desired, AccountWriteState.Pending(9))
+            assertEquals(if (desired) AccountFavoriteMembership.PendingFavorite else AccountFavoriteMembership.PendingUnfavorite, projected)
+            assertEquals(AccountFavoriteWriteAction.Unavailable, accountFavoriteWriteAction(
+                true, true, AccountPlaylistMembershipPresentationState.Empty, songRef, null,
+                favoriteMembership = projected,
+            ))
+        }
+    }
+
+    @Test
+    fun failureAmbiguityAndDifferentSongNeverPublishOptimisticSuccess() {
+        val failure = AccountWritePublishedResult.Single(AccountWriteOutcome.Failed(AccountWriteFailure.GenericProviderFailure))
+        val ambiguous = AccountWritePublishedResult.Single(AccountWriteOutcome.Ambiguous)
+        for (state in listOf(AccountWriteState.Failed(failure), AccountWriteState.Ambiguous(ambiguous), AccountWriteState.Idle)) {
+            assertEquals(AccountFavoriteMembership.NotFavorite, accountSongFavoriteMembership(
+                AccountPlaylistMembershipPresentationState.Empty, songRef, songRef to true, state,
+            ))
+            assertNull(accountWriteSuccessMessage(state))
+        }
+        val other = songRef.copy(nativeId = "other-song")
+        assertEquals(AccountFavoriteMembership.NotFavorite, accountSongFavoriteMembership(
+            AccountPlaylistMembershipPresentationState.Empty, songRef, other to true,
+            AccountWriteState.Succeeded(AccountWritePublishedResult.Single(AccountWriteOutcome.Succeeded())),
+        ))
+    }
+
+    @Test
+    fun noOpGetsAlreadyConsistentFeedbackWhileRealSuccessKeepsExistingFeedback() {
+        val noOp = AccountWriteState.Succeeded(AccountWritePublishedResult.Single(AccountWriteOutcome.NoOpAlreadySatisfied))
+        val success = AccountWriteState.Succeeded(AccountWritePublishedResult.Single(AccountWriteOutcome.Succeeded()))
+        assertEquals("账号状态已一致，无需重复操作", accountWriteSuccessMessage(noOp))
+        assertEquals("账号操作已完成，正在同步最新状态", accountWriteSuccessMessage(success))
+        assertEquals(AccountFavoriteMembership.NotFavorite, accountSongFavoriteMembership(
+            AccountPlaylistMembershipPresentationState.Empty, songRef, songRef to false, noOp,
+        ))
+    }
+
     private val account = AccountIdentity(AccountProvider.KUGOU, "user-1")
     private val generation = SessionGeneration(7)
     private val songRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "song-1")

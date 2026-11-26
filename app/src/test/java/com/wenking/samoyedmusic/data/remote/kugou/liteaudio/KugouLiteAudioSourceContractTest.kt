@@ -145,10 +145,8 @@ class KugouLiteAudioSourceContractTest {
     }
 
     @Test
-    fun namespaceBindingCannotSwitchToStandardOrUsePlaceholderDfid() {
-        assertThrows(IllegalArgumentException::class.java) {
-            OwnKugouLiteAudioNamespaceBinding(mid, "-")
-        }
+    fun namespaceBindingAllowsExplicitPlaceholderAndStillRejectsWrongBackendAndMalformedFields() {
+        assertEquals("-", OwnKugouLiteAudioNamespaceBinding(mid, "-").dfid)
         val wrongNamespace = object : KugouLiteAudioNamespaceBinding {
             override val backend = KugouBackend.STANDARD
             override val mid = this@KugouLiteAudioSourceContractTest.mid
@@ -163,7 +161,7 @@ class KugouLiteAudioSourceContractTest {
                 OwnKugouLiteAudioNamespaceBinding(badMid, dfid)
             }
         }
-        for (badDfid in listOf("", " ", "-", "dfid\n")) {
+        for (badDfid in listOf("", " ", "dfid\n")) {
             assertThrows(IllegalArgumentException::class.java) {
                 OwnKugouLiteAudioNamespaceBinding(mid, badDfid)
             }

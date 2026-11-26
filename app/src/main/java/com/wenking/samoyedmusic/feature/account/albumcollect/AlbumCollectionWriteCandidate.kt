@@ -2,15 +2,15 @@ package com.wenking.samoyedmusic.feature.account.albumcollect
 
 import com.google.gson.JsonObject
 
-/** Offline candidate only. Not registered in any production Album write Owner. */
+/** Standard V5 source=2 Album request; the upstream creator field is optional. */
 internal data class AlbumCollectV5Candidate(
     val albumCatalogId: Long,
-    val artistProviderId: Long,
+    val artistProviderId: Long?,
     val albumName: String,
 ) {
     init {
         require(albumCatalogId > 0L)
-        require(artistProviderId >= 0L)
+        require(artistProviderId == null || artistProviderId > 0L)
         require(albumName.isNotBlank())
     }
 
@@ -20,7 +20,7 @@ internal data class AlbumCollectV5Candidate(
         addProperty("type", 1)
         addProperty("source", 2)
         addProperty("is_pri", 0)
-        addProperty("list_create_userid", artistProviderId)
+        artistProviderId?.let { addProperty("list_create_userid", it) }
         addProperty("list_create_listid", albumCatalogId)
         addProperty("list_create_gid", "")
         addProperty("from_shupinmv", 0)

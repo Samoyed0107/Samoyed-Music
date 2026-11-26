@@ -188,26 +188,10 @@ fun LibraryCollectionRemovalConfirmation(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(title, color = KcpTheme.colors.textPrimary, fontWeight = FontWeight.SemiBold)
-        },
-        text = {
-            Text(message, color = KcpTheme.colors.textSecondary)
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(confirmLabel, color = Color(0xFFD94B55))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消", color = KcpTheme.colors.textSecondary)
-            }
-        },
-        containerColor = KcpTheme.colors.glassStrong,
-        shape = RoundedCornerShape(KcpRadii.xl),
+    // Existing removal only; no new favorite/unfavorite confirmation route.
+    com.wenking.samoyedmusic.core.design.KcpConfirmDialog(
+        title = title, message = message, confirmLabel = confirmLabel,
+        destructive = true, onConfirm = onConfirm, onDismiss = onDismiss,
     )
 }
 
