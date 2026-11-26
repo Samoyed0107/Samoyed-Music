@@ -14,6 +14,18 @@
 
 相关上游许可文本保存在 `app/src/main/assets/licenses/`；部分代码内也包含原作者版权信息。
 
-有关第三方音乐服务协议的研究可能参考过 [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) 及 [KugouMusic.NET](https://github.com/Linsxyx/KugouMusic.NET)。公开引用不意味着第三方服务授权，也不应解释为对任何音频、视频、封面、歌词或服务凭据授予再分发权利。
+## 接口与协议研究参考
 
-**品牌视觉素材是独立范围：** [BRAND_ASSETS.md](BRAND_ASSETS.md)。正式 APK 的 LGPL 义务、运行时依赖及资源归属，须在分发前另行审计。
+- [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) — 酷狗音乐 Node.js API，Standard/Lite 接口研究与协议实现参考。
+- [KugouMusic.NET](https://github.com/Linsxyx/KugouMusic.NET) — 酷狗协议及响应数据模型参考。
+
+这两项属于协议研究参考，不代表将其作为 Android App 的运行依赖，也不代表第三方音乐服务与本项目存在官方合作关系。
+
+## 开发与设计工具
+
+- [WebCodex](https://github.com/yyjeqhc/webcodex) — 工程开发、执行、测试与审查协作。
+- [Figwright](https://github.com/awdr74100/figwright) — Figma 设计与代码的双向协作。
+
+以上工具参与项目开发流程，不属于 Android APK 随包分发的依赖。
+
+品牌视觉素材适用单独的 [BRAND_ASSETS.md](BRAND_ASSETS.md) 说明。
