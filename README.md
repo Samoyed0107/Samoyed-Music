@@ -149,6 +149,7 @@ Samoyed Music 由 [Samoyed0107](https://github.com/Samoyed0107) 开发和维护�
 
 感谢以下开源项目及其作者提供的技术支持与实现参考：
 
+- [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) — 酷狗音乐 Node.js API，Standard/Lite 接口研究与协议实现参考。
 - [SuperLyricApi](https://github.com/HChenX/SuperLyricApi)
 - [HyperNotification](https://github.com/xzakota/HyperNotification)
 - [ColorOS Live Lyrics Providers](https://github.com/Andrea-lyz/ColorOS-Live-Lyrics-Providers)
