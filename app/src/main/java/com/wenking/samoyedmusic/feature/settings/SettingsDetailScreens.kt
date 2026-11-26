@@ -93,17 +93,22 @@ fun settingsDocument(id: SettingsDocumentId, versionName: String): SettingsDocum
         "本页只展示构建版本信息，不提供检查更新或应用内更新。",
     ))
     SettingsDocumentId.Changelog -> SettingsDocument(id.title, listOf(
-        "版本 $versionName",
-        "当前构建持续完善发现、个人音乐库、播放器、账号与设置等产品能力。",
-        "更新日志仅作版本说明；当前版本不联网检查更新。",
+        "v$versionName · 首次发布",
+        "Samoyed Music 正式推出首个版本。",
+        "支持酷狗音乐与酷狗概念版双后端，提供第三方音乐搜索与播放体验。",
     ))
     SettingsDocumentId.ProjectSource -> SettingsDocument(id.title, listOf(
         "当前仓库未配置可验证的公开 GitHub 项目地址，因此这里不打开外部链接。",
         "项目拥有者配置合法公开地址后，可由同一入口使用系统浏览器打开。",
     ))
     SettingsDocumentId.Disclaimer -> SettingsDocument(id.title, listOf(
-        "本应用是用于产品与交互验证的概念项目，不代表酷狗音乐官方客户端。",
-        "界面中的演示内容不构成真实账号、会员、版权或服务承诺。",
+        "Samoyed Music 是独立开发的第三方音乐客户端项目，不属于酷狗音乐、酷狗概念版或其运营主体的官方应用，也未获得上述服务提供方的官方认可或背书。",
+        "第三方服务",
+        "本应用的部分功能需要连接第三方音乐服务，包括账号登录、音乐搜索、歌曲播放、歌词及音乐资料获取。这些服务的可用性、访问限制、音频质量和返回内容可能受到第三方接口调整、账号权限及网络环境影响。本项目不保证第三方服务始终可用。使用第三方服务时，应遵守相应服务条款及适用法律。",
+        "音乐内容与版权",
+        "通过本应用访问的歌曲、专辑、歌词、封面、视频及相关资料，其著作权、商标权和其他合法权益归相应权利人所有。本项目的开源授权仅适用于明确授权的程序代码及材料，不代表对第三方音乐内容、品牌标识或接口授予许可。",
+        "软件提供与责任",
+        "本应用按现状提供。开发者会尽合理努力改善稳定性与兼容性，但不保证所有设备、网络环境及第三方服务持续可用。如发现版权、商标或其他合法权益问题，可通过项目公开仓库提供的反馈渠道联系维护者。本声明不排除或限制适用法律规定不得排除或限制的责任。",
     ))
     SettingsDocumentId.SimplifiedPrivacy -> SettingsDocument(id.title, listOf(
         "账号认证与部分音乐能力可能使用网络服务；各能力只应声明当前代码与实际行为能够支持的用途。",
@@ -127,10 +132,12 @@ fun SettingsDocumentScreen(
                 verticalArrangement = Arrangement.spacedBy(KcpSpacing.lg),
             ) {
                 document.paragraphs.forEachIndexed { index, paragraph ->
+                    val isHeading = (document.title == "更新日志" && index == 0) ||
+                        (document.title == "免责声明" && paragraph in setOf("第三方服务", "音乐内容与版权", "软件提供与责任"))
                     Text(
                         text = paragraph,
-                        style = if (index == 0) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
-                        color = if (index == 0) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary,
+                        style = if (isHeading) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                        color = if (isHeading) KcpTheme.colors.textPrimary else KcpTheme.colors.textSecondary,
                     )
                 }
             }

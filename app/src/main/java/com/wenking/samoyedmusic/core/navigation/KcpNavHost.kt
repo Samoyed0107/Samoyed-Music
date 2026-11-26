@@ -675,6 +675,7 @@ fun KcpNavHost(
         .projectPlaybackQualityPreference(globalPlaybackQualityPreference)
         .projectDefaultMusicService(kugouBackendPreference.backend)
         .projectProfileBackgroundVisibility(showProfileBackground)
+        .copy(versionName = versionName)
     val messageCenterState = remember { Stage1MessageCenterState() }
     val recentPlaybackStateOwner = remember(context.applicationContext) {
         RecentPlaybackStateOwner(ProductionPlaybackHistoryRepositoryProvider.get(context.applicationContext))
@@ -1875,6 +1876,16 @@ fun KcpNavHost(
                     when (control) {
                         SettingsControl.AccountBinding -> navController.navigate(AppDestination.SettingsAccount.route)
                         SettingsControl.MessageCenter -> navController.navigate(AppDestination.MessageCenter.route)
+                        SettingsControl.ProjectSource -> {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Samoyed0107/Samoyed-Music"))
+                                        .addCategory(Intent.CATEGORY_BROWSABLE),
+                                )
+                            }.onFailure {
+                                android.widget.Toast.makeText(context, "无法打开 GitHub，请检查浏览器", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }
                         else -> control.documentIdOrNull()?.let { documentId ->
                             navController.navigate(AppDestination.SettingsDocument.routeFor(documentId.routeId))
                         }

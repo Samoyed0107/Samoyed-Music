@@ -21,20 +21,21 @@ class SettingsProfileBackgroundVisibilityTest {
     }
 
     @Test
-    fun personalizationToggleHasRealStateProjectionAndCannotBeTriggeredByOtherControls() {
+    fun personalizationTemporarilyDisablesPublicToggleButPreservesStoredState() {
         val initial = SettingsUiState()
         val category = settingsContentFor(initial, SettingsCategory.Personalization) as SettingsPanelContent.Rows
         val row = category.rows.single { it.control == SettingsControl.ShowProfileBackground }
-        assertEquals(SettingsControlInteraction.Toggle, row.interaction)
-        assertEquals(true, row.toggleValue)
+        assertEquals(SettingsControlInteraction.Passive, row.interaction)
+        assertNull(row.toggleValue)
+        assertEquals("暂未开放", row.value)
         assertNull(row.supportingText)
 
         val action = SettingsAction.Toggle(SettingsControl.ShowProfileBackground)
         assertEquals(false, action.profileBackgroundVisibilityEditOrNull(initial.showProfileBackground))
         val disabled = initial.projectProfileBackgroundVisibility(false)
         assertFalse(disabled.showProfileBackground)
-        assertEquals(false, (settingsContentFor(disabled, SettingsCategory.Personalization)
-            as SettingsPanelContent.Rows).rows.single { it.control == SettingsControl.ShowProfileBackground }.toggleValue)
+        assertEquals("暂未开放", (settingsContentFor(disabled, SettingsCategory.Personalization)
+            as SettingsPanelContent.Rows).rows.single { it.control == SettingsControl.ShowProfileBackground }.value)
         assertEquals(true, action.profileBackgroundVisibilityEditOrNull(disabled.showProfileBackground))
         assertNull(SettingsAction.Toggle(SettingsControl.PlayWithOtherApps)
             .profileBackgroundVisibilityEditOrNull(disabled.showProfileBackground))

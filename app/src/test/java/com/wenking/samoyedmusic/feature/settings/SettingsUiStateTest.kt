@@ -37,9 +37,9 @@ class SettingsUiStateTest {
         assertEquals(listOf("使用 App 通知栏样式", "车载蓝牙歌词", "桌面歌词", "锁屏歌词", "状态栏歌词",
             "页面歌词字体", "页面歌词字号", "桌面歌词字体", "桌面歌词字号"),
             titles(state, SettingsCategory.LyricsAndSystem))
-        assertEquals(listOf("账号和绑定设置", "消息中心", "隐私设置", "应用权限说明", "个人信息收集清单", "第三方共享及 SDK 清单"),
+        assertEquals(listOf("账号和绑定设置", "消息中心"),
             titles(state, SettingsCategory.AccountAndPrivacy))
-        assertEquals(listOf("版本信息", "更新日志", "项目源码（GitHub）", "免责声明", "简版隐私说明"),
+        assertEquals(listOf("版本信息", "更新日志", "项目源码（GitHub）", "免责声明"),
             titles(state, SettingsCategory.About))
     }
 
@@ -372,13 +372,14 @@ class SettingsUiStateTest {
         }
     }
 
-    @Test fun messageAndProjectSource_arePassiveWhileRealDocumentsRemainNavigation() {
+    @Test fun versionAndMessagesArePassiveWhileGithubOpensExternally() {
         val interactive = setOf(SettingsControl.AccountBinding,
-            SettingsControl.VersionInformation, SettingsControl.Changelog,
-            SettingsControl.Disclaimer, SettingsControl.SimplifiedPrivacy)
+            SettingsControl.Changelog, SettingsControl.Disclaimer, SettingsControl.ProjectSource)
         interactive.forEach { assertEquals(SettingsControlInteraction.Navigation, it.interaction) }
         assertEquals(SettingsControlInteraction.Passive, SettingsControl.MessageCenter.interaction)
-        assertEquals(SettingsControlInteraction.Passive, SettingsControl.ProjectSource.interaction)
+        assertEquals(SettingsControlInteraction.Passive, SettingsControl.VersionInformation.interaction)
+        assertEquals("1.0.0", (settingsContentFor(SettingsUiState(), SettingsCategory.About) as SettingsPanelContent.Rows)
+            .rows.single { it.control == SettingsControl.VersionInformation }.value)
         assertFalse(SettingsControl.entries.any { it.title in setOf("检查更新", "版本与更新", "应用内更新") })
     }
 

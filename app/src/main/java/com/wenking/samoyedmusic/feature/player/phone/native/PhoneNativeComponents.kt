@@ -588,7 +588,9 @@ fun PhoneNativeProgressBar(
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp),
+                // Material Slider's 20dp thumb insets its visible track by 10dp each side.
+                // Compensate here so the track aligns with the timestamps below.
+                .padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             PhoneNativeSeekSlider(
@@ -604,7 +606,7 @@ fun PhoneNativeProgressBar(
                     .height(24.dp),
             )
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {

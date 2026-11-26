@@ -34,7 +34,7 @@ enum class SettingsControl(val title: String, val interaction: SettingsControlIn
     ClearCache("清除缓存", SettingsControlInteraction.Passive),
     DefaultMusicService("默认音乐服务", SettingsControlInteraction.Choice),
     ThemeStyle("主题风格", SettingsControlInteraction.Passive),
-    ShowProfileBackground("显示个人背景图", SettingsControlInteraction.Toggle),
+    ShowProfileBackground("显示个人背景图", SettingsControlInteraction.Passive),
     PlayerAppearance("播放器外观", SettingsControlInteraction.Choice),
     Language("语言", SettingsControlInteraction.Passive),
     AppNotificationStyle("使用 App 通知栏样式", SettingsControlInteraction.Passive),
@@ -52,9 +52,9 @@ enum class SettingsControl(val title: String, val interaction: SettingsControlIn
     PermissionExplanation("应用权限说明", SettingsControlInteraction.Navigation),
     PersonalInformationCollection("个人信息收集清单", SettingsControlInteraction.Navigation),
     ThirdPartySdkSharing("第三方共享及 SDK 清单", SettingsControlInteraction.Navigation),
-    VersionInformation("版本信息", SettingsControlInteraction.Navigation),
+    VersionInformation("版本信息", SettingsControlInteraction.Passive),
     Changelog("更新日志", SettingsControlInteraction.Navigation),
-    ProjectSource("项目源码（GitHub）", SettingsControlInteraction.Passive),
+    ProjectSource("项目源码（GitHub）", SettingsControlInteraction.Navigation),
     Disclaimer("免责声明", SettingsControlInteraction.Navigation),
     SimplifiedPrivacy("简版隐私说明", SettingsControlInteraction.Navigation),
 }
@@ -108,6 +108,7 @@ data class SettingsUiState(
     // device class, now including both Pad and Phone Apple implementations.
     val applePadRendererReady: Boolean = false,
     val audioEffectPreset: AudioEffectPreset = AudioEffectPreset.OFF,
+    val versionName: String = "1.0.0",
 )
 
 fun SettingsUiState.projectPlayerAppearance(
@@ -325,7 +326,7 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
             SettingsRowUiModel(SettingsControl.ThemeStyle, value = "浅色", supportingText = "当前运行时仅支持浅色主题"),
             SettingsRowUiModel(
                 SettingsControl.ShowProfileBackground,
-                toggleValue = state.showProfileBackground,
+                value = "暂未开放",
             ),
             SettingsRowUiModel(
                 SettingsControl.PlayerAppearance,
@@ -348,17 +349,12 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
         SettingsCategory.AccountAndPrivacy -> SettingsPanelContent.Rows(listOf(
             SettingsRowUiModel(SettingsControl.AccountBinding),
             unavailableRow(SettingsControl.MessageCenter),
-            SettingsRowUiModel(SettingsControl.PrivacySettings),
-            SettingsRowUiModel(SettingsControl.PermissionExplanation),
-            SettingsRowUiModel(SettingsControl.PersonalInformationCollection),
-            SettingsRowUiModel(SettingsControl.ThirdPartySdkSharing),
         ))
         SettingsCategory.About -> SettingsPanelContent.Rows(listOf(
-            SettingsRowUiModel(SettingsControl.VersionInformation),
+            SettingsRowUiModel(SettingsControl.VersionInformation, value = state.versionName),
             SettingsRowUiModel(SettingsControl.Changelog),
-            SettingsRowUiModel(SettingsControl.ProjectSource, value = projectSourcePresentation(null).value),
+            SettingsRowUiModel(SettingsControl.ProjectSource, value = "GitHub"),
             SettingsRowUiModel(SettingsControl.Disclaimer),
-            SettingsRowUiModel(SettingsControl.SimplifiedPrivacy),
         ))
     }
 

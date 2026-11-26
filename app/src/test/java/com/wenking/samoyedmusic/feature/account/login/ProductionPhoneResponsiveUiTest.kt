@@ -83,19 +83,16 @@ class ProductionPhoneResponsiveUiTest {
         compose.waitForIdle()
         compose.onNodeWithText("13800138000", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("123456", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("42 秒后可重发", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("42s", useUnmergedTree = true).assertIsDisplayed()
         val codeBounds = compose.onNodeWithText("123456", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
-        val countdownBounds = compose.onNodeWithText("42 秒后可重发", useUnmergedTree = true)
+        val countdownBounds = compose.onNodeWithText("42s", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         assertTrue("Code field should retain useful width", codeBounds.width > 75f)
-        if (contentWidth < 315f || fontScale >= 1.3f) {
-            assertTrue("Cooldown should be below code field on narrow/large-font layouts",
-                countdownBounds.top >= codeBounds.bottom)
-        } else {
-            assertTrue("Inline cooldown should not overlap code input",
-                countdownBounds.left >= codeBounds.right)
-        }
+        assertTrue("Countdown must always stay inline with the code field",
+            countdownBounds.left >= codeBounds.right)
+        assertTrue("Countdown must share the code row vertically",
+            kotlin.math.abs(countdownBounds.center.y - codeBounds.center.y) < 28f)
         compose.runOnIdle {
             val view = requireNotNull(findComposeView(compose.activity.window.decorView))
             val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)

@@ -349,14 +349,19 @@ fun SongInformationSurface(
 ) {
     val windowWidthPx = LocalWindowInfo.current.containerSize.width
     val compact = with(LocalDensity.current) { windowWidthPx.toDp() < 600.dp }
-    val content: @Composable () -> Unit = {
-        KcpGlassSurface(
-            level = GlassLevel.Level2,
-            shape = RoundedCornerShape(KcpRadii.lg),
-            modifier = if (compact) Modifier.fillMaxWidth() else Modifier.widthIn(min = 420.dp, max = 560.dp),
-        ) {
+    val bounds = rememberMilkyPopoverWindowBounds()
+    val fields: @Composable () -> Unit = {
             Column(
-                Modifier.fillMaxWidth().padding(KcpSpacing.xl),
+                Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (compact) Modifier
+                            .heightIn(max = (bounds.windowHeightDp * 0.78f).coerceAtLeast(200.dp))
+                            .verticalScroll(rememberScrollState())
+                            .navigationBarsPadding()
+                        else Modifier,
+                    )
+                    .padding(KcpSpacing.xl),
                 verticalArrangement = Arrangement.spacedBy(KcpSpacing.md),
             ) {
                 Text(
@@ -369,7 +374,7 @@ fun SongInformationSurface(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                         Text(
                             text = field.label,
-                            modifier = Modifier.width(112.dp),
+                            modifier = Modifier.width(if (compact) 92.dp else 112.dp),
                             style = MaterialTheme.typography.bodyMedium,
                             color = KcpTheme.colors.textSecondary,
                         )
@@ -386,12 +391,29 @@ fun SongInformationSurface(
                     TextButton(onClick = onDismiss) { Text("关闭") }
                 }
             }
+    }
+    val content: @Composable () -> Unit = {
+        if (compact) {
+            fields()
+        } else {
+            KcpGlassSurface(
+                level = GlassLevel.Level2,
+                shape = RoundedCornerShape(KcpRadii.lg),
+                modifier = Modifier.widthIn(min = 420.dp, max = 560.dp),
+            ) {
+                fields()
+            }
         }
     }
     if (compact) {
         ModalBottomSheet(
             onDismissRequest = onDismiss,
-            containerColor = KcpTheme.colors.glassStrong,
+            containerColor = MilkyPopoverDefaults.SheetContainerColor,
+            shape = RoundedCornerShape(
+                topStart = MilkyPopoverDefaults.BottomSheetTopCornerRadius,
+                topEnd = MilkyPopoverDefaults.BottomSheetTopCornerRadius,
+            ),
+            dragHandle = { MilkySheetDragHandle() },
         ) { content() }
     } else {
         Dialog(onDismissRequest = onDismiss, content = content)
