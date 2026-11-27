@@ -230,6 +230,7 @@ fun ProductionLoginScreen(
                     if (selected == LoginMode.Qr || owner.phoneLoginEnabled) owner.selectMode(selected)
                 },
                 modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(0.85f),
+                equalWidth = true,
             )
 
             Spacer(modifier = Modifier.height(20.dp))

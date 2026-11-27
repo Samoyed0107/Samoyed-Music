@@ -73,7 +73,7 @@ data class LoginUiState(
 }
 
 object LoginCopy {
-    const val qrMode = "扫码登录"
+    const val qrMode = "二维码登录"
     const val phoneMode = "手机号登录"
     const val brand = "Samoyed Music"
     const val qrTitle = "使用酷狗音乐 / 概念版扫码登录"

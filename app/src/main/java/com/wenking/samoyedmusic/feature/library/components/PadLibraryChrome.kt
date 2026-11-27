@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -114,6 +115,7 @@ internal fun <T> PadLibrarySegmentedControl(
     modifier: Modifier = Modifier,
     raisedMaterial: Boolean = true,
     darkSurface: Boolean = false,
+    equalWidth: Boolean = false,
 ) {
     val configuration = LocalConfiguration.current
     val isPhone = configuration.screenWidthDp.dp < 600.dp
@@ -121,6 +123,7 @@ internal fun <T> PadLibrarySegmentedControl(
     val controlHeight = if (isPhone) 36.dp else 44.dp
     val itemHeight = if (isPhone) 30.dp else 36.dp
     val horizontalPadding = when {
+        equalWidth -> if (isPhone) 4.dp else 12.dp
         !isPhone -> 24.dp
         items.size >= 3 && configuration.fontScale >= 1.4f -> 7.dp
         items.size >= 3 && compactPhone -> 10.dp
@@ -185,12 +188,16 @@ internal fun <T> PadLibrarySegmentedControl(
         },
         clipIndicatorToBounds = darkSurface || !raisedMaterial,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = if (equalWidth) Modifier.fillMaxWidth() else Modifier,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             items.forEach { item ->
                 val active = selected == item
                 val itemInteractionSource = interactionSources[item] ?: remember { MutableInteractionSource() }
                 Box(
                     Modifier
+                        .then(if (equalWidth) Modifier.weight(1f) else Modifier)
                         .selectionTarget(item)
                         .then(if (isPhone) Modifier.heightIn(min = itemHeight) else Modifier.height(itemHeight))
                         .clip(RoundedCornerShape(100.dp))
@@ -206,9 +213,10 @@ internal fun <T> PadLibrarySegmentedControl(
                     Text(
                         label(item),
                         fontSize = itemFontSize,
-                        fontWeight = if (isPhone && active) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = if (isPhone) 1 else Int.MAX_VALUE,
-                        softWrap = !isPhone,
+                        fontWeight = if (equalWidth) FontWeight.SemiBold else if (isPhone && active) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = if (equalWidth) 2 else if (isPhone) 1 else Int.MAX_VALUE,
+                        softWrap = equalWidth || !isPhone,
+                        textAlign = if (equalWidth) TextAlign.Center else null,
                         color = if (darkSurface) {
                             if (active) Color.White else Color.White.copy(alpha = 0.65f)
                         } else {
