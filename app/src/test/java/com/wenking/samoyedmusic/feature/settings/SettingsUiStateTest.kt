@@ -39,7 +39,7 @@ class SettingsUiStateTest {
             titles(state, SettingsCategory.LyricsAndSystem))
         assertEquals(listOf("账号和绑定设置", "消息中心"),
             titles(state, SettingsCategory.AccountAndPrivacy))
-        assertEquals(listOf("版本信息", "更新日志", "项目源码（GitHub）", "隐私政策", "免责声明"),
+        assertEquals(listOf("版本信息", "检查更新", "更新日志", "项目源码（GitHub）", "隐私政策", "免责声明"),
             titles(state, SettingsCategory.About))
     }
 
@@ -372,8 +372,8 @@ class SettingsUiStateTest {
         }
     }
 
-    @Test fun versionAndMessagesArePassiveWhileGithubOpensExternally() {
-        val interactive = setOf(SettingsControl.AccountBinding,
+    @Test fun versionAndMessagesArePassiveWhileGithubAndUpdateCheckAreInteractive() {
+        val interactive = setOf(SettingsControl.AccountBinding, SettingsControl.CheckForUpdates,
             SettingsControl.Changelog, SettingsControl.Disclaimer, SettingsControl.ProjectSource,
             SettingsControl.PrivacyPolicy)
         interactive.forEach { assertEquals(SettingsControlInteraction.Navigation, it.interaction) }
@@ -381,7 +381,7 @@ class SettingsUiStateTest {
         assertEquals(SettingsControlInteraction.Passive, SettingsControl.VersionInformation.interaction)
         assertEquals("1.0.0", (settingsContentFor(SettingsUiState(), SettingsCategory.About) as SettingsPanelContent.Rows)
             .rows.single { it.control == SettingsControl.VersionInformation }.value)
-        assertFalse(SettingsControl.entries.any { it.title in setOf("检查更新", "版本与更新", "应用内更新") })
+        assertFalse(SettingsControl.entries.any { it.title in setOf("版本与更新", "应用内更新") })
     }
 
     @Test fun passiveAndInteractiveRows_haveExplicitBehavior() {

@@ -118,6 +118,17 @@ Android 安装包通过 [GitHub Releases](https://github.com/Samoyed0107/Samoyed
 
 选择对应版本的 APK 下载并安装即可。
 
+### 版本更新清单维护
+
+应用启动后（12 小时自动检查节流）及「设置 → 关于 → 检查更新」会读取仓库中的 `update/version.json`，通过数字 `versionCode` 判断是否有新版本，并引导前往 [GitHub Releases](https://github.com/Samoyed0107/Samoyed-Music/releases) 下载。
+
+正式发布新版本时请按以下顺序维护：
+
+1. 修改实际 APK 的 `versionCode` 与 `versionName`。
+2. 构建正式签名 APK。
+3. 上传 APK 到对应的 GitHub Release。
+4. 确认 Release 可正常下载后，再更新仓库中的 `update/version.json`（建议填写 1–3 条简洁更新说明）。
+
 ## Build · 本地构建
 
 环境要求：

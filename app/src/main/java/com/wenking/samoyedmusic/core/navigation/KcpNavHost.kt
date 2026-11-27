@@ -435,6 +435,8 @@ fun KcpNavHost(
     onLoginRequested: (LoginRequest) -> Unit,
     onLoginCancelled: () -> Unit,
     onLogout: () -> Unit,
+    isCheckingForUpdates: Boolean = false,
+    onCheckForUpdates: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -1834,7 +1836,10 @@ fun KcpNavHost(
             }
             val audioEffectPreset by audioEffectPreference.preset.collectAsState()
             SettingsScreen(
-                state = projectedSettingsUiState.copy(audioEffectPreset = audioEffectPreset),
+                state = projectedSettingsUiState.copy(
+                    audioEffectPreset = audioEffectPreset,
+                    checkingForUpdates = isCheckingForUpdates,
+                ),
                 onAction = { action ->
                     val audioEffectEdit = action.audioEffectPresetEditOrNull()
                     val playbackQualityEdit = action.globalPlaybackQualityPreferenceEditOrNull()
@@ -1876,6 +1881,7 @@ fun KcpNavHost(
                     when (control) {
                         SettingsControl.AccountBinding -> navController.navigate(AppDestination.SettingsAccount.route)
                         SettingsControl.MessageCenter -> navController.navigate(AppDestination.MessageCenter.route)
+                        SettingsControl.CheckForUpdates -> onCheckForUpdates()
                         SettingsControl.ProjectSource, SettingsControl.PrivacyPolicy -> {
                             val destination = if (control == SettingsControl.PrivacyPolicy) {
                                 "https://github.com/Samoyed0107/Samoyed-Music/blob/main/PRIVACY.md"

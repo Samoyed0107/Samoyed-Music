@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,14 +34,19 @@ import kotlinx.coroutines.delay
  * it never owns navigation, login/session restoration or playback state.
  */
 @Composable
-fun SamoyedBrandSplash() {
+fun SamoyedBrandSplash(
+    onFinished: () -> Unit = {},
+) {
     var visible by remember { mutableStateOf(true) }
     val entrance = remember { Animatable(0f) }
+    val latestOnFinished by rememberUpdatedState(onFinished)
     LaunchedEffect(Unit) {
         // Frozen 380ms reveal + 240ms hold + 220ms exit; lifecycle replay is gated by MainActivity.
         entrance.animateTo(1f, animationSpec = tween(380, easing = FastOutSlowInEasing))
         delay(240L)
         visible = false
+        delay(220L)
+        latestOnFinished()
     }
     AnimatedVisibility(
         visible = visible,

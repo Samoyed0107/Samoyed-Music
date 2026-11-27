@@ -7,6 +7,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.wenking.samoyedmusic.core.design.KugouConceptTheme
 import com.wenking.samoyedmusic.diagnostics.FourIssuePadDiagnostics
@@ -14,6 +18,7 @@ import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRootViewModel
 import com.wenking.samoyedmusic.feature.download.ProductionDownloadRootViewModel
 import com.wenking.samoyedmusic.feature.search.SearchHistoryStateOwner
 import com.wenking.samoyedmusic.feature.splash.SamoyedBrandSplash
+import com.wenking.samoyedmusic.feature.update.AppUpdateRootViewModel
 import com.wenking.samoyedmusic.playback.PlaybackConnectionViewModel
 
 class MainActivity : ComponentActivity() {
@@ -23,6 +28,7 @@ class MainActivity : ComponentActivity() {
     }
     private val productionAuthRootViewModel: ProductionAuthRootViewModel by viewModels()
     private val productionDownloadRootViewModel: ProductionDownloadRootViewModel by viewModels()
+    private val appUpdateRootViewModel: AppUpdateRootViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,6 +38,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             KugouConceptTheme {
+                var splashFinished by rememberSaveable { mutableStateOf(!showBrandSplash) }
+                val effectiveSplashFinished = !showBrandSplash || splashFinished
                 Box(modifier = Modifier.fillMaxSize()) {
                     SamoyedMusicApp(
                         playerController = playbackConnectionViewModel.playerController,
@@ -39,8 +47,12 @@ class MainActivity : ComponentActivity() {
                         searchHistoryStateOwner = searchHistoryStateOwner,
                         authRootViewModel = productionAuthRootViewModel,
                         downloadRootViewModel = productionDownloadRootViewModel,
+                        appUpdateController = appUpdateRootViewModel,
+                        isSplashFinished = effectiveSplashFinished,
                     )
-                    if (showBrandSplash) SamoyedBrandSplash()
+                    if (showBrandSplash && !splashFinished) {
+                        SamoyedBrandSplash(onFinished = { splashFinished = true })
+                    }
                 }
             }
         }

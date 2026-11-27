@@ -90,7 +90,7 @@ fun settingsDocument(id: SettingsDocumentId, versionName: String): SettingsDocum
     SettingsDocumentId.Version -> SettingsDocument(id.title, listOf(
         "Samoyed Music",
         "当前版本：$versionName",
-        "本页只展示构建版本信息，不提供检查更新或应用内更新。",
+        "可在“关于 → 检查更新”中检查新版本，发现新版本后将前往 GitHub Releases 下载，不提供应用内下载或自动安装。",
     ))
     SettingsDocumentId.Changelog -> SettingsDocument(id.title, listOf(
         "v$versionName · 首次发布",

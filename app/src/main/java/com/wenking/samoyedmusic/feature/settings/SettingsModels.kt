@@ -53,6 +53,7 @@ enum class SettingsControl(val title: String, val interaction: SettingsControlIn
     PersonalInformationCollection("个人信息收集清单", SettingsControlInteraction.Navigation),
     ThirdPartySdkSharing("第三方共享及 SDK 清单", SettingsControlInteraction.Navigation),
     VersionInformation("版本信息", SettingsControlInteraction.Passive),
+    CheckForUpdates("检查更新", SettingsControlInteraction.Navigation),
     Changelog("更新日志", SettingsControlInteraction.Navigation),
     ProjectSource("项目源码（GitHub）", SettingsControlInteraction.Navigation),
     PrivacyPolicy("隐私政策", SettingsControlInteraction.Navigation),
@@ -110,6 +111,7 @@ data class SettingsUiState(
     val applePadRendererReady: Boolean = false,
     val audioEffectPreset: AudioEffectPreset = AudioEffectPreset.OFF,
     val versionName: String = "1.0.0",
+    val checkingForUpdates: Boolean = false,
 )
 
 fun SettingsUiState.projectPlayerAppearance(
@@ -353,6 +355,10 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
         ))
         SettingsCategory.About -> SettingsPanelContent.Rows(listOf(
             SettingsRowUiModel(SettingsControl.VersionInformation, value = state.versionName),
+            SettingsRowUiModel(
+                SettingsControl.CheckForUpdates,
+                value = if (state.checkingForUpdates) "检查中…" else null,
+            ),
             SettingsRowUiModel(SettingsControl.Changelog),
             SettingsRowUiModel(SettingsControl.ProjectSource, value = "GitHub"),
             SettingsRowUiModel(SettingsControl.PrivacyPolicy),

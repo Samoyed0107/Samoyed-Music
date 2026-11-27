@@ -200,6 +200,11 @@ import com.wenking.samoyedmusic.feature.library.MyCapability
 import com.wenking.samoyedmusic.feature.library.MyCapabilityAccess
 import com.wenking.samoyedmusic.feature.library.canRetryMyValidation
 import com.wenking.samoyedmusic.feature.library.resolveMyCapability
+import com.wenking.samoyedmusic.feature.update.AppUpdateContract
+import com.wenking.samoyedmusic.feature.update.AppUpdateController
+import com.wenking.samoyedmusic.feature.update.AppUpdateDialog
+import com.wenking.samoyedmusic.feature.update.AppUpdateUiState
+import com.wenking.samoyedmusic.feature.update.openAppUpdateReleasesPage
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueDiagnosticSource
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
@@ -546,11 +551,38 @@ fun SamoyedMusicApp(
     onPlayerMoreRequested: () -> Unit = {},
     onDiscoverHeroTargetRequested: (DiscoverTarget) -> Unit = {},
     onLoginSuccess: () -> Unit = {},
+    appUpdateController: AppUpdateController? = null,
+    isSplashFinished: Boolean = true,
+    onOpenAppUpdateReleases: ((String) -> Boolean)? = null,
 ) {
     val context = LocalContext.current
     val uiScope = rememberCoroutineScope()
     val playbackSelectionGate = remember { PlaybackSelectionGate() }
     val snackbarHostState = remember { SnackbarHostState() }
+    val appUpdateUiState = if (appUpdateController != null) {
+        appUpdateController.uiState.collectAsState().value
+    } else {
+        AppUpdateUiState()
+    }
+    LaunchedEffect(isSplashFinished, appUpdateController) {
+        if (isSplashFinished) {
+            appUpdateController?.triggerAutoCheckIfNeeded()
+        }
+    }
+    LaunchedEffect(appUpdateController) {
+        val controller = appUpdateController ?: return@LaunchedEffect
+        var lastShownFeedbackId = 0L
+        controller.uiState.collect { state ->
+            val feedback = state.manualFeedback ?: return@collect
+            if (feedback.id != lastShownFeedbackId) {
+                lastShownFeedbackId = feedback.id
+                controller.consumeManualFeedback(feedback.id)
+                uiScope.launch {
+                    snackbarHostState.showSnackbar(feedback.message)
+                }
+            }
+        }
+    }
     val navController = rememberNavController()
     val topLevelPagerState = rememberPagerState(pageCount = { AppDestination.topLevelDestinations.size })
     val accountSessionController = rememberSaveable(saver = AccountSessionControllerSaver) {
@@ -1974,6 +2006,8 @@ fun SamoyedMusicApp(
                         accountSessionController.cancelLogin()
                         authRootViewModel.logout(selectedBackend)
                     },
+                    isCheckingForUpdates = appUpdateUiState.isManualCheckInProgress,
+                    onCheckForUpdates = { appUpdateController?.checkManually() },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(contentPadding)
@@ -2387,6 +2421,38 @@ fun SamoyedMusicApp(
                         ) {
                             // A cancel does not create or add. Re-run the read-only song preflight.
                             openAccountPlaylistAdd(addOrigin.request)
+                        }
+                    },
+                )
+            }
+
+            val hasBlockingModalOrAuth = isLoginRoute(currentRoute) ||
+                inVideoRoute ||
+                playerSidePane != PlayerSidePane.None ||
+                activeSongActionRequest != null ||
+                activePlayerMoreRequest != null ||
+                activeSongInformation != null ||
+                activeQualityInformation != null ||
+                pendingSongConfirmation != null ||
+                pendingLiteDownloadSong != null ||
+                pendingStandardDownloadSong != null ||
+                pendingProviderNativeDownloads != null ||
+                accountPlaylistAddRequest != null ||
+                newPlaylistContext != null
+
+            val pendingAppUpdate = appUpdateUiState.availableUpdateDialog
+            if (isSplashFinished && !hasBlockingModalOrAuth && pendingAppUpdate != null) {
+                AppUpdateDialog(
+                    remoteVersion = pendingAppUpdate,
+                    onDismiss = { appUpdateController?.dismissUpdateDialog() },
+                    onDownload = {
+                        appUpdateController?.onDownloadActionTriggered()
+                        val opened = onOpenAppUpdateReleases?.invoke(AppUpdateContract.RELEASES_URL)
+                            ?: openAppUpdateReleasesPage(context, AppUpdateContract.RELEASES_URL)
+                        if (!opened) {
+                            uiScope.launch {
+                                snackbarHostState.showSnackbar("无法打开浏览器，请前往 GitHub Releases 下载")
+                            }
                         }
                     },
                 )
