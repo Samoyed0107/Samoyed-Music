@@ -793,21 +793,21 @@ internal class ServicePlaybackCoordinator(
             if (wasStopped) publishSnapshot()
             return
         }
-        if (retryCurrentRemoteMedia(manual = true)) return
+        val cloudRoute = currentOccurrenceId?.let(::cloudSourceContextFor) != null
+        if (!cloudRoute && retryCurrentRemoteMedia(manual = true)) return
 
         val remoteOwner = remoteSourceStateMachine
         val remoteId = currentOccurrenceId
         val cloudOwner = cloudSourceStateMachine
         val cloudId = currentOccurrenceId
-        val standaloneCloud = cloudId != null &&
-            queueEntries.firstOrNull { it.occurrenceId == cloudId }?.requiresPrivateMusicCloudResolution() == true
         val cloudState = cloudId?.let { cloudOwner?.stateFor(it) }
-        if (standaloneCloud) {
+        if (cloudRoute) {
             CloudABTrace.emit("COORDINATOR_PLAY_REQUEST", cloudId,
                 state = cloudState?.javaClass?.simpleName,
                 playWhenReady = engine.playWhenReady, positionMs = engine.positionMs)
         }
         val continuingCloudRecovery = cloudId != null && cloudRecoveryIntentMatches(cloudId)
+        if (continuingCloudRecovery) cloudRecoveryIntent = cloudRecoveryIntent?.copy(playWhenReady = true)
         val manualCloudRetry = cloudId != null &&
             cloudState is CloudPlaybackSourceState.Failed &&
             (cloudState.failure == CloudPlaybackSourceFailure.MediaSourceFailed || continuingCloudRecovery)
@@ -821,8 +821,8 @@ internal class ServicePlaybackCoordinator(
             CloudABTrace.emit("COORDINATOR_MANUAL_RECOVERY", cloudId,
                 state = if (cloudPrepared) "fresh_prepared" else "prepare_failed")
         }
-        val catalogStarted = remoteOwner?.onPlayRequested() == true
-        val cloudStarted = if (!standaloneCloud || (manualCloudRetry && !cloudPrepared)) {
+        val catalogStarted = !cloudRoute && remoteOwner?.onPlayRequested() == true
+        val cloudStarted = if (!cloudRoute || (manualCloudRetry && !cloudPrepared)) {
             false
         } else {
             cloudOwner?.onPlayRequested() == true
@@ -834,6 +834,8 @@ internal class ServicePlaybackCoordinator(
 
     fun onPauseRequested() {
         pendingFreshSourceRecovery?.playWhenReady = false
+        pendingCloudSourceRecovery = pendingCloudSourceRecovery?.copy(playWhenReady = false)
+        cloudRecoveryIntent = cloudRecoveryIntent?.copy(playWhenReady = false)
     }
 
     fun onStopRequested() {
@@ -865,10 +867,11 @@ internal class ServicePlaybackCoordinator(
     }
 
     fun shouldDeferNativePrepare(): Boolean {
+        val id = currentOccurrenceId
+        if (id != null && (isCloudRecoveryRetryCandidate(id) || cloudRecoveryIntentMatches(id))) return true
         val entry = currentOrdinaryRemoteEntry() ?: return false
-        val id = entry.occurrenceId
-        val sourceState = remoteSourceStateMachine?.stateFor(id)
-        return isCurrentRemoteEngineError(id) ||
+        val sourceState = remoteSourceStateMachine?.stateFor(entry.occurrenceId)
+        return isCurrentRemoteEngineError(entry.occurrenceId) ||
             sourceState is RemotePlaybackSourceState.Failed ||
             freshRemoteRecoveryOccurrenceId() != null ||
             (engine.phase == PlaybackPhase.Idle && sourceState is RemotePlaybackSourceState.Resolved)
@@ -892,6 +895,7 @@ internal class ServicePlaybackCoordinator(
     private fun currentOrdinaryRemoteEntry(): PlaybackQueueEntry? {
         val id = currentOccurrenceId ?: return null
         if (engine.currentMediaId != id.value ||
+            cloudSourceStateMachine?.hasEphemeralAlternate(id) == true ||
             remoteCloudFallbackOrchestrator?.isFallbackAttemptActive(id) == true ||
             remoteCloudFallbackOrchestrator?.isCloudPhysicalSource(id) == true
         ) return null
@@ -904,11 +908,13 @@ internal class ServicePlaybackCoordinator(
     }
 
     private fun sampleRemotePlaybackPosition() {
-        val entry = currentOrdinaryRemoteEntry() ?: return
+        val entry = currentCheckpointEntry() ?: return
         val id = entry.occurrenceId
-        if (engine.phase != PlaybackPhase.Ready) return
+        if (engine.phase != PlaybackPhase.Ready || engine.error != null) return
         if (pendingFreshSourceRecovery?.occurrenceId == id) return
-        if (remoteSourceStateMachine?.stateFor(id) !is RemotePlaybackSourceState.Resolved) return
+        if (cloudSourceContextFor(id) != null) {
+            if (cloudRecoveryIntentMatches(id) || cloudSourceStateMachine?.stateFor(id) !is CloudPlaybackSourceState.Resolved) return
+        } else if (remoteSourceStateMachine?.stateFor(id) !is RemotePlaybackSourceState.Resolved) return
         val positionMs = engine.positionMs
         if (positionMs < 0L) return
         val durationMs = engine.durationMs.takeUnless { it.isUnknownMediaDuration() }
@@ -923,10 +929,17 @@ internal class ServicePlaybackCoordinator(
 
     private fun recordRemoteSeek(mediaId: String, positionMs: Long) {
         if (coordinatorMutationInProgress || positionMs < 0L) return
-        val id = currentOrdinaryRemoteEntry()?.occurrenceId?.takeIf { it.value == mediaId } ?: return
+        val id = currentCheckpointEntry()?.occurrenceId?.takeIf { it.value == mediaId } ?: return
         val target = positionMs.clampToKnownDuration(engine.durationMs)
         remotePlaybackPosition = RemotePlaybackPosition(id, target)
         remoteMediaInterruption?.takeIf { it.occurrenceId == id }?.positionMs = target
+    }
+
+    private fun currentCheckpointEntry(): PlaybackQueueEntry? {
+        val id = currentOccurrenceId ?: return null
+        if (engine.currentMediaId != id.value) return null
+        return if (cloudSourceContextFor(id) != null) queueEntries.getOrNull(currentQueueIndex())
+        else currentOrdinaryRemoteEntry()
     }
 
     private fun remoteCheckpoint(id: PlaybackQueueEntryId): Long =
@@ -1035,9 +1048,7 @@ internal class ServicePlaybackCoordinator(
     }
 
     private fun isCloudRecoveryRetryCandidate(occurrenceId: PlaybackQueueEntryId): Boolean {
-        if (queueEntries.firstOrNull { it.occurrenceId == occurrenceId }?.requiresPrivateMusicCloudResolution() != true) {
-            return false
-        }
+        if (cloudSourceContextFor(occurrenceId) == null) return false
         val failed = cloudSourceStateMachine?.stateFor(occurrenceId) as? CloudPlaybackSourceState.Failed ?: return false
         return failed.failure == CloudPlaybackSourceFailure.MediaSourceFailed || cloudRecoveryIntentMatches(occurrenceId)
     }
@@ -1055,8 +1066,9 @@ internal class ServicePlaybackCoordinator(
     private fun cloudSourceContextFor(
         occurrenceId: PlaybackQueueEntryId,
     ): PlaybackSourceContext.PrivateMusicCloudResolution? =
-        queueEntries.firstOrNull { it.occurrenceId == occurrenceId }
-            ?.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution
+        (queueEntries.firstOrNull { it.occurrenceId == occurrenceId }
+            ?.sourceContext as? PlaybackSourceContext.PrivateMusicCloudResolution)
+            ?: cloudSourceStateMachine?.sourceContextFor(occurrenceId)
 
     private fun cloudRecoveryIntentMatches(occurrenceId: PlaybackQueueEntryId): Boolean {
         val intent = cloudRecoveryIntent ?: return false
@@ -1076,7 +1088,7 @@ internal class ServicePlaybackCoordinator(
         val registry = remoteMaterializationRegistry ?: return false
         val index = queueEntries.indexOfFirst { it.occurrenceId == occurrenceId }
         val entry = queueEntries.getOrNull(index)
-            ?.takeIf { it.requiresPrivateMusicCloudResolution() }
+            ?.takeIf { cloudSourceContextFor(it.occurrenceId) != null }
             ?: return false
         val currentAttempt = owner.attemptIdFor(occurrenceId) ?: return false
         if (currentAttempt == Long.MAX_VALUE) {
@@ -1477,8 +1489,8 @@ internal class ServicePlaybackCoordinator(
         if (remoteMediaInterruption?.occurrenceId != currentOccurrenceId) remoteMediaInterruption = null
         RankPlaybackDiagnosticRegistry.retainOccurrences(queueEntries.mapTo(mutableSetOf()) { it.occurrenceId.value })
         val playWhenReady = engine.playWhenReady
-        // Manual recovery can start while the engine is idle. Clear it only after playback intent drops.
-        if (lastObservedPlayWhenReady && !playWhenReady) clearCloudRecoveryIntent()
+        // Keep the target and fresh source delivery when Pause arrives during recovery.
+        if (lastObservedPlayWhenReady && !playWhenReady) onPauseRequested()
         lastObservedPlayWhenReady = playWhenReady
         cloudSourceStateMachine?.onPlaybackIntentChanged(playWhenReady)
         cloudSourceStateMachine?.reconcile(queueEntries, currentOccurrenceId)
@@ -1797,6 +1809,7 @@ internal class ServicePlaybackCoordinator(
         coordinatorMutationInProgress = true
         try {
             stableError = null
+            engine.seekToItem(currentQueueIndex(), remoteCheckpoint(id), pending.playWhenReady)
             engine.prepare(pending.playWhenReady)
             CloudABTrace.emit("COORDINATOR_REPREPARE", id, attempt = attempt,
                 generation = generation, playWhenReady = pending.playWhenReady)

@@ -74,6 +74,8 @@ internal class CloudPlaybackSourceStateMachine(
     fun attemptIdFor(id: PlaybackQueueEntryId): Long? = attemptId.takeIf { id == current }
     fun generationFor(id: PlaybackQueueEntryId): Long? = generations[id]
     fun hasEphemeralAlternate(id: PlaybackQueueEntryId): Boolean = ephemeralAlternate?.first == id
+    fun sourceContextFor(id: PlaybackQueueEntryId): PlaybackSourceContext.PrivateMusicCloudResolution? =
+        selectedSource().takeIf { id == current }
 
     fun bindEphemeralAlternate(
         id: PlaybackQueueEntryId,
