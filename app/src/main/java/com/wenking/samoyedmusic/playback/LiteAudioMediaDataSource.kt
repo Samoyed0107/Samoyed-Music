@@ -9,6 +9,7 @@ import com.wenking.samoyedmusic.core.remote.RemotePlaybackSourceGuard
 import com.wenking.samoyedmusic.diagnostics.LiteAudioPlaybackDiagnostics
 import com.wenking.samoyedmusic.diagnostics.PlaybackDiagnosticAttempt
 import java.io.EOFException
+import com.wenking.samoyedmusic.core.transfer.SafeMediaRedirectSupport
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
@@ -69,20 +70,39 @@ internal class LiteAudioMediaDataSource(
             trace(LiteAudioPlaybackDiagnostics.Stage.DATASPEC_HEADER_REJECTED)
             throw IOException("Lite source transport policy rejected")
         }
-        val builder = Request.Builder().url(guard.exactUri).get()
         if (dataSpec.position < 0 || dataSpec.length < C.LENGTH_UNSET.toLong() ||
             (dataSpec.length != C.LENGTH_UNSET.toLong() && dataSpec.position > Long.MAX_VALUE - dataSpec.length)) {
             trace(LiteAudioPlaybackDiagnostics.Stage.DATASPEC_RANGE_INVALID)
             throw IOException("Invalid Lite byte range")
         }
-        if (dataSpec.position > 0 || dataSpec.length != C.LENGTH_UNSET.toLong()) {
+        val rangeHeader = if (dataSpec.position > 0 || dataSpec.length != C.LENGTH_UNSET.toLong()) {
             val end = if (dataSpec.length == C.LENGTH_UNSET.toLong()) "" else (dataSpec.position + dataSpec.length - 1).toString()
-            builder.header("Range", "bytes=${dataSpec.position}-$end")
-        }
-        val call = client.newCall(builder.build())
-        activeCall = call
+            "bytes=${dataSpec.position}-$end"
+        } else null
         val reply = try {
-            call.execute()
+            SafeMediaRedirectSupport.executeWithSafeRedirects(
+                client = client,
+                initialUrl = guard.exactUri,
+                buildRequest = { targetUrl ->
+                    Request.Builder().url(targetUrl).get()
+                        .apply { if (rangeHeader != null) header("Range", rangeHeader) }
+                        .build()
+                },
+                registerCall = { call -> activeCall = call },
+                isSafeRedirect = { targetUri, _ ->
+                    SafeMediaRedirectSupport.isApprovedKugouMediaRedirectUri(
+                        targetUri,
+                        APPROVED_CLEARTEXT_AUDIO_HOSTS,
+                    )
+                },
+                onRedirectRejection = { code ->
+                    traceHttp(code)
+                    throw RemoteMediaHttpException(code)
+                },
+            ).response
+        } catch (e: RemoteMediaHttpException) {
+            close()
+            throw e
         } catch (e: IOException) {
             trace(classifyNetwork(e))
             reportEligiblePreResponseTermination(e)
@@ -318,6 +338,14 @@ internal class LiteAudioMediaDataSource(
 
     private companion object {
         val RANGE_PATTERN = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+|\\*)")
+        val APPROVED_CLEARTEXT_AUDIO_HOSTS = setOf(
+            "fsandroid.kugou.com",
+            "fsandroid.tx.kugou.com",
+            "fsmobile.kugou.com",
+            "fsmobile.tx.kugou.com",
+            "fs.youthandroid.kugou.com",
+            "fs.youthandroid2.kugou.com",
+        )
         val CLIENT = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
             .retryOnConnectionFailure(false).cookieJar(CookieJar.NO_COOKIES).proxy(Proxy.NO_PROXY)
             .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)

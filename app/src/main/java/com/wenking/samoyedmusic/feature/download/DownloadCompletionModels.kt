@@ -109,7 +109,7 @@ data class ManagedDownloadAttempt(
         require(expectedFileSize == null || expectedFileSize >= 0L) { "Expected file size must be non-negative." }
         require(updatedAtEpochMillis >= 0L) { "updatedAtEpochMillis must be non-negative." }
         require(providerRenditionHash == null || providerRenditionHash.isNotBlank())
-        require(extension == null || extension.isNotBlank())
+        require(extension == null || extension.isNotBlank() || containerFamily == DownloadContainerFamily.Unknown)
         require(accountNamespace == null || accountNamespace.matches(Regex("[0-9a-f]{64}")))
         require(accountNamespace == null || requestIdentity.backendProvenance ==
             com.wenking.samoyedmusic.core.remote.KugouBackendProvenance.Known(

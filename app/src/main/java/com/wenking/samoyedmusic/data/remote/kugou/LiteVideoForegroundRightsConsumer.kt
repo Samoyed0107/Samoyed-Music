@@ -28,11 +28,13 @@ internal object LiteVideoOriginalForegroundRightsConsumer {
 
         // Original: mvfee.c.b(e) -> f0.b0(e) -> a0(e) || P(e).
         // a0(e) = (e.N() & 1) > 0; P(e) = (e.N() & 6) > 0.
+        val privilege = evidence.privilege
+            ?: return LiteVideoOriginalForegroundEvaluation(LiteVideoOriginalForegroundOutcome.UNRESOLVED)
         val continuePlayback = (status and 1) != 0 || (status and 6) != 0
         if (continuePlayback) {
             // Original c.c(e) -> f0.I0(e). This is passed to callback.a(isFree);
             // it is not the playback gate itself.
-            val isFree = status <= 1 && evidence.privilege == 0
+            val isFree = status <= 1 && privilege == 0
             return LiteVideoOriginalForegroundEvaluation(
                 outcome = LiteVideoOriginalForegroundOutcome.ALLOWED,
                 isFree = isFree,
@@ -42,7 +44,6 @@ internal object LiteVideoOriginalForegroundRightsConsumer {
         // On the flat Privilege row accepted by this parser, e.i() falls back to e.H()
         // (the row privilege). Original c.a(e) = !f0.m0(e.i()), and d(...) selects
         // the no-copyright callback only when c.a(e) is false.
-        val privilege = evidence.privilege
         val noCopyright = privilege > 0 &&
             ((privilege and 4) == 4 || (privilege and 64) == 64 || (privilege and 1024) == 1024)
         return LiteVideoOriginalForegroundEvaluation(

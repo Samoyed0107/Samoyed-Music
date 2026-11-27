@@ -51,7 +51,7 @@ data class DownloadPartialDescriptor(
 ) {
     init {
         require(providerRenditionHash.isNotBlank())
-        require(extension.isNotBlank())
+        require(extension.isNotBlank() || containerFamily == DownloadContainerFamily.Unknown)
         require(bytesStored >= 0L)
     }
 

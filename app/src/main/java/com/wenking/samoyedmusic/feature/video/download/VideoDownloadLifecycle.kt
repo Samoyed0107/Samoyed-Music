@@ -450,22 +450,28 @@ class VideoDownloadLifecycleCoordinator(
             }
         }
         val terminalPartial = result.state.partial
-        if (terminalPartial != null && !validTransferProgress(current, partialFile, result.state)) {
+        val lateAuthoritativeTotal = result is VideoDownloadTransferResult.BytesComplete &&
+            current.identity.expectedTotalBytes == null &&
+            result.state.expectedBytes != null &&
+            result.state.expectedBytes > 0L &&
+            result.state.identity == current.identity.copy(expectedTotalBytes = result.state.expectedBytes)
+        if (terminalPartial != null && !lateAuthoritativeTotal && !validTransferProgress(current, partialFile, result.state)) {
             return VideoDownloadTransferAttemptResult.Superseded
         }
         when (result) {
             is VideoDownloadTransferResult.BytesComplete -> {
                 val state = result.state
                 val expected = current.identity.expectedTotalBytes
+                    ?: state.expectedBytes?.takeIf { lateAuthoritativeTotal && it > 0L }
                 val checkpoint = state.partial
                 val actual = runCatching { partialStore.length(partialFile) }.getOrNull()
                 val valid = expected != null &&
                     expected > 0L &&
-                    state.identity == current.identity &&
+                    (state.identity == current.identity || lateAuthoritativeTotal) &&
                     state.expectedBytes == expected &&
                     state.bytesTransferred == expected &&
                     checkpoint != null &&
-                    checkpoint.identity == current.identity &&
+                    checkpoint.identity == state.identity &&
                     checkpoint.expectedTotalBytes == expected &&
                     checkpoint.bytesStored == expected &&
                     actual == expected
@@ -479,7 +485,7 @@ class VideoDownloadLifecycleCoordinator(
                     )
                     val next = current.copy(
                         phase = VideoDownloadAttemptPhase.FailedTransfer,
-                        partial = checkpoint,
+                        partial = if (lateAuthoritativeTotal) current.partial else checkpoint,
                         updatedAtEpochMillis = nowEpochMillis,
                         failureDetail = "BytesComplete did not match durable/physical Video completion evidence.",
                     )
@@ -488,14 +494,58 @@ class VideoDownloadLifecycleCoordinator(
                     }
                     return VideoDownloadTransferAttemptResult.Transfer(failed)
                 }
-                val next = current.copy(
-                    phase = VideoDownloadAttemptPhase.TransferBytesComplete,
-                    partial = checkpoint,
-                    updatedAtEpochMillis = nowEpochMillis,
-                    failureDetail = null,
-                )
-                if (!repository.replaceAttemptIfCurrent(current, next)) {
-                    return VideoDownloadTransferAttemptResult.Superseded
+                if (lateAuthoritativeTotal) {
+                    val targetIdentity = state.identity
+                    val newPartial = storageLayout.partialFile(targetIdentity.managedVideoDownloadId)
+                    var copiedToNewPartial = false
+                    if (newPartial.absolutePath != partialFile.absolutePath) {
+                        if (!partialStore.copy(partialFile, newPartial)) {
+                            val next = current.copy(
+                                phase = VideoDownloadAttemptPhase.FailedTransfer,
+                                updatedAtEpochMillis = nowEpochMillis,
+                                failureDetail = "Unable to rekey verified Video partial with Content-Length total.",
+                            )
+                            repository.replaceAttemptIfCurrent(current, next)
+                            return VideoDownloadTransferAttemptResult.Superseded
+                        }
+                        copiedToNewPartial = true
+                    }
+                    val migrated = current.copy(
+                        managedVideoDownloadId = targetIdentity.managedVideoDownloadId,
+                        identity = targetIdentity,
+                        partialPath = newPartial.absolutePath,
+                        phase = VideoDownloadAttemptPhase.TransferBytesComplete,
+                        partial = checkpoint,
+                        updatedAtEpochMillis = nowEpochMillis,
+                        failureDetail = null,
+                    )
+                    val replaced = try {
+                        repository.replaceAttemptIfCurrent(current, migrated)
+                    } catch (failure: Throwable) {
+                        if (copiedToNewPartial) {
+                            cleanupPreparedRekeyPartial(current.operationId, partialFile, newPartial, checkpoint!!)
+                        }
+                        throw failure
+                    }
+                    if (!replaced) {
+                        if (copiedToNewPartial) {
+                            cleanupPreparedRekeyPartial(current.operationId, partialFile, newPartial, checkpoint!!)
+                        }
+                        return VideoDownloadTransferAttemptResult.Superseded
+                    }
+                    if (newPartial.absolutePath != partialFile.absolutePath) {
+                        partialStore.delete(partialFile)
+                    }
+                } else {
+                    val next = current.copy(
+                        phase = VideoDownloadAttemptPhase.TransferBytesComplete,
+                        partial = checkpoint,
+                        updatedAtEpochMillis = nowEpochMillis,
+                        failureDetail = null,
+                    )
+                    if (!repository.replaceAttemptIfCurrent(current, next)) {
+                        return VideoDownloadTransferAttemptResult.Superseded
+                    }
                 }
             }
             is VideoDownloadTransferResult.AwaitingValidation -> {
@@ -626,13 +676,17 @@ class VideoDownloadLifecycleCoordinator(
         ))
     }
 
-    /** Only the user-command path may authorize retrying a terminal Lite transfer. */
+    /** Only the user-command path may authorize retrying a terminal failed Video download. */
     fun prepareExplicitLiteRetry(managedVideoDownloadId: String, nowEpochMillis: Long): VideoDownloadAttempt? {
         val current = repository.getAttempt(managedVideoDownloadId) ?: return null
-        val explicitLiteRetry = current.identity.rendition.backend == KugouBackend.LITE &&
-            current.phase in setOf(VideoDownloadAttemptPhase.FailedSource, VideoDownloadAttemptPhase.FailedTransfer) &&
-            current.ownedMediaStoreAsset == null && current.publicationIntent == null
-        if (!explicitLiteRetry) return current
+        val explicitRetry = when (current.phase) {
+            VideoDownloadAttemptPhase.FailedSource,
+            VideoDownloadAttemptPhase.FailedTransfer ->
+                current.ownedMediaStoreAsset == null && current.publicationIntent == null
+            VideoDownloadAttemptPhase.FailedPublish -> true
+            else -> false
+        }
+        if (!explicitRetry) return current
         // Paused is a durable, single-consumption resume authorization. Host redelivery of an
         // already consumed Resume sees Ready/Failed and can never mint another retry budget.
         return transitionIfCurrent(current, current.copy(

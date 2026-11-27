@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.data.remote.kugou
 import android.content.Context
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import okhttp3.OkHttpClient
@@ -143,6 +144,22 @@ internal class LiteVideoRealDispatcher(
         executor.execute {
             try {
                 dispatchBlocking(request, complete)
+            } catch (failure: DispatcherFailureException) {
+                complete(
+                    LiteVideoMvReply(
+                        exchangeId = request.exchangeId,
+                        body = "",
+                        failure = failure.error,
+                    ),
+                )
+            } catch (_: SocketTimeoutException) {
+                complete(
+                    LiteVideoMvReply(
+                        exchangeId = request.exchangeId,
+                        body = "",
+                        failure = RemoteDataError.Timeout,
+                    ),
+                )
             } catch (_: Exception) {
                 complete(
                     LiteVideoMvReply(
@@ -160,7 +177,7 @@ internal class LiteVideoRealDispatcher(
         complete: (LiteVideoMvReply) -> Unit,
     ) {
         val authority = authorityProvider.current()
-            ?: throw IOException("Current Lite VIDEO-1 authority is unavailable")
+            ?: throw DispatcherFailureException(RemoteDataError.AuthRequired)
         require(authority.matches(request.selection)) {
             "Current Lite VIDEO-1 authority does not match the selected operation"
         }
@@ -208,11 +225,30 @@ internal class LiteVideoRealDispatcher(
 
         val response = http.execute(prepared.request)
         if (response.statusCode !in 200..299) {
-            throw IOException("Lite VIDEO-1 Provider HTTP status " + response.statusCode)
+            val mapped = when (response.statusCode) {
+                401 -> RemoteDataError.AuthRequired
+                403 -> RemoteDataError.AccessDenied
+                404 -> RemoteDataError.NotFound
+                429 -> RemoteDataError.RateLimited
+                599 -> if (response.body.contains("Timeout", ignoreCase = true)) {
+                    RemoteDataError.Timeout
+                } else {
+                    RemoteDataError.Network
+                }
+                else -> RemoteDataError.ProviderFailure(response.statusCode, null)
+            }
+            throw DispatcherFailureException(mapped)
         }
 
         val after = authorityProvider.current()
         if (after != authority || !after.matches(request.selection)) {
+            complete(
+                LiteVideoMvReply(
+                    exchangeId = request.exchangeId,
+                    body = "",
+                    failure = RemoteDataError.AuthRequired,
+                ),
+            )
             return
         }
         complete(
@@ -229,4 +265,6 @@ internal class LiteVideoRealDispatcher(
             ),
         )
     }
+
+    private class DispatcherFailureException(val error: RemoteDataError) : RuntimeException()
 }

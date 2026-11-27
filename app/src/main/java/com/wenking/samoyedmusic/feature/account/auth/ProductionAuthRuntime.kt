@@ -653,6 +653,7 @@ class ProductionAuthRuntimes private constructor(
                         credential.accountIdentity.provider == AccountProvider.KUGOU &&
                         use in setOf(
                             AuthDeviceRegistrationUse.SmsLogin,
+                            AuthDeviceRegistrationUse.QrAuthorization,
                             AuthDeviceRegistrationUse.RestoreValidation,
                         )
                 },

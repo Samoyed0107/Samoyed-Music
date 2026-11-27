@@ -180,10 +180,6 @@ internal class KugouDownloadSourceRepository(
                 DownloadSourceFailure.InvalidSource("Lite source changed the verified Standard rendition."),
             )
         }
-        val extension = source.extName?.trim()?.lowercase()?.removePrefix(".")?.takeIf(String::isNotEmpty)
-            ?: return DownloadSourceResult.Failure(
-                DownloadSourceFailure.InvalidSource("Provider Download extension is missing."),
-            )
         val rawCandidates = source.urls + source.backupUrls
         if (rawCandidates.isEmpty()) {
             return DownloadSourceResult.Failure(DownloadSourceFailure.InvalidResponse)
@@ -196,6 +192,9 @@ internal class KugouDownloadSourceRepository(
                 ),
             )
         }
+        val extension = source.extName?.trim()?.lowercase()?.removePrefix(".")?.takeIf(String::isNotEmpty)
+            ?: inferAudioExtensionFromCandidates(candidates)
+            ?: ""
 
         val resolvedCapability = privilege.capabilities.values.firstOrNull { capability ->
             capability.providerRenditionHash.equals(renditionHash, ignoreCase = true)
@@ -206,7 +205,7 @@ internal class KugouDownloadSourceRepository(
         )
         val resolvedQuality = resolvedCapability.quality
         if (!isLiteRequest && (resolvedQuality != request.requestedQuality ||
-                !renditionHash.equals(sourceHash, true) || source.isHashBackup == 1)
+                !renditionHash.equals(sourceHash, true))
         ) {
             return DownloadSourceResult.Failure(DownloadSourceFailure.InvalidSource("Standard source changed the requested rendition."))
         }
@@ -232,28 +231,24 @@ internal class KugouDownloadSourceRepository(
         val container = when (extension) {
             "mp3" -> DownloadContainerFamily.Mp3
             "flac" -> DownloadContainerFamily.Flac
+            in PROVIDER_ORIGINAL_AUDIO_EXTENSIONS -> DownloadContainerFamily.ProviderOriginal
             else -> DownloadContainerFamily.Unknown
         }
         if (requestedAccess == DownloadAccess.ExactSourceCandidate || requestedAccess == DownloadAccess.Unresolved) {
-            val expectedContainer = when (request.requestedQuality) {
-                AudioQuality.Standard, AudioQuality.HighQuality -> DownloadContainerFamily.Mp3
-                AudioQuality.SuperQuality, AudioQuality.HiRes -> DownloadContainerFamily.Flac
-                else -> DownloadContainerFamily.Unknown
-            }
             val rawQualityMarker = source.qualityMarker?.trim()?.lowercase()
             val declaredQuality = downloadProviderQuality(rawQualityMarker)
             val hasConflictingQualityMarker = when (rawQualityMarker) {
                 null, "", "0" -> false
                 else -> declaredQuality != request.requestedQuality
             }
-            if (container != expectedContainer ||
-                source.isHashBackup !in listOf(null, 0) ||
-                hasConflictingQualityMarker
-            ) return DownloadSourceResult.Failure(
-                DownloadSourceFailure.InvalidSource("VIP candidate source container, quality or fallback mismatch."),
-            )
+            if (hasConflictingQualityMarker) {
+                return DownloadSourceResult.Failure(
+                    DownloadSourceFailure.InvalidSource("VIP candidate source quality marker mismatch."),
+                )
+            }
         }
-        val fallback = source.isHashBackup == 1 || resolvedQuality != request.requestedQuality
+        val fallback = resolvedQuality != request.requestedQuality ||
+            (source.isHashBackup == 1 && !renditionHash.equals(sourceHash, true))
         coroutineContext.ensureActive()
         if (!authorityCurrent()) return stale()
         return DownloadSourceResult.Success(
@@ -363,17 +358,9 @@ private fun normalizeDownloadCandidate(raw: String): String? {
     val host = parsed.host?.lowercase()?.takeIf(String::isNotEmpty) ?: return null
     if (parsed.userInfo != null || parsed.fragment != null) return null
     return when (parsed.scheme?.lowercase()) {
-        "https" -> parsed.toASCIIString()
-        "http" -> if (host in HTTPS_CAPABLE_KUGOU_AUDIO_CDN_HOSTS) {
-            URI(
-                "https",
-                parsed.userInfo,
-                parsed.host,
-                parsed.port,
-                parsed.path,
-                parsed.query,
-                parsed.fragment,
-            ).toASCIIString()
+        "https" -> if (parsed.port in setOf(-1, 443)) parsed.toASCIIString() else null
+        "http" -> if (host in TRUSTED_KUGOU_DOWNLOAD_HTTP_HOSTS && parsed.port in setOf(-1, 80)) {
+            parsed.toASCIIString()
         } else {
             null
         }
@@ -381,10 +368,24 @@ private fun normalizeDownloadCandidate(raw: String): String? {
     }
 }
 
-private val HTTPS_CAPABLE_KUGOU_AUDIO_CDN_HOSTS = setOf(
+private fun inferAudioExtensionFromCandidates(candidates: List<String>): String? {
+    candidates.forEach { candidate ->
+        val path = runCatching { URI(candidate).path }.getOrNull().orEmpty()
+        val ext = path.substringAfterLast('/', "").substringAfterLast('.', "").lowercase()
+        if (ext in KNOWN_DOWNLOAD_AUDIO_EXTENSIONS) return ext
+    }
+    return null
+}
+
+private val PROVIDER_ORIGINAL_AUDIO_EXTENSIONS = setOf("m4a", "aac", "ogg", "oga", "opus", "wav", "wma")
+private val KNOWN_DOWNLOAD_AUDIO_EXTENSIONS = setOf("mp3", "flac") + PROVIDER_ORIGINAL_AUDIO_EXTENSIONS
+
+private val TRUSTED_KUGOU_DOWNLOAD_HTTP_HOSTS = setOf(
     "fsandroid.kugou.com",
     "fsmobile.tx.kugou.com",
     "fsandroid.tx.kugou.com",
     "fsmobile.kugou.com",
+    "fs.youthandroid2.kugou.com",
+    "fs.youthandroid.kugou.com",
 )
 private val HASH_PATTERN = Regex("[0-9a-f]{32}")

@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.video
 
 import com.wenking.samoyedmusic.core.model.VideoRendition
+import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoBackend
 import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoEndpointProfile
 import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoMediaAdmission
@@ -57,7 +58,7 @@ internal class LiteVideoForegroundSessionSourceRepository(
     private val selection: LiteVideoMvSelection,
     private val authority: () -> LiteVideoCurrentSessionAuthority?,
     private val cancelPreparedPlayback: () -> Unit,
-    private val sourceWaitMs: Long = 4_000L,
+    private val sourceWaitMs: Long = 12_000L,
 ) : LiteForegroundVideoSourceRepository {
     private var adapter: LiteVideoForegroundSharedSourceAdapter? = null
 
@@ -108,20 +109,36 @@ internal class LiteVideoForegroundSessionSourceRepository(
                 liteOwner.select(selection)
             }
             var ownerTerminal: String? = null
+            var ownerFailure: VideoSourceResolutionFailure? = null
             val candidate = withTimeoutOrNull(sourceWaitMs) {
                 while (true) {
                     when (val state = liteOwner.snapshot()) {
                         is LiteVideoMvOwnerState.Candidate -> return@withTimeoutOrNull state
                         is LiteVideoMvOwnerState.Denied -> {
                             ownerTerminal = "LITE_OWNER_RIGHTS_DENIED"
+                            ownerFailure = VideoSourceResolutionFailure.SourceUnavailable(null, "Rights denied")
                             return@withTimeoutOrNull null
                         }
                         is LiteVideoMvOwnerState.Failed -> {
                             ownerTerminal = "LITE_OWNER_ERROR"
+                            ownerFailure = when (state.reason) {
+                                RemoteDataError.AuthRequired,
+                                RemoteDataError.AccessDenied,
+                                RemoteDataError.NotFound,
+                                RemoteDataError.Timeout,
+                                RemoteDataError.RateLimited,
+                                RemoteDataError.Network,
+                                is RemoteDataError.ProviderFailure,
+                                -> VideoSourceResolutionFailure.Transport(state.reason)
+                                RemoteDataError.InvalidResponse,
+                                is RemoteDataError.Unknown,
+                                -> VideoSourceResolutionFailure.InvalidResponse
+                            }
                             return@withTimeoutOrNull null
                         }
                         LiteVideoMvOwnerState.Idle -> {
                             ownerTerminal = "LITE_OWNER_IDLE"
+                            ownerFailure = VideoSourceResolutionFailure.InvalidResponse
                             return@withTimeoutOrNull null
                         }
                         is LiteVideoMvOwnerState.Pending -> delay(15L)
@@ -129,7 +146,10 @@ internal class LiteVideoForegroundSessionSourceRepository(
                 }
                 @Suppress("UNREACHABLE_CODE")
                 null
-            } ?: return reject(ownerTerminal ?: "LITE_SOURCE_OR_RIGHTS_REJECTED")
+            } ?: return reject(
+                ownerTerminal ?: "LITE_SOURCE_OR_RIGHTS_REJECTED",
+                ownerFailure ?: VideoSourceResolutionFailure.Transport(RemoteDataError.Timeout),
+            )
             val detail = liteOwner.detailForCurrentCandidate()
                 ?: return reject("LITE_DETAIL_NOT_CURRENT")
             val context = currentContext(candidate)
@@ -177,8 +197,11 @@ internal class LiteVideoForegroundSessionSourceRepository(
         }
     }
 
-    private fun reject(reason: String): VideoSourceResolutionResult.Failure {
+    private fun reject(
+        reason: String,
+        failure: VideoSourceResolutionFailure = VideoSourceResolutionFailure.InvalidResponse,
+    ): VideoSourceResolutionResult.Failure {
         terminal = reason
-        return VideoSourceResolutionResult.Failure(VideoSourceResolutionFailure.InvalidResponse)
+        return VideoSourceResolutionResult.Failure(failure)
     }
 }

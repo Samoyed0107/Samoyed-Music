@@ -108,22 +108,42 @@ sealed interface RemoteVideoEntryResolution {
 suspend fun resolveRemoteVideoEntry(
     request: RemoteVideoRouteRequest,
     repository: VideoRelationRepository,
+    detailRepository: VideoDetailRepository? = null,
 ): RemoteVideoEntryResolution {
-    val songRef = request.relationSongRef ?: return RemoteVideoEntryResolution.Unavailable
-    return when (val result = repository.loadRelations(listOf(songRef))) {
-        is RemoteDataResult.Failure -> RemoteVideoEntryResolution.Failure(result.error)
+    val songRef = request.relationSongRef
+    if (songRef != null) {
+        return when (val result = repository.loadRelations(listOf(songRef))) {
+            is RemoteDataResult.Failure -> RemoteVideoEntryResolution.Failure(result.error)
+            is RemoteDataResult.Success -> {
+                val batch = result.value
+                val exactRelation = batch.relationsFor(songRef)
+                    .firstOrNull { relation -> relation.videoRef == request.videoRef }
+                    ?: return RemoteVideoEntryResolution.Unavailable
+                val video = batch.videoFor(exactRelation.videoRef) ?: return RemoteVideoEntryResolution.Unavailable
+                val candidates = batch.renditionCandidatesFor(exactRelation.videoRef)
+                val standardProductRenditions =
+                    projectStandardMvPlaybackRenditions(exactRelation.videoRef, candidates)
+                RemoteVideoEntryResolution.Ready(
+                    video = video,
+                    renditions = standardProductRenditions ?: batch.renditionsFor(exactRelation.videoRef),
+                )
+            }
+        }
+    }
+    val nativeDetails = detailRepository ?: return RemoteVideoEntryResolution.Unavailable
+    return when (val result = nativeDetails.loadDetail(request.videoRef)) {
+        is RemoteDataResult.Failure -> if (result.error == RemoteDataError.NotFound) {
+            RemoteVideoEntryResolution.Unavailable
+        } else {
+            RemoteVideoEntryResolution.Failure(result.error)
+        }
         is RemoteDataResult.Success -> {
-            val batch = result.value
-            val exactRelation = batch.relationsFor(songRef)
-                .firstOrNull { relation -> relation.videoRef == request.videoRef }
-                ?: return RemoteVideoEntryResolution.Unavailable
-            val video = batch.videoFor(exactRelation.videoRef) ?: return RemoteVideoEntryResolution.Unavailable
-            val candidates = batch.renditionCandidatesFor(exactRelation.videoRef)
+            val detail = result.value
             val standardProductRenditions =
-                projectStandardMvPlaybackRenditions(exactRelation.videoRef, candidates)
+                projectStandardMvPlaybackRenditions(detail.video.remoteRef, detail.renditionCandidates)
             RemoteVideoEntryResolution.Ready(
-                video = video,
-                renditions = standardProductRenditions ?: batch.renditionsFor(exactRelation.videoRef),
+                video = detail.video,
+                renditions = standardProductRenditions ?: detail.renditionCandidates,
             )
         }
     }
@@ -145,9 +165,10 @@ fun RemoteSingleVideoPlaybackScreen(
     onShare: () -> Unit,
     onVideoDownloadScheduled: () -> Unit,
     modifier: Modifier = Modifier,
+    detailRepository: VideoDetailRepository = remember { defaultVideoDetailRepository() },
 ) {
     var resolution by remember(request) { mutableStateOf<RemoteVideoEntryResolution?>(null) }
-    LaunchedEffect(request, relationRepository, owner) {
+    LaunchedEffect(request, relationRepository, detailRepository, owner) {
         resolution = when {
             entryResolutionOverride != null -> entryResolutionOverride
             request == null -> RemoteVideoEntryResolution.Unavailable
@@ -155,7 +176,7 @@ fun RemoteSingleVideoPlaybackScreen(
                 video = requireNotNull(owner.state.video),
                 renditions = owner.state.availableRenditions,
             )
-            else -> resolveRemoteVideoEntry(request, relationRepository)
+            else -> resolveRemoteVideoEntry(request, relationRepository, detailRepository)
         }
     }
     val ready = resolution as? RemoteVideoEntryResolution.Ready
@@ -245,8 +266,11 @@ fun RemoteSingleVideoPlaybackScreen(
                     )
                     if (displayVideo != null) {
                         val downloadAction = downloadOwner?.let {
-                            if (it.canRetryOptions) CompactDownloadAction("重试下载", true)
-                            else compactDownloadAction(it.state.phase)
+                            when {
+                                it.canRetryOptions -> CompactDownloadAction("重试下载", true)
+                                it.canRetryActiveFailure -> CompactDownloadAction("重试下载", true)
+                                else -> compactDownloadAction(it.state.phase)
+                            }
                         }
                         RemoteVideoMetadataActions(
                             video = displayVideo,
@@ -257,10 +281,13 @@ fun RemoteSingleVideoPlaybackScreen(
                             downloadLabel = downloadAction?.label ?: "下载暂不可用",
                             downloadEnabled = downloadAction?.enabled == true,
                             onDownload = {
-                                if (downloadOwner?.state?.phase == VideoDownloadProductPhase.Available) {
-                                    downloadOwner.download(onVideoDownloadScheduled)
-                                } else if (downloadOwner?.canRetryOptions == true) {
-                                    downloadOwner.refresh()
+                                when {
+                                    downloadOwner?.canRetryOptions == true ->
+                                        downloadOwner.refresh()
+                                    downloadOwner?.state?.phase == VideoDownloadProductPhase.Available ->
+                                        downloadOwner.download(onVideoDownloadScheduled)
+                                    downloadOwner?.canRetryActiveFailure == true ->
+                                        downloadOwner.retryActiveFailure()
                                 }
                             },
                             onShare = onShare,

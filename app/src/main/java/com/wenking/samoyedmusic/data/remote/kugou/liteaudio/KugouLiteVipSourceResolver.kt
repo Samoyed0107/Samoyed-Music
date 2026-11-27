@@ -975,22 +975,23 @@ internal class KugouLiteVipSourceResolver(
                 standardHashState,
                 containerState,
             )
+            val safeUris = sourceCandidates.filter { it.isSafeLiteVipPlaybackMediaUri() }
             val rejectedUri = sourceCandidates.firstOrNull { !it.isSafeLiteVipPlaybackMediaUri() }
             when {
                 sourceCandidates.isEmpty() ->
                     LiteAudioPlaybackDiagnostics.emitChargedUri(
                         diagnosticAttempt, candidate.quality, "URI_NONE",
                     )
-                rejectedUri != null ->
+                safeUris.isNotEmpty() ->
+                    LiteAudioPlaybackDiagnostics.emitChargedUri(
+                        diagnosticAttempt, candidate.quality, "URI_PRESENT_SAFE",
+                    )
+                else ->
                     LiteAudioPlaybackDiagnostics.emitChargedUri(
                         diagnosticAttempt,
                         candidate.quality,
                         "URI_PRESENT_REJECTED",
-                        chargedUriRejectCategory(rejectedUri),
-                    )
-                else ->
-                    LiteAudioPlaybackDiagnostics.emitChargedUri(
-                        diagnosticAttempt, candidate.quality, "URI_PRESENT_SAFE",
+                        chargedUriRejectCategory(rejectedUri!!),
                     )
             }
             if (!authRuntime.isCurrent(context)) {
@@ -1013,17 +1014,6 @@ internal class KugouLiteVipSourceResolver(
                     diagnosticAttempt, candidate.quality, "STANDARD_HASH_CONFLICT", "TERMINAL_FAILURE",
                 )
                 return failure(LiteVipSourceFailure.InvalidProviderResponse)
-            }
-            // Provider extName is advisory: even an explicit label can be stale or use a
-            // different naming convention. Identity, entitlement and URI safety still gate
-            // admission; the media extractor decides whether the returned bytes are playable.
-            // Even explicit quality denials cannot carry a malicious present URI.
-            // Validate every advertised location before deciding to downgrade.
-            if (rejectedUri != null) {
-                LiteAudioPlaybackDiagnostics.emitChargedReject(
-                    diagnosticAttempt, candidate.quality, "URI_REJECTED", "TERMINAL_FAILURE",
-                )
-                return failure(LiteVipSourceFailure.MediaUriRejected)
             }
             // Trial fragments and unimplemented additional purchase/auth flows are not
             // full-song source grants, even if a response also contains playable URLs.
@@ -1051,6 +1041,12 @@ internal class KugouLiteVipSourceResolver(
                 QUALITY_SPECIFIC_DENIAL_CODE in businessCodes ||
                     sourceEvidence.status == NEED_PROCESS_STATUS ||
                     sourceEvidence.status == QUALITY_UNAVAILABLE_STATUS
+            if (rejectedUri != null && (candidateNotPlayable || safeUris.isEmpty())) {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt, candidate.quality, "URI_REJECTED", "TERMINAL_FAILURE",
+                )
+                return failure(LiteVipSourceFailure.MediaUriRejected)
+            }
             if (candidateNotPlayable) {
                 val rejectionReason = when {
                     QUALITY_SPECIFIC_DENIAL_CODE in businessCodes -> "QUALITY_DENIAL_35002"
@@ -1090,6 +1086,12 @@ internal class KugouLiteVipSourceResolver(
                     diagnosticAttempt, candidate.quality, "RETURNED_HASH_MISSING", "TERMINAL_FAILURE",
                 )
                 return failure(LiteVipSourceFailure.InvalidProviderResponse)
+            }
+            if (sourceCandidates.isNotEmpty() && safeUris.isEmpty()) {
+                LiteAudioPlaybackDiagnostics.emitChargedReject(
+                    diagnosticAttempt, candidate.quality, "URI_REJECTED", "TERMINAL_FAILURE",
+                )
+                return failure(LiteVipSourceFailure.MediaUriRejected)
             }
             // Missing extName is not missing protected rendition identity.
             val resolvedQuality = candidateEvidence.quality

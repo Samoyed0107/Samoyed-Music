@@ -895,6 +895,37 @@ class MediaStoreAudioDiscoveryAdapterTest {
         assertFalse(manifest.contains("android.permission.MANAGE_EXTERNAL_STORAGE"))
     }
 
+    @Test
+    fun sniffStandardAudioFormatHandlesM4aFtypAndAacAdtsAndRejectsTruncatedFrames() {
+        val m4aHeader = byteArrayOf(0x00, 0x00, 0x00, 0x20, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(), 'M'.code.toByte(), '4'.code.toByte(), 'A'.code.toByte(), ' '.code.toByte())
+        val aacAdts = byteArrayOf(0xFF.toByte(), 0xF1.toByte(), 0x50, 0x80.toByte(), 0x02, 0x1F, 0xFC.toByte())
+        val truncatedAdts = byteArrayOf(0xFF.toByte(), 0xF1.toByte(), 0x50, 0x80.toByte(), 0x02, 0x1F)
+        val truncatedFtyp = byteArrayOf(0x00, 0x00, 0x00, 0x18, 'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte())
+        val nonSyncBytes = byteArrayOf(0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07)
+
+        assertEquals(StandardAudioFormat.M4a, sniffStandardAudioFormat(m4aHeader))
+        assertEquals(StandardAudioFormat.Aac, sniffStandardAudioFormat(aacAdts))
+        assertEquals(
+            FormatEligibility.Supported,
+            classifySniffedStandardFormat(m4aHeader) { mime ->
+                assertEquals("audio/mp4a-latm", mime)
+                DecoderEvidence.Available
+            },
+        )
+        assertEquals(
+            FormatEligibility.Supported,
+            classifySniffedStandardFormat(aacAdts) { mime ->
+                assertEquals("audio/mp4a-latm", mime)
+                DecoderEvidence.Available
+            },
+        )
+        assertEquals(FormatEligibility.Unsupported, classifySniffedStandardFormat(m4aHeader) { DecoderEvidence.Unavailable })
+        assertNull(sniffStandardAudioFormat(truncatedAdts))
+        assertNull(sniffStandardAudioFormat(truncatedFtyp))
+        assertNull(sniffStandardAudioFormat(nonSyncBytes))
+        assertEquals(FormatEligibility.Unknown, classifySniffedStandardFormat(truncatedAdts) { DecoderEvidence.Available })
+    }
+
     private fun adapter(gateway: MediaStoreAudioGateway) = MediaStoreAudioDiscoveryAdapter(
         gateway = gateway,
         assetMapper = mapper(),

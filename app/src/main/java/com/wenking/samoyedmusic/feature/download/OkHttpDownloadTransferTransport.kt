@@ -2,11 +2,12 @@ package com.wenking.samoyedmusic.feature.download
 
 import com.wenking.samoyedmusic.core.transfer.ByteRangeTransferHttpException
 import com.wenking.samoyedmusic.core.transfer.OkHttpByteRangeTransferTransport
+import com.wenking.samoyedmusic.core.transfer.SafeMediaRedirectSupport
 import java.io.IOException
 import okhttp3.OkHttpClient
 
 class OkHttpDownloadTransferTransport(
-    client: OkHttpClient = OkHttpClient(),
+    client: OkHttpClient = SafeMediaRedirectSupport.defaultTransferClient(),
 ) : DownloadTransferTransport {
     private val delegate = OkHttpByteRangeTransferTransport(client)
 

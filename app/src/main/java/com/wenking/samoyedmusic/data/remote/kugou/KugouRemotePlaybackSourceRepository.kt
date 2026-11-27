@@ -170,9 +170,11 @@ internal class KugouRemotePlaybackSourceRepository(
 
         // Only the typed source-local missing outcome can trigger a preference retry.
         // Each lower candidate receives an independent exact admission and request.
-        suspend fun fallbackAfterSourceMissing(): RemotePlaybackSourceResult {
+        suspend fun fallbackAfterSourceMissing(
+            terminalFailure: RemotePlaybackSourceFailure = RemotePlaybackSourceFailure.SourceMissing,
+        ): RemotePlaybackSourceResult {
             if (request.qualityIntent != RemotePlaybackQualityIntent.PREFERENCE_WITH_FALLBACK) {
-                return failure(RemotePlaybackSourceFailure.SourceMissing)
+                return failure(terminalFailure)
             }
             for (quality in lowerKugouRenditionQualities(effectiveRendition.quality)) {
                 if (!bindingCurrent()) return staleFailure()
@@ -189,9 +191,11 @@ internal class KugouRemotePlaybackSourceRepository(
                 if (!bindingCurrent()) return staleFailure()
                 if (next is RemotePlaybackSourceResult.Success) return next
                 val reason = (next as RemotePlaybackSourceResult.Failure).failure
-                if (reason != RemotePlaybackSourceFailure.SourceMissing) return next
+                if (reason != RemotePlaybackSourceFailure.SourceMissing &&
+                    reason !is RemotePlaybackSourceFailure.InvalidSource
+                ) return next
             }
-            return failure(RemotePlaybackSourceFailure.SourceMissing)
+            return failure(terminalFailure)
         }
         val sourceHash = effectiveRendition.hash ?: fileHash
         if (purchasedAdmission != null) {
@@ -490,7 +494,7 @@ internal class KugouRemotePlaybackSourceRepository(
             }
             is KugouUriSelection.Invalid -> {
                 emitFinal(source, PlaybackDiagnosticFailureClass.URI_INVALID)
-                return failure(RemotePlaybackSourceFailure.InvalidSource(candidateResult.detail))
+                return fallbackAfterSourceMissing(RemotePlaybackSourceFailure.InvalidSource(candidateResult.detail))
             }
         }
         val resolvedQuality = resolveKugouQuality(source, privilege)
@@ -663,11 +667,13 @@ internal fun selectKugouPlayableUri(candidates: List<String>): KugouUriSelection
     }
 }
 
-private val HTTPS_VERIFIED_KUGOU_CDN_HOSTS = setOf(
+private val TRUSTED_KUGOU_AUDIO_HTTP_HOSTS = setOf(
     "fsandroid.kugou.com",
     "fsmobile.tx.kugou.com",
     "fsandroid.tx.kugou.com",
     "fsmobile.kugou.com",
+    "fs.youthandroid2.kugou.com",
+    "fs.youthandroid.kugou.com",
 )
 
 private fun normalizeKugouPlayableUri(raw: String): String? {
@@ -676,19 +682,12 @@ private fun normalizeKugouPlayableUri(raw: String): String? {
     } catch (_: URISyntaxException) {
         return null
     }
+    if (parsed.rawUserInfo != null || parsed.rawFragment != null) return null
     val host = parsed.host?.lowercase()?.takeIf(String::isNotBlank) ?: return null
     return when (parsed.scheme?.lowercase()) {
-        "https" -> raw
-        "http" -> if (host in HTTPS_VERIFIED_KUGOU_CDN_HOSTS) {
-            URI(
-                "https",
-                parsed.userInfo,
-                parsed.host,
-                parsed.port,
-                parsed.path,
-                parsed.query,
-                parsed.fragment,
-            ).toASCIIString()
+        "https" -> if (parsed.port in setOf(-1, 443)) raw else null
+        "http" -> if (host in TRUSTED_KUGOU_AUDIO_HTTP_HOSTS && parsed.port in setOf(-1, 80)) {
+            parsed.toASCIIString()
         } else {
             null
         }

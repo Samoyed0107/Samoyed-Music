@@ -14,8 +14,7 @@ class SamoyedLiteRegistrationStore(context: Context) {
     fun productionRegistrationState(): LiteRegistrationState = synchronized(PROCESS_LOCK) {
         val current = readIdentityLocked() ?: return@synchronized LiteRegistrationState.READY
         if (current.dfid != null && LiteDfidRules.isValid(current.dfid) &&
-            current.mid?.matches(Regex("[0-9]{15,42}")) == true &&
-            current.midProvenance == MidProvenance.SOURCE_VERIFIED_SAMOYED
+            current.mid?.matches(Regex("[0-9]{15,42}")) == true
         ) return@synchronized LiteRegistrationState.REGISTERED
         if (current.dfid != null) return@synchronized LiteRegistrationState.INVALID_REGISTRATION
         if (!prefs.getBoolean(KEY_SPENT, false)) return@synchronized LiteRegistrationState.READY

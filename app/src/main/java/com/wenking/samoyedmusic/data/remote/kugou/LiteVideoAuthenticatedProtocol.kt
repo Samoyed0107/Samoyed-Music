@@ -5,6 +5,9 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.*
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.LiteVipEntitlementParseResult
 import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.LiteVipEntitlementParser
 import com.wenking.samoyedmusic.feature.account.auth.*
+import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 
 internal val LITE_VIDEO_AUTHENTICATED_PURPOSE = AuthenticatedRequestPurpose("lite-video-direct")
@@ -87,18 +90,110 @@ internal data class LiteVideoAuthenticatedExchange(
         require(context.sessionNamespace == KugouSessionNamespace.LITE)
         var logical = request
         if (logical.query["operation"] == "DOWNLOAD_PRIVILEGE") {
-            // Query the existing account endpoint. Missing/unavailable VIP hints do not invent
-            // membership or prevent the Provider from evaluating the actual token/account.
-            val reply = context.executor.execute(liteVipEntitlementRequest())
-            val entitlement = if (reply.statusCode in 200..299) LiteVipEntitlementParser().parse(
-                reply.body, context.accountIdentity, context.sessionGeneration,
-            ) else null
-            if (entitlement is LiteVipEntitlementParseResult.Success) {
-                logical = logical.copy(query = logical.query + ("vip" to entitlement.entitlement.providerVipType.toString()))
+            when (val hint = resolveSessionVipHint()) {
+                is VipHintLookupResult.AuthUnauthorized ->
+                    return@runBlocking LiteVideoProviderHttpResponse(401, hint.body)
+                is VipHintLookupResult.Available ->
+                    logical = logical.copy(query = logical.query + ("vip" to hint.vipType.toString()))
+                VipHintLookupResult.Unavailable -> Unit
             }
         }
         val response = context.executor.execute(logical)
         LiteVideoProviderHttpResponse(response.statusCode, response.body)
+    }
+
+    private suspend fun resolveSessionVipHint(): VipHintLookupResult {
+        val nowMillis = System.currentTimeMillis()
+        val key = VipHintCacheKey(context.accountIdentity, context.sessionGeneration)
+        cachedVipType(context.executor, key, nowMillis)?.let {
+            return VipHintLookupResult.Available(it)
+        }
+        val reply = try {
+            context.executor.execute(liteVipEntitlementRequest())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return VipHintLookupResult.Unavailable
+        }
+        if (reply.statusCode == 401) {
+            evictVipHint(context.executor, key)
+            return VipHintLookupResult.AuthUnauthorized(reply.body)
+        }
+        if (reply.statusCode !in 200..299) {
+            return VipHintLookupResult.Unavailable
+        }
+        val entitlement = try {
+            LiteVipEntitlementParser().parse(
+                reply.body, context.accountIdentity, context.sessionGeneration,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return VipHintLookupResult.Unavailable
+        }
+        return if (entitlement is LiteVipEntitlementParseResult.Success) {
+            val vipType = entitlement.entitlement.providerVipType
+            cacheVipType(context.executor, key, vipType, System.currentTimeMillis())
+            VipHintLookupResult.Available(vipType)
+        } else {
+            VipHintLookupResult.Unavailable
+        }
+    }
+
+    private sealed interface VipHintLookupResult {
+        data class Available(val vipType: Int) : VipHintLookupResult
+        data class AuthUnauthorized(val body: String) : VipHintLookupResult
+        data object Unavailable : VipHintLookupResult
+    }
+
+    private data class VipHintCacheKey(
+        val accountIdentity: AccountIdentity,
+        val sessionGeneration: SessionGeneration,
+    )
+
+    private data class CachedVipHint(
+        val vipType: Int,
+        val cachedAtMillis: Long,
+    )
+
+    private companion object {
+        const val VIP_HINT_TTL_MS = 60_000L
+        val cacheLock = Any()
+        val executorSessionHints = WeakHashMap<AuthenticatedRequestExecutor, ConcurrentHashMap<VipHintCacheKey, CachedVipHint>>()
+
+        fun cachedVipType(
+            executor: AuthenticatedRequestExecutor,
+            key: VipHintCacheKey,
+            nowMillis: Long,
+        ): Int? = synchronized(cacheLock) {
+            val map = executorSessionHints[executor] ?: return@synchronized null
+            val cached = map[key] ?: return@synchronized null
+            if (nowMillis >= cached.cachedAtMillis && nowMillis - cached.cachedAtMillis <= VIP_HINT_TTL_MS) {
+                cached.vipType
+            } else {
+                map.remove(key)
+                null
+            }
+        }
+
+        fun cacheVipType(
+            executor: AuthenticatedRequestExecutor,
+            key: VipHintCacheKey,
+            vipType: Int,
+            nowMillis: Long,
+        ) {
+            synchronized(cacheLock) {
+                val map = executorSessionHints.getOrPut(executor) { ConcurrentHashMap() }
+                if (map.size >= 16) map.clear()
+                map[key] = CachedVipHint(vipType, nowMillis)
+            }
+        }
+
+        fun evictVipHint(executor: AuthenticatedRequestExecutor, key: VipHintCacheKey) {
+            synchronized(cacheLock) {
+                executorSessionHints[executor]?.remove(key)
+            }
+        }
     }
 }
 

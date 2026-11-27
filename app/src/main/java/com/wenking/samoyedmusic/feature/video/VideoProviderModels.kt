@@ -7,6 +7,7 @@ import com.wenking.samoyedmusic.core.model.Video
 import com.wenking.samoyedmusic.core.model.VideoRendition
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.feature.video.remote.defaultKugouVideoDetailRepository
 import com.wenking.samoyedmusic.feature.video.remote.defaultKugouVideoRelationRepository
 import com.wenking.samoyedmusic.feature.video.remote.defaultKugouVideoSourceRepository
 
@@ -51,7 +52,18 @@ fun interface VideoRelationRepository {
     suspend fun loadRelations(songRefs: List<RemoteCatalogRef>): RemoteDataResult<VideoRelationBatch>
 }
 
+data class StandardVideoDetail(
+    val video: Video,
+    val renditionCandidates: List<VideoRendition>,
+)
+
+fun interface VideoDetailRepository {
+    suspend fun loadDetail(videoRef: RemoteCatalogRef): RemoteDataResult<StandardVideoDetail>
+}
+
 internal fun defaultVideoRelationRepository(): VideoRelationRepository = defaultKugouVideoRelationRepository()
+
+internal fun defaultVideoDetailRepository(): VideoDetailRepository = defaultKugouVideoDetailRepository()
 
 data class ResolvedVideoSource(
     val videoRef: RemoteCatalogRef,

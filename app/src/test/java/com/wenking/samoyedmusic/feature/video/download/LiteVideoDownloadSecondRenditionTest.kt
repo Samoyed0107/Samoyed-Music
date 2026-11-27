@@ -467,8 +467,8 @@ class LiteVideoDownloadSecondRenditionTest {
     }
 
     @Test
-    fun missingZeroAndMalformedSizeNeverEnableDownloadButMissingDimensionsDo() = runBlocking {
-        for (replacement in listOf("", ",\"sd_filesize\":\"0\"", ",\"sd_filesize\":\"bad\"")) {
+    fun zeroAndMalformedSizeNeverEnableDownloadButMissingSizeAndDimensionsDo() = runBlocking {
+        for (replacement in listOf(",\"sd_filesize\":\"0\"", ",\"sd_filesize\":\"bad\"")) {
             val wire = Wire().apply {
                 transformDetail = { it.replace(",\"sd_filesize\":\"$SD_SIZE\"", replacement) }
             }
@@ -478,6 +478,13 @@ class LiteVideoDownloadSecondRenditionTest {
             }
             assertFalse(wire.privilegeHashes.contains(SD_HASH))
         }
+        val missingSize = Wire().apply {
+            transformDetail = { it.replace(",\"sd_filesize\":\"$SD_SIZE\"", "") }
+        }
+        val missingSizeOptions = (missingSize.repository().loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+        assertTrue(missingSizeOptions.single { it.label == "标清" }.enabled)
+        assertTrue(missingSize.privilegeHashes.contains(SD_HASH))
+
         val missingDimension = Wire().apply {
             transformDetail = { it.replace(",\"sd_height\":432", "") }
         }

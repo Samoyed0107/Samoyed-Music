@@ -309,7 +309,9 @@ data class DownloadSourceDescriptor(
             "An unknown resolved rendition must remain explicitly fallback/unresolved."
         }
         require(providerRenditionHash.isNotBlank()) { "Resolved provider rendition hash must be nonblank." }
-        require(extension.isNotBlank()) { "Resolved extension must be nonblank." }
+        require(extension.isNotBlank() || containerFamily == DownloadContainerFamily.Unknown) {
+            "Resolved extension must be nonblank."
+        }
         require(bitrate == null || bitrate >= 0) { "Resolved bitrate must be null or non-negative." }
         require(expectedFileSize == null || expectedFileSize >= 0L) {
             "Expected file size must be null or non-negative."

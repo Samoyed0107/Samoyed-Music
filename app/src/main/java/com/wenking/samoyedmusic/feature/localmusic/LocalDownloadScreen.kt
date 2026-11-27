@@ -1061,7 +1061,8 @@ private fun ActiveVideoDownloadRow(
                         enabled = item.commandNotice != "已安排恢复",
                     ) { Text("继续") }
                 VideoDownloadAttemptPhase.FailedSource,
-                VideoDownloadAttemptPhase.FailedTransfer -> if (item.rendition.backend == com.wenking.samoyedmusic.core.remote.KugouBackend.LITE) {
+                VideoDownloadAttemptPhase.FailedTransfer,
+                VideoDownloadAttemptPhase.FailedPublish -> {
                     TextButton(
                         onClick = { onResume(item.operationId) },
                         enabled = item.commandNotice != "已安排恢复",

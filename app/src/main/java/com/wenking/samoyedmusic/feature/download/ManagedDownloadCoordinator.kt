@@ -4,6 +4,8 @@ import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.feature.download.data.persistence.ManagedDownloadRepository
+import com.wenking.samoyedmusic.feature.localmusic.data.mediastore.StandardAudioFormat
+import com.wenking.samoyedmusic.feature.localmusic.data.mediastore.sniffStandardAudioFormat
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -128,14 +130,15 @@ class ManagedDownloadCoordinator(
                     updatedAtEpochMillis = now, failureDetail = null))
                 return@withLock ManagedDownloadOperationResult.Deferred
             }
-            when (val validation = DownloadCompletionValidator.validate(transferResult, privatePartial)) {
+            val normalizedTransferResult = normalizeUnknownCompletedContainer(transferResult, privatePartial)
+            when (val validation = DownloadCompletionValidator.validate(normalizedTransferResult, privatePartial)) {
                 is DownloadCompletionValidation.Rejected -> {
                     repository.putAttempt(
                         current.copy(
                             phase = ManagedDownloadAttemptPhase.FailedTransfer,
                             partialPath = privatePartial.absoluteFile.normalize().path,
-                            partialDescriptor = transferResult.state.partial ?: current.partialDescriptor,
-                            expectedFileSize = transferResult.state.expectedBytes ?: current.expectedFileSize,
+                            partialDescriptor = normalizedTransferResult.state.partial ?: current.partialDescriptor,
+                            expectedFileSize = normalizedTransferResult.state.expectedBytes ?: current.expectedFileSize,
                             updatedAtEpochMillis = now,
                             failureDetail = validation.reason.name,
                         ),
@@ -149,6 +152,48 @@ class ManagedDownloadCoordinator(
                 }
             }
         }
+    }
+
+    private fun normalizeUnknownCompletedContainer(
+        transferResult: DownloadTransferResult,
+        privatePartial: File,
+    ): DownloadTransferResult {
+        val bytesComplete = transferResult as? DownloadTransferResult.BytesComplete ?: return transferResult
+        val partial = bytesComplete.state.partial ?: return transferResult
+        if (partial.containerFamily != DownloadContainerFamily.Unknown) return transferResult
+        if (!privatePartial.exists() || !privatePartial.isFile) return transferResult
+        val prefix = try {
+            privatePartial.inputStream().use { input ->
+                val buffer = ByteArray(64)
+                var total = 0
+                while (total < buffer.size) {
+                    val read = input.read(buffer, total, buffer.size - total)
+                    if (read <= 0) break
+                    total += read
+                }
+                buffer.copyOf(total)
+            }
+        } catch (_: Exception) {
+            return transferResult
+        }
+        val (sniffedFamily, sniffedExtension) = when (sniffStandardAudioFormat(prefix)) {
+            StandardAudioFormat.Mp3 -> DownloadContainerFamily.Mp3 to "mp3"
+            StandardAudioFormat.Flac -> DownloadContainerFamily.Flac to "flac"
+            StandardAudioFormat.M4a -> DownloadContainerFamily.ProviderOriginal to "m4a"
+            StandardAudioFormat.Aac -> DownloadContainerFamily.ProviderOriginal to "aac"
+            StandardAudioFormat.Vorbis -> DownloadContainerFamily.ProviderOriginal to "ogg"
+            StandardAudioFormat.Opus -> DownloadContainerFamily.ProviderOriginal to "opus"
+            StandardAudioFormat.Wav -> DownloadContainerFamily.ProviderOriginal to "wav"
+            null -> return transferResult
+        }
+        return bytesComplete.copy(
+            state = bytesComplete.state.copy(
+                partial = partial.copy(
+                    containerFamily = sniffedFamily,
+                    extension = sniffedExtension,
+                ),
+            ),
+        )
     }
 
     suspend fun settleTransferAttempt(

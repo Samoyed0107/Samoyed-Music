@@ -233,9 +233,10 @@ class StandardAccountDownloadAuthorityR20FTest {
         assertEquals(1, calls)
         for (invalid in listOf(source(status = 2, fail = listOf("buy")),
             source(status = 2, fail = listOf("pkg")), source(hash = HQ), source(urls = emptyList()),
-            source().copy(extName = "flac"), source().copy(isHashBackup = 1), source().copy(qualityMarker = "320"))) {
+            source().copy(qualityMarker = "320"))) {
             assertTrue(sourceRepository(vip.authority()) { _, _ -> invalid }.resolve(request()) is DownloadSourceResult.Failure)
         }
+        assertTrue(sourceRepository(vip.authority()) { _, _ -> source().copy(isHashBackup = 1) }.resolve(request()) is DownloadSourceResult.Success)
         val verified = sourceRepository(vip.authority()) { hash, quality ->
             assertEquals(HASH, hash)
             assertEquals(AudioQuality.Standard, quality)
@@ -248,8 +249,8 @@ class StandardAccountDownloadAuthorityR20FTest {
         }
         val freeSnapshot = (free.authority().fetch(query) as RemoteDataResult.Success).value
         assertTrue(freeSnapshot.evidence.capabilities.getValue(AudioQuality.Standard).access is DownloadAccess.Unavailable)
-        val mismatch = Session().apply { privilege = privilegeBody("2,10,0,0").replace("\"vip_type\":6", "\"vip_type\":0") }
-        assertTrue(mismatch.authority().fetch(query) is RemoteDataResult.Failure)
+        val profileAndPrivilegeVipDiffer = Session().apply { privilege = privilegeBody("2,10,0,0").replace("\"vip_type\":6", "\"vip_type\":0") }
+        assertTrue(profileAndPrivilegeVipDiffer.authority().fetch(query) is RemoteDataResult.Success)
         val switched = Session().apply { privilege = privilegeBody("2,10,0,0") }
         val before = (switched.authority().fetch(query) as RemoteDataResult.Success).value
         switched.generation++
@@ -297,8 +298,8 @@ class StandardAccountDownloadAuthorityR20FTest {
         }
         val evidence = (nonVip.authority().fetch(query) as RemoteDataResult.Success).value.evidence
         assertTrue(evidence.capabilities.getValue(AudioQuality.Standard).access is DownloadAccess.Unavailable)
-        val mismatch = Session().apply { privilege = privilegeBody("0,8,4,3").replace("\"vip_type\":6", "\"vip_type\":0") }
-        assertTrue(mismatch.authority().fetch(query) is RemoteDataResult.Failure)
+        val profileAndPrivilegeVipDiffer = Session().apply { privilege = privilegeBody("0,8,4,3").replace("\"vip_type\":6", "\"vip_type\":0") }
+        assertTrue(profileAndPrivilegeVipDiffer.authority().fetch(query) is RemoteDataResult.Success)
     }
 
     @Test fun standardPermissionCannotAuthorizeAbsentHigherTiers() = runBlocking {

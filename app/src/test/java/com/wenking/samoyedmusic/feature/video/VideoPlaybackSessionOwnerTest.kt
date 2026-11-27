@@ -551,7 +551,7 @@ class VideoPlaybackSessionOwnerTest {
     }
 
     @Test
-    fun h265OnlyWithoutCapabilityEvidenceIsNotPrepared() = runBlocking {
+    fun h265OnlyIsPreparedAndSelectedWhenH264Absent() = runBlocking {
         val engine = FakeEngine()
         var sourceCalls = 0
         val owner = VideoPlaybackSessionOwner(
@@ -568,11 +568,10 @@ class VideoPlaybackSessionOwnerTest {
         owner.open(video, listOf(h265Rendition(video.remoteRef, "h265-only")))
         yield()
 
-        assertEquals(null, owner.state.selectedRendition)
-        assertEquals(VideoPlaybackPhase.Error, owner.state.phase)
-        assertEquals("NoSupportedRendition", owner.state.failure?.javaClass?.simpleName)
-        assertEquals(0, sourceCalls)
-        assertEquals(0, engine.prepareCount)
+        assertEquals("HEVC_H265", owner.state.selectedRendition?.codecFamily)
+        assertEquals("h265-only", owner.state.selectedRendition?.providerHash)
+        assertEquals(1, sourceCalls)
+        assertEquals(1, engine.prepareCount)
     }
 
     @Test

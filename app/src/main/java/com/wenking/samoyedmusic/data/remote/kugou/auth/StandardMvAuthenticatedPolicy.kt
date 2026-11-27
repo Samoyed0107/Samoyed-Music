@@ -37,7 +37,8 @@ internal class StandardMvAuthenticatedPolicy(
         } catch (_: Exception) { reject() }
         val userId = credential.accountIdentity.nativeUserId
         val numericUserId = userId.toLongOrNull()?.takeIf { it > 0 && it.toString() == userId } ?: reject()
-        if (device.mid.isBlank() || device.uuid.isBlank() || device.dfid.isNullOrBlank() || device.dfid == "-") reject()
+        if (device.mid.isBlank() || device.uuid.isBlank()) reject()
+        val dfid = device.dfid?.trim()?.takeIf(String::isNotEmpty) ?: "-"
         val clientTime = clockSeconds().takeIf { it >= 0 }?.toString() ?: reject()
 
         // jl3.b + jl3.g.k + bl3.a.c: JSON bytes with the official form content type.
@@ -57,7 +58,7 @@ internal class StandardMvAuthenticatedPolicy(
         }.toString()
         // ParamGenerator.V/W -> A0/B0 -> Utils.z/r. Reuse the accepted Standard signing family.
         val parameters = linkedMapOf(
-            "clienttime" to clientTime, "mid" to device.mid, "dfid" to requireNotNull(device.dfid),
+            "clienttime" to clientTime, "mid" to device.mid, "dfid" to dfid,
             "uuid" to device.uuid, "appid" to KUGOU_APP_ID, "clientver" to KUGOU_CLIENT_VERSION,
             "token" to credential.token, "userid" to userId,
         )

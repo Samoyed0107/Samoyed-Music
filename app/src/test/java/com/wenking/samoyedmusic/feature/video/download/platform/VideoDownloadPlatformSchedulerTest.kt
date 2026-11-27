@@ -47,8 +47,45 @@ class VideoDownloadPlatformSchedulerTest {
         assertEquals(VideoDownloadResumeUidtJobService::class.java.name, resumeJob.service.className)
         assertEquals(setOf(VIDEO_DOWNLOAD_OPERATION_ID_KEY), resumeJob.extras.keySet())
         assertEquals(OPERATION_A.value, resumeJob.extras.getString(VIDEO_DOWNLOAD_OPERATION_ID_KEY))
+        assertFalse(job.requiredNetwork!!.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN))
+        assertFalse(resumeJob.requiredNetwork!!.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN))
         assertEquals(VideoDownloadUidtInvocation.Execute, videoDownloadUidtInvocationFromJob(job))
         assertEquals(VideoDownloadUidtInvocation.Resume, videoDownloadUidtInvocationFromJob(resumeJob))
+    }
+
+    @Test
+    @Config(sdk = [34])
+    fun uidtJobAllowsVpnAndReschedulesLegacyNotVpnPendingJob() {
+        val jobs = FakeUidtGateway()
+        val work = FakeWorkGateway()
+        val jobId = stableVideoDownloadJobId(OPERATION_A)
+        val staleVpnBlocked = JobInfo.Builder(
+            jobId,
+            android.content.ComponentName(context, VideoDownloadUidtJobService::class.java),
+        )
+            .setRequiredNetwork(
+                android.net.NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                    .build(),
+            )
+            .setExtras(
+                android.os.PersistableBundle().apply {
+                    putString(VIDEO_DOWNLOAD_OPERATION_ID_KEY, OPERATION_A.value)
+                },
+            )
+            .build()
+        jobs.pending[jobId] = staleVpnBlocked
+
+        val scheduler = AndroidVideoDownloadPlatformScheduler(context, 34, jobs, work)
+        val result = scheduler.schedule(OPERATION_A)
+
+        assertTrue(result is VideoDownloadScheduleResult.Scheduled)
+        assertEquals(1, jobs.scheduleCalls)
+        val replaced = requireNotNull(jobs.pending[jobId])
+        assertFalse(replaced.requiredNetwork!!.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN))
+        assertTrue(scheduler.schedule(OPERATION_A) is VideoDownloadScheduleResult.AlreadyScheduled)
+        assertEquals(1, jobs.scheduleCalls)
     }
 
     @Test

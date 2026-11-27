@@ -62,14 +62,24 @@ class BoundedVideoTransportMatrixTest {
         )
         listOf(301, 302, 307, 308).forEach { code ->
             val beforeTarget = server.targetHits.get()
-            failureCase(
-                path = "/redirect-$code",
-                expectedClassification = "HTTP_STATUS",
-                expectedInvariant = "LITE_REDIRECT_REJECTED",
-                expectedCode = code,
-            )
-            assertEquals("redirect $code must never reach target", beforeTarget, server.targetHits.get())
+            successCase("/redirect-$code", expectedCodes = listOf(code, 200))
+            assertEquals("safe CDN redirect $code should reach target", beforeTarget + 1, server.targetHits.get())
         }
+        val beforeUnsafeTarget = server.targetHits.get()
+        failureCase(
+            path = "/redirect-unsafe",
+            expectedClassification = "HTTP_STATUS",
+            expectedInvariant = "LITE_REDIRECT_REJECTED",
+            expectedCode = 302,
+        )
+        assertEquals("unsafe redirect must never reach target", beforeUnsafeTarget, server.targetHits.get())
+        failureCase(
+            path = "/redirect-excessive",
+            expectedClassification = "HTTP_STATUS",
+            expectedInvariant = "LITE_REDIRECT_REJECTED",
+            expectedCode = 302,
+            expectedCodes = listOf(302, 302, 302, 302),
+        )
         listOf(403, 404, 416).forEach { code ->
             failureCase(
                 path = "/status-$code",
@@ -121,7 +131,8 @@ class BoundedVideoTransportMatrixTest {
     private fun successCase(
         path: String,
         position: Long = 0L,
-        expectedCode: Int,
+        expectedCode: Int = 200,
+        expectedCodes: List<Int> = listOf(expectedCode),
     ) {
         val meter = BoundedVideoTransportMeter()
         val source = meter.createFactory(server.port).createDataSource()
@@ -133,8 +144,8 @@ class BoundedVideoTransportMatrixTest {
             runCatching { source.close() }
         }
         val snapshot = meter.emitFinalSnapshotExactlyOnce(terminal) {}
-        assertEquals(listOf(expectedCode), snapshot.statusCodes)
-        assertEquals(1L, snapshot.cdnNetworkRequests)
+        assertEquals(expectedCodes, snapshot.statusCodes)
+        assertEquals(expectedCodes.size.toLong(), snapshot.cdnNetworkRequests)
         assertEquals(1L, snapshot.dataSourceOpenCount)
         assertEquals(if (position > 0L) 1L else 0L, snapshot.nonzeroRangeRequests)
         assertEquals("SUCCESS", snapshot.terminalInvariant)
@@ -148,6 +159,7 @@ class BoundedVideoTransportMatrixTest {
         expectedInvariant: String?,
         expectedCode: Int?,
         readBody: Boolean = false,
+        expectedCodes: List<Int> = listOfNotNull(expectedCode),
     ) {
         val meter = BoundedVideoTransportMeter()
         val source = meter.createFactory(server.port).createDataSource()
@@ -172,8 +184,8 @@ class BoundedVideoTransportMatrixTest {
             runCatching { source.close() }
         }
         assertEquals(1L, snapshot.dataSourceOpenCount)
-        if (expectedCode != null) {
-            assertEquals(listOf(expectedCode), snapshot.statusCodes)
+        if (expectedCodes.isNotEmpty()) {
+            assertEquals(expectedCodes, snapshot.statusCodes)
         }
     }
 
@@ -332,6 +344,16 @@ class BoundedVideoTransportMatrixTest {
                     assertTrue(headers["range"]?.startsWith("bytes=17-") == true)
                     writeResponse(socket, 200, body = "wrong-range".toByteArray())
                 }
+                path == "/redirect-unsafe" -> writeResponse(
+                    socket,
+                    302,
+                    extraHeaders = listOf("Location: https://example.invalid/target"),
+                )
+                path == "/redirect-excessive" -> writeResponse(
+                    socket,
+                    302,
+                    extraHeaders = listOf("Location: http://fsmvpc.kugou.com/redirect-excessive"),
+                )
                 path.startsWith("/redirect-") -> {
                     val code = path.substringAfterLast('-').toInt()
                     writeResponse(

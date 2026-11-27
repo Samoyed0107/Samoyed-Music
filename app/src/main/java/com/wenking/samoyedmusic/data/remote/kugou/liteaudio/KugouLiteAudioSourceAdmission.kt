@@ -376,23 +376,30 @@ internal object KugouLiteAudioSourceAdmission {
             KugouLiteFreeAdmissionClass.FINAL_SOURCE_MISSING,
             KugouLiteFreeAdmissionClass.RIGHTS_SOURCE_MISSING,
         )
-        if (urlValues.size > 4) {
-            return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URL_CARDINALITY_INVALID)
-        }
-        val urls = urlValues.map {
+        val stringUrls = urlValues.map {
             (it as? LiteJson.StringValue)?.value
                 ?: return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URL_ITEM_INVALID)
         }
-        if (urls.any { !uriPolicy(it) }) {
+        val urls = stringUrls.filter(uriPolicy)
+        if (urls.isEmpty()) {
             return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_URI_REJECTED)
         }
         // Bitrate and extName are format hints, not authorization or song identity.
-        // Reject invalid rights/structural duration/size, but let the media extractor
-        // determine whether the independently authorized payload can be decoded.
-        if (root.strictInt("priv_status") != 1 ||
-            root.strictInt("timeLength")?.let { it > 0 && it <= 24 * 60 * 60 } != true ||
-            root.strictLong("fileSize")?.let { it > 0L && it <= 4L * 1024 * 1024 * 1024 } != true
-        ) {
+        // Reject invalid rights/negative duration or size, while allowing optional metadata
+        // and letting the media extractor determine playability of authorized bytes.
+        val rawTimeLength = root.fields["timeLength"]
+        val parsedTimeLength = when (rawTimeLength) {
+            null, LiteJson.NullValue -> 0
+            else -> root.strictInt("timeLength")?.takeIf { it > 0 }
+                ?: return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_RESOURCE_FIELDS_INVALID)
+        }
+        val rawFileSize = root.fields["fileSize"]
+        val parsedFileSize = when (rawFileSize) {
+            null, LiteJson.NullValue -> 0L
+            else -> root.strictLong("fileSize")?.takeIf { it > 0L }
+                ?: return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_RESOURCE_FIELDS_INVALID)
+        }
+        if (root.strictInt("priv_status") != 1) {
             return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_RESOURCE_FIELDS_INVALID)
         }
         root.array("auth_through")?.let {
@@ -401,20 +408,36 @@ internal object KugouLiteAudioSourceAdmission {
             }
         }
         if (root.fields.containsKey("fail_process")) {
-            return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_UNEXPECTED_FAIL_PROCESS)
+            if (failShape != KugouLiteFreeAdmissionClass.FAIL_PROCESS_ARRAY ||
+                failCategory == KugouLiteFreeAdmissionClass.FAIL_PROCESS_INVALID_MEMBERS
+            ) {
+                return finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_FAIL_PROCESS_INVALID)
+            }
+            val fail = root.array("fail_process")!!.values.map { (it as LiteJson.StringValue).value }
+            if (fail.isNotEmpty()) {
+                return if ("buy" in fail && fail.all { it == "pkg" || it == "buy" }) {
+                    finish(
+                        KugouLiteAudioSourceOutcome.Paywall,
+                        KugouLiteFreeAdmissionClass.FINAL_PAYWALL,
+                        KugouLiteFreeAdmissionClass.RIGHTS_VIP,
+                    )
+                } else {
+                    finish(KugouLiteAudioSourceOutcome.InvalidResponse, KugouLiteFreeAdmissionClass.FINAL_UNEXPECTED_FAIL_PROCESS)
+                }
+            }
         }
 
         val returnedHash = root.string("hash")
         val returnedStandardHash = root.string("std_hash")
-        val exactHashEcho =
-            returnedHash.equals(expectedHash, ignoreCase = true) &&
-                returnedStandardHash.equals(expectedHash, ignoreCase = true)
+        val hasValidReturnedHash = returnedHash.equals(expectedHash, ignoreCase = true)
+        val hasConflictingStandardHash =
+            returnedStandardHash != null && !returnedStandardHash.equals(expectedHash, ignoreCase = true)
+        val exactHashEcho = hasValidReturnedHash && !hasConflictingStandardHash
         if (!exactHashEcho) {
             val redirectShape =
                 returnedHash?.matches(Regex("[0-9a-fA-F]{32}")) == true &&
-                    returnedStandardHash?.matches(Regex("[0-9a-fA-F]{32}")) == true &&
-                    returnedHash.equals(returnedStandardHash, ignoreCase = true) &&
                     !returnedHash.equals(expectedHash, ignoreCase = true) &&
+                    (returnedStandardHash == null || returnedStandardHash.equals(returnedHash, ignoreCase = true)) &&
                     !root.fields.containsKey("hash_offset")
             return if (redirectShape) {
                 finish(
@@ -433,8 +456,8 @@ internal object KugouLiteAudioSourceAdmission {
             KugouLiteAudioSourceOutcome.Playable(
                 uri = urls.first(),
                 bitRate = root.strictInt("bitRate")?.takeIf { it > 0 } ?: 128_000,
-                timeLengthSeconds = root.strictInt("timeLength")!!,
-                fileSizeBytes = root.strictLong("fileSize")!!,
+                timeLengthSeconds = parsedTimeLength,
+                fileSizeBytes = parsedFileSize,
             ),
             KugouLiteFreeAdmissionClass.FINAL_PLAYABLE,
             KugouLiteFreeAdmissionClass.RIGHTS_FREE,

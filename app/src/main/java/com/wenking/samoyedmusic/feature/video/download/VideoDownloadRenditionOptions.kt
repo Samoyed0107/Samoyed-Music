@@ -31,7 +31,7 @@ object VideoDownloadRenditionOptions {
         val candidates = renditions.mapNotNull { rendition ->
             if (
                 rendition.videoRef != videoRef ||
-                rendition.codecFamily != AVC_H264 ||
+                rendition.codecFamily !in ACCEPTED_VIDEO_CODECS ||
                 rendition.providerHash.isNullOrBlank()
             ) {
                 return@mapNotNull null
@@ -129,9 +129,12 @@ object VideoDownloadRenditionOptions {
     private val DIMENSION_REPRESENTATIVE_ORDER =
         compareByDescending<Candidate> { it.rendition.bitrate.positiveOrZero() }
             .thenByDescending { it.rendition.filesize.positiveOrZero() }
+            .thenBy { it.rendition.codecFamily != AVC_H264 }
             .thenBy { it.rendition.providerTier.orEmpty() }
             .thenBy { requireNotNull(it.rendition.providerHash).normalizedProviderHash() }
             .thenBy { it.rendition.providerHash.orEmpty() }
 
     private const val AVC_H264 = "AVC_H264"
+    private const val HEVC_H265 = "HEVC_H265"
+    private val ACCEPTED_VIDEO_CODECS = setOf(AVC_H264, HEVC_H265)
 }

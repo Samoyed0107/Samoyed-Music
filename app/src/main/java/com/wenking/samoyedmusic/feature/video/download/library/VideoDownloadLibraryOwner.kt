@@ -125,9 +125,12 @@ class VideoDownloadLibraryOwner internal constructor(
     suspend fun resume(operationId: VideoDownloadOperationId) {
         val authority = commands ?: return
         val before = activeRow(operationId) ?: return
-        val retryableLite = before.rendition.backend == com.wenking.samoyedmusic.core.remote.KugouBackend.LITE &&
-            before.phase in setOf(VideoDownloadAttemptPhase.FailedSource, VideoDownloadAttemptPhase.FailedTransfer)
-        if (before.phase != VideoDownloadAttemptPhase.Paused && !retryableLite) return
+        val retryableFailure = before.phase in setOf(
+            VideoDownloadAttemptPhase.FailedSource,
+            VideoDownloadAttemptPhase.FailedTransfer,
+            VideoDownloadAttemptPhase.FailedPublish,
+        )
+        if (before.phase != VideoDownloadAttemptPhase.Paused && !retryableFailure) return
         val result = try {
             withContext(ioDispatcher) { authority.scheduleResume(operationId) }
         } catch (cancelled: CancellationException) {
@@ -145,7 +148,7 @@ class VideoDownloadLibraryOwner internal constructor(
         // A terminal retry can fail back into the same phase before the next refresh. Never
         // attach a disabling pending-Resume notice to that failed phase; the scheduler dedupes
         // repeat clicks while the durable user authorization transitions through Paused.
-        if (retryableLite && result !is VideoDownloadScheduleResult.Rejected) {
+        if (retryableFailure && result !is VideoDownloadScheduleResult.Rejected) {
             commandNotices.remove(operationId)
         } else {
             commandNotices[operationId] = before.phase to notice

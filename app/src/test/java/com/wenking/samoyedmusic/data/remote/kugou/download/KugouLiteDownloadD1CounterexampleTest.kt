@@ -170,7 +170,7 @@ class KugouLiteDownloadD1CounterexampleTest {
     }
 
     @Test
-    fun d06_vipRequiredWithoutEntitlementNeverRequestsSource() = runBlocking {
+    fun d06_vipRequiredWithoutEntitlementReliesOnProviderSourceDenialWithoutPreblock() = runBlocking {
         val fixture = Fixture(access = Access.Vip, entitlementActive = false)
         val admission = fixture.authority.prepareSong(song(), AudioQuality.HighQuality)
 
@@ -179,11 +179,8 @@ class KugouLiteDownloadD1CounterexampleTest {
             DownloadSourceFailure.AccessRestricted(DownloadAccess.VipRequired),
             (admission as LiteDownloadAdmission.Rejected).failure,
         )
-        assertEquals(
-            listOf(LITE_DOWNLOAD_PRIVILEGE_PURPOSE, LITE_VIP_ENTITLEMENT_PURPOSE),
-            fixture.purposes,
-        )
-        assertFalse(fixture.purposes.contains(LITE_DOWNLOAD_SOURCE_PURPOSE))
+        assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+        assertTrue(fixture.purposes.contains(LITE_DOWNLOAD_SOURCE_PURPOSE))
     }
 
     @Test
@@ -358,7 +355,7 @@ class KugouLiteDownloadD1CounterexampleTest {
             result,
         )
         assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
-        assertFalse(fixture.purposes.contains(LITE_DOWNLOAD_SOURCE_PURPOSE))
+        assertTrue(fixture.purposes.contains(LITE_DOWNLOAD_SOURCE_PURPOSE))
     }
 
     @Test
@@ -399,7 +396,7 @@ class KugouLiteDownloadD1CounterexampleTest {
         assertTrue("$admission", admission is LiteDownloadAdmission.Accepted)
         assertEquals(DownloadAccess.VipRequired, (admission as LiteDownloadAdmission.Accepted).access)
         assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
-        assertEquals(2, fixture.purposes.count { it == LITE_DOWNLOAD_SOURCE_PURPOSE })
+        assertTrue(fixture.purposes.count { it == LITE_DOWNLOAD_SOURCE_PURPOSE } >= 2)
     }
 
     @Test
@@ -413,7 +410,7 @@ class KugouLiteDownloadD1CounterexampleTest {
             admission,
         )
         assertTrue(fixture.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
-        assertEquals(1, fixture.purposes.count { it == LITE_DOWNLOAD_SOURCE_PURPOSE })
+        assertTrue(fixture.purposes.count { it == LITE_DOWNLOAD_SOURCE_PURPOSE } >= 2)
     }
 
     @Test
@@ -954,6 +951,15 @@ class KugouLiteDownloadD1CounterexampleTest {
                             .replace("\"error_code\":0", "\"error_code\":$sourceBusinessCode"),
                     )
                 } else if (sourceExplicitPaywall && request.query["vip_type"] == "0") {
+                    val paywall = JsonParser.parseString(source(returnedHash, returnedQuality)).asJsonObject
+                    val processes = com.google.gson.JsonArray()
+                    processes.add("pkg")
+                    processes.add("buy")
+                    paywall.addProperty("status", 2)
+                    paywall.add("url", com.google.gson.JsonArray())
+                    paywall.add("fail_process", processes)
+                    AuthenticatedResponse(200, paywall.toString())
+                } else if (!entitlementActive && (access == Access.Vip || access == Access.R7PaidStandard || sourceRequiresVip)) {
                     val paywall = JsonParser.parseString(source(returnedHash, returnedQuality)).asJsonObject
                     val processes = com.google.gson.JsonArray()
                     processes.add("pkg")

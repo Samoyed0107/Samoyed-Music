@@ -68,12 +68,19 @@ data class VipDownloadIntent(
 
 enum class VipPreparationOperationResult { SuccessReported, Rejected, Unknown }
 
+sealed interface VipPreparationDispatchOutcome {
+    data class Attempted(val result: VipPreparationOperationResult) : VipPreparationDispatchOutcome
+    data object ProvenNotDispatched : VipPreparationDispatchOutcome
+}
+
 /** Potentially side-effecting. No production HTTP implementation is supplied by R29. */
 interface StandardVipPreparationPort {
     val supported: Boolean
     /** Pure contract decision. Generic ProviderFailure/signing errors are not preparation authority. */
     fun isPreparationRequired(binding: VipPreparationBinding, failure: DownloadSourceFailure): Boolean = false
     suspend fun prepare(binding: VipPreparationBinding): VipPreparationOperationResult
+    suspend fun prepareWithDispatchProof(binding: VipPreparationBinding): VipPreparationDispatchOutcome =
+        VipPreparationDispatchOutcome.Attempted(prepare(binding))
 }
 
 object UnsupportedVipPreparationPort : StandardVipPreparationPort {
@@ -90,6 +97,8 @@ interface VipPreparationLedger {
     /** Atomically persists Preparing BEFORE allowing an operation. Existing rows are never evicted. */
     fun reserve(key: String, sessionFence: String): VipPreparationReservation
     fun finish(key: String, sessionFence: String, state: VipPreparationState)
+    /** Removes an unattempted Preparing reservation only when proven no remote dispatch occurred. */
+    fun abandonUnattempted(key: String, sessionFence: String) {}
 }
 
 enum class VipPreparationReason {
@@ -168,16 +177,25 @@ class StandardVipDownloadPreparation(
             if (!isCurrent(intent.authority)) {
                 return decision(VipPreparationState.Unknown, VipPreparationReason.StaleAuthority)
             }
-            val operation = try {
-                withTimeout(timeoutMillis) { port.prepare(binding) }
+            val outcome = try {
+                withTimeout(timeoutMillis) { port.prepareWithDispatchProof(binding) }
             } catch (_: TimeoutCancellationException) {
-                VipPreparationOperationResult.Unknown
+                VipPreparationDispatchOutcome.Attempted(VipPreparationOperationResult.Unknown)
             } catch (cancelled: CancellationException) {
                 // Durable Preparing already blocks retries after Activity/process cancellation.
                 throw cancelled
             } catch (_: Exception) {
-                VipPreparationOperationResult.Unknown
+                VipPreparationDispatchOutcome.Attempted(VipPreparationOperationResult.Unknown)
             }
+            if (outcome == VipPreparationDispatchOutcome.ProvenNotDispatched) {
+                try {
+                    ledger.abandonUnattempted(binding.key, binding.authority.sessionFence)
+                } catch (_: Exception) {
+                    return decision(VipPreparationState.Unknown, VipPreparationReason.LedgerUnavailable)
+                }
+                return decision(VipPreparationState.Unknown, VipPreparationReason.UncertainOperation)
+            }
+            val operation = (outcome as VipPreparationDispatchOutcome.Attempted).result
             state = when (operation) {
                 VipPreparationOperationResult.SuccessReported -> VipPreparationState.SuccessReported
                 VipPreparationOperationResult.Rejected -> VipPreparationState.Rejected
@@ -232,24 +250,38 @@ internal fun DownloadSourceDescriptor.matchesExact(target: VipPreparationTarget)
 
 internal fun DownloadSourceDescriptor.matchesExact(request: DownloadRequestIdentity, resourceHash: String): Boolean {
     val quality = request.requestedQuality
-    val expectedContainer = when (quality) {
-        AudioQuality.Standard, AudioQuality.HighQuality -> DownloadContainerFamily.Mp3
-        AudioQuality.SuperQuality, AudioQuality.HiRes -> DownloadContainerFamily.Flac
-        AudioQuality.Unknown -> return false
+    if (quality == AudioQuality.Unknown) return false
+    val validContainer = when (containerFamily) {
+        DownloadContainerFamily.Mp3 -> extension.equals("mp3", ignoreCase = true)
+        DownloadContainerFamily.Flac -> extension.equals("flac", ignoreCase = true)
+        DownloadContainerFamily.ProviderOriginal -> extension.trim().lowercase() in setOf(
+            "m4a", "aac", "ogg", "oga", "opus", "wav", "wma",
+        )
+        DownloadContainerFamily.Unknown -> extension.isBlank()
     }
-    val expectedExtension = if (expectedContainer == DownloadContainerFamily.Mp3) "mp3" else "flac"
     return requestIdentity == request && requestedQuality == quality && resolvedQuality == quality &&
         providerRenditionHash.equals(resourceHash, ignoreCase = true) && !providerFallback &&
-        containerFamily == expectedContainer && extension.equals(expectedExtension, ignoreCase = true) &&
+        validContainer &&
         (expectedFileSize == null || expectedFileSize > 0) && sourceCandidates.isNotEmpty() &&
         sourceCandidates.all { candidate ->
             try {
                 val uri = URI(candidate)
-                uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank() &&
+                val scheme = uri.scheme?.lowercase()
+                val host = uri.host?.lowercase()?.takeIf(String::isNotBlank) ?: return@all false
+                (scheme == "https" || (scheme == "http" && host in STANDARD_PREPARATION_HTTP_MEDIA_HOSTS)) &&
                     uri.userInfo == null && uri.fragment == null
             } catch (_: Exception) { false }
         }
 }
+
+private val STANDARD_PREPARATION_HTTP_MEDIA_HOSTS = setOf(
+    "fsandroid.kugou.com",
+    "fsandroid.tx.kugou.com",
+    "fsmobile.kugou.com",
+    "fsmobile.tx.kugou.com",
+    "fs.youthandroid2.kugou.com",
+    "fs.youthandroid.kugou.com",
+)
 
 internal fun preparationDigest(vararg fields: String): String {
     val digest = MessageDigest.getInstance("SHA-256")

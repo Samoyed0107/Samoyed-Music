@@ -28,7 +28,7 @@ import org.junit.Test
 class VideoDownloadProductOwnerTest {
     @Test
     fun zeroOneAndManyExactOptionsProjectUnavailableDirectAndChooserWithoutEarlyAdmission() = runBlocking {
-        val unsupported = rendition(codec = "HEVC_H265", hash = "h265")
+        val unsupported = rendition(codec = "VP9_UNSUPPORTED", hash = "vp9")
         val one = rendition(hash = "one")
         val two = rendition(width = 1920, height = 1080, hash = "two")
 

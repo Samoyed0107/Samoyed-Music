@@ -76,6 +76,8 @@ internal enum class StandardAudioFormat(
 ) {
     Mp3("audio/mpeg"),
     Flac("audio/flac"),
+    M4a("audio/mp4a-latm"),
+    Aac("audio/mp4a-latm"),
     Vorbis("audio/vorbis"),
     Opus("audio/opus"),
     Wav(null),
@@ -92,6 +94,8 @@ internal fun classifySniffedStandardFormat(
 
 internal fun sniffStandardAudioFormat(prefix: ByteArray): StandardAudioFormat? = when {
     prefix.startsWithAscii("ID3") || prefix.hasMpegAudioFrameSync() -> StandardAudioFormat.Mp3
+    prefix.hasAdtsAacFrameSync() -> StandardAudioFormat.Aac
+    prefix.size >= 8 && prefix.matchesAsciiAt(4, "ftyp") -> StandardAudioFormat.M4a
     prefix.startsWithAscii("fLaC") -> StandardAudioFormat.Flac
     prefix.startsWithAscii("OggS") && prefix.containsAscii("OpusHead") -> StandardAudioFormat.Opus
     prefix.startsWithAscii("OggS") && prefix.containsAscii("\u0001vorbis") -> StandardAudioFormat.Vorbis
@@ -110,7 +114,15 @@ private fun classifyCodecCapability(
     }
 
 private fun ByteArray.hasMpegAudioFrameSync(): Boolean =
-    size >= 2 && (this[0].toInt() and 0xff) == 0xff && (this[1].toInt() and 0xe0) == 0xe0
+    size >= 2 &&
+        (this[0].toInt() and 0xff) == 0xff &&
+        (this[1].toInt() and 0xe0) == 0xe0 &&
+        (this[1].toInt() and 0x06) != 0
+
+private fun ByteArray.hasAdtsAacFrameSync(): Boolean =
+    size >= 7 &&
+        (this[0].toInt() and 0xff) == 0xff &&
+        (this[1].toInt() and 0xf6) == 0xf0
 
 private fun ByteArray.startsWithAscii(value: String): Boolean = matchesAsciiAt(0, value)
 

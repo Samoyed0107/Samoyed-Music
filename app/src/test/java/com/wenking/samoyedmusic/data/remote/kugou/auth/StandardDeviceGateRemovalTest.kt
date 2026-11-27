@@ -226,7 +226,7 @@ class StandardDeviceGateRemovalTest {
         assertEquals(1, transport.requests.size)
     }
 
-    @Test fun trackerAlreadyAcceptsPlaceholderAcrossAllThreeStagesButRejectsMissingField() {
+    @Test fun trackerNormalizesMissingDfidToPlaceholderAcrossAllThreeStagesWhileRejectingBlankIdentity() {
         val policy = KugouTrackerAuthenticatedPolicy { 123L }
         val requests = listOf(
             kugouTrackerUserVerifyRequest(),
@@ -236,19 +236,24 @@ class StandardDeviceGateRemovalTest {
                 KugouTrackerBehavior.Play, "synthetic-track-grant", "123"),
         )
         for ((logical, path) in requests.zip(listOf("/v1/user_verify", "/v1/authorization", "/v5/url"))) {
-            val wire = policy.prepare(logical, credential, device.copy(dfid = "-")).request
-            assertEquals("GET", wire.method)
-            assertEquals(if (path == "/v5/url") "gateway.kugou.com" else "trackercdngz.kugou.com", wire.url.host)
-            assertEquals(path, wire.url.encodedPath)
-            assertEquals("-", wire.url.queryParameter("dfid"))
-            assertEquals("42", wire.url.queryParameter("userid"))
-            assertEquals(credential.token, wire.url.queryParameter("token"))
-            assertEquals(KugouRequestSigner.sign(unsigned(wire)), wire.url.queryParameter("signature"))
-            assertThrows(UnacceptedAuthProviderWireException::class.java) { policy.prepare(logical, credential, device) }
+            for (candidateDevice in listOf(device, device.copy(dfid = "-"))) {
+                val wire = policy.prepare(logical, credential, candidateDevice).request
+                assertEquals("GET", wire.method)
+                assertEquals(if (path == "/v5/url") "gateway.kugou.com" else "trackercdngz.kugou.com", wire.url.host)
+                assertEquals(path, wire.url.encodedPath)
+                assertEquals("-", wire.url.queryParameter("dfid"))
+                assertEquals("42", wire.url.queryParameter("userid"))
+                assertEquals(credential.token, wire.url.queryParameter("token"))
+                assertEquals(KugouRequestSigner.sign(unsigned(wire)), wire.url.queryParameter("signature"))
+            }
+            assertThrows(UnacceptedAuthProviderWireException::class.java) {
+                policy.prepare(logical.copy(query = mapOf("token" to "bad")), credential, device)
+            }
         }
+        assertThrows(IllegalArgumentException::class.java) { device.copy(mid = "") }
     }
 
-    @Test fun deleteListAlreadyAcceptsPlaceholderAndKeepsOneShotExactEncryptedTarget() {
+    @Test fun deleteListAlreadyAcceptsPlaceholderAndNormalizesNullDfidWhileKeepingEncryptedTarget() {
         val policy = KugouAccountDeleteListAuthenticatedPolicy({ 123L }, { "aB3dE9" })
         val logical = AuthenticatedRequest(
             KugouBackend.STANDARD,
@@ -256,17 +261,21 @@ class StandardDeviceGateRemovalTest {
             "https://gateway.kugou.com/v2/delete_list", "POST",
             body = """{"listid":3003,"total_ver":43,"type":0}""",
         )
-        val wire = policy.prepare(logical, credential, device.copy(dfid = "-")).request
-        assertEquals("POST", wire.method)
-        assertEquals("/v2/delete_list", wire.url.encodedPath)
-        assertEquals("-", wire.url.queryParameter("dfid"))
-        assertTrue(wire.body!!.isOneShot())
-        assertNotNull(wire.tag(KugouNoAutomaticReplay::class.java))
-        val body = Buffer().also { wire.body!!.writeTo(it) }.readUtf8()
-        val encrypted = java.util.Base64.getDecoder().decode(body)
-        assertEquals(logical.body, String(standardAccountDeleteAesDecrypt(encrypted, "aB3dE9")!!, Charsets.UTF_8))
-        assertEquals(standardAndroidSignature(unsigned(wire), body), wire.url.queryParameter("signature"))
-        assertThrows(UnacceptedAuthProviderWireException::class.java) { policy.prepare(logical, credential, device) }
+        for (candidateDevice in listOf(device, device.copy(dfid = "-"))) {
+            val wire = policy.prepare(logical, credential, candidateDevice).request
+            assertEquals("POST", wire.method)
+            assertEquals("/v2/delete_list", wire.url.encodedPath)
+            assertEquals("-", wire.url.queryParameter("dfid"))
+            assertTrue(wire.body!!.isOneShot())
+            assertNotNull(wire.tag(KugouNoAutomaticReplay::class.java))
+            val body = Buffer().also { wire.body!!.writeTo(it) }.readUtf8()
+            val encrypted = java.util.Base64.getDecoder().decode(body)
+            assertEquals(logical.body, String(standardAccountDeleteAesDecrypt(encrypted, "aB3dE9")!!, Charsets.UTF_8))
+            assertEquals(standardAndroidSignature(unsigned(wire), body), wire.url.queryParameter("signature"))
+        }
+        assertThrows(UnacceptedAuthProviderWireException::class.java) {
+            policy.prepare(logical.copy(query = mapOf("token" to "bad")), credential, device)
+        }
     }
 
     private fun assertIdentity(wire: Request, dfid: String) {

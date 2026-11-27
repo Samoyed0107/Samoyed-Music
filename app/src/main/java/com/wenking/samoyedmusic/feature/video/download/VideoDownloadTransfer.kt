@@ -120,7 +120,29 @@ class VideoDownloadTransferEngine(
         var lastOpenFailure: ByteTransferOutcome.Failed? = null
 
         for (candidate in source.sourceCandidates) {
-            val guard = ResumeGuardingTransport(authorizedTransport, source.expectedTotalBytes)
+            var discoveredTotalBytes: Long? = null
+            val capturingTransport = object : ByteRangeTransferTransport {
+                override fun open(url: String, startByte: Long): ByteRangeTransferResponse =
+                    capture(authorizedTransport.open(url, startByte))
+
+                override fun openCancellable(
+                    url: String,
+                    startByte: Long,
+                    control: ByteTransferControl,
+                ): ByteRangeTransferResponse = capture(authorizedTransport.openCancellable(url, startByte, control))
+
+                private fun capture(response: ByteRangeTransferResponse): ByteRangeTransferResponse {
+                    if (source.expectedTotalBytes == null) {
+                        discoveredTotalBytes = when {
+                            response.statusCode == 200 -> response.contentLength?.takeIf { it > 0L }
+                            response.statusCode == 206 -> response.contentRangeTotal?.takeIf { it > 0L }
+                            else -> null
+                        }
+                    }
+                    return response
+                }
+            }
+            val guard = ResumeGuardingTransport(capturingTransport, source.expectedTotalBytes)
             val neutral = ByteRangeTransferEngine(guard, bufferSize, fileAccess)
             var outcome = neutral.transfer(
                 sourceUrl = candidate,
@@ -146,7 +168,8 @@ class VideoDownloadTransferEngine(
                     return failed(source, safeLength(partialFile), null, VideoDownloadTransferFailure.Io("Unable to discard incompatible Video partial."))
                 }
                 startByte = 0L
-                outcome = ByteRangeTransferEngine(authorizedTransport, bufferSize, fileAccess).transfer(
+                discoveredTotalBytes = null
+                outcome = ByteRangeTransferEngine(capturingTransport, bufferSize, fileAccess).transfer(
                     sourceUrl = candidate,
                     destination = partialFile,
                     startByte = 0L,
@@ -164,6 +187,44 @@ class VideoDownloadTransferEngine(
                     },
                     control = control,
                 )
+            }
+
+            if (outcome is ByteTransferOutcome.AwaitingValidation && source.expectedTotalBytes == null) {
+                val expected = discoveredTotalBytes
+                if (expected != null && expected > 0L) {
+                    return when {
+                        outcome.bytesTransferred == expected -> {
+                            val resolvedIdentity = source.identity.copy(expectedTotalBytes = expected)
+                            val checkpoint = VideoDownloadPartialDescriptor(resolvedIdentity, expected, expected)
+                            VideoDownloadTransferResult.BytesComplete(
+                                VideoDownloadTransferState(
+                                    identity = resolvedIdentity,
+                                    bytesTransferred = expected,
+                                    expectedBytes = expected,
+                                    partial = checkpoint,
+                                ),
+                            )
+                        }
+                        outcome.bytesTransferred < expected -> {
+                            val bytes = safeLength(partialFile).takeIf { it > 0L } ?: outcome.bytesTransferred
+                            failed(
+                                source,
+                                bytes,
+                                bytes.takeIf { it > 0L }?.let { VideoDownloadPartialDescriptor.from(source, it) },
+                                VideoDownloadTransferFailure.PrematureEof(expected, outcome.bytesTransferred),
+                            )
+                        }
+                        else -> {
+                            discardPartial(partialFile)
+                            failed(
+                                source,
+                                0L,
+                                null,
+                                VideoDownloadTransferFailure.SizeMismatch(expected, outcome.bytesTransferred),
+                            )
+                        }
+                    }
+                }
             }
 
             val networkFailure = (outcome as? ByteTransferOutcome.Failed)?.failure as? ByteTransferFailure.Network

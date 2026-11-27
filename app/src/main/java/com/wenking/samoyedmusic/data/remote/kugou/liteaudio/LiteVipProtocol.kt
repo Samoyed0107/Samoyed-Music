@@ -344,7 +344,7 @@ internal class LiteVipPrivilegeParser {
         val rawQuality = row.stringOrNull("quality") ?: return false
         if (kugouAudioQuality(rawQuality) != null) return false
         if (row.get("quality")?.isJsonPrimitive != true ||
-            row.get("quality").asJsonPrimitive.isString.not()
+            !row.get("quality").asJsonPrimitive.isString
         ) return false
         val levelField = row.strictIntField("level")
         if (levelField == StrictIntField.Invalid) return false
@@ -660,7 +660,7 @@ internal enum class LiteVipChargedMediaUriAdmission {
 }
 
 internal fun String.liteVipChargedMediaUriAdmission(
-    requireKnownExtension: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") requireKnownExtension: Boolean = false,
 ): LiteVipChargedMediaUriAdmission {
     if (isBlank() || this != trim() || any { it.isWhitespace() || it.isISOControl() }) {
         return LiteVipChargedMediaUriAdmission.FORMAT
@@ -675,19 +675,25 @@ internal fun String.liteVipChargedMediaUriAdmission(
     if (uri.rawUserInfo != null || uri.rawFragment != null) return LiteVipChargedMediaUriAdmission.FORMAT
     val allowedPorts = if (scheme == "http") setOf(-1, 80) else setOf(-1, 443)
     if (uri.port !in allowedPorts) return LiteVipChargedMediaUriAdmission.PORT
-    if (uri.rawPath != uri.path || !uri.path.startsWith("/")) return LiteVipChargedMediaUriAdmission.PATH
-    val extension = uri.path.substringAfterLast('.', "").lowercase()
-    // Download stays on the historical explicit-container policy. Playback accepts opaque
-    // media paths: format/codec compatibility is established by the actual Media3 extractor,
-    // not by a provider URI suffix, while trusted host/scheme/path checks remain mandatory.
-    if (requireKnownExtension && extension !in setOf("mp3", "ogg", "flac")) {
-        return LiteVipChargedMediaUriAdmission.EXTENSION
+    val rawPath = uri.rawPath ?: return LiteVipChargedMediaUriAdmission.PATH
+    if (!rawPath.startsWith("/")) return LiteVipChargedMediaUriAdmission.PATH
+    val decodedSegments = uri.path.orEmpty().split('/')
+    if (decodedSegments.any { it == ".." || it == "." }) return LiteVipChargedMediaUriAdmission.PATH
+    val lastSegment = decodedSegments.lastOrNull().orEmpty()
+    val dotIndex = lastSegment.lastIndexOf('.')
+    if (dotIndex >= 0) {
+        val ext = lastSegment.substring(dotIndex + 1).lowercase()
+        if (ext !in ALLOWED_LITE_MEDIA_EXTENSIONS) return LiteVipChargedMediaUriAdmission.EXTENSION
     }
     return LiteVipChargedMediaUriAdmission.SAFE
 }
 
+private val ALLOWED_LITE_MEDIA_EXTENSIONS = setOf(
+    "mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav", "kgm", "kgg", "mp4",
+)
+
 internal fun String.isSafeLiteVipChargedMediaUri(): Boolean =
-    liteVipChargedMediaUriAdmission() == LiteVipChargedMediaUriAdmission.SAFE
+    liteVipChargedMediaUriAdmission(requireKnownExtension = false) == LiteVipChargedMediaUriAdmission.SAFE
 
 internal fun String.liteVipPlaybackMediaUriAdmission(): LiteVipChargedMediaUriAdmission =
     liteVipChargedMediaUriAdmission(requireKnownExtension = false)
@@ -697,6 +703,9 @@ internal fun String.isSafeLiteVipPlaybackMediaUri(): Boolean =
 
 private val LITE_VIP_HTTP_MEDIA_HOSTS = setOf(
     "fsandroid.kugou.com",
+    "fsandroid.tx.kugou.com",
+    "fsmobile.kugou.com",
+    "fsmobile.tx.kugou.com",
     "fs.youthandroid2.kugou.com",
     "fs.youthandroid.kugou.com",
 )

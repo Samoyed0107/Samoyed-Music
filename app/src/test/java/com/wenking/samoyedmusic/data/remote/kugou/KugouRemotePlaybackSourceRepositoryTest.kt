@@ -148,12 +148,14 @@ class KugouRemotePlaybackSourceRepositoryTest {
     }
 
     @Test
-    fun uriSelection_skipsInvalidPrimaryThenNormalizesAllVerifiedHttpCdnsToHttps() = runBlocking {
+    fun uriSelection_skipsInvalidPrimaryThenPreservesVerifiedHttpCdns() = runBlocking {
         listOf(
             "fsandroid.kugou.com",
             "fsmobile.tx.kugou.com",
             "fsandroid.tx.kugou.com",
             "fsmobile.kugou.com",
+            "fs.youthandroid2.kugou.com",
+            "fs.youthandroid.kugou.com",
         ).forEach { host ->
             val result = repository(
                 privilege = freePrivilege(emptyMap()),
@@ -163,7 +165,7 @@ class KugouRemotePlaybackSourceRepositoryTest {
                 ),
             ).resolve(request()) as RemotePlaybackSourceResult.Success
 
-            assertEquals("https://$host/path/song.mp3?x=1&quality=standard", result.source.uri)
+            assertEquals("http://$host/path/song.mp3?x=1&quality=standard", result.source.uri)
         }
     }
 
@@ -212,7 +214,7 @@ class KugouRemotePlaybackSourceRepositoryTest {
             source = source(urls = listOf("http://FSANDROID.TX.KUGOU.COM/path/song.mp3?x=1")),
         ).resolve(request()) as RemotePlaybackSourceResult.Success
 
-        assertEquals("https://FSANDROID.TX.KUGOU.COM/path/song.mp3?x=1", result.source.uri)
+        assertEquals("http://FSANDROID.TX.KUGOU.COM/path/song.mp3?x=1", result.source.uri)
     }
 
     @Test

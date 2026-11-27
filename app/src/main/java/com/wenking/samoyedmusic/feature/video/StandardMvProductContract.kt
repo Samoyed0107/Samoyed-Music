@@ -46,18 +46,19 @@ internal fun resolveStandardMvRole(
     val matching = candidates.filter { rendition ->
         rendition.videoRef == videoRef &&
             rendition.backend == KugouBackend.STANDARD &&
-            rendition.codecFamily == "AVC_H264" &&
+            rendition.codecFamily in STANDARD_MV_ACCEPTED_CODECS &&
             rendition.providerTier?.trim()?.lowercase(Locale.ROOT) == role.providerTier
     }
     if (matching.isEmpty()) return StandardMvRoleResolution.Absent(role)
 
-    val normalized = matching.mapNotNull { rendition ->
+    val preferredCodecPool = matching.filter { it.codecFamily == "AVC_H264" }.ifEmpty { matching }
+    val normalized = preferredCodecPool.mapNotNull { rendition ->
         val hash = rendition.providerHash?.trim()?.lowercase(Locale.ROOT)
         hash?.takeIf { it.matches(Regex("[0-9a-f]{32}")) }?.let {
             rendition.copy(providerHash = it, providerTier = role.providerTier, backend = KugouBackend.STANDARD)
         }
     }
-    if (normalized.size != matching.size || normalized.isEmpty()) return StandardMvRoleResolution.Invalid(role)
+    if (normalized.size != preferredCodecPool.size || normalized.isEmpty()) return StandardMvRoleResolution.Invalid(role)
     if (normalized.mapNotNull { it.providerHash }.distinct().size != 1) return StandardMvRoleResolution.Invalid(role)
     if (normalized.mapNotNull { it.width?.takeIf { value -> value > 0 } }.distinct().size > 1) {
         return StandardMvRoleResolution.Invalid(role)
@@ -77,10 +78,14 @@ internal fun resolveStandardMvRole(
 }
 
 internal fun standardMvRoleFor(rendition: VideoRendition): StandardMvProductRole? {
-    if (rendition.backend != KugouBackend.STANDARD || rendition.codecFamily != "AVC_H264") return null
+    if (rendition.backend != KugouBackend.STANDARD || rendition.codecFamily !in STANDARD_MV_ACCEPTED_CODECS) {
+        return null
+    }
     val tier = rendition.providerTier?.trim()?.lowercase(Locale.ROOT) ?: return null
     return StandardMvProductRole.entries.singleOrNull { it.providerTier == tier }
 }
+
+private val STANDARD_MV_ACCEPTED_CODECS = setOf("AVC_H264", "HEVC_H265")
 
 /**
  * Returns null only when no Standard-native tier evidence is present and the caller should preserve

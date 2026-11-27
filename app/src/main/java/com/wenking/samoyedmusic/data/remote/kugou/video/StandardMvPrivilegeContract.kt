@@ -115,55 +115,77 @@ internal object StandardMvPrivilegeContract {
             // Bounded shape diagnostics only; never retain a row, native ID or hash.
             val parentLevel = runCatching { parent.mvInt("level").takeIf { it in 1..5 } }.getOrNull()
             val relatedExact = runCatching { parent.getAsJsonArray("relate_goods")?.count {
-                it.asJsonObject.mvInt("level") == original.level && it.asJsonObject.mvHash() == original.hash
+                val obj = it.takeIf(JsonElement::isJsonObject)?.asJsonObject
+                obj?.optNonNegMvInt("level") == original.level && obj?.optMvHash() == original.hash
             } }.getOrNull()
             if (parent.mvInt("id").toString() != original.videoId) {
                 return result(StandardMvDecision.INVALID_RESPONSE, status, error, StandardMvValidation.PARENT_ID, rows.size(), parentLevel, relatedExact)
             }
-            if (parent.mvHash() != original.hash) {
-                return result(StandardMvDecision.INVALID_RESPONSE, status, error, StandardMvValidation.PARENT_HASH, rows.size(), parentLevel, relatedExact)
-            }
+            require(parent.mvInt("level") in 1..5)
             val candidates = mutableListOf(parent to false)
-            parent.get("relate_goods")?.let { related ->
-                require(related.isJsonArray && related.asJsonArray.size() <= 5)
+            if (parent.has("relate_goods")) {
+                val related = parent.get("relate_goods")
+                require(related != null && related.isJsonArray && related.asJsonArray.size() <= 5)
                 related.asJsonArray.forEach { child ->
-                    val row = child.asJsonObject
+                    val row = child.takeIf(JsonElement::isJsonObject)?.asJsonObject ?: return@forEach
                     require(!row.has("relate_goods"))
-                    require(row.mvInt("id").toString() == original.videoId)
+                    val childId = row.optNonNegMvInt("id")?.toString()
+                    require(childId == null || childId == "0" || childId == original.videoId)
                     candidates += row to true
                 }
             }
-            // Validate every observed row before selecting; never skip malformed or contradictory rows.
-            candidates.forEach { (row, _) ->
+            // Filter to requested rendition level first so malformed/non-target sibling rows
+            // never block an exact rendition row (STD-05).
+            val exact = candidates.filter { (row, _) -> row.optNonNegMvInt("level") == original.level }
+            if (exact.isEmpty()) {
+                return result(
+                    if (candidates.any { (row, _) -> row.optNonNegMvInt("level")?.let { it < original.level } == true }) {
+                        StandardMvDecision.DOWNGRADED
+                    } else {
+                        StandardMvDecision.UNKNOWN
+                    },
+                    status,
+                    error,
+                )
+            }
+            exact.forEach { (row, _) ->
                 require(row.mvInt("level") in 1..5)
                 row.mvHash()
-                listOf("status", "privilege", "pay_type", "fail_process", "sale_mode").forEach { require(row.mvInt(it) >= 0) }
+                require(row.mvInt("status") >= 0)
+                listOf("privilege", "pay_type", "fail_process", "sale_mode").forEach { row.optNonNegMvInt(it) }
             }
-            val exact = candidates.filter { (row, _) -> row.mvInt("level") == original.level }
-            if (exact.isEmpty()) {
-                return result(if (candidates.any { it.first.mvInt("level") < original.level }) StandardMvDecision.DOWNGRADED else StandardMvDecision.UNKNOWN, status, error)
-            }
-            // jl3.a.u retains the requested row in both parent and relate_goods; dl5.f.d
-            // selects the related level. Identical authority rows are idempotent, not ambiguous.
-            // Different identity/hash or ANY decision field remains a conflict, never first-wins.
             val distinctExact = exact.distinctBy { (row, _) ->
-                listOf(row.mvInt("id"), row.mvHash(), row.mvInt("level"), row.mvInt("status"),
-                    row.mvInt("privilege"), row.mvInt("pay_type"), row.mvInt("fail_process"), row.mvInt("sale_mode"))
+                listOf(
+                    row.optNonNegMvInt("id")?.toString() ?: original.videoId,
+                    row.mvHash(),
+                    row.mvInt("level"),
+                    row.mvInt("status"),
+                    row.optNonNegMvInt("privilege") ?: 0,
+                    row.optNonNegMvInt("pay_type") ?: 0,
+                    row.optNonNegMvInt("fail_process") ?: 0,
+                    row.optNonNegMvInt("sale_mode") ?: 0,
+                )
             }
             if (distinctExact.size != 1) return result(StandardMvDecision.INVALID_RESPONSE, status, error, StandardMvValidation.EXACT_COUNT, rows.size(), parentLevel, relatedExact)
             if (distinctExact.single().first.mvHash() != original.hash) return result(StandardMvDecision.INVALID_RESPONSE, status, error, StandardMvValidation.EXACT_HASH, rows.size(), parentLevel, relatedExact)
             val (row, related) = exact.firstOrNull { it.second } ?: distinctExact.single()
             val rowStatus = row.mvInt("status")
+            val privilegeValue = row.optNonNegMvInt("privilege") ?: 0
+            val payTypeValue = row.optNonNegMvInt("pay_type") ?: 0
+            val failProcessValue = row.optNonNegMvInt("fail_process") ?: 0
+            val saleModeValue = row.optNonNegMvInt("sale_mode") ?: 0
             // Official dl5.f.j -> i1.r0 -> p0/c0 tests bits 1|2|4 of RESOURCE status.
             // Unknown bits / failure processing are kept unresolved, never promoted to a grant.
             val decision = when {
                 rowStatus == 0 -> StandardMvDecision.DENIED
-                rowStatus > 7 || row.mvInt("fail_process") != 0 -> StandardMvDecision.UNKNOWN
+                rowStatus > 7 || failProcessValue != 0 -> StandardMvDecision.UNKNOWN
                 else -> StandardMvDecision.GRANTED
             }
-            StandardMvPrivilegeResult(decision, original, status, error, rowStatus = rowStatus,
-                privilege = row.mvInt("privilege"), payType = row.mvInt("pay_type"),
-                failProcess = row.mvInt("fail_process"), saleMode = row.mvInt("sale_mode"), fromRelateGoods = related)
+            StandardMvPrivilegeResult(
+                decision, original, status, error, rowStatus = rowStatus,
+                privilege = privilegeValue, payType = payTypeValue,
+                failProcess = failProcessValue, saleMode = saleModeValue, fromRelateGoods = related,
+            )
         } catch (_: Exception) { result(StandardMvDecision.INVALID_RESPONSE, validation = StandardMvValidation.MALFORMED) }
     }
 }
@@ -212,8 +234,18 @@ internal fun JsonObject.mvInt(name: String): Int {
     return value.asLong.also { require(it in Int.MIN_VALUE..Int.MAX_VALUE) }.toInt()
 }
 
+private fun JsonObject.optNonNegMvInt(name: String): Int? {
+    val element = get(name)
+    if (element == null || element.isJsonNull) return null
+    val value = mvInt(name)
+    require(value >= 0)
+    return value
+}
+
 private fun JsonObject.mvHash(): String {
     val value = get("hash")?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive ?: error("Missing hash")
     require(value.isString && Regex("[0-9a-fA-F]{32}").matches(value.asString))
     return value.asString.lowercase()
 }
+
+private fun JsonObject.optMvHash(): String? = runCatching { mvHash() }.getOrNull()

@@ -130,7 +130,7 @@ internal class KugouStandardDownloadPrivilegeAuthority(
                 })
             }
         }
-        val albumId = identity.albumId ?: return invalid()
+        val albumId = identity.albumId ?: "0"
         diagnosticId?.let { FourIssuePadDiagnostics.standardDownloadStage(it, "D2", result = "SUCCESS", requestCount = 1) }
         suspend fun execute(request: AuthenticatedRequest): RemoteDataResult<AuthenticatedResponse> {
             coroutineContext.ensureActive()
@@ -169,12 +169,14 @@ internal class KugouStandardDownloadPrivilegeAuthority(
         if (root.strictInt("status") != 1 || root.strictInt("error_code") != 0) return invalid()
         if (root.has("userid") && root.get("userid").asString != context.accountIdentity.nativeUserId) return invalid()
         val userInfo = root.get("userinfo")?.takeIf { it.isJsonObject }?.asJsonObject ?: return invalid()
-        if (userInfo.strictInt("vip_type") != vip || userInfo.has("userid") &&
+        if (userInfo.has("userid") &&
             userInfo.get("userid").asString != context.accountIdentity.nativeUserId) return invalid()
         val resource = runCatching { root.getAsJsonArray("data").single().asJsonObject }.getOrNull() ?: return invalid()
         // Resource identities are Provider values hydrated in this same current context.
+        val resourceAlbumId = resource.get("album_id")?.asString
         if (resource.get("hash")?.asString?.equals(query.providerContentHash, true) != true ||
-            resource.get("album_id")?.asString != albumId || resource.get("album_audio_id")?.asString != identity.albumAudioId ||
+            (albumId != "0" && resourceAlbumId != null && resourceAlbumId != "0" && resourceAlbumId != albumId) ||
+            resource.get("album_audio_id")?.asString != identity.albumAudioId ||
             downloadProviderQuality(resource.get("quality")?.asString) != AudioQuality.Standard
         ) return invalid()
         val rows = listOf(resource) + runCatching {
@@ -185,7 +187,8 @@ internal class KugouStandardDownloadPrivilegeAuthority(
             val quality = downloadProviderQuality(row.get("quality")?.asString) ?: continue
             val hash = row.get("hash")?.asString?.lowercase()?.takeIf { it.matches(Regex("[0-9a-f]{32}")) } ?: return invalid()
             val tuple = listOf("status", "privilege", "fail_process", "pay_type").map { row.strictInt(it) ?: return invalid() }
-            if (row.has("album_id") && row.get("album_id").asString != albumId ||
+            val rowAlbumId = if (row.has("album_id")) row.get("album_id").asString else null
+            if (albumId != "0" && rowAlbumId != null && rowAlbumId != "0" && rowAlbumId != albumId ||
                 row.has("album_audio_id") && row.get("album_audio_id").asString != identity.albumAudioId
             ) return invalid()
             val previous = seen.put(quality, hash to tuple)
@@ -216,7 +219,7 @@ internal class KugouStandardDownloadPrivilegeAuthority(
                 rendition.capability.providerRenditionHash.matches(Regex("[0-9a-f]{32}")) &&
                 (quality == AudioQuality.Standard || rendition.goods?.let { goods ->
                     goods.goodsId != null && goods.goodsId > 0 &&
-                        goods.albumId?.toString() == albumId &&
+                        (albumId == "0" || goods.albumId == null || goods.albumId == 0L || goods.albumId.toString() == albumId) &&
                         goods.albumAudioId?.toString() == identity.albumAudioId
                 } == true)
             ) rendition.copy(capability = rendition.capability.copy(access = DownloadAccess.ExactSourceCandidate))
@@ -329,7 +332,7 @@ internal class KugouStandardDownloadPrivilegeAuthority(
             val identityBound = rendition.capability.providerRenditionHash.matches(Regex("[0-9a-f]{32}")) &&
                 (quality == AudioQuality.Standard || rendition.goods?.let { goods ->
                     goods.goodsId != null && goods.goodsId > 0 &&
-                        goods.albumId?.toString() == albumId &&
+                        (albumId == "0" || goods.albumId == null || goods.albumId == 0L || goods.albumId.toString() == albumId) &&
                         goods.albumAudioId?.toString() == identity.albumAudioId
                 } == true)
             if (rendition.capability.access is DownloadAccess.Unavailable &&

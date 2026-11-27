@@ -53,12 +53,18 @@ class VideoDownloadRenditionOptionsTest {
     }
 
     @Test
-    fun h265IsExcludedAndH265OnlyProducesNoOptions() {
+    fun h265IsAdmittedWithH264PreferredAtEqualDimensions() {
         val h264 = rendition(codecFamily = "AVC_H264", providerHash = "h264-720")
         val h265 = rendition(codecFamily = "HEVC_H265", providerHash = "h265-720")
 
-        assertEquals(listOf("h264-720"), VideoDownloadRenditionOptions.project(videoRef, listOf(h264, h265)).map { it.rendition.providerHash })
-        assertTrue(VideoDownloadRenditionOptions.project(videoRef, listOf(h265)).isEmpty())
+        assertEquals(
+            listOf("h264-720"),
+            VideoDownloadRenditionOptions.project(videoRef, listOf(h264, h265)).map { it.rendition.providerHash },
+        )
+        assertEquals(
+            listOf("h265-720"),
+            VideoDownloadRenditionOptions.project(videoRef, listOf(h265)).map { it.rendition.providerHash },
+        )
     }
 
     @Test

@@ -22,7 +22,7 @@ internal class StandardMvSessionSourceRepository(
         fun current() = context.sessionNamespace == KugouSessionNamespace.STANDARD &&
             runtime.isCurrent(context) && runtime.isCurrentSessionGeneration(context.sessionGeneration)
         if (!current()) return authFailure()
-        val dfid = context.deviceContext.dfid?.takeIf(String::isNotBlank) ?: return authFailure()
+        val dfid = context.deviceContext.dfid?.trim()?.takeIf(String::isNotEmpty) ?: "-"
         val sourceContext = KugouAnonymousContext(
             mid = context.deviceContext.mid,
             uuid = context.deviceContext.uuid,

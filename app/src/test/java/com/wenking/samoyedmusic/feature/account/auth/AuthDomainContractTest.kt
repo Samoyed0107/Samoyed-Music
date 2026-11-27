@@ -1657,13 +1657,21 @@ class AuthDomainContractTest {
     }
 
     @Test
-    fun authenticatedTrackerMissingDfidUsesRealPolicyAndNeverStartsProviderTransport() = runTest {
+    fun authenticatedTrackerMissingDfidNormalizesPlaceholderAndReachesProviderTransport() = runTest {
         val credential = AccountCredentialEnvelope(
             AccountIdentity(AccountProvider.KUGOU, "424242"),
             token = "synthetic-token-never-logged",
             credentialVersion = 1L,
         )
-        val transport = CountingKugouAuthTransport()
+        var capturedRequest: Request? = null
+        val transport = object : KugouAuthTransport {
+            override suspend fun execute(request: Request): AuthGatewayResult<KugouAuthHttpResponse> {
+                capturedRequest = request
+                return AuthGatewayResult.Success(
+                    KugouAuthHttpResponse(200, """{"status":1,"error_code":0,"data":{"auth":"grant","userid":424242}}"""),
+                )
+            }
+        }
         val crypto = JcaKugouAuthCrypto()
         val gateway = KugouAuthProviderGateway(
             requestFactory = KugouAuthRequestFactory(crypto),
@@ -1685,9 +1693,8 @@ class AuthDomainContractTest {
         val response = gateway.authenticatedExecutor(credential, missingDfidDevice)
             .execute(kugouTrackerUserVerifyRequest())
 
-        assertEquals(400, response.statusCode)
-        assertEquals(0, transport.executeCount.get())
-        assertTrue(response.body.contains("dfid is unavailable"))
+        assertEquals(200, response.statusCode)
+        assertEquals("-", capturedRequest?.url?.queryParameter("dfid"))
         assertFalse(response.body.contains(credential.token))
     }
 

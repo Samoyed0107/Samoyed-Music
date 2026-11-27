@@ -40,9 +40,15 @@ class PlaybackVipRankDiagnosticsTest {
             dfid = null,
         )
 
+        val prepared = KugouTrackerAuthenticatedPolicy().prepare(
+            kugouTrackerUserVerifyRequest(),
+            credential,
+            missingDfidDevice,
+        )
+        assertEquals("-", prepared.request.url.queryParameter("dfid"))
         assertThrows(UnacceptedAuthProviderWireException::class.java) {
             KugouTrackerAuthenticatedPolicy().prepare(
-                kugouTrackerUserVerifyRequest(),
+                kugouTrackerUserVerifyRequest().copy(query = mapOf("token" to "bad")),
                 credential,
                 missingDfidDevice,
             )

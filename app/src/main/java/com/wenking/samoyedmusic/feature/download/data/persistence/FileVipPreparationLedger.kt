@@ -40,6 +40,14 @@ class FileVipPreparationLedger(file: File) : VipPreparationLedger {
         save(rows)
     }
 
+    override fun abandonUnattempted(key: String, sessionFence: String) = locked {
+        val rows = load()
+        val previous = rows[key] ?: return@locked
+        check(previous.sessionFence == sessionFence && previous.state == VipPreparationState.Preparing)
+        rows.remove(key)
+        save(rows)
+    }
+
     private fun <T> locked(block: () -> T): T = synchronized(locks.getOrPut(file.path) { Any() }) {
         val parent = checkNotNull(file.parentFile)
         check(parent.isDirectory || parent.mkdirs())

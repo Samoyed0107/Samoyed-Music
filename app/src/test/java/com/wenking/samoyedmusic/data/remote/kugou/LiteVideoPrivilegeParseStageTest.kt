@@ -23,9 +23,18 @@ internal class LiteVideoPrivilegeParseStageTest {
         return root.toString()
     }
 
-    @Test fun eachMandatoryFieldRejectsAtItsOriginalBoundary() {
-        val cases = mapOf(
-            "hash" to LiteVideoPrivilegeParseStage.HASH_FIELD,
+    @Test fun mandatoryAndMalformedFieldsRejectAtTheirOriginalBoundary() {
+        val hashCases = listOf("null", "123", "\"not-a-hash\"")
+        hashCases.forEach { bad ->
+            var diagnostic: LiteVideoPrivilegeParseDiagnostic? = null
+            assertEquals(
+                RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+                parse(rowMutation("hash", bad)) { diagnostic = it },
+            )
+            assertEquals(LiteVideoPrivilegeParseStage.HASH_FIELD, diagnostic?.stage)
+        }
+
+        val malformedTypeCases = mapOf(
             "id" to LiteVideoPrivilegeParseStage.ID_FIELD,
             "status" to LiteVideoPrivilegeParseStage.RESOURCE_STATUS_FIELD,
             "privilege" to LiteVideoPrivilegeParseStage.PRIVILEGE_FIELD,
@@ -34,14 +43,37 @@ internal class LiteVideoPrivilegeParseStageTest {
             "sale_mode" to LiteVideoPrivilegeParseStage.SALE_MODE_FIELD,
             "fail_process" to LiteVideoPrivilegeParseStage.FAIL_PROCESS_FIELD,
         )
-        cases.forEach { (key, expected) ->
+        malformedTypeCases.forEach { (key, expected) ->
             var diagnostic: LiteVideoPrivilegeParseDiagnostic? = null
-            assertEquals(key, RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
-                parse(rowMutation(key, "null")) { diagnostic = it })
+            assertEquals(
+                key,
+                RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+                parse(rowMutation(key, "\"bad\"")) { diagnostic = it },
+            )
             assertEquals(key, expected, diagnostic?.stage)
             assertEquals(key, 1, diagnostic?.providerStatus)
             assertEquals(key, 0, diagnostic?.providerErrorCode)
         }
+    }
+
+    @Test fun absentAncillaryFieldsAndId0ProfileArePreservedWithoutCoercion() {
+        val root = JsonParser.parseString(good).asJsonObject
+        val row = root.getAsJsonArray("data")[0].asJsonObject
+        row.addProperty("id", 0)
+        row.remove("level")
+        row.remove("pay_type")
+        row.remove("sale_mode")
+        row.remove("fail_process")
+        root.remove("error_code")
+
+        val result = parse(root.toString()) { fail("optional Q02 fields must not fail parse: $it") }
+        assertTrue(result is RemoteDataResult.Success)
+        val value = (result as RemoteDataResult.Success).value
+        assertEquals(mvId.value, value.mvId)
+        assertNull(value.level)
+        assertNull(value.payType)
+        assertNull(value.saleMode)
+        assertNull(value.failProcess)
     }
 
     @Test fun ancillaryTransParamShapesPreserveForegroundPrivilege() {

@@ -120,8 +120,7 @@ internal class KugouTrackerAuthenticatedPolicy(
             ?: rejectTracker("Tracker userid is unavailable.")
         val token = credential.token.trim().takeIf(String::isNotEmpty)
             ?: rejectTracker("Tracker token is unavailable.")
-        val dfid = device.dfid?.trim()?.takeIf(String::isNotEmpty)
-            ?: rejectTracker("Tracker authenticated device dfid is unavailable.")
+        val dfid = device.dfid?.trim()?.takeIf(String::isNotEmpty) ?: "-"
         val context = KugouAnonymousContext(
             mid = device.mid,
             uuid = device.uuid,

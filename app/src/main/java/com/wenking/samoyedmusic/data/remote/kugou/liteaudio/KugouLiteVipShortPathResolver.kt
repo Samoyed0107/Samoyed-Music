@@ -515,7 +515,7 @@ private fun LiteVipSourceFailure.toShortPathDiagnosticCategory(): String = when 
 
 internal data class LiteVipSongAuthorizationGrant(val auth: String, val openTime: String)
 
-private sealed interface LiteVipSongAuthorizationParseResult {
+internal sealed interface LiteVipSongAuthorizationParseResult {
     data class Success(val grant: LiteVipSongAuthorizationGrant) : LiteVipSongAuthorizationParseResult
     data object MissingGrant : LiteVipSongAuthorizationParseResult
     data object InvalidResponse : LiteVipSongAuthorizationParseResult
@@ -538,7 +538,7 @@ internal fun parseLiteVipSongAuthorization(
     (parseLiteVipSongAuthorizationResult(body, expectedUserId, expectedAlbumAudioId, expectedHash)
         as? LiteVipSongAuthorizationParseResult.Success)?.grant
 
-private fun parseLiteVipSongAuthorizationResult(
+internal fun parseLiteVipSongAuthorizationResult(
     body: String,
     expectedUserId: String,
     expectedAlbumAudioId: String,

@@ -136,10 +136,33 @@ internal class KugouLitePlaybackSourceRepository(
         mark(LiteAudioPlaybackDiagnostics.Stage.LEASE_VALID)
         val guard = object : RemotePlaybackSourceGuard {
             private val retired = java.util.concurrent.atomic.AtomicBoolean(false)
+            private val activePlayback = java.util.concurrent.atomic.AtomicBoolean(false)
             override val exactUri: String = candidate.uri
+
+            @Synchronized
             override fun isCurrent(): Boolean {
-                if (!current()) retired.set(true)
+                if (retired.get()) return false
+                if (credentials()?.snapshot != captured.snapshot) retired.set(true)
+                if (!activePlayback.get() && elapsedMs() >= candidate.expiresAtElapsedMs) {
+                    retired.set(true)
+                }
                 return !retired.get()
+            }
+
+            @Synchronized
+            override fun activateForPlayback(): Boolean {
+                if (!isCurrent()) return false
+                activePlayback.set(true)
+                return if (credentials()?.snapshot != captured.snapshot) {
+                    retired.set(true)
+                    false
+                } else {
+                    true
+                }
+            }
+
+            override fun retire() {
+                retired.set(true)
             }
         }
         mark(LiteAudioPlaybackDiagnostics.Stage.SOURCE_ACCEPTED)
@@ -176,22 +199,29 @@ private fun identityMatches(request: RemotePlaybackSourceRequest, binding: Kugou
     }
 
 internal fun String.isRestrictedLiteAudioUri(): Boolean {
+    if (isBlank() || this != trim() || any { it.isWhitespace() || it.isISOControl() }) return false
     val parsed = runCatching { URI(this) }.getOrNull() ?: return false
     if (parsed.rawUserInfo != null || parsed.rawFragment != null || parsed.host.isNullOrBlank()) return false
     val host = parsed.host.lowercase()
+    val rawPath = parsed.rawPath ?: return false
+    if (!rawPath.startsWith("/")) return false
     if (parsed.scheme == "https") {
         return (host == "kugou.com" || host.endsWith(".kugou.com")) &&
-            parsed.port in setOf(-1, 443) &&
-            parsed.rawPath == parsed.path &&
-            parsed.path.startsWith("/")
+            parsed.port in setOf(-1, 443)
     }
     return parsed.scheme == "http" &&
-        host in setOf("fs.youthandroid2.kugou.com", "fs.youthandroid.kugou.com") &&
-        parsed.port == -1 &&
-        parsed.rawQuery == null &&
-        parsed.rawPath == parsed.path &&
-        parsed.path.startsWith("/")
+        host in LITE_FREE_HTTP_MEDIA_HOSTS &&
+        parsed.port in setOf(-1, 80)
 }
+
+private val LITE_FREE_HTTP_MEDIA_HOSTS = setOf(
+    "fsandroid.kugou.com",
+    "fsandroid.tx.kugou.com",
+    "fsmobile.kugou.com",
+    "fsmobile.tx.kugou.com",
+    "fs.youthandroid2.kugou.com",
+    "fs.youthandroid.kugou.com",
+)
 
 /** Routing is chosen once from the queue entry; a Lite failure can never invoke Standard. */
 internal class BackendBoundAudioSourceRepository(

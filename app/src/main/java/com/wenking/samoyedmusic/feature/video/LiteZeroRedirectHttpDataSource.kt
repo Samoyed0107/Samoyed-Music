@@ -5,6 +5,8 @@ import androidx.media3.common.C
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import com.wenking.samoyedmusic.core.transfer.SafeMediaRedirectSupport
+import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoSourceTransportPolicy
 import java.io.IOException
 import java.io.InputStream
 import java.net.ProtocolException
@@ -100,35 +102,49 @@ internal class LiteZeroRedirectHttpDataSource(
             )
         }
 
-        val requestBuilder = Request.Builder()
-            .url(effectiveDataSpec.uri.toString())
-            .get()
-            .header("Accept-Encoding", "identity")
-        if (effectiveDataSpec.position != 0L || effectiveDataSpec.length != C.LENGTH_UNSET.toLong()) {
+        transferInitializing(effectiveDataSpec)
+        val rangeHeader = if (effectiveDataSpec.position != 0L || effectiveDataSpec.length != C.LENGTH_UNSET.toLong()) {
             val end = if (effectiveDataSpec.length == C.LENGTH_UNSET.toLong()) {
                 ""
             } else {
                 (effectiveDataSpec.position + effectiveDataSpec.length - 1L).toString()
             }
-            requestBuilder.header("Range", "bytes=${effectiveDataSpec.position}-$end")
-        }
+            "bytes=${effectiveDataSpec.position}-$end"
+        } else null
 
-        transferInitializing(effectiveDataSpec)
-        val currentResponse = client.newCall(requestBuilder.build()).execute()
+        val execution = SafeMediaRedirectSupport.executeWithSafeRedirects(
+            client = client,
+            initialUrl = effectiveDataSpec.uri.toString(),
+            buildRequest = { targetUrl ->
+                Request.Builder()
+                    .url(targetUrl)
+                    .get()
+                    .header("Accept-Encoding", "identity")
+                    .apply { if (rangeHeader != null) header("Range", rangeHeader) }
+                    .build()
+            },
+            onHttpResponse = { httpResponse, _ ->
+                activeResponseCode = httpResponse.code
+                activePositionCategory = effectiveDataSpec.position.positionCategory()
+                observer.onResponse(httpResponse.code, effectiveDataSpec.position)
+            },
+            isSafeRedirect = { targetUri, hop ->
+                LiteVideoSourceTransportPolicy.classify(targetUri, redirectCount = hop).accepted
+            },
+            onRedirectRejection = { code ->
+                throw LiteVideoTransportException(
+                    invariant = "LITE_REDIRECT_REJECTED",
+                    httpResponseCode = code,
+                    requestPositionCategory = effectiveDataSpec.position.positionCategory(),
+                )
+            },
+        )
+        val currentResponse = execution.response
         response = currentResponse
-        openedUri = effectiveDataSpec.uri
+        openedUri = Uri.parse(execution.finalUri.toASCIIString())
         val code = currentResponse.code
         activeResponseCode = code
         activePositionCategory = effectiveDataSpec.position.positionCategory()
-        observer.onResponse(code, effectiveDataSpec.position)
-        if (code in 300..399) {
-            closeResponseOnly()
-            throw LiteVideoTransportException(
-                invariant = "LITE_REDIRECT_REJECTED",
-                httpResponseCode = code,
-                requestPositionCategory = effectiveDataSpec.position.positionCategory(),
-            )
-        }
         if (code !in 200..299) {
             closeResponseOnly()
             throw LiteVideoTransportException(

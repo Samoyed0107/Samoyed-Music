@@ -44,8 +44,7 @@ internal class KugouAccountDeleteListAuthenticatedPolicy(
             ?.takeIf { it > 0L }
             ?: rejectDeleteList("Account DELETE_LIST requires a positive numeric KuGou userid.")
         if (credential.token.isBlank()) rejectDeleteList("Account DELETE_LIST requires a nonblank KuGou token.")
-        val dfid = device.dfid?.takeIf(String::isNotBlank)
-            ?: rejectDeleteList("Account DELETE_LIST requires the authenticated Standard dfid authority.")
+        val dfid = device.dfid?.trim()?.takeIf(String::isNotEmpty) ?: "-"
 
         val seed = seedProvider().also(::requireDeleteSeed)
         val clientTime = clockSeconds().also {

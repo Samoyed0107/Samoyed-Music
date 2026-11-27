@@ -45,7 +45,7 @@ internal class KugouDownloadPrivilegeAuthenticatedPolicy(
         ) reject()
         val hash = request.query.getValue("hash").takeIf { it.matches(Regex("[0-9a-f]{32}")) } ?: reject()
         fun positive(value: String) = value.takeIf { it.matches(Regex("[1-9][0-9]*")) } ?: reject()
-        val albumId = positive(request.query.getValue("album_id"))
+        val albumId = request.query.getValue("album_id").takeIf { it.matches(Regex("0|[1-9][0-9]*")) } ?: reject()
         val albumAudioId = positive(request.query.getValue("album_audio_id"))
         val userId = positive(credential.accountIdentity.nativeUserId)
         val vip = request.query.getValue("vip").takeIf { it.matches(Regex("0|[1-9][0-9]*")) }

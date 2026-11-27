@@ -107,9 +107,30 @@ class StandardMvPrivilegeContractTest {
             envelope(row()).replace("\"level\":2,", ""),
             envelope(row()).replace("\"status\":1", "\"status\":true"),
             envelope(row()).replace("\"status\":1", "\"status\":1,\"status\":0"),
-            envelope(row()).replace("\"fail_process\":0", "\"fail_process\":null"),
             envelope(row()) + " trailing", "not-json",
         )) assertEquals(StandardMvDecision.INVALID_RESPONSE, accept(raw).decision)
+    }
+
+    @Test fun optionalNullMetadataAndUnrelatedSiblingRowsDoNotBlockMatchingRendition() {
+        val absentOptional = envelope(
+            row()
+                .replace("\"privilege\":0,", "\"privilege\":null,")
+                .replace("\"pay_type\":0,", "\"pay_type\":null,")
+                .replace("\"fail_process\":0,", "\"fail_process\":null,")
+                .replace("\"sale_mode\":0,", "\"sale_mode\":null,"),
+        )
+        assertEquals(StandardMvDecision.GRANTED, accept(absentOptional).decision)
+
+        val mismatchParentDifferentLevel = envelope(
+            row(
+                level = 3,
+                hash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                relate = ",\"relate_goods\":[{\"id\":123,\"level\":4,\"hash\":\"bad\"},${row(level = 2, hash = hash)}]",
+            ),
+        )
+        val granted = accept(mismatchParentDifferentLevel)
+        assertEquals(StandardMvDecision.GRANTED, granted.decision)
+        assertTrue(granted.fromRelateGoods)
     }
 
     @Test fun envelopeSuccessWithoutExactRightsCannotGrant() {
@@ -146,7 +167,7 @@ class StandardMvPrivilegeContractTest {
         val cases = listOf(
             """{"status":1,"error_code":0,"data":[]}""" to "DATA_COUNT",
             envelope(row(id = 124)) to "PARENT_ID",
-            envelope(row(hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")) to "PARENT_HASH",
+            envelope(row(hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")) to "EXACT_HASH",
             envelope(row(relate = ",\"relate_goods\":[${row(status = 0)}]")) to "EXACT_COUNT",
             envelope(row(level = 3, relate = ",\"relate_goods\":[${row(hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")}]")) to "EXACT_HASH",
             "not-json" to "MALFORMED",

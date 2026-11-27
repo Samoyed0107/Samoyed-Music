@@ -73,7 +73,9 @@ class StandardMvAuthenticatedPolicyTest {
             logical.copy(backend = KugouBackend.LITE),
         )) rejected { policy.prepare(bad, credential, device) }
         rejected { policy.prepare(logical, credential.copy(protocolProfile = "synthetic-lite-profile"), device) }
-        rejected { policy.prepare(logical, credential, device.copy(dfid = null)) }
+        val withoutDfid = policy.prepare(logical, credential, device.copy(dfid = null)).request
+        assertEquals("-", withoutDfid.url.queryParameter("dfid"))
+        assertThrows(IllegalArgumentException::class.java) { device.copy(mid = "") }
     }
 
     private fun rejected(action: () -> Any) {

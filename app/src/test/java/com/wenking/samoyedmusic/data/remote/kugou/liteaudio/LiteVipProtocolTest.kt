@@ -369,17 +369,22 @@ class LiteVipProtocolTest {
         )
     }
 
-    @Test fun playbackUriAllowsOpaqueAudioPathsButDownloadRetainsExistingFilePolicy() {
+    @Test fun playbackAndDownloadUriAllowOpaqueAudioPathsWhileBlockingUnsafeTargets() {
         for (path in listOf("song.m4a", "song.aac", "song.wav", "stream", "song.flac")) {
             assertEquals(
                 "$path must pass trusted-host playback policy",
                 LiteVipChargedMediaUriAdmission.SAFE,
                 ("https://fsandroid.kugou.com/" + path).liteVipPlaybackMediaUriAdmission(),
             )
+            assertEquals(
+                "$path must pass trusted-host download policy",
+                LiteVipChargedMediaUriAdmission.SAFE,
+                ("https://fsandroid.kugou.com/" + path).liteVipChargedMediaUriAdmission(),
+            )
         }
         assertEquals(
-            LiteVipChargedMediaUriAdmission.EXTENSION,
-            "https://fsandroid.kugou.com/stream".liteVipChargedMediaUriAdmission(),
+            LiteVipChargedMediaUriAdmission.PATH,
+            "https://fsandroid.kugou.com/%2e%2e/stream".liteVipChargedMediaUriAdmission(),
         )
         assertEquals(
             LiteVipChargedMediaUriAdmission.HOST,

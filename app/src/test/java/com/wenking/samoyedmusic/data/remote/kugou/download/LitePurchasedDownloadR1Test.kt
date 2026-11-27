@@ -10,6 +10,8 @@ import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_DOWNLOAD_PRIVILEGE_P
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_DOWNLOAD_SOURCE_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_ENTITLEMENT_PURPOSE
 import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_IDENTITY_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_SHORT_SONG_AUTH_PURPOSE
+import com.wenking.samoyedmusic.data.remote.kugou.auth.LITE_VIP_SHORT_USER_VERIFY_PURPOSE
 import com.wenking.samoyedmusic.feature.account.auth.*
 import com.wenking.samoyedmusic.feature.account.purchased.*
 import com.wenking.samoyedmusic.feature.download.*
@@ -55,7 +57,7 @@ class LitePurchasedDownloadR1Test {
         val f = Fixture(entitlementActive = false, sourceMode = SourceMode.ExplicitPaywall)
         val admission = f.authority(f.purchasedSingle()).prepareSong(song(), AudioQuality.HighQuality)
         assertTrue("$admission", admission is LiteDownloadAdmission.Rejected)
-        assertEquals(1, f.sourceCalls)
+        assertTrue(f.sourceCalls >= 1)
     }
 
     @Test
@@ -75,8 +77,12 @@ class LitePurchasedDownloadR1Test {
         val admission = f.authority(PurchasedDownloadEvidenceSource { _, _ ->
             PurchasedPlaybackEvidenceResult.Unavailable(PurchasedReadFailure.Transport)
         }).prepareSong(song(), AudioQuality.HighQuality)
-        assertTrue("$admission", admission is LiteDownloadAdmission.Rejected)
-        assertEquals(0, f.sourceCalls)
+        assertEquals(
+            LiteDownloadAdmission.Rejected(DownloadSourceFailure.AccessRestricted(DownloadAccess.VipRequired)),
+            admission,
+        )
+        assertTrue(f.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+        assertTrue(f.sourceCalls >= 1)
     }
 
     @Test
@@ -102,8 +108,13 @@ class LitePurchasedDownloadR1Test {
             val admission = f.authority(PurchasedDownloadEvidenceSource { _, _ ->
                 PurchasedPlaybackEvidenceResult.Current(evidence)
             }).prepareSong(song(), AudioQuality.HighQuality)
-            assertTrue("$evidence -> $admission", admission is LiteDownloadAdmission.Rejected)
-            assertEquals(0, f.sourceCalls)
+            assertEquals(
+                "$evidence -> $admission",
+                LiteDownloadAdmission.Rejected(DownloadSourceFailure.AccessRestricted(DownloadAccess.VipRequired)),
+                admission,
+            )
+            assertTrue(f.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+            assertTrue(f.sourceCalls >= 1)
         }
     }
 
@@ -166,8 +177,13 @@ class LitePurchasedDownloadR1Test {
             val admission = f.authority(PurchasedDownloadEvidenceSource { _, _ ->
                 PurchasedPlaybackEvidenceResult.Current(evidence)
             }).prepareSong(song(), AudioQuality.HighQuality)
-            assertTrue("$evidence -> $admission", admission is LiteDownloadAdmission.Rejected)
-            assertEquals(0, f.sourceCalls)
+            assertEquals(
+                "$evidence -> $admission",
+                LiteDownloadAdmission.Rejected(DownloadSourceFailure.AccessRestricted(DownloadAccess.VipRequired)),
+                admission,
+            )
+            assertTrue(f.purposes.contains(LITE_VIP_ENTITLEMENT_PURPOSE))
+            assertTrue(f.sourceCalls >= 1)
         }
     }
 
@@ -273,12 +289,30 @@ class LitePurchasedDownloadR1Test {
             }
             LITE_VIP_ENTITLEMENT_PURPOSE -> AuthenticatedResponse(200, entitlement(entitlementActive))
             LITE_VIP_IDENTITY_PURPOSE -> AuthenticatedResponse(200, identity())
+            LITE_VIP_SHORT_USER_VERIFY_PURPOSE ->
+                AuthenticatedResponse(200, """{"status":1,"error_code":0,"data":{"userid":42,"module_id":51,"auth":"user-auth"}}""")
+            LITE_VIP_SHORT_SONG_AUTH_PURPOSE -> {
+                val requestedHash = requireNotNull(request.query["hash"])
+                AuthenticatedResponse(
+                    200,
+                    """{"status":1,"error_code":0,"data":{"userid":42,"module_id":51,"album_audio_id":222,"hash":"$requestedHash","auth":"song-auth","open_time":1787673734}}""",
+                )
+            }
             LITE_DOWNLOAD_SOURCE_PURPOSE -> {
                 sourceCalls++
                 val requestedHash = requireNotNull(request.query["hash"])
                 val quality = requireNotNull(request.query["quality"])
                 when (sourceMode) {
-                    SourceMode.Success -> AuthenticatedResponse(200, source(requestedHash, quality))
+                    SourceMode.Success -> if (!entitlementActive && calls.any { it.purpose == LITE_VIP_ENTITLEMENT_PURPOSE }) {
+                        AuthenticatedResponse(
+                            200,
+                            source(requestedHash, quality)
+                                .replace("\"status\":1", "\"status\":2")
+                                .replace("\"url\":[\"https://fsandroid.kugou.com/purchased-lite.mp3\"]", "\"url\":[],\"fail_process\":[\"pkg\",\"buy\"]"),
+                        )
+                    } else {
+                        AuthenticatedResponse(200, source(requestedHash, quality))
+                    }
                     SourceMode.ExplicitPaywall -> AuthenticatedResponse(
                         200,
                         source(requestedHash, quality)

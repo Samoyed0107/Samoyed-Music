@@ -118,12 +118,17 @@ internal class LiteVideoRealDetailResponseParser {
         val hash = hashElement.strictStringElement() ?: return null
         if (hash.isBlank()) return null
         if (!VIDEO_HASH.matches(hash)) return null
+        val fileSizeBytes = try {
+            spec.fileSizeKey?.let(row::optionalPositiveLong)
+        } catch (_: LiteVideoResponseSchemaException) {
+            return null
+        }
         return LiteVideoProviderRendition(
             hash = LiteVideoProviderRenditionHash(spec.role, hash, qualifiedMvId),
             width = spec.widthKey?.let { optionalMetadata { row.optionalPositiveInt(it) } },
             height = spec.heightKey?.let { optionalMetadata { row.optionalPositiveInt(it) } },
             bitrate = spec.bitrateKey?.let { optionalMetadata { row.optionalPositiveLong(it) } },
-            fileSizeBytes = spec.fileSizeKey?.let { optionalMetadata { row.optionalPositiveLong(it) } },
+            fileSizeBytes = fileSizeBytes,
         )
     }
 }
@@ -156,11 +161,11 @@ internal data class LiteVideoProviderPrivilegeEvidence(
     val renditionHash: LiteVideoProviderRenditionHash,
     val mvId: String,
     val resourceStatus: Int?,
-    val privilege: Int,
-    val level: Int,
-    val payType: Int,
-    val saleMode: Int,
-    val failProcess: Int,
+    val privilege: Int?,
+    val level: Int?,
+    val payType: Int?,
+    val saleMode: Int?,
+    val failProcess: Int?,
     val cid: Long?,
     val pricesRawJson: String,
     val pricesRgl: Long?,
@@ -191,7 +196,7 @@ internal data class LiteVideoProviderSourceUri(
 
 internal data class LiteVideoProviderSourceCandidate(
     val renditionHash: LiteVideoProviderRenditionHash,
-    val fileSizeBytes: Long,
+    val fileSizeBytes: Long?,
     val primary: LiteVideoProviderSourceUri?,
     val backups: List<LiteVideoProviderSourceUri>,
     val rawProviderPrivilege: Int?,
@@ -253,31 +258,79 @@ internal class LiteVideoRealPrivilegeResponseParser {
             val root = parseObject(body) ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
             stage = LiteVideoPrivilegeParseStage.PROVIDER_BUSINESS_ENVELOPE
             providerStatus = root.strictInt("status")
-            providerErrorCode = root.strictInt("error_code")
-            if (providerErrorCode == null) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
-            providerFailure(root)?.let {
-                reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
-                return@providerInputBoundary it
+            if (root.has("error_code")) {
+                providerErrorCode = root.strictInt("error_code")
+                    ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+                providerFailure(root)?.let {
+                    reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+                    return@providerInputBoundary it
+                }
+            } else if (providerStatus != 1) {
+                return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
             }
             stage = LiteVideoPrivilegeParseStage.ROOT_STATUS
             if (providerStatus != 1) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
             stage = LiteVideoPrivilegeParseStage.DATA_ARRAY
             val data = root.strictArray("data") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
-            if (data.size() != 1) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            if (data.size() < 1 || data.size() > 32) {
+                return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            }
             stage = LiteVideoPrivilegeParseStage.ROW_OBJECT
-            val row = data[0].asObjectOrNull() ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
-            stage = LiteVideoPrivilegeParseStage.HASH_FIELD
-            val hash = row.strictString("hash") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
-            if (!VIDEO_HASH.matches(hash)) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
-            stage = LiteVideoPrivilegeParseStage.HASH_RESOURCE_MISMATCH
-            if (!expectedRendition.sameResource(hash))
-                return@providerInputBoundary reject(LiteVideoPrivilegeRejection.RESOURCE_HASH_MISMATCH)
+            if (data.size() == 1 && data[0].asObjectOrNull() == null) {
+                return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            }
+            val rowObjects = data.mapNotNull { it.asObjectOrNull() }
+            if (rowObjects.isEmpty()) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+
+            val expectedId = expectedMvId.value.toLongOrNull()
+                ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            val matchingRows = if (rowObjects.size == 1) {
+                val single = rowObjects.single()
+                stage = LiteVideoPrivilegeParseStage.HASH_FIELD
+                val hash = single.strictString("hash")
+                    ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+                if (!VIDEO_HASH.matches(hash)) {
+                    return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+                }
+                stage = LiteVideoPrivilegeParseStage.HASH_RESOURCE_MISMATCH
+                if (!expectedRendition.sameResource(hash)) {
+                    return@providerInputBoundary reject(LiteVideoPrivilegeRejection.RESOURCE_HASH_MISMATCH)
+                }
+                listOf(single)
+            } else {
+                val hashedRows = rowObjects.mapNotNull { candidateRow ->
+                    val hash = candidateRow.strictString("hash")?.takeIf(VIDEO_HASH::matches) ?: return@mapNotNull null
+                    val id = candidateRow.get("id")?.takeUnless { it.isJsonNull }?.strictLongNumberElement()
+                    if (id != null && id != 0L && id != expectedId) return@mapNotNull null
+                    hash to candidateRow
+                }
+                if (hashedRows.isEmpty()) {
+                    stage = LiteVideoPrivilegeParseStage.HASH_FIELD
+                    return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+                }
+                val exact = hashedRows.filter { (hash, _) -> expectedRendition.sameResource(hash) }.map { it.second }
+                if (exact.isEmpty()) {
+                    stage = LiteVideoPrivilegeParseStage.HASH_RESOURCE_MISMATCH
+                    return@providerInputBoundary reject(LiteVideoPrivilegeRejection.RESOURCE_HASH_MISMATCH)
+                }
+                if (exact.size != 1) {
+                    stage = LiteVideoPrivilegeParseStage.ROW_OBJECT
+                    return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+                }
+                exact
+            }
+            val row = matchingRows.single()
 
             stage = LiteVideoPrivilegeParseStage.ID_FIELD
-            val id = row.strictLongNumber("id") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
-            val expectedId = expectedMvId.value.toLongOrNull() ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
-            stage = LiteVideoPrivilegeParseStage.MV_ID_MISMATCH
-            if (id != expectedId) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.MV_ID_MISMATCH)
+            val rawId = row.get("id")
+            if (rawId != null && !rawId.isJsonNull) {
+                val id = rawId.strictLongNumberElement()
+                    ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+                stage = LiteVideoPrivilegeParseStage.MV_ID_MISMATCH
+                if (id != 0L && id != expectedId) {
+                    return@providerInputBoundary reject(LiteVideoPrivilegeRejection.MV_ID_MISMATCH)
+                }
+            }
 
             stage = LiteVideoPrivilegeParseStage.PRICES_FIELD
             val prices = row.strictObject("prices")
@@ -296,17 +349,13 @@ internal class LiteVideoRealPrivilegeResponseParser {
             val privilege = row.strictInt("privilege")
                 ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
             stage = LiteVideoPrivilegeParseStage.LEVEL_FIELD
-            val level = row.strictInt("level")
-                ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            val level = row.optionalStrictInt("level")
             stage = LiteVideoPrivilegeParseStage.PAY_TYPE_FIELD
-            val payType = row.strictInt("pay_type")
-                ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            val payType = row.optionalStrictInt("pay_type")
             stage = LiteVideoPrivilegeParseStage.SALE_MODE_FIELD
-            val saleMode = row.strictInt("sale_mode")
-                ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            val saleMode = row.optionalStrictInt("sale_mode")
             stage = LiteVideoPrivilegeParseStage.FAIL_PROCESS_FIELD
-            val failProcess = row.strictInt("fail_process")
-                ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            val failProcess = row.optionalStrictInt("fail_process")
             stage = LiteVideoPrivilegeParseStage.CID_FIELD
             val cid = row.strictLongNumber("cid")
             stage = LiteVideoPrivilegeParseStage.PRICES_FIELD
@@ -382,12 +431,14 @@ internal class LiteVideoRealSourceResponseParser {
                     privilege.mvId != expectedMvId.value ||
                     privilege.renditionHash.role != expectedRole
                 ) return@providerInputBoundary invalid()
-                val fileSize = rendition.fileSizeBytes ?: privilege.infoFileSizeBytes
-                    ?: return@providerInputBoundary invalid()
-                if (fileSize <= 0L ||
-                    (rendition.fileSizeBytes != null && privilege.infoFileSizeBytes != null &&
-                        rendition.fileSizeBytes != privilege.infoFileSizeBytes)
-                ) return@providerInputBoundary invalid()
+                val detailSize = rendition.fileSizeBytes
+                val privSize = privilege.infoFileSizeBytes
+                if (detailSize != null && detailSize <= 0L) return@providerInputBoundary invalid()
+                if (privSize != null && privSize <= 0L) return@providerInputBoundary invalid()
+                if (detailSize != null && privSize != null && detailSize != privSize) {
+                    return@providerInputBoundary invalid()
+                }
+                val fileSize = detailSize ?: privSize
                 val (primary, backups) = parseSourceCandidates(root, "url")
                 if (primary == null && backups.isEmpty()) return@providerInputBoundary invalid()
                 return@providerInputBoundary RemoteDataResult.Success(
@@ -412,7 +463,6 @@ internal class LiteVideoRealSourceResponseParser {
             val entry = data.get(lookupHash)?.asObjectOrNull()
                 ?: return@providerInputBoundary invalid()
             val fileSize = entry.optionalPositiveLong("filesize")
-                ?: return@providerInputBoundary invalid()
 
             val (primary, backups) = parseSourceCandidates(entry, "downurl")
             if (primary == null && backups.isEmpty()) return@providerInputBoundary invalid()
@@ -590,11 +640,13 @@ private fun JsonObject.optionalStrictInt(name: String): Int? {
     return element.strictIntElement() ?: throw LiteVideoResponseSchemaException()
 }
 
-private fun JsonObject.strictLongNumber(name: String): Long? {
-    val element = get(name) ?: return null
-    if (!element.isJsonPrimitive || !element.asJsonPrimitive.isNumber) return null
+private fun JsonObject.strictLongNumber(name: String): Long? =
+    get(name)?.strictLongNumberElement()
+
+private fun JsonElement.strictLongNumberElement(): Long? {
+    if (!isJsonPrimitive || !asJsonPrimitive.isNumber) return null
     return try {
-        element.asBigDecimal.toBigIntegerExact().longValueExact()
+        asBigDecimal.toBigIntegerExact().longValueExact()
     } catch (_: RuntimeException) {
         null
     } catch (_: ArithmeticException) {

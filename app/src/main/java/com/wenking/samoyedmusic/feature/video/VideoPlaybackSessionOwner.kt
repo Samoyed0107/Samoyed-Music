@@ -1312,15 +1312,18 @@ class VideoPlaybackSessionOwner internal constructor(
 
     private fun selectInitialRendition(renditions: List<VideoRendition>): VideoRendition? {
         val accepted = renditions.filter(::isCurrentlyAcceptedPlayableRendition)
-        return accepted.maxWithOrNull(
+        val preferred = accepted.filter { it.codecFamily == "AVC_H264" }.ifEmpty { accepted }
+        return preferred.maxWithOrNull(
             compareBy<VideoRendition> { it.height ?: -1 }
                 .thenBy { it.width ?: -1 }
+                .thenBy { it.codecFamily == "AVC_H264" }
                 .thenBy { it.bitrate ?: -1L },
         )
     }
 
     private fun isCurrentlyAcceptedPlayableRendition(rendition: VideoRendition): Boolean =
-        rendition.codecFamily == "AVC_H264" && !rendition.providerHash.isNullOrBlank()
+        (rendition.codecFamily == "AVC_H264" || rendition.codecFamily == "HEVC_H265") &&
+            !rendition.providerHash.isNullOrBlank()
 
     override fun onCleared() {
         leaveVideoRouteFamily()

@@ -136,7 +136,12 @@ class AndroidVideoDownloadPlatformScheduler internal constructor(
                     VideoDownloadScheduleRejection.PlatformRejected,
                     "UIDT integer job id is owned by an unexpected service component.",
                 )
-            if (existingInvocation == invocation || invocation == VideoDownloadUidtInvocation.Execute) {
+            val hasStaleNotVpnConstraint = runCatching {
+                existing.requiredNetwork?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true
+            }.getOrDefault(false)
+            if (!hasStaleNotVpnConstraint &&
+                (existingInvocation == invocation || invocation == VideoDownloadUidtInvocation.Execute)
+            ) {
                 return@synchronized VideoDownloadScheduleResult.AlreadyScheduled(route)
             }
             // The only remaining recognized pair is Execute -> Resume. Scheduling the same stable
@@ -198,6 +203,7 @@ internal fun buildVideoDownloadUidtJobInfo(
     .setRequiredNetwork(
         NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build(),
     )
     .setUserInitiated(true)

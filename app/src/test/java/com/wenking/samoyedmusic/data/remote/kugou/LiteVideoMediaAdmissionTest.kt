@@ -196,7 +196,7 @@ class LiteVideoMediaAdmissionTest {
         )
         assertEquals(LiteVideoMediaRejection.HASH_OR_ROLE_MISMATCH, inspect(wrongRole))
 
-        val wrongSize = candidate.evidence.copy(fileSizeBytes = candidate.evidence.fileSizeBytes + 1)
+        val wrongSize = candidate.evidence.copy(fileSizeBytes = requireNotNull(candidate.evidence.fileSizeBytes) + 1)
         assertEquals(LiteVideoMediaRejection.MEDIA_METADATA_MISMATCH, inspect(wrongSize))
     }
 
@@ -240,11 +240,20 @@ class LiteVideoMediaAdmissionTest {
             LiteVideoSourceTransportDecision.ACCEPTED_EVIDENCED_HTTP,
             LiteVideoSourceTransportPolicy.classify(URI("http://fsmvandroid.kugou.com/a.mp4")),
         )
+        for (hop in 1..3) {
+            assertEquals(
+                LiteVideoSourceTransportDecision.ACCEPTED_EVIDENCED_HTTP,
+                LiteVideoSourceTransportPolicy.classify(
+                    URI("http://fsmvpc.tx.kugou.com/a.mp4"),
+                    redirectCount = hop,
+                ),
+            )
+        }
         assertEquals(
             LiteVideoSourceTransportDecision.REDIRECT_REJECTED,
             LiteVideoSourceTransportPolicy.classify(
                 URI("http://fsmvpc.tx.kugou.com/a.mp4"),
-                redirectCount = 1,
+                redirectCount = 4,
             ),
         )
     }

@@ -21,7 +21,9 @@ import com.wenking.samoyedmusic.data.remote.kugou.video.StandardMvPrivilegeResul
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntime
 import com.wenking.samoyedmusic.feature.video.StandardMvProductRole
 import com.wenking.samoyedmusic.feature.video.StandardMvRoleResolution
+import com.wenking.samoyedmusic.feature.video.VideoDetailRepository
 import com.wenking.samoyedmusic.feature.video.VideoRelationRepository
+import com.wenking.samoyedmusic.feature.video.defaultVideoDetailRepository
 import com.wenking.samoyedmusic.feature.video.resolveStandardMvRole
 import com.wenking.samoyedmusic.feature.video.standardMvDisabledPlaceholder
 import com.wenking.samoyedmusic.feature.video.standardMvRoleFor
@@ -86,8 +88,12 @@ private class ProductionVideoDownloadProductRuntime(context: Context) : VideoDow
     override fun schedule(operationId: VideoDownloadOperationId): VideoDownloadScheduleResult =
         scheduler.schedule(operationId)
 
-    override fun scheduleResume(operationId: VideoDownloadOperationId): VideoDownloadScheduleResult =
-        scheduler.scheduleResume(operationId)
+    override fun scheduleResume(operationId: VideoDownloadOperationId): VideoDownloadScheduleResult {
+        runtime.repository.getAttemptByOperationId(operationId)?.let {
+            runtime.lifecycleCoordinator.prepareExplicitLiteRetry(it.managedVideoDownloadId, System.currentTimeMillis())
+        }
+        return scheduler.scheduleResume(operationId)
+    }
 
     override fun pause(
         operationId: VideoDownloadOperationId,
@@ -112,6 +118,7 @@ class VideoDownloadProductOwner internal constructor(
     private val liteDownloads: LiteVideoDownloadRepository? = null,
     private val liteSearchMvHash: String? = null,
     private val standardPrivileges: StandardMvPrivilegeGateway? = null,
+    private val detailRepository: VideoDetailRepository? = null,
 ) : ViewModel() {
     private val commandMutex = Mutex()
     private val scope: CoroutineScope get() = requestScope ?: viewModelScope
@@ -133,9 +140,18 @@ class VideoDownloadProductOwner internal constructor(
         get() = state.operationId == null && (
             ((backend == KugouBackend.LITE || standardPrivileges != null) &&
                 state.phase == VideoDownloadProductPhase.Error) ||
-                (standardPrivileges != null && state.options.none { it.enabled } &&
-                    state.options.any { it.disabledReason == "下载授权状态暂未验证" })
+                ((backend == KugouBackend.LITE || standardPrivileges != null) &&
+                    state.options.none { it.enabled } &&
+                    state.options.any {
+                        it.disabledReason in setOf(
+                            "下载授权状态暂未验证",
+                            "下载授权已过期，请刷新后重试",
+                        )
+                    })
             )
+
+    val canRetryActiveFailure: Boolean
+        get() = state.operationId != null && state.phase == VideoDownloadProductPhase.Error
 
     fun open(video: Video, relationSongRef: RemoteCatalogRef?): Job = scope.launch {
         commandMutex.withLock {
@@ -156,7 +172,9 @@ class VideoDownloadProductOwner internal constructor(
 
     fun refresh(): Job = scope.launch {
         commandMutex.withLock {
-            if (standardPrivileges != null && trackedOperationId == null) optionsLoaded = false
+            if ((backend == KugouBackend.LITE || standardPrivileges != null) && trackedOperationId == null) {
+                optionsLoaded = false
+            }
             refreshInternal(loadOptionsWhenIdle = true)
         }
     }
@@ -266,10 +284,15 @@ class VideoDownloadProductOwner internal constructor(
         }
     }
 
+    fun retryActiveFailure(): Job = resume()
+
     fun resume(): Job = scope.launch {
         commandMutex.withLock {
             val operationId = trackedOperationId ?: return@withLock
-            if (state.phase != VideoDownloadProductPhase.Paused && state.phase != VideoDownloadProductPhase.ResumeRejected) {
+            if (state.phase != VideoDownloadProductPhase.Paused &&
+                state.phase != VideoDownloadProductPhase.ResumeRejected &&
+                state.phase != VideoDownloadProductPhase.Error
+            ) {
                 return@withLock
             }
             try {
@@ -609,17 +632,57 @@ class VideoDownloadProductOwner internal constructor(
         }
         val songRef = currentRelationSongRef
         if (songRef == null) {
-            optionsLoaded = true
-            state = state.copy(
-                videoRef = videoRef,
-                phase = VideoDownloadProductPhase.Unavailable,
-                options = emptyList(),
-                operationId = null,
-                progress = null,
-                detail = null,
-                schedulingRejection = null,
-                diagnostic = null,
-            )
+            val nativeDetails = detailRepository
+            if (nativeDetails == null) {
+                optionsLoaded = true
+                state = state.copy(
+                    videoRef = videoRef,
+                    phase = VideoDownloadProductPhase.Unavailable,
+                    options = emptyList(),
+                    operationId = null,
+                    progress = null,
+                    detail = null,
+                    schedulingRejection = null,
+                    diagnostic = null,
+                )
+                return
+            }
+            val detailResult = try {
+                nativeDetails.loadDetail(videoRef)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: RuntimeException) {
+                optionsLoaded = false
+                state = state.copy(
+                    videoRef = videoRef,
+                    phase = VideoDownloadProductPhase.Error,
+                    options = emptyList(),
+                    operationId = null,
+                    progress = null,
+                    detail = "无法获取视频下载选项。",
+                    schedulingRejection = null,
+                    diagnostic = error.toString(),
+                )
+                return
+            }
+            when (detailResult) {
+                is RemoteDataResult.Failure -> {
+                    optionsLoaded = false
+                    state = state.copy(
+                        videoRef = videoRef,
+                        phase = VideoDownloadProductPhase.Error,
+                        options = emptyList(),
+                        operationId = null,
+                        progress = null,
+                        detail = "无法获取视频下载选项。",
+                        schedulingRejection = null,
+                        diagnostic = detailResult.error.toString(),
+                    )
+                }
+                is RemoteDataResult.Success -> {
+                    evaluateStandardDownloadOptions(videoRef, detailResult.value.renditionCandidates)
+                }
+            }
             return
         }
         val result = try {
@@ -658,80 +721,87 @@ class VideoDownloadProductOwner internal constructor(
                 val batch = result.value
                 val hasExactRelation = batch.relationsFor(songRef).any { it.videoRef == videoRef }
                 val candidates = if (hasExactRelation) batch.renditionCandidatesFor(videoRef) else emptyList()
-                val observedAuthorities = mutableListOf<StandardMvPrivilegeResult>()
-                var options = if (standardPrivileges != null) {
-                    StandardMvProductRole.entries.map { role ->
-                        when (val resolved = resolveStandardMvRole(videoRef, role, candidates)) {
-                            is StandardMvRoleResolution.Absent -> ExactRenditionOption(
-                                label = role.productLabel,
-                                rendition = standardMvDisabledPlaceholder(videoRef, role),
-                                enabled = false,
-                                disabledReason = "该视频不提供此清晰度",
-                            )
-                            is StandardMvRoleResolution.Invalid -> ExactRenditionOption(
-                                label = role.productLabel,
-                                rendition = standardMvDisabledPlaceholder(videoRef, role),
-                                enabled = false,
-                                disabledReason = "下载授权状态暂未验证",
-                            )
-                            is StandardMvRoleResolution.Present -> {
-                                val hash = requireNotNull(resolved.rendition.providerHash)
-                                val authority = try {
-                                    standardPrivileges.check(
-                                        videoRef.nativeId,
-                                        role.level,
-                                        hash,
-                                        StandardMvBehavior.DOWNLOAD,
-                                    )
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: RuntimeException) {
-                                    null
-                                }
-                                authority?.let(observedAuthorities::add)
-                                val granted = authority?.decision == StandardMvDecision.GRANTED &&
-                                    standardPrivileges.isCurrent(authority)
-                                ExactRenditionOption(
-                                    label = role.productLabel,
-                                    rendition = resolved.rendition,
-                                    enabled = granted,
-                                    disabledReason = if (granted) null
-                                    else authority?.downloadDisabledReason() ?: "下载授权状态暂未验证",
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    VideoDownloadRenditionOptions.project(videoRef, candidates)
-                }
-                // A later request may discover session replacement after an earlier grant.
-                // Validate the whole published batch at the final non-suspending boundary.
-                if (standardPrivileges != null && observedAuthorities.any {
-                        !standardPrivileges.isCurrent(it) ||
-                            it.decision == StandardMvDecision.AUTH_REQUIRED ||
-                            it.decision == StandardMvDecision.STALE_SESSION
-                    }
-                ) {
-                    options = options.map { option ->
-                        if (option.rendition.providerHash != null) {
-                            option.copy(enabled = false, disabledReason = "下载授权状态暂未验证")
-                        } else option
-                    }
-                }
-                options = markCompletedStandardOptions(options)
-                optionsLoaded = true
-                state = state.copy(
-                    videoRef = videoRef,
-                    phase = idlePhaseForOptions(options),
-                    options = options,
-                    operationId = null,
-                    progress = null,
-                    detail = null,
-                    schedulingRejection = null,
-                    diagnostic = null,
-                )
+                evaluateStandardDownloadOptions(videoRef, candidates)
             }
         }
+    }
+
+    private suspend fun evaluateStandardDownloadOptions(
+        videoRef: RemoteCatalogRef,
+        candidates: List<VideoRendition>,
+    ) {
+        val observedAuthorities = mutableListOf<StandardMvPrivilegeResult>()
+        var options = if (standardPrivileges != null) {
+            StandardMvProductRole.entries.map { role ->
+                when (val resolved = resolveStandardMvRole(videoRef, role, candidates)) {
+                    is StandardMvRoleResolution.Absent -> ExactRenditionOption(
+                        label = role.productLabel,
+                        rendition = standardMvDisabledPlaceholder(videoRef, role),
+                        enabled = false,
+                        disabledReason = "该视频不提供此清晰度",
+                    )
+                    is StandardMvRoleResolution.Invalid -> ExactRenditionOption(
+                        label = role.productLabel,
+                        rendition = standardMvDisabledPlaceholder(videoRef, role),
+                        enabled = false,
+                        disabledReason = "下载授权状态暂未验证",
+                    )
+                    is StandardMvRoleResolution.Present -> {
+                        val hash = requireNotNull(resolved.rendition.providerHash)
+                        val authority = try {
+                            standardPrivileges.check(
+                                videoRef.nativeId,
+                                role.level,
+                                hash,
+                                StandardMvBehavior.DOWNLOAD,
+                            )
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: RuntimeException) {
+                            null
+                        }
+                        authority?.let(observedAuthorities::add)
+                        val granted = authority?.decision == StandardMvDecision.GRANTED &&
+                            standardPrivileges.isCurrent(authority)
+                        ExactRenditionOption(
+                            label = role.productLabel,
+                            rendition = resolved.rendition,
+                            enabled = granted,
+                            disabledReason = if (granted) null
+                            else authority?.downloadDisabledReason() ?: "下载授权状态暂未验证",
+                        )
+                    }
+                }
+            }
+        } else {
+            VideoDownloadRenditionOptions.project(videoRef, candidates)
+        }
+        // A later request may discover session replacement after an earlier grant.
+        // Validate the whole published batch at the final non-suspending boundary.
+        if (standardPrivileges != null && observedAuthorities.any {
+                !standardPrivileges.isCurrent(it) ||
+                    it.decision == StandardMvDecision.AUTH_REQUIRED ||
+                    it.decision == StandardMvDecision.STALE_SESSION
+            }
+        ) {
+            options = options.map { option ->
+                if (option.rendition.providerHash != null) {
+                    option.copy(enabled = false, disabledReason = "下载授权状态暂未验证")
+                } else option
+            }
+        }
+        options = markCompletedStandardOptions(options)
+        optionsLoaded = true
+        state = state.copy(
+            videoRef = videoRef,
+            phase = idlePhaseForOptions(options),
+            options = options,
+            operationId = null,
+            progress = null,
+            detail = null,
+            schedulingRejection = null,
+            diagnostic = null,
+        )
     }
 
     private fun markCompletedStandardOptions(
@@ -903,6 +973,7 @@ class VideoDownloadProductOwner internal constructor(
                         liteDownloads = ProductionVideoDownloadGraph.get(applicationContext).liteDownloads,
                         liteSearchMvHash = liteSearchMvHash,
                         standardPrivileges = standardPrivileges,
+                        detailRepository = if (backend == KugouBackend.STANDARD) defaultVideoDetailRepository() else null,
                     ) as T
                 }
             }

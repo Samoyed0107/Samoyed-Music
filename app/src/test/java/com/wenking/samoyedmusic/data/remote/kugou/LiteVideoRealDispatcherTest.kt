@@ -178,7 +178,7 @@ class LiteVideoRealDispatcherTest {
         owner.select(selection(authority))
 
         val failed = owner.snapshot() as LiteVideoMvOwnerState.Failed
-        assertEquals(com.wenking.samoyedmusic.core.remote.RemoteDataError.Network, failed.reason)
+        assertEquals(com.wenking.samoyedmusic.core.remote.RemoteDataError.AuthRequired, failed.reason)
         assertEquals(0, executions.get())
     }
 

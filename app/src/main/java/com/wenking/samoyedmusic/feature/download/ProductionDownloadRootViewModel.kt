@@ -101,6 +101,7 @@ data class ManagedDownloadBatchResult(
     val notRequestableCount: Int,
     val admissionFailedCount: Int,
     val notReadyCount: Int = 0,
+    internal val primaryFailureKind: DownloadConfirmationFailureKind? = null,
 )
 
 internal data class LiteStandardDownloadEligibility(
@@ -976,6 +977,10 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
         var notRequestable = 0
         var admissionFailed = 0
         var notReady = 0
+        var primaryFailureKind: DownloadConfirmationFailureKind? = null
+        fun recordFailure(kind: DownloadConfirmationFailureKind) {
+            if (primaryFailureKind == null) primaryFailureKind = kind
+        }
         for (song in selected) {
             LiteCdCampaignDiagnostics.downloadStage(traceId, "PREPARE", "START")
             when (val admission = liteDownloadAuthority.prepareSong(song, requestedQuality)) {
@@ -985,6 +990,7 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
                     )
                     LiteCdCampaignDiagnostics.downloadStage(traceId, "CONTROLLER", "NOT_ENTERED")
                     LiteCdCampaignDiagnostics.downloadStage(traceId, "TRANSFER", "NOT_ENTERED")
+                    recordFailure(admission.failure.toConfirmationFailureKind())
                     if (admission.failure is DownloadSourceFailure.AccessRestricted) {
                         notRequestable += 1
                     } else {
@@ -1023,6 +1029,13 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
                         }
                         is ManagedDownloadAdmissionOutcome.Failed -> {
                             liteDownloadAuthority.discard(request)
+                            recordFailure(
+                                if (outcome.detail?.contains("UnsupportedContainer", ignoreCase = true) == true) {
+                                    DownloadConfirmationFailureKind.FormatUnsupported
+                                } else {
+                                    DownloadConfirmationFailureKind.ProviderFailure
+                                },
+                            )
                             admissionFailed += 1
                         }
                     }
@@ -1037,6 +1050,7 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
             notRequestableCount = notRequestable,
             admissionFailedCount = admissionFailed,
             notReadyCount = notReady,
+            primaryFailureKind = primaryFailureKind,
         ))
     }
 
@@ -1241,4 +1255,38 @@ class ProductionDownloadRootViewModel @JvmOverloads constructor(
             .joinToString("") { byte -> "%02x".format(byte) }
         return File(partialDirectory, "$digest.part")
     }
+}
+
+private fun DownloadSourceFailure.toConfirmationFailureKind(): DownloadConfirmationFailureKind = when (this) {
+    is DownloadSourceFailure.Transport -> when (error) {
+        RemoteDataError.Timeout -> DownloadConfirmationFailureKind.Timeout
+        RemoteDataError.Network,
+        RemoteDataError.RateLimited,
+        -> DownloadConfirmationFailureKind.Network
+        RemoteDataError.AuthRequired -> DownloadConfirmationFailureKind.AuthRequired
+        RemoteDataError.AccessDenied -> DownloadConfirmationFailureKind.AccessRestricted
+        RemoteDataError.NotFound,
+        RemoteDataError.InvalidResponse,
+        is RemoteDataError.ProviderFailure,
+        is RemoteDataError.Unknown,
+        -> DownloadConfirmationFailureKind.ProviderFailure
+    }
+    is DownloadSourceFailure.AccessRestricted -> if (access == DownloadAccess.AuthRequired) {
+        DownloadConfirmationFailureKind.AuthRequired
+    } else {
+        DownloadConfirmationFailureKind.AccessRestricted
+    }
+    DownloadSourceFailure.RiskVerificationRequired -> DownloadConfirmationFailureKind.AccessRestricted
+    is DownloadSourceFailure.InvalidSource -> if (
+        detail?.contains("container", ignoreCase = true) == true ||
+        detail?.contains("format", ignoreCase = true) == true
+    ) {
+        DownloadConfirmationFailureKind.FormatUnsupported
+    } else {
+        DownloadConfirmationFailureKind.ProviderFailure
+    }
+    DownloadSourceFailure.SourceMissing,
+    DownloadSourceFailure.InvalidResponse,
+    is DownloadSourceFailure.ProviderFailure,
+    -> DownloadConfirmationFailureKind.ProviderFailure
 }

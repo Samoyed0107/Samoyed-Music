@@ -62,6 +62,8 @@ internal enum class LiteVideoSourceTransportDecision {
 
 /** Provider CDN authority shared by admission, final playback transport and download resolution. */
 internal object LiteVideoSourceTransportPolicy {
+    private const val MAX_SAFE_REDIRECT_HOPS = 3
+
     private val trustedProviderHosts = setOf(
         "fsmvandroid.tx.kugou.com",
         "fsmvandroid.kugou.com",
@@ -70,7 +72,7 @@ internal object LiteVideoSourceTransportPolicy {
     )
 
     fun classify(uri: URI, redirectCount: Int = 0): LiteVideoSourceTransportDecision {
-        if (redirectCount != 0) return LiteVideoSourceTransportDecision.REDIRECT_REJECTED
+        if (redirectCount !in 0..MAX_SAFE_REDIRECT_HOPS) return LiteVideoSourceTransportDecision.REDIRECT_REJECTED
         if (!uri.isAbsolute || uri.isOpaque || uri.rawUserInfo != null || uri.rawFragment != null) {
             return LiteVideoSourceTransportDecision.REJECTED
         }
@@ -167,11 +169,10 @@ internal object LiteVideoMediaAdmission {
             !rendition.hash.sameResource(request.renditionHash.orEmpty())
         ) return reject(LiteVideoMediaRejection.HASH_OR_ROLE_MISMATCH)
 
-        if (candidate.fileSizeBytes <= 0L ||
-            (rendition.fileSizeBytes != null && rendition.fileSizeBytes != candidate.fileSizeBytes) ||
-            (privilege?.infoFileSizeBytes != null &&
-                privilege.infoFileSizeBytes != candidate.fileSizeBytes)
-        ) return reject(LiteVideoMediaRejection.MEDIA_METADATA_MISMATCH)
+        val sizes = listOfNotNull(candidate.fileSizeBytes, rendition.fileSizeBytes, privilege?.infoFileSizeBytes)
+        if (sizes.any { it <= 0L } || sizes.distinct().size > 1) {
+            return reject(LiteVideoMediaRejection.MEDIA_METADATA_MISMATCH)
+        }
 
         val acceptedPrivilege = state.privilegeEvidence
         if (privilege == null || privilege != acceptedPrivilege ||
@@ -184,7 +185,9 @@ internal object LiteVideoMediaAdmission {
         ) return reject(LiteVideoMediaRejection.RIGHTS_UNVERIFIED)
         when (candidate.kind) {
             LiteVideoSourceCandidateKind.ProviderSourceCandidate ->
-                if (candidate.rawProviderPrivilege != acceptedPrivilege.privilege) {
+                if (acceptedPrivilege.privilege == null ||
+                    candidate.rawProviderPrivilege != acceptedPrivilege.privilege
+                ) {
                     return reject(LiteVideoMediaRejection.RIGHTS_UNVERIFIED)
                 }
             LiteVideoSourceCandidateKind.OriginalLite529AnonymousForeground ->
