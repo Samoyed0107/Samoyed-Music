@@ -4,7 +4,6 @@ import android.net.Uri
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
-import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoSourceTransportDecision
 import com.wenking.samoyedmusic.data.remote.kugou.LiteVideoSourceTransportPolicy
 import java.io.IOException
 import java.net.URI
@@ -43,8 +42,7 @@ internal object VideoTransportPolicy {
                     VideoRemoteTransportPolicy.LiteZeroRedirectNoCredentials -> {
                         val uri = runCatching { URI(rawUrl) }.getOrNull()
                         uri != null &&
-                            LiteVideoSourceTransportPolicy.classify(uri, redirectCount = 0) ==
-                            LiteVideoSourceTransportDecision.ACCEPTED_EVIDENCED_HTTP
+                            LiteVideoSourceTransportPolicy.classify(uri, redirectCount = 0).accepted
                     }
                 }
             }

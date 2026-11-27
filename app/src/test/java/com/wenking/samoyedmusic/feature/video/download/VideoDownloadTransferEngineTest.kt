@@ -227,6 +227,53 @@ class VideoDownloadTransferEngineTest {
     }
 
     @Test
+    fun incompatibleResumeThenRestartOpenFailureContinuesToBackup() {
+        val file = tempFile("abcd")
+        val opened = mutableListOf<Pair<String, Long>>()
+        val transport = RecordingTransport { url, start ->
+            opened += url to start
+            when {
+                start == 4L -> response(200, "abcdefgh", 8L)
+                url.contains("cdn-a") -> throw IOException("restart unavailable")
+                else -> response(200, "abcdefgh", 8L)
+            }
+        }
+        val primary = "https://cdn-a.example/v.mp4"
+        val backup = "https://cdn-b.example/v.mp4"
+        val result = VideoDownloadTransferEngine(transport).transfer(
+            source(urls = listOf(primary, backup)), file, partial(4L),
+        )
+        assertTrue(result is VideoDownloadTransferResult.BytesComplete)
+        assertEquals(listOf(primary to 4L, primary to 0L, backup to 0L), opened)
+        assertEquals("abcdefgh", file.readText())
+    }
+
+    @Test
+    fun accountAuthorityRevokedDuringReadCannotCompleteOrWriteThoseBytes() {
+        val file = tempFile()
+        var current = true
+        val transport = RecordingTransport { _, _ ->
+            ByteRangeTransferResponse(
+                statusCode = 200,
+                input = object : ByteArrayInputStream("abcdefgh".toByteArray()) {
+                    override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                        val count = super.read(bytes, offset, length)
+                        current = false
+                        return count
+                    }
+                },
+                contentLength = 8L,
+                contentRangeStart = null,
+            )
+        }
+        val result = VideoDownloadTransferEngine(transport).transfer(
+            source().copy(isCurrentAuthority = { current }), file,
+        )
+        assertTrue(result is VideoDownloadTransferResult.Failed)
+        assertEquals(0L, file.length())
+    }
+
+    @Test
     fun pauseRetainsCompatiblePartial() {
         val file = tempFile("abcd")
         val transport = RecordingTransport { _, _ -> error("Pause must settle before opening network") }

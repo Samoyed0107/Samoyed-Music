@@ -63,13 +63,14 @@ class LiteVideoDownloadSecondRenditionTest {
             val slotMapField = repository.javaClass.getDeclaredField("resolvedAuthorities")
             slotMapField.isAccessible = true
             val slots = slotMapField.get(repository) as Map<*, *>
-            val slot = requireNotNull(slots[rendition])
+            val resourceKey = rendition.copy(width = null, height = null, bitrate = null)
+            val slot = requireNotNull(slots[resourceKey])
             val ownerField = slot.javaClass.getDeclaredField("attempt")
             ownerField.isAccessible = true
             val newerOwner = ownerField.get(slot)
             release.countDown()
             assertTrue(old.get(20, TimeUnit.SECONDS) is VideoSourceResolutionResult.Success)
-            val after = requireNotNull(slots[rendition])
+            val after = requireNotNull(slots[resourceKey])
             assertSame(newerOwner, ownerField.get(after))
             assertTrue(repository.isCurrentSourceAuthority(rendition))
         } finally {
@@ -333,8 +334,6 @@ class LiteVideoDownloadSecondRenditionTest {
             sd.copy(providerHash = HD_HASH),
             sd.copy(providerTier = "hd"),
             sd.copy(filesize = SD_SIZE + 1),
-            sd.copy(width = 769),
-            sd.copy(height = 433),
             sd.copy(liteSearchMvHash = "ee".repeat(16)),
             sd.copy(providerTier = "sq"),
             sd.copy(backend = KugouBackend.STANDARD),
@@ -389,7 +388,7 @@ class LiteVideoDownloadSecondRenditionTest {
             val sd = (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
                 .single { it.label == "标清" }.rendition
             when (stage) {
-                "detail" -> wire.sdWidth = 769
+                "detail" -> wire.transformDetail = { it.replace(SD_HASH, "7e".repeat(16)) }
                 "privilege" -> wire.stalePrivilegeHashes += SD_HASH
                 "source" -> wire.staleAfterSource = true
                 "missing" -> wire.authority = null
@@ -468,7 +467,7 @@ class LiteVideoDownloadSecondRenditionTest {
     }
 
     @Test
-    fun missingZeroAndMalformedSdMetadataNeverEnableDownload() = runBlocking {
+    fun missingZeroAndMalformedSizeNeverEnableDownloadButMissingDimensionsDo() = runBlocking {
         for (replacement in listOf("", ",\"sd_filesize\":\"0\"", ",\"sd_filesize\":\"bad\"")) {
             val wire = Wire().apply {
                 transformDetail = { it.replace(",\"sd_filesize\":\"$SD_SIZE\"", replacement) }
@@ -483,8 +482,8 @@ class LiteVideoDownloadSecondRenditionTest {
             transformDetail = { it.replace(",\"sd_height\":432", "") }
         }
         val options = (missingDimension.repository().loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
-        assertFalse(options.single { it.label == "标清" }.enabled)
-        assertFalse(missingDimension.privilegeHashes.contains(SD_HASH))
+        assertTrue(options.single { it.label == "标清" }.enabled)
+        assertTrue(missingDimension.privilegeHashes.contains(SD_HASH))
     }
 
     @Test
@@ -532,12 +531,12 @@ class LiteVideoDownloadSecondRenditionTest {
         wrongSize.sourceSizeOverrides[SD_HASH] = SD_SIZE + 1
         assertTrue(wrongSizeRepository.resolve(sd) is VideoSourceResolutionResult.Failure)
 
-        val wrongContainer = Wire()
-        val wrongContainerRepository = wrongContainer.repository()
-        val wrongContainerSd = ((wrongContainerRepository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
+        val opaquePath = Wire()
+        val opaquePathRepository = opaquePath.repository()
+        val opaquePathSd = ((opaquePathRepository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value
             .single { it.label == "标清" }.rendition)
-        wrongContainer.sourceSuffixOverrides[SD_HASH] = ".m3u8"
-        assertTrue(wrongContainerRepository.resolve(wrongContainerSd) is VideoSourceResolutionResult.Failure)
+        opaquePath.sourceSuffixOverrides[SD_HASH] = ".m3u8"
+        assertTrue(opaquePathRepository.resolve(opaquePathSd) is VideoSourceResolutionResult.Success)
     }
 
     @Test
@@ -701,6 +700,21 @@ class LiteVideoDownloadSecondRenditionTest {
         assertFalse(repository.isCurrentSourceAuthority(valid))
     }
 
+    @Test
+    fun dimensionsAndBitrateCanChangeWithoutReplacingSelectedResource() = runBlocking {
+        val wire = Wire()
+        val repository = wire.repository()
+        val selected = (repository.loadOptions(VIDEO, SEARCH_HASH) as RemoteDataResult.Success).value.single { it.label == "标清" }.rendition
+        wire.sdWidth = 800
+        wire.transformDetail = { it.replace(",\"sd_height\":432", "").replace("\"sd_bitrate\":700000", "\"sd_bitrate\":900000") }
+        assertTrue(repository.authorize(selected) is RemoteDataResult.Success)
+        assertTrue(repository.resolve(selected) is VideoSourceResolutionResult.Success)
+        assertTrue(repository.isCurrentSourceAuthority(selected))
+        val withoutDisplayMetadata = selected.copy(width = null, height = null, bitrate = null)
+        assertTrue(repository.isCurrentSourceAuthority(withoutDisplayMetadata))
+        assertTrue(repository.authorize(withoutDisplayMetadata) is RemoteDataResult.Success)
+    }
+
     private fun assertRendition(
         rendition: VideoRendition,
         tier: String,
@@ -835,7 +849,7 @@ class LiteVideoDownloadSecondRenditionTest {
             val size = sourceSizeOverrides[hash] ?: expected
             val suffix = sourceSuffixOverrides[hash] ?: ".mp4"
             val key = hash.lowercase()
-            return """{"status":1,"privileges":{"$key":0},"data":{"$key":{"filesize":"$size","downurl":"https://fixture.invalid/$key$suffix","backupdownurl":[]}}}"""
+            return """{"status":1,"privileges":{"$key":0},"data":{"$key":{"filesize":"$size","downurl":"https://fsmvpc.kugou.com/$key$suffix","backupdownurl":[]}}}"""
         }
     }
 

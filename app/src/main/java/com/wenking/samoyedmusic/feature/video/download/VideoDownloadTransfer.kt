@@ -16,6 +16,7 @@ import com.wenking.samoyedmusic.feature.video.VideoSourceRepository
 import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionFailure
 import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionResult
 import java.io.File
+import java.io.FilterInputStream
 import java.io.IOException
 import java.util.Locale
 
@@ -67,12 +68,34 @@ class VideoDownloadTransferEngine(
             }
             override fun open(url: String, startByte: Long): ByteRangeTransferResponse {
                 checkAuthority()
-                return transport.open(url, startByte)
+                return guarded(transport.open(url, startByte))
             }
             override fun openCancellable(url: String, startByte: Long, control: ByteTransferControl): ByteRangeTransferResponse {
                 checkAuthority()
-                return transport.openCancellable(url, startByte, control)
+                return guarded(transport.openCancellable(url, startByte, control))
             }
+            private fun guarded(response: ByteRangeTransferResponse): ByteRangeTransferResponse =
+                ByteRangeTransferResponse(
+                    statusCode = response.statusCode,
+                    input = object : FilterInputStream(response.input) {
+                        override fun read(): Int {
+                            checkAuthority()
+                            return super.read().also { checkAuthority() }
+                        }
+                        override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+                            checkAuthority()
+                            return `in`.read(bytes, offset, length).also { checkAuthority() }
+                        }
+                        // The response owns stream close and its transport cleanup together.
+                        override fun close() = Unit
+                    },
+                    contentLength = response.contentLength,
+                    contentRangeStart = response.contentRangeStart,
+                    contentRangeEnd = response.contentRangeEnd,
+                    contentRangeTotal = response.contentRangeTotal,
+                    cancelAction = response::cancel,
+                    closeAction = response::close,
+                )
         }
 
         val compatibleStart = try {
@@ -99,7 +122,7 @@ class VideoDownloadTransferEngine(
         for (candidate in source.sourceCandidates) {
             val guard = ResumeGuardingTransport(authorizedTransport, source.expectedTotalBytes)
             val neutral = ByteRangeTransferEngine(guard, bufferSize, fileAccess)
-            val outcome = neutral.transfer(
+            var outcome = neutral.transfer(
                 sourceUrl = candidate,
                 destination = partialFile,
                 startByte = startByte,
@@ -123,7 +146,7 @@ class VideoDownloadTransferEngine(
                     return failed(source, safeLength(partialFile), null, VideoDownloadTransferFailure.Io("Unable to discard incompatible Video partial."))
                 }
                 startByte = 0L
-                val restarted = ByteRangeTransferEngine(authorizedTransport, bufferSize, fileAccess).transfer(
+                outcome = ByteRangeTransferEngine(authorizedTransport, bufferSize, fileAccess).transfer(
                     sourceUrl = candidate,
                     destination = partialFile,
                     startByte = 0L,
@@ -141,7 +164,6 @@ class VideoDownloadTransferEngine(
                     },
                     control = control,
                 )
-                return mapOutcome(source, partialFile, restarted)
             }
 
             val networkFailure = (outcome as? ByteTransferOutcome.Failed)?.failure as? ByteTransferFailure.Network

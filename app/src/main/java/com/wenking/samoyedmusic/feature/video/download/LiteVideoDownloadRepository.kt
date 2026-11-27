@@ -61,9 +61,10 @@ internal class LiteVideoDownloadRepository(
 
     override suspend fun resolve(rendition: VideoRendition): VideoSourceResolutionResult {
         val attempt = Any()
+        val identity = resolutionIdentity(rendition)
         // Only the most recently started attempt may publish or clean its slot.
         // A pending attempt does not invalidate the last successfully published authority.
-        resolvedAuthorities.compute(rendition) { _, previous ->
+        resolvedAuthorities.compute(identity) { _, previous ->
             ResolutionSlot(attempt, previous?.publishedAuthority)
         }
         return when (val result = boundary {
@@ -86,15 +87,14 @@ internal class LiteVideoDownloadRepository(
                 (admitted.privilege.evidence.infoFileSizeBytes != null &&
                     admitted.privilege.evidence.infoFileSizeBytes != expected)
             ) reject(RemoteDataError.InvalidResponse)
-            val urls = (listOfNotNull(source.primary) + source.backups).distinctBy { it.uri }
-            if (urls.isEmpty() || urls.any {
-                val path = it.uri.path.orEmpty()
-                !path.endsWith(".mp4", ignoreCase = true) && !path.endsWith(".m4v", ignoreCase = true)
-            }) reject(RemoteDataError.InvalidResponse)
+            val urls = (listOfNotNull(source.primary) + source.backups)
+                .distinctBy { it.uri }
+                .filter { LiteVideoSourceTransportPolicy.classify(it.uri).accepted }
+            if (urls.isEmpty()) reject(RemoteDataError.InvalidResponse)
             val responseAuthority = admitted.detail.authority
             ensureCurrent(responseAuthority)
             // Atomic publication: a stale completion cannot overwrite a newer owner's mapping.
-            resolvedAuthorities.computeIfPresent(rendition) { _, slot ->
+            resolvedAuthorities.computeIfPresent(identity) { _, slot ->
                 if (slot.attempt === attempt) slot.copy(publishedAuthority = responseAuthority)
                 else slot
             }
@@ -112,7 +112,7 @@ internal class LiteVideoDownloadRepository(
             is RemoteDataResult.Failure -> {
                 // A late failure never deletes a different attempt's successful entry,
                 // including two concurrent resolutions under an identical authority.
-                resolvedAuthorities.computeIfPresent(rendition) { _, slot ->
+                resolvedAuthorities.computeIfPresent(identity) { _, slot ->
                     when {
                         // A late failed attempt has no authority over a newer publication.
                         slot.attempt !== attempt -> slot
@@ -134,9 +134,13 @@ internal class LiteVideoDownloadRepository(
 
     override fun isCurrentSourceAuthority(rendition: VideoRendition): Boolean {
         if (!isSupportedCurrentnessIdentity(rendition)) return false
-        val resolvedAuthority = resolvedAuthorities[rendition]?.publishedAuthority ?: return false
+        val resolvedAuthority = resolvedAuthorities[resolutionIdentity(rendition)]?.publishedAuthority ?: return false
         return isCurrent(resolvedAuthority)
     }
+
+    // Display metadata is not part of the existing per-resource resolution ownership key.
+    private fun resolutionIdentity(rendition: VideoRendition): VideoRendition =
+        rendition.copy(width = null, height = null, bitrate = null)
 
     private fun isSupportedCurrentnessIdentity(rendition: VideoRendition): Boolean =
         rendition.backend == KugouBackend.LITE &&
@@ -145,8 +149,6 @@ internal class LiteVideoDownloadRepository(
             supportedRole(rendition.providerTier) != null &&
             rendition.providerHash?.let(HASH::matches) == true &&
             rendition.liteSearchMvHash?.let(HASH::matches) == true &&
-            rendition.width?.let { it > 0 } == true &&
-            rendition.height?.let { it > 0 } == true &&
             rendition.filesize?.let { it > 0L } == true
 
     private fun admittedRendition(rendition: VideoRendition): AdmittedRendition {
@@ -158,7 +160,11 @@ internal class LiteVideoDownloadRepository(
         val detail = detail(rendition.videoRef, searchHash)
         val exact = detail.evidence.rendition(role.role)
             ?.toRendition(rendition.videoRef, searchHash, role)
-        if (exact != rendition) reject(RemoteDataError.InvalidResponse)
+        if (exact == null || exact.videoRef != rendition.videoRef ||
+            exact.backend != rendition.backend || exact.providerTier != rendition.providerTier ||
+            !exact.providerHash.equals(rendition.providerHash, ignoreCase = true) ||
+            exact.filesize != rendition.filesize
+        ) reject(RemoteDataError.InvalidResponse)
         val privilege = downloadPrivilege(detail, rendition, role.role)
         if (privilege.disabledReason() != null) reject(RemoteDataError.AccessDenied)
         return AdmittedRendition(detail, privilege, role)
@@ -237,7 +243,6 @@ internal class LiteVideoDownloadRepository(
         role: SupportedRole,
     ): VideoRendition? {
         if (hash.role != role.role || hash.qualifiedMvId != videoRef.nativeId ||
-            width == null || width <= 0 || height == null || height <= 0 ||
             fileSizeBytes == null || fileSizeBytes <= 0L
         ) return null
         return VideoRendition(

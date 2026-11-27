@@ -201,7 +201,7 @@ class LiteVideoMediaAdmissionTest {
     }
 
     @Test
-    fun cleartextAuthorityIsExactAndStructurallySafeHttpsRemainsUnproven() {
+    fun trustedHttpsIsAcceptedAndForeignAuthoritiesRemainRejected() {
         val fixture = candidate()
         val candidate = fixture.candidate
         val detail = detail()
@@ -222,7 +222,7 @@ class LiteVideoMediaAdmissionTest {
             primary = LiteVideoProviderSourceUri(URI("https://cdn.example-provider.test/a.mp4")),
             backups = emptyList(),
         )
-        assertEquals(LiteVideoMediaRejection.TRANSPORT_AUTHORITY_UNKNOWN, inspect(unknownHttps))
+        assertEquals(LiteVideoMediaRejection.UNSAFE_URL, inspect(unknownHttps))
 
         assertEquals(
             LiteVideoSourceTransportDecision.ACCEPTED_EVIDENCED_HTTP,
@@ -334,6 +334,33 @@ class LiteVideoMediaAdmissionTest {
                 candidate.evidence, detail(), candidate.privilegeEvidence,
             ).rejection,
         )
+    }
+
+
+    @Test
+    fun trustedTlsSignedPathSurvivesAdmissionAndFinalTransportWithUnsafeBackupFiltered() {
+        val candidate = candidate().candidate
+        val signed = "https://fsmvpc.tx.kugou.com/media%2Fstream?signature=a%2Bb&expires=123"
+        val evidence = candidate.evidence.copy(
+            primary = LiteVideoProviderSourceUri(URI(signed)),
+            backups = listOf(LiteVideoProviderSourceUri(URI("https://127.0.0.1/private"))),
+        )
+        val updated = candidate.copy(evidence = evidence)
+        val live = context(updated)
+        val result = LiteVideoMediaAdmission.inspect(live, evidence, detail(), updated.privilegeEvidence)
+        assertTrue(result.playable)
+        assertEquals(listOf(signed), result.lease!!.currentUrls(live).map { it.uri.toASCIIString() })
+        val source = com.wenking.samoyedmusic.feature.video.ResolvedVideoSource(
+            videoRef = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, "117613"),
+            rendition = VideoRendition(RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Video, "117613"), RemoteCatalogProvider.Kugou),
+            primaryUrl = signed, backupUrls = listOf("https://127.0.0.1/private"),
+            expectedFileSize = evidence.fileSizeBytes, containerFamily = "mp4",
+            remoteTransportPolicy = VideoRemoteTransportPolicy.LiteZeroRedirectNoCredentials,
+        )
+        assertEquals(listOf(signed), VideoTransportPolicy.approvedUrls(source))
+        for (unsafe in listOf("https://foreign.invalid/a", "https://localhost/a", "https://192.168.0.1/a", "file:///tmp/a", "https://user@fsmvpc.kugou.com/a", "https://fsmvpc.kugou.com:444/a")) {
+            assertEquals(LiteVideoSourceTransportDecision.REJECTED, LiteVideoSourceTransportPolicy.classify(URI(unsafe)))
+        }
     }
 
     private fun context(candidate: LiteVideoMvOwnerState.Candidate) =

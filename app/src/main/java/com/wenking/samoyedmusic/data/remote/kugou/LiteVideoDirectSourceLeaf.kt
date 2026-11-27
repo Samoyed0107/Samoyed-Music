@@ -64,6 +64,7 @@ internal data class LiteVideoDeviceContext(
     val endpointProfile: LiteVideoEndpointProfile,
     val mid: String,
     val dfid: String,
+    val authenticatedContext: com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext? = null,
 ) {
     constructor(
         backend: LiteVideoBackend,
@@ -74,6 +75,18 @@ internal data class LiteVideoDeviceContext(
     ) : this(backend, kind, LiteVideoEndpointProfile.fromEvidenceId(provenance), mid, dfid)
 
     val provenance: String get() = endpointProfile.evidenceId
+
+    // Runtime publication can replace the executor wrapper without changing the session.
+    // Only the existing account/generation/device identity retires an in-flight operation.
+    private fun accountIdentity() = authenticatedContext?.let {
+        listOf(it.accountIdentity, it.provider, it.sessionNamespace, it.sessionGeneration, it.deviceContext)
+    }
+
+    override fun equals(other: Any?): Boolean = other is LiteVideoDeviceContext &&
+        backend == other.backend && kind == other.kind && endpointProfile == other.endpointProfile &&
+        mid == other.mid && dfid == other.dfid && accountIdentity() == other.accountIdentity()
+
+    override fun hashCode(): Int = listOf(backend, kind, endpointProfile, mid, dfid, accountIdentity()).hashCode()
 
     init {
         require(backend == LiteVideoBackend.LITE) { "Provider context is not Lite-qualified" }
@@ -240,7 +253,32 @@ internal data class LiteVideoPreparedRequest(
     }
 }
 
-internal class LiteVideoDirectSourceLeaf(private val epochSeconds: () -> Long) {
+internal data class LiteVideoAccountWire(val userId: String, val token: String, val vip: Int?) {
+    init {
+        require(userId.matches(Regex("[1-9][0-9]*")) && userId.toLongOrNull() != null)
+        require(token.isNotBlank())
+        require(vip == null || vip >= 0)
+    }
+}
+
+internal class LiteVideoDirectSourceLeaf(
+    private val account: LiteVideoAccountWire?,
+    private val epochSeconds: () -> Long,
+) {
+    constructor(epochSeconds: () -> Long) : this(null, epochSeconds)
+    private fun authenticated(
+        ctx: LiteVideoDeviceContext,
+        operation: LiteVideoAuthenticatedOperation,
+        id: String,
+        hash: String? = null,
+        filename: String = "",
+    ): LiteVideoPreparedRequest? {
+        val context = ctx.authenticatedContext ?: return null
+        return prepared(ctx, Request.Builder().url(LITE_VIDEO_AUTHENTICATED_ENDPOINT)
+            .tag(LiteVideoAuthenticatedExchange::class.java, LiteVideoAuthenticatedExchange(
+                context, liteVideoAuthenticatedRequest(operation, id, hash, filename = filename),
+            )).build())
+    }
     private fun prepared(ctx: LiteVideoDeviceContext, request: Request) = LiteVideoPreparedRequest(
         request = request,
         endpointProfile = ctx.endpointProfile,
@@ -259,7 +297,14 @@ internal class LiteVideoDirectSourceLeaf(private val epochSeconds: () -> Long) {
         "dfid" to ctx.dfid, "mid" to ctx.mid, "uuid" to "-",
         "appid" to LiteVideoLeafPolicy.APP, "clientver" to LiteVideoLeafPolicy.VERSION,
         "clienttime" to time,
-    )
+    ).apply {
+        account?.let { put("token", it.token); put("userid", it.userId) }
+    }
+
+    private fun accountJson(): String = account?.let {
+        "\"token\":\"${jsonEscape(it.token)}\",\"userid\":${it.userId}" +
+            (it.vip?.let { vip -> ",\"vip\":$vip" } ?: "")
+    } ?: "\"token\":\"\",\"userid\":0,\"vip\":0"
 
     private fun headers(builder: Request.Builder, ctx: LiteVideoDeviceContext, router: String, time: String?) =
         builder.header("User-Agent", KugouLiteVideoSearchProfile.USER_AGENT)
@@ -291,8 +336,9 @@ internal class LiteVideoDirectSourceLeaf(private val epochSeconds: () -> Long) {
                 (ctx.endpointProfile == LiteVideoEndpointProfile.ACCEPTED_LITE_529_FOREGROUND &&
                     id.provenance == LiteVideoLeafPolicy.REAL_SEARCH_ID_PROOF),
         ) { "Lite video ID provenance/profile mismatch" }
+        authenticated(ctx, LiteVideoAuthenticatedOperation.DETAIL, id.value, searchMvHash?.value, filename)?.let { return it }
         val now = time()
-        if (ctx.kind == LiteVideoContextKind.ANONYMOUS_LITE_529) {
+        if (ctx.kind == LiteVideoContextKind.ANONYMOUS_LITE_529 && account == null) {
             val hash = requireNotNull(searchMvHash) {
                 "Anonymous Lite 5.2.9 Detail requires the Search-backed MV hash"
             }
@@ -317,7 +363,7 @@ internal class LiteVideoDirectSourceLeaf(private val epochSeconds: () -> Long) {
         val uuid = LiteVideoLeafPolicy.md5(ctx.dfid + ctx.mid)
         val key = LiteVideoLeafPolicy.md5(LiteVideoLeafPolicy.APP + LiteVideoLeafPolicy.SALT +
             LiteVideoLeafPolicy.VERSION + now)
-        val body = """{"appid":3116,"clientver":11440,"clienttime":$now,"mid":"${ctx.mid}","uuid":"$uuid","dfid":"${ctx.dfid}","token":"","key":"$key","show_resolution":1,"data":[{"video_id":"${id.value}"}]}"""
+        val body = """{"appid":3116,"clientver":11440,"clienttime":$now,"mid":"${ctx.mid}","uuid":"$uuid","dfid":"${ctx.dfid}","token":"${jsonEscape(account?.token.orEmpty())}","key":"$key","show_resolution":1,"data":[{"video_id":"${id.value}"}]}"""
         val signature = KugouSigningProfile.LITE_ANDROID.sign(emptyMap(), body)
         val request = headers(Request.Builder(), ctx, "kmr.service.kugou.com", null)
             .url(url("/v1/video", linkedMapOf("signature" to signature)))
@@ -327,7 +373,8 @@ internal class LiteVideoDirectSourceLeaf(private val epochSeconds: () -> Long) {
 
     fun source(ctx: LiteVideoDeviceContext, hash: LiteVideoQualifiedHash.Rendition): LiteVideoPreparedRequest {
         require(hash.endpointProfile == ctx.endpointProfile) { "Source hash authority/profile mismatch" }
-        if (ctx.kind == LiteVideoContextKind.ANONYMOUS_LITE_529) {
+        authenticated(ctx, LiteVideoAuthenticatedOperation.PLAY_SOURCE, "", hash.value)?.let { return it }
+        if (ctx.kind == LiteVideoContextKind.ANONYMOUS_LITE_529 && account == null) {
             val query = linkedMapOf(
                 "cmd" to "104",
                 "pid" to "2",
@@ -353,6 +400,7 @@ internal class LiteVideoDirectSourceLeaf(private val epochSeconds: () -> Long) {
     fun downloadSource(ctx: LiteVideoDeviceContext, hash: LiteVideoQualifiedHash.Rendition): LiteVideoPreparedRequest {
         require(ctx.endpointProfile == LiteVideoEndpointProfile.ACCEPTED_LITE_529_FOREGROUND)
         require(hash.endpointProfile == ctx.endpointProfile)
+        authenticated(ctx, LiteVideoAuthenticatedOperation.DOWNLOAD_SOURCE, "", hash.value)?.let { return it }
         return signedSource(ctx, hash)
     }
 
@@ -363,7 +411,7 @@ internal class LiteVideoDirectSourceLeaf(private val epochSeconds: () -> Long) {
             put("ismp3", "0"); put("hash", hash.value); put("pid", "1"); put("type", "1")
             // F01: use the *caller-bound* MID, not literal undefined, when signing.
             put("key", LiteVideoLeafPolicy.md5(hash.value + LiteVideoLeafPolicy.SOURCE_KEY_SALT +
-                LiteVideoLeafPolicy.APP + ctx.mid + "0"))
+                LiteVideoLeafPolicy.APP + ctx.mid + (account?.userId ?: "0")))
         }
         query["signature"] = KugouSigningProfile.LITE_ANDROID.sign(query)
         return prepared(
@@ -382,10 +430,11 @@ internal class LiteVideoDirectSourceLeaf(private val epochSeconds: () -> Long) {
         require(ctx.endpointProfile == LiteVideoEndpointProfile.ACCEPTED_LITE_529_FOREGROUND)
         require(hash.endpointProfile == ctx.endpointProfile)
         require(mvId.provenance == LiteVideoLeafPolicy.REAL_SEARCH_ID_PROOF)
+        authenticated(ctx, LiteVideoAuthenticatedOperation.DOWNLOAD_PRIVILEGE, mvId.value, hash.value)?.let { return it }
         val now = time()
         // The accepted R3 signed lookup is hash-addressed (id=0); response admission requires
         // the exact canonical MvID and Detail rendition rather than trusting that request field.
-        val body = """{"appid":3116,"area_code":1,"behavior":"download","clientver":11440,"dfid":"${ctx.dfid}","mid":"${ctx.mid}","resource":[{"hash":"${hash.value}","id":0,"name":""}],"token":"","userid":0,"vip":0}"""
+        val body = """{"appid":3116,"area_code":1,"behavior":"download","clientver":11440,"dfid":"${ctx.dfid}","mid":"${ctx.mid}","resource":[{"hash":"${hash.value}","id":0,"name":""}],${accountJson()}}"""
         val query = common(ctx, now)
         query["signature"] = KugouSigningProfile.LITE_ANDROID.sign(query, body)
         return prepared(ctx, headers(Request.Builder(), ctx, "media.store.kugou.com", now)
@@ -399,7 +448,10 @@ internal class LiteVideoDirectSourceLeaf(private val epochSeconds: () -> Long) {
         filename: String = "",
     ): LiteVideoPreparedRequest {
         require(hash.endpointProfile == ctx.endpointProfile) { "Privilege hash authority/profile mismatch" }
-        if (ctx.kind == LiteVideoContextKind.ANONYMOUS_LITE_529) {
+        if (ctx.authenticatedContext != null) {
+            authenticated(ctx, LiteVideoAuthenticatedOperation.PLAY_PRIVILEGE, requireNotNull(mvId).value, hash.value, filename)?.let { return it }
+        }
+        if (ctx.kind == LiteVideoContextKind.ANONYMOUS_LITE_529 && account == null) {
             val id = requireNotNull(mvId) {
                 "Anonymous Lite 5.2.9 Privilege requires the Search-backed MV id"
             }
@@ -420,7 +472,7 @@ internal class LiteVideoDirectSourceLeaf(private val epochSeconds: () -> Long) {
             )
         }
         val now = time()
-        val body = """{"appid":3116,"area_code":1,"behavior":"play","clientver":11440,"dfid":"${ctx.dfid}","mid":"${ctx.mid}","resource":[{"hash":"${hash.value}","id":0,"name":""}],"token":"","userid":0,"vip":0}"""
+        val body = """{"appid":3116,"area_code":1,"behavior":"play","clientver":11440,"dfid":"${ctx.dfid}","mid":"${ctx.mid}","resource":[{"hash":"${hash.value}","id":0,"name":""}],${accountJson()}}"""
         val query = common(ctx, now)
         query["signature"] = KugouSigningProfile.LITE_ANDROID.sign(query, body)
         return prepared(

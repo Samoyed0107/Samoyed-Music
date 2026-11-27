@@ -86,7 +86,6 @@ class LiteVideoDownloadProductionTest {
         val mutations: List<(Wire) -> Unit> = listOf(
             { it.detailId = "998877" }, { it.detailHash = "d".repeat(32) },
             { it.sourceHash = "e".repeat(32) }, { it.sourceSize = 33L },
-            { it.primary = "https://fixture.invalid/movie.m3u8" },
             { it.primary = ""; it.backup = "" }, { it.sourceStatus = 0 },
             { it.privilegeId = "998877" }, { it.privilegeHash = "f".repeat(32) },
             { it.denied = true }, { it.privilegeStatus = 8 },
@@ -103,6 +102,37 @@ class LiteVideoDownloadProductionTest {
         val hd = wire.hd(adapter)
         for (tier in listOf("sd", "sq", "rq", "fhd")) {
             assertTrue(adapter.resolve(hd.copy(providerTier = tier)) is VideoSourceResolutionResult.Failure)
+        }
+    }
+
+
+    @Test
+    fun signedExtensionlessSourceAndMalformedSiblingRemainUsable() = runBlocking {
+        val wire = Wire()
+        val adapter = wire.adapter()
+        val hd = wire.hd(adapter)
+        wire.primary = "https://fsmvpc.kugou.com/media%2Fstream?signature=a%2Bb&expires=123"
+        wire.backup = "file:///invalid-backup"
+        val result = adapter.resolve(hd) as VideoSourceResolutionResult.Success
+        assertEquals(wire.primary, result.source.primaryUrl)
+        assertTrue(result.source.backupUrls.isEmpty())
+        wire.primary = "file:///invalid-primary"
+        wire.backup = "https://fsmvpc.kugou.com/backup?signature=123"
+        assertEquals(wire.backup, (adapter.resolve(hd) as VideoSourceResolutionResult.Success).source.primaryUrl)
+    }
+
+
+    @Test
+    fun downloadFiltersUnsafeCandidatesAndRejectsOnlyWhenNoTrustedProviderSourceRemains() = runBlocking {
+        val wire = Wire()
+        val adapter = wire.adapter()
+        val hd = wire.hd(adapter)
+        for (unsafe in listOf("https://foreign.invalid/media", "https://127.0.0.1/private", "http://192.168.0.1/private", "file:///tmp/media", "https://user@fsmvpc.kugou.com/media", "https://fsmvpc.kugou.com:444/media")) {
+            wire.primary = unsafe
+            wire.backup = "https://fsmvpc.kugou.com/valid?signature=123"
+            assertEquals(wire.backup, (adapter.resolve(hd) as VideoSourceResolutionResult.Success).source.primaryUrl)
+            wire.backup = ""
+            assertTrue(unsafe, adapter.resolve(hd) is VideoSourceResolutionResult.Failure)
         }
     }
 
@@ -193,7 +223,7 @@ class LiteVideoDownloadProductionTest {
             val controller = VideoDownloadExecutionController(repository, lifecycle, VideoDownloadCoordinator(repository, Publisher()))
             val attempt = lifecycle.admit(hd, VideoDownloadPresentation("Renewal", 1), 1)
             assertTrue(controller.execute(attempt.operationId, 2) is VideoDownloadExecutionResult.Retryable)
-            wire.primary = "https://fixture.invalid/fresh.mp4"
+            wire.primary = "https://fsmvpc.kugou.com/fresh.mp4"
             assertTrue(controller.execute(attempt.operationId, 3) is VideoDownloadExecutionResult.Retryable)
             assertTrue(opened.contains(wire.primary))
             assertTrue(controller.execute(attempt.operationId, 4) is VideoDownloadExecutionResult.TerminalFailure)
@@ -400,14 +430,20 @@ class LiteVideoDownloadProductionTest {
             val root = Files.createTempDirectory("lite-http").toFile()
             try {
                 val wire = Wire().apply {
-                    primary = "http://127.0.0.1:${server.address.port}/primary.mp4"
-                    backup = "http://127.0.0.1:${server.address.port}/backup.mp4"
+                    primary = "https://fsmvpc.kugou.com/primary.mp4"
+                    backup = "https://fsmvpc.kugou.com/backup.mp4"
+                }
+                val localHttp = com.wenking.samoyedmusic.core.transfer.OkHttpByteRangeTransferTransport()
+                val mappedTransport = object : com.wenking.samoyedmusic.core.transfer.ByteRangeTransferTransport {
+                    override fun open(url: String, startByte: Long) = localHttp.open(
+                        "http://127.0.0.1:${server.address.port}${java.net.URI(url).rawPath}", startByte,
+                    )
                 }
                 val adapter = wire.adapter()
                 val hd = wire.hd(adapter)
                 val disk = MemoryVideoDownloadStateFile()
                 var repository = AtomicFileVideoDownloadRepository(disk)
-                var lifecycle = VideoDownloadLifecycleCoordinator(repository, VideoDownloadStorageLayout(root), adapter, VideoDownloadTransferEngine(bufferSize = 4))
+                var lifecycle = VideoDownloadLifecycleCoordinator(repository, VideoDownloadStorageLayout(root), adapter, VideoDownloadTransferEngine(transport = mappedTransport, bufferSize = 4))
                 val attempt = lifecycle.admit(hd, VideoDownloadPresentation("Local HD", 1), 1)
                 val publisher = Publisher()
                 var controller = VideoDownloadExecutionController(repository, lifecycle, VideoDownloadCoordinator(repository, publisher))
@@ -422,7 +458,7 @@ class LiteVideoDownloadProductionTest {
                 assertEquals(progress, saved.partial!!.bytesStored)
                 assertEquals(progress, File(saved.partialPath).length())
                 repository = AtomicFileVideoDownloadRepository(disk)
-                lifecycle = VideoDownloadLifecycleCoordinator(repository, VideoDownloadStorageLayout(root), adapter, VideoDownloadTransferEngine(bufferSize = 4))
+                lifecycle = VideoDownloadLifecycleCoordinator(repository, VideoDownloadStorageLayout(root), adapter, VideoDownloadTransferEngine(transport = mappedTransport, bufferSize = 4))
                 controller = VideoDownloadExecutionController(repository, lifecycle, VideoDownloadCoordinator(repository, publisher))
                 val completed = (controller.resume(attempt.operationId, 3) as VideoDownloadExecutionResult.Completed).completed
                 assertArrayEquals(bytes, publisher.bytes)
@@ -475,8 +511,8 @@ class LiteVideoDownloadProductionTest {
         var sourceHash = HASH
         var sourceSize = 32L
         var sourceStatus = 1
-        var primary = "https://fixture.invalid/primary.mp4"
-        var backup = "https://fixture.invalid/backup.mp4"
+        var primary = "https://fsmvpc.kugou.com/primary.mp4"
+        var backup = "https://fsmvpc.kugou.com/backup.mp4"
         var denied = false
         var failTransport = false
         var afterSource: () -> Unit = {}

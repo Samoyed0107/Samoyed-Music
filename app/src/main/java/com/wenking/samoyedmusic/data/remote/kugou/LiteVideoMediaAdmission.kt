@@ -48,25 +48,21 @@ internal enum class LiteVideoMediaRejection {
     HASH_OR_ROLE_MISMATCH,
     MEDIA_METADATA_MISMATCH,
     UNSAFE_URL,
-    TRANSPORT_AUTHORITY_UNKNOWN,
 }
 
 internal enum class LiteVideoSourceTransportDecision {
     ACCEPTED_EVIDENCED_HTTP,
-    HTTPS_AUTHORITY_UNKNOWN,
+    ACCEPTED_HTTPS,
     REJECTED,
-    REDIRECT_REJECTED,
+    REDIRECT_REJECTED;
+
+    val accepted: Boolean get() =
+        this == ACCEPTED_EVIDENCED_HTTP || this == ACCEPTED_HTTPS
 }
 
-/**
- * Narrow transport authority reconstructed from retained Lite MV media evidence.
- *
- * This is deliberately stricter than the shared generic Video HTTP policy: cleartext is accepted
- * only for the two exact observed CDN authorities, the observed profile is an mp4 path without
- * user-info/query/fragment, and redirects are not admitted by this evidence.
- */
+/** Provider CDN authority shared by admission, final playback transport and download resolution. */
 internal object LiteVideoSourceTransportPolicy {
-    private val evidencedCleartextHosts = setOf(
+    private val trustedProviderHosts = setOf(
         "fsmvandroid.tx.kugou.com",
         "fsmvandroid.kugou.com",
         "fsmvpc.tx.kugou.com",
@@ -75,35 +71,19 @@ internal object LiteVideoSourceTransportPolicy {
 
     fun classify(uri: URI, redirectCount: Int = 0): LiteVideoSourceTransportDecision {
         if (redirectCount != 0) return LiteVideoSourceTransportDecision.REDIRECT_REJECTED
-        if (!uri.isAbsolute || uri.isOpaque || uri.rawUserInfo != null || uri.rawFragment != null ||
-            uri.rawQuery != null
-        ) return LiteVideoSourceTransportDecision.REJECTED
-        val host = uri.host?.lowercase(Locale.ROOT)?.takeIf(String::isNotBlank)
-            ?: return LiteVideoSourceTransportDecision.REJECTED
-        val path = uri.path.orEmpty()
-        if (!path.lowercase(Locale.ROOT).endsWith(".mp4")) {
+        if (!uri.isAbsolute || uri.isOpaque || uri.rawUserInfo != null || uri.rawFragment != null) {
             return LiteVideoSourceTransportDecision.REJECTED
         }
+        val host = uri.host?.lowercase(Locale.ROOT)
+            ?: return LiteVideoSourceTransportDecision.REJECTED
+        if (host !in trustedProviderHosts) return LiteVideoSourceTransportDecision.REJECTED
         return when (uri.scheme?.lowercase(Locale.ROOT)) {
-            "http" -> {
-                if (uri.port !in listOf(-1, 80) || host !in evidencedCleartextHosts) {
-                    LiteVideoSourceTransportDecision.REJECTED
-                } else {
-                    LiteVideoSourceTransportDecision.ACCEPTED_EVIDENCED_HTTP
-                }
-            }
-            "https" -> {
-                if (uri.port !in listOf(-1, 443) || host == "localhost" ||
-                    host.endsWith(".localhost") || host.endsWith(".local") ||
-                    host.endsWith(".internal") || host.contains(':') ||
-                    host.matches(Regex("[0-9.]+"))
-                ) {
-                    LiteVideoSourceTransportDecision.REJECTED
-                } else {
-                    // Structurally safe TLS is not the same as accepted Lite MV CDN authority.
-                    LiteVideoSourceTransportDecision.HTTPS_AUTHORITY_UNKNOWN
-                }
-            }
+            "http" -> if (uri.port in listOf(-1, 80)) {
+                LiteVideoSourceTransportDecision.ACCEPTED_EVIDENCED_HTTP
+            } else LiteVideoSourceTransportDecision.REJECTED
+            "https" -> if (uri.port in listOf(-1, 443)) {
+                LiteVideoSourceTransportDecision.ACCEPTED_HTTPS
+            } else LiteVideoSourceTransportDecision.REJECTED
             else -> LiteVideoSourceTransportDecision.REJECTED
         }
     }
@@ -119,8 +99,8 @@ internal class LiteVideoForegroundMediaLease internal constructor(
     private val request: LiteVideoMvRequest,
     private val source: LiteVideoProviderSourceCandidate,
     val originalRights: LiteVideoOriginalForegroundEvaluation,
+    private val urls: List<LiteVideoProviderSourceUri>,
 ) {
-    private val urls: List<LiteVideoProviderSourceUri> = listOfNotNull(source.primary) + source.backups
     val forwardedRequestHeaders: Map<String, String> = emptyMap()
     val acceptedRedirectCount: Int = 0
 
@@ -223,21 +203,12 @@ internal object LiteVideoMediaAdmission {
                 return reject(LiteVideoMediaRejection.RIGHTS_UNVERIFIED)
         }
 
-        val urls = listOfNotNull(candidate.primary) + candidate.backups
-        if (urls.isEmpty() || urls.map { it.uri }.toSet().size != urls.size) {
-            return reject(LiteVideoMediaRejection.UNSAFE_URL)
-        }
-        val transport = urls.map { LiteVideoSourceTransportPolicy.classify(it.uri) }
-        if (transport.any {
-                it == LiteVideoSourceTransportDecision.REJECTED ||
-                    it == LiteVideoSourceTransportDecision.REDIRECT_REJECTED
-            }
-        ) return reject(LiteVideoMediaRejection.UNSAFE_URL, urls.size)
-        if (transport.any { it == LiteVideoSourceTransportDecision.HTTPS_AUTHORITY_UNKNOWN }) {
-            return reject(LiteVideoMediaRejection.TRANSPORT_AUTHORITY_UNKNOWN, urls.size)
-        }
+        val urls = (listOfNotNull(candidate.primary) + candidate.backups)
+            .distinctBy { it.uri }
+            .filter { LiteVideoSourceTransportPolicy.classify(it.uri).accepted }
+        if (urls.isEmpty()) return reject(LiteVideoMediaRejection.UNSAFE_URL)
 
-        val lease = LiteVideoForegroundMediaLease(request, candidate, rights)
+        val lease = LiteVideoForegroundMediaLease(request, candidate, rights, urls)
         return LiteVideoMediaAdmissionResult(
             candidateCount = urls.size,
             lease = lease,

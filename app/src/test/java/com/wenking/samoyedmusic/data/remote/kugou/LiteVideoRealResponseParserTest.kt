@@ -159,7 +159,7 @@ class LiteVideoRealResponseParserTest {
     }
 
     @Test
-    fun sourceFailsClosedOnWrongHashStatusMissingDataAndEmptyOrMalformedUrls() {
+    fun sourceRejectsWrongHashStatusMissingDataAndEmptyCandidatesButKeepsValidBackup() {
         val real = fixture("source_real_sanitized.json")
         val wrongDetail = detailWithMp4SdHash("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
         assertInvalid(parseSource(sourceBody = real, detailBody = wrongDetail))
@@ -180,13 +180,13 @@ class LiteVideoRealResponseParserTest {
             "http://fsmvpc.tx.kugou.com/sanitized/primary.mp4",
             "file:///tmp/not-provider.mp4",
         )
-        assertInvalid(parseSource(sourceBody = malformed))
+        assertTrue(parseSource(sourceBody = malformed) is RemoteDataResult.Success)
     }
 
     @Test
-    fun sourceRequiresStringPositiveFilesizeAndNeverDecodesPrivilegeZeroAsFree() {
+    fun sourceAcceptsNumericOrStringPositiveFilesizeAndNeverDecodesPrivilegeZeroAsFree() {
         val real = fixture("source_real_sanitized.json")
-        assertInvalid(parseSource(sourceBody = real.replace("\"25324955\"", "25324955")))
+        assertTrue(parseSource(sourceBody = real.replace("\"25324955\"", "25324955")) is RemoteDataResult.Success)
         assertInvalid(parseSource(sourceBody = real.replace("\"25324955\"", "\"0\"")))
         val admitted = (parseSource(sourceBody = real) as RemoteDataResult.Success).value
         assertEquals(0, admitted.rawProviderPrivilege)
@@ -222,23 +222,11 @@ class LiteVideoRealResponseParserTest {
                 ),
             )
         }
-        assertInvalid(
-            detailParser.parse(
-                real.replace(
-                    "\"sd_hash\": \"9DC24F0A2633F6E451389549B9C5EE87\"",
-                    "\"sd_hash\": {}",
-                ),
-                mvId,
-                searchHash,
-            ),
-        )
-        assertInvalid(
-            detailParser.parse(
-                real.replace("\"sd_width\": \"768\"", "\"sd_width\": {}"),
-                mvId,
-                searchHash,
-            ),
-        )
+        for (key in listOf("sd_hash", "sd_width")) {
+            val root = JsonParser.parseString(real).asJsonObject
+            root.getAsJsonArray("data")[0].asJsonObject.add(key, JsonParser.parseString("{}"))
+            assertTrue(detailParser.parse(root.toString(), mvId, searchHash) is RemoteDataResult.Success)
+        }
     }
 
     @Test
@@ -272,15 +260,14 @@ class LiteVideoRealResponseParserTest {
     }
 
     @Test
-    fun sourceRejectsUriUserinfoWithoutLeakingCredentials() {
+    fun sourceFiltersUriUserinfoWithoutLosingSafeSiblingOrLeakingCredentials() {
         val real = fixture("source_real_sanitized.json")
-        val expected = realMp4SdHash()
         for (url in listOf(
             "http://user@fsmvpc.tx.kugou.com/sanitized/primary.mp4",
             "http://user:password@fsmvpc.tx.kugou.com/sanitized/primary.mp4",
             "http://@fsmvpc.tx.kugou.com/sanitized/primary.mp4",
         )) {
-            assertInvalid(parseSource(sourceBody = withPrimaryUrl(real, url)))
+            assertTrue(parseSource(sourceBody = withPrimaryUrl(real, url)) is RemoteDataResult.Success)
         }
         assertInvalid(
             parseSource(
@@ -292,13 +279,13 @@ class LiteVideoRealResponseParserTest {
                     ),
             ),
         )
-        assertInvalid(
+        assertTrue(
             parseSource(
                 sourceBody = real.replace(
                     "http://fsmvpc.kugou.com/sanitized/backup.mp4",
                     "http://backup-user:backup-password@fsmvpc.kugou.com/sanitized/backup.mp4",
                 ),
-            ),
+            ) is RemoteDataResult.Success,
         )
 
         val admitted = (parseSource(sourceBody = real) as RemoteDataResult.Success).value
@@ -313,7 +300,6 @@ class LiteVideoRealResponseParserTest {
     @Test
     fun sourceValidatesExplicitHttpPortsAndPreservesNoPortUrls() {
         val real = fixture("source_real_sanitized.json")
-        val expected = realMp4SdHash()
 
         val noPort = (parseSource(sourceBody = real) as RemoteDataResult.Success).value
         assertEquals(-1, requireNotNull(noPort.primary).port)
@@ -329,15 +315,15 @@ class LiteVideoRealResponseParserTest {
 
         for (portText in listOf("0", "65536", "-1", "999999999999999999999", "abc", "")) {
             val url = "http://fsmvpc.tx.kugou.com:$portText/sanitized/primary.mp4"
-            assertInvalid(parseSource(sourceBody = withPrimaryUrl(real, url)))
+            assertTrue(parseSource(sourceBody = withPrimaryUrl(real, url)) is RemoteDataResult.Success)
         }
-        assertInvalid(
+        assertTrue(
             parseSource(
                 sourceBody = real.replace(
                     "http://fsmvpc.kugou.com/sanitized/backup.mp4",
                     "http://fsmvpc.kugou.com:65536/sanitized/backup.mp4",
                 ),
-            ),
+            ) is RemoteDataResult.Success,
         )
     }
 
@@ -464,6 +450,49 @@ class LiteVideoRealResponseParserTest {
         }
         assertInvalid(parsePrivilege(detailBody = detailWithField("sd_hash", arbitrary)))
         assertInvalid(parseSource(detailBody = detailWithField("sd_hash", arbitrary)))
+    }
+
+    @Test
+    fun mixedCandidateResponsesKeepEachValidUriAndDeduplicateForBothProfiles() {
+        val acceptedPrivilege = (parsePrivilege() as RemoteDataResult.Success).value
+        for (original in listOf(false, true)) {
+            val template = fixture(if (original) "source_original_529_anonymous_sanitized.json" else "source_real_sanitized.json")
+            val urlKey = if (original) "url" else "downurl"
+            fun parse(primary: String?, backups: String): RemoteDataResult<LiteVideoProviderSourceCandidate> {
+                val root = JsonParser.parseString(template).asJsonObject
+                val row = if (original) root else root.getAsJsonObject("data").entrySet().single().value.asJsonObject
+                if (primary == null) row.remove(urlKey) else row.addProperty(urlKey, primary)
+                row.add("backupdownurl", JsonParser.parseString(backups))
+                return sourceParser.parse(root.toString(), fixture("detail_real_sanitized.json"), mvId, searchHash,
+                    LiteVideoRenditionRole.Mp4Sd,
+                    if (original) LiteVideoSourceResponseProfile.ORIGINAL_LITE_529_ANONYMOUS_FOREGROUND else LiteVideoSourceResponseProfile.R6_REGISTERED_SOURCE,
+                    acceptedPrivilege)
+            }
+            val primary = "https://fsmvpc.tx.kugou.com/media%2Fstream?signature=a%2Bb&expires=123"
+            val backup = "https://fsmvpc.kugou.com/stream"
+            val mixed = parse(primary, "[null,{},42,\"\",\"file:///bad\",\"$backup\",\"$backup\",\"$primary\"]") as RemoteDataResult.Success
+            assertEquals(primary, mixed.value.primary!!.uri.toASCIIString())
+            assertEquals(listOf(backup), mixed.value.backups.map { it.uri.toASCIIString() })
+            for (badPrimary in listOf(null, "file:///bad", "bad uri")) {
+                val result = parse(badPrimary, "[\"$backup\",\"https://fsmvandroid.kugou.com/other\"]") as RemoteDataResult.Success
+                assertEquals(2, result.value.backups.size)
+            }
+            assertInvalid(parse("file:///bad", "[null,{},\"\",\"bad uri\"]"))
+        }
+    }
+
+    @Test
+    fun malformedUnselectedRolesAndMissingMkvDoNotPoisonSelectedMp4() {
+        for (key in listOf("sd_hash_265", "mkv_sd_hash", "mkv_qhd_filesize")) {
+            val root = JsonParser.parseString(fixture("detail_real_sanitized.json")).asJsonObject
+            root.getAsJsonArray("data")[0].asJsonObject.add(key, JsonParser.parseString("{}"))
+            assertTrue(parsePrivilege(detailBody = root.toString()) is RemoteDataResult.Success)
+            assertTrue(parseSource(detailBody = root.toString()) is RemoteDataResult.Success)
+        }
+        val root = JsonParser.parseString(fixture("detail_real_sanitized.json")).asJsonObject
+        root.getAsJsonArray("data")[0].asJsonObject.remove("mkv_sd_hash")
+        assertTrue(parsePrivilege(detailBody = root.toString()) is RemoteDataResult.Success)
+        assertTrue(parseSource(detailBody = root.toString()) is RemoteDataResult.Success)
     }
 
     private fun detailWithField(key: String, value: String): String {

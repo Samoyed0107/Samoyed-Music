@@ -690,7 +690,9 @@ internal class KugouLiteAuthProviderGateway(
         productionLiteCloudWriteAuthenticatedPolicies() +
             productionLiteAccountCollectionWriteAuthenticatedPolicies() +
             productionLiteMvCollectPolicies() +
-            productionLiteArtistFollowPolicies(),
+            productionLiteArtistFollowPolicies() +
+            mapOf(com.wenking.samoyedmusic.data.remote.kugou.LITE_VIDEO_AUTHENTICATED_PURPOSE to
+                com.wenking.samoyedmusic.data.remote.kugou.LiteVideoAuthenticatedPolicy()),
 ) : AuthProviderGateway, SecureSessionValidator {
     override val isConfiguredByEvidence: Boolean = true
 

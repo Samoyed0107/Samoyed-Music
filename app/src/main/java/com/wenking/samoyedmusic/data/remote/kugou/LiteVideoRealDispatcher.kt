@@ -82,6 +82,7 @@ internal class OkHttpLiteVideoProviderHttpExecutor(
     private val client: OkHttpClient = defaultLiteVideoProviderClient(),
 ) : LiteVideoProviderHttpExecutor {
     override fun execute(request: Request): LiteVideoProviderHttpResponse {
+        request.tag(LiteVideoAuthenticatedExchange::class.java)?.let { return it.execute() }
         val acceptedGateway =
             request.url.scheme == "https" && request.url.host == "gateway.kugou.com" &&
                 request.url.encodedPath in setOf(
@@ -218,8 +219,10 @@ internal class LiteVideoRealDispatcher(
             LiteVideoMvReply(
                 exchangeId = request.exchangeId,
                 body = response.body,
-                sourceResponseProfile = when (authority.deviceContext.kind) {
-                    LiteVideoContextKind.ANONYMOUS_LITE_529 ->
+                sourceResponseProfile = when {
+                    authority.deviceContext.authenticatedContext != null ->
+                        LiteVideoSourceResponseProfile.R6_REGISTERED_SOURCE
+                    authority.deviceContext.kind == LiteVideoContextKind.ANONYMOUS_LITE_529 ->
                         LiteVideoSourceResponseProfile.ORIGINAL_LITE_529_ANONYMOUS_FOREGROUND
                     else -> LiteVideoSourceResponseProfile.R6_REGISTERED_SOURCE
                 },

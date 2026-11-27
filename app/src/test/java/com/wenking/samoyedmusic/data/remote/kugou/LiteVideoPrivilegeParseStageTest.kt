@@ -27,16 +27,12 @@ internal class LiteVideoPrivilegeParseStageTest {
         val cases = mapOf(
             "hash" to LiteVideoPrivilegeParseStage.HASH_FIELD,
             "id" to LiteVideoPrivilegeParseStage.ID_FIELD,
-            "prices" to LiteVideoPrivilegeParseStage.PRICES_FIELD,
-            "relate_goods" to LiteVideoPrivilegeParseStage.RELATE_GOODS_FIELD,
-            "info" to LiteVideoPrivilegeParseStage.INFO_FIELD,
             "status" to LiteVideoPrivilegeParseStage.RESOURCE_STATUS_FIELD,
             "privilege" to LiteVideoPrivilegeParseStage.PRIVILEGE_FIELD,
             "level" to LiteVideoPrivilegeParseStage.LEVEL_FIELD,
             "pay_type" to LiteVideoPrivilegeParseStage.PAY_TYPE_FIELD,
             "sale_mode" to LiteVideoPrivilegeParseStage.SALE_MODE_FIELD,
             "fail_process" to LiteVideoPrivilegeParseStage.FAIL_PROCESS_FIELD,
-            "cid" to LiteVideoPrivilegeParseStage.CID_FIELD,
         )
         cases.forEach { (key, expected) ->
             var diagnostic: LiteVideoPrivilegeParseDiagnostic? = null
@@ -104,18 +100,18 @@ internal class LiteVideoPrivilegeParseStageTest {
         assertTrue(originalHash.isNotBlank())
     }
 
-    @Test fun nestedFieldsAndThrowingSinkCannotBypassFailure() {
-        val cases = listOf(
-            rowMutation("prices", "{\"rgl\":{}}") to LiteVideoPrivilegeParseStage.PRICES_FIELD,
-            rowMutation("info", "{\"filesize\":{}}") to LiteVideoPrivilegeParseStage.INFO_FIELD,
-        )
-        cases.forEach { (body, expected) ->
-            var stage: LiteVideoPrivilegeParseStage? = null
-            assertEquals(RemoteDataResult.Failure(RemoteDataError.InvalidResponse), parse(body) { stage = it.stage })
-            assertEquals(expected, stage)
-            assertEquals(RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
-                parse(body) { throw IllegalStateException("sink failure") })
+    @Test fun optionalDisplayFieldsCannotVetoExactPrivilege() {
+        for (key in listOf("prices", "relate_goods", "info", "cid")) {
+            for (replacement in listOf("null", "{}", "[]", "42")) {
+                assertTrue(key, parse(rowMutation(key, replacement)) { fail("Optional metadata must not reject") } is RemoteDataResult.Success)
+            }
+            val root = JsonParser.parseString(good).asJsonObject
+            root.getAsJsonArray("data")[0].asJsonObject.remove(key)
+            assertTrue(key, parse(root.toString()) { fail("Missing display metadata must not reject") } is RemoteDataResult.Success)
         }
-        assertTrue(parse(good) { fail("valid response must not emit rejection") } is RemoteDataResult.Success)
+        assertTrue(parse(rowMutation("prices", "{\"rgl\":{}}")) {} is RemoteDataResult.Success)
+        assertTrue(parse(rowMutation("info", "{\"filesize\":{}}")) {} is RemoteDataResult.Success)
+        assertEquals(RemoteDataResult.Failure(RemoteDataError.InvalidResponse),
+            parse(rowMutation("privilege", "null")) { throw IllegalStateException("sink failure") })
     }
 }

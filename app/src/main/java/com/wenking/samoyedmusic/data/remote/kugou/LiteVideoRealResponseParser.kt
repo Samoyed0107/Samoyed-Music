@@ -87,9 +87,10 @@ internal class LiteVideoRealDetailResponseParser {
             if (renditions.isEmpty()) return@providerInputBoundary invalid()
 
             if (expectedSearchMvHash != null) {
+                // A valid conflicting Search/MKV identity still rejects. An absent or malformed
+                // unselected MKV role cannot veto this MV's independently qualified MP4 role.
                 val mkvSd = renditions.singleOrNull { it.hash.role == LiteVideoRenditionRole.MkvSd }
-                    ?: return@providerInputBoundary invalid()
-                if (!mkvSd.hash.sameResource(expectedSearchMvHash.value)) {
+                if (mkvSd != null && !mkvSd.hash.sameResource(expectedSearchMvHash.value)) {
                     return@providerInputBoundary invalid()
                 }
             }
@@ -114,15 +115,15 @@ internal class LiteVideoRealDetailResponseParser {
     ): LiteVideoProviderRendition? {
         val hashElement = row.get(spec.hashKey) ?: return null
         if (hashElement.isJsonNull) return null
-        val hash = hashElement.strictStringElement() ?: throw LiteVideoResponseSchemaException()
+        val hash = hashElement.strictStringElement() ?: return null
         if (hash.isBlank()) return null
-        if (!VIDEO_HASH.matches(hash)) throw LiteVideoResponseSchemaException()
+        if (!VIDEO_HASH.matches(hash)) return null
         return LiteVideoProviderRendition(
             hash = LiteVideoProviderRenditionHash(spec.role, hash, qualifiedMvId),
-            width = spec.widthKey?.let(row::optionalPositiveInt),
-            height = spec.heightKey?.let(row::optionalPositiveInt),
-            bitrate = spec.bitrateKey?.let(row::optionalPositiveLong),
-            fileSizeBytes = spec.fileSizeKey?.let(row::optionalPositiveLong),
+            width = spec.widthKey?.let { optionalMetadata { row.optionalPositiveInt(it) } },
+            height = spec.heightKey?.let { optionalMetadata { row.optionalPositiveInt(it) } },
+            bitrate = spec.bitrateKey?.let { optionalMetadata { row.optionalPositiveLong(it) } },
+            fileSizeBytes = spec.fileSizeKey?.let { optionalMetadata { row.optionalPositiveLong(it) } },
         )
     }
 }
@@ -160,7 +161,7 @@ internal data class LiteVideoProviderPrivilegeEvidence(
     val payType: Int,
     val saleMode: Int,
     val failProcess: Int,
-    val cid: Long,
+    val cid: Long?,
     val pricesRawJson: String,
     val pricesRgl: Long?,
     val relateGoodsRawJson: String,
@@ -279,13 +280,13 @@ internal class LiteVideoRealPrivilegeResponseParser {
             if (id != expectedId) return@providerInputBoundary reject(LiteVideoPrivilegeRejection.MV_ID_MISMATCH)
 
             stage = LiteVideoPrivilegeParseStage.PRICES_FIELD
-            val prices = row.strictObject("prices") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            val prices = row.strictObject("prices")
             stage = LiteVideoPrivilegeParseStage.RELATE_GOODS_FIELD
-            val relateGoods = row.strictArray("relate_goods") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            val relateGoods = row.strictArray("relate_goods")
             stage = LiteVideoPrivilegeParseStage.TRANS_PARAM_FIELD
             val transParam = row.get("trans_param")?.takeIf { it.isJsonObject }?.asJsonObject
             stage = LiteVideoPrivilegeParseStage.INFO_FIELD
-            val info = row.strictObject("info") ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
+            val info = row.strictObject("info")
 
             try {
             stage = LiteVideoPrivilegeParseStage.RESOURCE_STATUS_FIELD
@@ -308,14 +309,13 @@ internal class LiteVideoRealPrivilegeResponseParser {
                 ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
             stage = LiteVideoPrivilegeParseStage.CID_FIELD
             val cid = row.strictLongNumber("cid")
-                ?: return@providerInputBoundary reject(LiteVideoPrivilegeRejection.PARSE_OR_SCHEMA)
             stage = LiteVideoPrivilegeParseStage.PRICES_FIELD
-            val pricesRgl = prices.optionalNonNegativeLong("rgl")
+            val pricesRgl = prices?.let { optionalMetadata { it.optionalNonNegativeLong("rgl") } }
             stage = LiteVideoPrivilegeParseStage.TRANS_PARAM_FIELD
             val prohibit = transParam?.get("prohibit_play_stopscreen")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isNumber }?.asString?.toIntOrNull()
             stage = LiteVideoPrivilegeParseStage.INFO_FIELD
-            val fileSize = info.optionalPositiveLong("filesize")
-            val bitrate = info.optionalPositiveLong("bitrate")
+            val fileSize = info?.let { optionalMetadata { it.optionalPositiveLong("filesize") } }
+            val bitrate = info?.let { optionalMetadata { it.optionalPositiveLong("bitrate") } }
             RemoteDataResult.Success(
                 LiteVideoProviderPrivilegeEvidence(
                     renditionHash = expectedRendition,
@@ -327,12 +327,12 @@ internal class LiteVideoRealPrivilegeResponseParser {
                     saleMode = saleMode,
                     failProcess = failProcess,
                     cid = cid,
-                    pricesRawJson = prices.toString(),
+                    pricesRawJson = prices?.toString() ?: "null",
                     pricesRgl = pricesRgl,
-                    relateGoodsRawJson = relateGoods.toString(),
+                    relateGoodsRawJson = relateGoods?.toString() ?: "null",
                     transParamRawJson = transParam?.toString() ?: "null",
                     prohibitPlayStopscreen = prohibit,
-                    infoRawJson = info.toString(),
+                    infoRawJson = info?.toString() ?: "null",
                     infoFileSizeBytes = fileSize,
                     infoBitrate = bitrate,
                 ),
@@ -388,28 +388,7 @@ internal class LiteVideoRealSourceResponseParser {
                     (rendition.fileSizeBytes != null && privilege.infoFileSizeBytes != null &&
                         rendition.fileSizeBytes != privilege.infoFileSizeBytes)
                 ) return@providerInputBoundary invalid()
-                val primary = when (val element = root.get("url")) {
-                    null, is com.google.gson.JsonNull -> null
-                    else -> {
-                        val value = element.strictStringElement() ?: return@providerInputBoundary invalid()
-                        if (value.isBlank()) null else parseSourceUri(value)
-                            ?: return@providerInputBoundary invalid()
-                    }
-                }
-                val backups = when (val element = root.get("backupdownurl")) {
-                    null, is com.google.gson.JsonNull -> emptyList()
-                    else -> {
-                        if (!element.isJsonArray) return@providerInputBoundary invalid()
-                        val values = ArrayList<LiteVideoProviderSourceUri>(element.asJsonArray.size())
-                        element.asJsonArray.forEach { candidate ->
-                            val value = candidate.strictStringElement()
-                                ?: return@providerInputBoundary invalid()
-                            if (value.isBlank()) return@providerInputBoundary invalid()
-                            values += parseSourceUri(value) ?: return@providerInputBoundary invalid()
-                        }
-                        values
-                    }
-                }
+                val (primary, backups) = parseSourceCandidates(root, "url")
                 if (primary == null && backups.isEmpty()) return@providerInputBoundary invalid()
                 return@providerInputBoundary RemoteDataResult.Success(
                     LiteVideoProviderSourceCandidate(
@@ -432,32 +411,10 @@ internal class LiteVideoRealSourceResponseParser {
                 ?: return@providerInputBoundary invalid()
             val entry = data.get(lookupHash)?.asObjectOrNull()
                 ?: return@providerInputBoundary invalid()
-            val fileSize = entry.strictPositiveStringLong("filesize")
+            val fileSize = entry.optionalPositiveLong("filesize")
                 ?: return@providerInputBoundary invalid()
 
-            val primary = when (val element = entry.get("downurl")) {
-                null, is com.google.gson.JsonNull -> null
-                else -> {
-                    val value = element.strictStringElement() ?: return@providerInputBoundary invalid()
-                    if (value.isBlank()) null else parseSourceUri(value)
-                        ?: return@providerInputBoundary invalid()
-                }
-            }
-
-            val backups = when (val element = entry.get("backupdownurl")) {
-                null, is com.google.gson.JsonNull -> emptyList()
-                else -> {
-                    if (!element.isJsonArray) return@providerInputBoundary invalid()
-                    val values = ArrayList<LiteVideoProviderSourceUri>(element.asJsonArray.size())
-                    element.asJsonArray.forEach { candidate ->
-                        val value = candidate.strictStringElement()
-                            ?: return@providerInputBoundary invalid()
-                        if (value.isBlank()) return@providerInputBoundary invalid()
-                        values += parseSourceUri(value) ?: return@providerInputBoundary invalid()
-                    }
-                    values
-                }
-            }
+            val (primary, backups) = parseSourceCandidates(entry, "downurl")
             if (primary == null && backups.isEmpty()) return@providerInputBoundary invalid()
 
             RemoteDataResult.Success(
@@ -478,7 +435,7 @@ internal class LiteVideoRealSourceResponseParser {
  *
  * A caller can choose the requested role but cannot provide the role/hash/MvID tuple admitted by
  * Privilege or Source. The tuple is selected only from a Detail response that passes schema,
- * expected MvID and Search-MKV correlation checks. This is parser validation, not cryptographic
+ * expected MvID and any present, valid Search-MKV correlation checks. This is parser validation, not cryptographic
  * proof that a String body originated from the Provider transport.
  */
 private fun deriveDetailRendition(
@@ -525,6 +482,25 @@ private fun fixedDetailSpec(role: LiteVideoRenditionRole): DetailRenditionSpec =
     LiteVideoRenditionRole.MkvQhd -> DetailRenditionSpec(role, "mkv_qhd_hash", "mkv_qhd_width", "mkv_qhd_height", "mkv_qhd_bitrate", "mkv_qhd_filesize")
 }
 
+
+private fun parseSourceCandidates(
+    row: JsonObject,
+    primaryField: String,
+): Pair<LiteVideoProviderSourceUri?, List<LiteVideoProviderSourceUri>> {
+    val primary = row.get(primaryField)?.strictStringElement()?.let(::parseSourceUri)
+    val backups = row.strictArray("backupdownurl")
+        ?.mapNotNull { it.strictStringElement()?.let(::parseSourceUri) }
+        .orEmpty()
+        .distinctBy { it.uri }
+        .filter { it.uri != primary?.uri }
+    return primary to backups
+}
+
+private inline fun <T> optionalMetadata(read: () -> T): T? = try {
+    read()
+} catch (_: LiteVideoResponseSchemaException) {
+    null
+}
 
 private fun parseSourceUri(raw: String): LiteVideoProviderSourceUri? {
     if (raw != raw.trim()) return null
@@ -654,14 +630,6 @@ private fun JsonObject.optionalNonNegativeLong(name: String): Long? {
     val raw = primitive.asString
     if (!NON_NEGATIVE_DECIMAL.matches(raw)) throw LiteVideoResponseSchemaException()
     return raw.toLongOrNull() ?: throw LiteVideoResponseSchemaException()
-}
-
-private fun JsonObject.strictPositiveStringLong(name: String): Long? {
-    val element = get(name) ?: return null
-    if (!element.isJsonPrimitive || !element.asJsonPrimitive.isString) return null
-    val raw = element.asString
-    if (!POSITIVE_DECIMAL.matches(raw)) return null
-    return raw.toLongOrNull()?.takeIf { it > 0L }
 }
 
 private fun <T> invalid(): RemoteDataResult<T> =

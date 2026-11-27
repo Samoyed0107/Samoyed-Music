@@ -1,8 +1,10 @@
 package com.wenking.samoyedmusic.data.remote.kugou
 
 import android.content.Context
+import android.app.Application
 import com.wenking.samoyedmusic.core.lite.Lite529MidDeriver
 import com.wenking.samoyedmusic.core.lite.SamoyedLiteRegistrationStore
+import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
 import java.security.MessageDigest
 
 /**
@@ -17,6 +19,7 @@ internal class LiteVideoRegisteredAuthorityStore(
 ) : LiteVideoRealPlaybackAuthorityProvider {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val authRuntime by lazy { ProductionAuthRuntimes.production(appContext as Application).lite }
 
     override fun current(): LiteVideoRealPlaybackAuthority? {
         val snapshot = prefs.all
@@ -30,7 +33,12 @@ internal class LiteVideoRegisteredAuthorityStore(
             mid = snapshot[KEY_MID] as? String,
             midProvenance = snapshot[KEY_MID_PROVENANCE] as? String,
         )
-        return identity.toPlaybackAuthorityOrNull() ?: identity.toAnonymousPlaybackAuthorityOrNull()
+        val device = identity.toPlaybackAuthorityOrNull() ?: identity.toAnonymousPlaybackAuthorityOrNull()
+            ?: return null
+        val runtime = authRuntime
+        val account = runtime.authenticatedRequestContext?.takeIf(runtime::isCurrent)
+        val generation = runtime.currentSessionGeneration()
+        return device.withLiteAccount(account, "${generation.runtimeIncarnation.value}:${generation.value}")
     }
 
     private companion object {
