@@ -18,6 +18,7 @@ import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadLibr
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.io.InputStream
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
@@ -32,11 +33,13 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class VideoDownloadLifecycleTest {
@@ -1083,6 +1086,217 @@ class VideoDownloadLifecycleTest {
         assertEquals(setOf(migrated.managedVideoDownloadId), fixture.repository.loadState().activeAttemptsById.keys)
     }
 
+    @Test
+    fun codexC02FaultInjectionProcessKillAfterLateTotalCopyBeforeCasWedgesSameOperationOnRestart() = runBlocking {
+        val payload = "codex-c02-http200-payload".toByteArray(Charsets.UTF_8)
+        val totalBytes = payload.size.toLong()
+        val transport = ByteRangeTransferTransport { _, startByte ->
+            assertEquals(0L, startByte)
+            ByteRangeTransferResponse(
+                statusCode = 200,
+                input = ByteArrayInputStream(payload),
+                contentLength = totalBytes,
+                contentRangeStart = null,
+            )
+        }
+        verifyCodexC02ProcessKillAndWedge(
+            tempPrefix = "codex-c02-http200",
+            providerHash = "hash-c02-200",
+            payload = payload,
+            bufferSize = DEFAULT_BUFFER_SIZE,
+            transport = transport,
+            expectedCheckpointBytesBeforeKill = totalBytes,
+        )
+    }
+
+    @Test
+    fun codexC02FaultInjectionAlsoReproducesOnHttp206LateContentRangeLearning() = runBlocking {
+        val payload = "0123456789abcdef".toByteArray(Charsets.UTF_8)
+        val totalBytes = payload.size.toLong()
+        val late206Rendition = rendition(providerHash = "hash-c02-206-ok", containerFamily = "mp4", filesize = null)
+        val late206SourceRepository = VideoSourceRepository { requested ->
+            VideoSourceResolutionResult.Success(
+                ResolvedVideoSource(
+                    videoRef = requested.videoRef,
+                    rendition = requested,
+                    primaryUrl = "https://cdn.example/c02-206.mp4",
+                    backupUrls = emptyList(),
+                    expectedFileSize = null,
+                    containerFamily = "mp4",
+                ),
+            )
+        }
+        val late206Transport = ByteRangeTransferTransport { _, startByte ->
+            assertEquals(0L, startByte)
+            ByteRangeTransferResponse(
+                statusCode = 206,
+                input = ByteArrayInputStream(payload),
+                contentLength = totalBytes,
+                contentRangeStart = 0L,
+                contentRangeEnd = totalBytes - 1L,
+                contentRangeTotal = totalBytes,
+            )
+        }
+
+        // Control: normal non-crashed HTTP 206 late-total transfer checkpoints on A and reaches TransferBytesComplete on id_B.
+        val okTempDir = Files.createTempDirectory("codex-c02-http206-ok").toFile()
+        try {
+            val okProcess = realDiskVideoProcess(
+                tempDir = okTempDir,
+                sourceRepository = late206SourceRepository,
+                transport = late206Transport,
+                bufferSize = 4,
+            )
+            val admitted = okProcess.lifecycle.admit(late206Rendition, presentation(), 1L)
+            val idA = admitted.managedVideoDownloadId
+            val partialA = okProcess.storageLayout.partialFile(idA)
+            val idB = VideoDownloadIdentity.from(late206Rendition, totalBytes).managedVideoDownloadId
+            val partialB = okProcess.storageLayout.partialFile(idB)
+            var checkpointedDuringTransfer: Long? = null
+
+            val result = okProcess.lifecycle.execute(
+                managedVideoDownloadId = idA,
+                rendition = late206Rendition,
+                nowEpochMillis = 2L,
+                onProgress = { state ->
+                    if (state.bytesTransferred == 8L) {
+                        checkpointedDuringTransfer = okProcess.repository.getAttempt(idA)?.partial?.bytesStored
+                    }
+                },
+            )
+
+            assertEquals(4L, checkpointedDuringTransfer)
+            assertTrue(result is VideoDownloadTransferAttemptResult.Transfer)
+            assertTrue((result as VideoDownloadTransferAttemptResult.Transfer).result is VideoDownloadTransferResult.BytesComplete)
+            val reopened = AtomicFileVideoDownloadRepository(DiskVideoDownloadStateFile(okProcess.storageLayout.stateFile))
+            assertNull(reopened.getAttempt(idA))
+            val migrated = requireNotNull(reopened.getAttempt(idB))
+            assertEquals(admitted.operationId, migrated.operationId)
+            assertEquals(VideoDownloadAttemptPhase.TransferBytesComplete, migrated.phase)
+            assertEquals(partialB.absolutePath, migrated.partialPath)
+            assertEquals(totalBytes, migrated.identity.expectedTotalBytes)
+            assertEquals(totalBytes, migrated.partial?.bytesStored)
+            assertFalse(partialA.exists())
+            assertTrue(partialB.exists() && partialB.length() == totalBytes)
+            assertArrayEquals(payload, partialB.readBytes())
+        } finally {
+            okTempDir.deleteRecursively()
+        }
+
+        // Fault injection: HTTP 206 Content-Range learning after partial checkpoint on A exhibits the same crash window.
+        verifyCodexC02ProcessKillAndWedge(
+            tempPrefix = "codex-c02-http206-crash",
+            providerHash = "hash-c02-206-crash",
+            payload = payload,
+            bufferSize = 4,
+            transport = late206Transport,
+            expectedCheckpointBytesBeforeKill = 4L,
+        )
+    }
+
+    @Test
+    fun codexC02ControlCasFalseInProcessCleansUpPreparedTargetWithoutLeakingOrphan() = runBlocking {
+        val payload = "codex-c02-control-payload".toByteArray(Charsets.UTF_8)
+        val totalBytes = payload.size.toLong()
+        val unresolvedRendition = rendition(providerHash = "hash-c02-control", containerFamily = "mp4", filesize = null)
+        val idA = VideoDownloadIdentity.from(unresolvedRendition, null).managedVideoDownloadId
+        val idB = VideoDownloadIdentity.from(unresolvedRendition, totalBytes).managedVideoDownloadId
+        assertNotEquals(idA, idB)
+        val sourceRepository = VideoSourceRepository { requested ->
+            VideoSourceResolutionResult.Success(
+                ResolvedVideoSource(
+                    videoRef = requested.videoRef,
+                    rendition = requested,
+                    primaryUrl = "https://cdn.example/c02-control.mp4",
+                    backupUrls = emptyList(),
+                    expectedFileSize = null,
+                    containerFamily = "mp4",
+                ),
+            )
+        }
+        val transport = ByteRangeTransferTransport { _, startByte ->
+            assertEquals(0L, startByte)
+            ByteRangeTransferResponse(
+                statusCode = 200,
+                input = ByteArrayInputStream(payload),
+                contentLength = totalBytes,
+                contentRangeStart = null,
+            )
+        }
+
+        val tempDir = Files.createTempDirectory("codex-c02-cas-false-control").toFile()
+        try {
+            val storageLayout = VideoDownloadStorageLayout(tempDir)
+            val partialA = storageLayout.partialFile(idA)
+            val partialB = storageLayout.partialFile(idB)
+            var observedPreparedTargetBeforeCas = false
+            var injectedCasFalseOnce = false
+
+            val process1 = realDiskVideoProcess(
+                tempDir = tempDir,
+                sourceRepository = sourceRepository,
+                transport = transport,
+                partialStore = SystemVideoDownloadPartialStore,
+                repositoryWrapper = { delegate ->
+                    RekeyCasFaultInjectionRepository(
+                        delegate = delegate,
+                        targetOldId = idA,
+                        targetNewId = idB,
+                    ) { _, _ ->
+                        if (!injectedCasFalseOnce) {
+                            injectedCasFalseOnce = true
+                            observedPreparedTargetBeforeCas = partialB.exists() && partialB.length() == totalBytes
+                            false
+                        } else {
+                            error("Unexpected second rekey CAS in process 1")
+                        }
+                    }
+                },
+            )
+            val admitted = process1.lifecycle.admit(unresolvedRendition, presentation(), 1L)
+            val operationId = admitted.operationId
+            assertEquals(idA, admitted.managedVideoDownloadId)
+
+            val firstResult = process1.controller.execute(operationId, 2L)
+
+            assertTrue(injectedCasFalseOnce)
+            assertTrue(observedPreparedTargetBeforeCas)
+            assertTrue(firstResult is VideoDownloadExecutionResult.Retryable)
+            assertFalse("In-process CAS failure must clean up prepared target B", partialB.exists())
+            assertTrue(partialA.exists() && partialA.length() == totalBytes)
+            val afterCasFalseRepo = AtomicFileVideoDownloadRepository(DiskVideoDownloadStateFile(storageLayout.stateFile))
+            val activeAfterCasFalse = requireNotNull(afterCasFalseRepo.getAttemptByOperationId(operationId))
+            assertEquals(idA, activeAfterCasFalse.managedVideoDownloadId)
+            assertEquals(VideoDownloadAttemptPhase.TransferInProgress, activeAfterCasFalse.phase)
+            assertNull(afterCasFalseRepo.getAttempt(idB))
+            assertNull(afterCasFalseRepo.getCompleted(idB))
+
+            val process2 = realDiskVideoProcess(
+                tempDir = tempDir,
+                sourceRepository = sourceRepository,
+                transport = transport,
+            )
+            val completedResult = process2.controller.execute(operationId, 3L)
+
+            assertTrue(completedResult is VideoDownloadExecutionResult.Completed)
+            val completed = (completedResult as VideoDownloadExecutionResult.Completed).completed
+            assertEquals(operationId, completed.operationId)
+            assertEquals(idB, completed.managedVideoDownloadId)
+            assertEquals(totalBytes, completed.asset.byteSize)
+            assertFalse(partialA.exists())
+            assertFalse(partialB.exists())
+            val afterCompletionRepo = AtomicFileVideoDownloadRepository(DiskVideoDownloadStateFile(storageLayout.stateFile))
+            assertNull(afterCompletionRepo.getAttempt(idA))
+            assertNull(afterCompletionRepo.getAttempt(idB))
+            assertEquals(completed, afterCompletionRepo.getCompleted(idB))
+            assertEquals(1, process2.publisher.createCount)
+            assertEquals(1, process2.publisher.copyCount)
+            assertEquals(1, process2.publisher.finalizeCount)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
     private fun fixture(
         sourceRepository: VideoSourceRepository = successfulSourceRepository(),
         partialStore: VideoDownloadPartialStore = SystemVideoDownloadPartialStore,
@@ -1205,5 +1419,311 @@ class VideoDownloadLifecycleTest {
 
         override fun delete(file: File): Boolean =
             if (file.absolutePath == failDeletePath) false else SystemVideoDownloadPartialStore.delete(file)
+    }
+
+    private suspend fun verifyCodexC02ProcessKillAndWedge(
+        tempPrefix: String,
+        providerHash: String,
+        payload: ByteArray,
+        bufferSize: Int,
+        transport: ByteRangeTransferTransport,
+        expectedCheckpointBytesBeforeKill: Long,
+    ) {
+        val totalBytes = payload.size.toLong()
+        assertTrue(totalBytes > 0L)
+        val unresolvedRendition = rendition(providerHash = providerHash, containerFamily = "mp4", filesize = null)
+        val idA = VideoDownloadIdentity.from(unresolvedRendition, null).managedVideoDownloadId
+        val idB = VideoDownloadIdentity.from(unresolvedRendition, totalBytes).managedVideoDownloadId
+        assertNotEquals(idA, idB)
+        val sourceRepository = VideoSourceRepository { requested ->
+            VideoSourceResolutionResult.Success(
+                ResolvedVideoSource(
+                    videoRef = requested.videoRef,
+                    rendition = requested,
+                    primaryUrl = "https://cdn.example/$providerHash.mp4",
+                    backupUrls = emptyList(),
+                    expectedFileSize = null,
+                    containerFamily = "mp4",
+                ),
+            )
+        }
+
+        val tempDir = Files.createTempDirectory(tempPrefix).toFile()
+        try {
+            val storageLayout = VideoDownloadStorageLayout(tempDir)
+            val partialA = storageLayout.partialFile(idA)
+            val partialB = storageLayout.partialFile(idB)
+            val processKilled = AtomicBoolean(false)
+            val crashPartialStore = ProcessKillSuppressingPartialStore(processKilled)
+            var checkpointBytesAtCasEntry: Long? = null
+
+            val process1 = realDiskVideoProcess(
+                tempDir = tempDir,
+                sourceRepository = sourceRepository,
+                transport = transport,
+                bufferSize = bufferSize,
+                partialStore = crashPartialStore,
+                repositoryWrapper = { delegate ->
+                    RekeyCasFaultInjectionRepository(
+                        delegate = delegate,
+                        targetOldId = idA,
+                        targetNewId = idB,
+                    ) { expected, attempt ->
+                        checkpointBytesAtCasEntry = expected.partial?.bytesStored
+                        assertTrue(partialA.exists() && partialA.length() == totalBytes)
+                        assertTrue(partialB.exists() && partialB.length() == totalBytes)
+                        assertEquals(totalBytes, attempt.partial?.bytesStored)
+                        assertEquals(totalBytes, attempt.partial?.expectedTotalBytes)
+                        processKilled.set(true)
+                        throw SimulatedProcessKill("Simulated OS SIGKILL after copy(A, B) before replaceAttemptIfCurrent CAS")
+                    }
+                },
+            )
+
+            val admitted = process1.lifecycle.admit(unresolvedRendition, presentation(), 1L)
+            val operationId = admitted.operationId
+            assertEquals(idA, admitted.managedVideoDownloadId)
+            assertEquals(partialA.absolutePath, admitted.partialPath)
+
+            try {
+                process1.controller.execute(operationId, 2L)
+                fail("Expected SimulatedProcessKill before rekey CAS")
+            } catch (_: SimulatedProcessKill) {
+                // Expected simulated OS SIGKILL before replaceAttemptIfCurrent could persist id_B.
+            }
+
+            assertTrue(processKilled.get())
+            assertTrue(crashPartialStore.copySucceededToTarget)
+            assertEquals(1, crashPartialStore.suppressedDeleteCount)
+            assertEquals(expectedCheckpointBytesBeforeKill, checkpointBytesAtCasEntry)
+            assertTrue(storageLayout.stateFile.exists())
+
+            val afterCrashRepo = AtomicFileVideoDownloadRepository(DiskVideoDownloadStateFile(storageLayout.stateFile))
+            val crashedAttempt = requireNotNull(afterCrashRepo.getAttemptByOperationId(operationId))
+            assertEquals(idA, crashedAttempt.managedVideoDownloadId)
+            assertEquals(VideoDownloadAttemptPhase.TransferInProgress, crashedAttempt.phase)
+            assertEquals(partialA.absolutePath, crashedAttempt.partialPath)
+            assertEquals(expectedCheckpointBytesBeforeKill, crashedAttempt.partial?.bytesStored)
+            assertEquals(crashedAttempt, afterCrashRepo.getAttempt(idA))
+            assertNull(afterCrashRepo.getAttempt(idB))
+            assertNull(afterCrashRepo.getCompleted(idB))
+            assertNull(afterCrashRepo.getCompletedByOperationId(operationId))
+            assertTrue(partialA.exists() && partialA.length() == totalBytes)
+            assertTrue(partialB.exists() && partialB.length() == totalBytes)
+            assertArrayEquals(payload, partialB.readBytes())
+
+            // Reconstruct completely unwrapped Process 2 from the same disk directory and state file.
+            val process2 = realDiskVideoProcess(
+                tempDir = tempDir,
+                sourceRepository = sourceRepository,
+                transport = transport,
+                bufferSize = bufferSize,
+            )
+
+            val reconciled = requireNotNull(process2.lifecycle.reconcile(idA, 10L))
+            assertEquals(operationId, reconciled.operationId)
+            assertEquals(idA, reconciled.managedVideoDownloadId)
+            assertEquals(VideoDownloadAttemptPhase.Ready, reconciled.phase)
+            assertEquals(expectedCheckpointBytesBeforeKill, reconciled.partial?.bytesStored)
+            assertEquals(expectedCheckpointBytesBeforeKill, partialA.length())
+            assertTrue("reconcile(id_A) must leave unowned B untouched on disk", partialB.exists() && partialB.length() == totalBytes)
+            assertArrayEquals(payload, partialB.readBytes())
+
+            val reExecuteResult = process2.controller.execute(operationId, 11L)
+            assertEquals(
+                VideoDownloadExecutionResult.TerminalFailure(
+                    "Unable to rekey verified Video partial with Content-Length total.",
+                ),
+                reExecuteResult,
+            )
+            assertFalse(
+                "Exclusive target create must fail closed while orphaned B exists",
+                SystemVideoDownloadPartialStore.copy(partialA, partialB),
+            )
+            val afterReExecuteRepo = AtomicFileVideoDownloadRepository(DiskVideoDownloadStateFile(storageLayout.stateFile))
+            val wedged = requireNotNull(afterReExecuteRepo.getAttempt(idA))
+            assertEquals(operationId, wedged.operationId)
+            assertEquals(VideoDownloadAttemptPhase.FailedTransfer, wedged.phase)
+            assertEquals("Unable to rekey verified Video partial with Content-Length total.", wedged.failureDetail)
+            assertNull(afterReExecuteRepo.getAttempt(idB))
+            assertNull(afterReExecuteRepo.getCompleted(idB))
+            assertTrue(partialB.exists() && partialB.length() == totalBytes)
+            assertArrayEquals(payload, partialB.readBytes())
+            assertEquals(0, process2.publisher.createCount)
+
+            val preparedRetry = requireNotNull(process2.lifecycle.prepareExplicitLiteRetry(idA, 12L))
+            assertEquals(VideoDownloadAttemptPhase.Paused, preparedRetry.phase)
+            val resumed = requireNotNull(process2.lifecycle.resume(idA, 13L))
+            assertEquals(VideoDownloadAttemptPhase.Ready, resumed.phase)
+            val explicitRetryResult = process2.controller.execute(operationId, 14L)
+            assertEquals(
+                VideoDownloadExecutionResult.TerminalFailure(
+                    "Unable to rekey verified Video partial with Content-Length total.",
+                ),
+                explicitRetryResult,
+            )
+            val afterExplicitRetryRepo = AtomicFileVideoDownloadRepository(DiskVideoDownloadStateFile(storageLayout.stateFile))
+            val permanentlyWedged = requireNotNull(afterExplicitRetryRepo.getAttempt(idA))
+            assertEquals(operationId, permanentlyWedged.operationId)
+            assertEquals(VideoDownloadAttemptPhase.FailedTransfer, permanentlyWedged.phase)
+            assertEquals("Unable to rekey verified Video partial with Content-Length total.", permanentlyWedged.failureDetail)
+            assertNull(afterExplicitRetryRepo.getAttempt(idB))
+            assertNull(afterExplicitRetryRepo.getCompleted(idB))
+            assertNull(afterExplicitRetryRepo.getCompletedByOperationId(operationId))
+            assertTrue(partialB.exists() && partialB.length() == totalBytes)
+            assertArrayEquals(payload, partialB.readBytes())
+            assertEquals(0, process2.publisher.createCount)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    private fun realDiskVideoProcess(
+        tempDir: File,
+        sourceRepository: VideoSourceRepository,
+        transport: ByteRangeTransferTransport,
+        bufferSize: Int = DEFAULT_BUFFER_SIZE,
+        monotonicMillis: () -> Long = { 0L },
+        partialStore: VideoDownloadPartialStore = SystemVideoDownloadPartialStore,
+        repositoryWrapper: (VideoDownloadRepository) -> VideoDownloadRepository = { it },
+    ): RealDiskVideoProcess {
+        val storageLayout = VideoDownloadStorageLayout(tempDir)
+        val rawRepository = AtomicFileVideoDownloadRepository(DiskVideoDownloadStateFile(storageLayout.stateFile))
+        val effectiveRepository = repositoryWrapper(rawRepository)
+        val lifecycle = VideoDownloadLifecycleCoordinator(
+            repository = effectiveRepository,
+            storageLayout = storageLayout,
+            sourceRepository = sourceRepository,
+            transferEngine = VideoDownloadTransferEngine(transport = transport, bufferSize = bufferSize),
+            partialStore = partialStore,
+            monotonicMillis = monotonicMillis,
+        )
+        val publisher = RecordingVideoDownloadPublisher()
+        val completion = VideoDownloadCoordinator(effectiveRepository, publisher)
+        val controller = VideoDownloadExecutionController(effectiveRepository, lifecycle, completion)
+        return RealDiskVideoProcess(
+            storageLayout = storageLayout,
+            repository = rawRepository,
+            lifecycle = lifecycle,
+            publisher = publisher,
+            completion = completion,
+            controller = controller,
+        )
+    }
+
+    private data class RealDiskVideoProcess(
+        val storageLayout: VideoDownloadStorageLayout,
+        val repository: AtomicFileVideoDownloadRepository,
+        val lifecycle: VideoDownloadLifecycleCoordinator,
+        val publisher: RecordingVideoDownloadPublisher,
+        val completion: VideoDownloadCoordinator,
+        val controller: VideoDownloadExecutionController,
+    )
+
+    private class SimulatedProcessKill(message: String) : Error(message)
+
+    private class DiskVideoDownloadStateFile(private val file: File) : VideoDownloadStateFile {
+        override fun read(): String? = if (!file.exists()) null else file.readText(Charsets.UTF_8)
+
+        override fun write(payload: String) {
+            val parent = file.parentFile
+            if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.exists()) {
+                throw VideoDownloadStorageException("Unable to create Video Download state directory.")
+            }
+            val temp = File(parent, "${file.name}.tmp")
+            temp.writeText(payload, Charsets.UTF_8)
+            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    private class ProcessKillSuppressingPartialStore(
+        private val processKilled: AtomicBoolean,
+    ) : VideoDownloadPartialStore by SystemVideoDownloadPartialStore {
+        var suppressedDeleteCount: Int = 0
+            private set
+        var copySucceededToTarget: Boolean = false
+            private set
+
+        override fun copy(source: File, destination: File): Boolean =
+            SystemVideoDownloadPartialStore.copy(source, destination).also { copied ->
+                if (copied) copySucceededToTarget = true
+            }
+
+        override fun delete(file: File): Boolean {
+            if (processKilled.get()) {
+                suppressedDeleteCount += 1
+                return false
+            }
+            return SystemVideoDownloadPartialStore.delete(file)
+        }
+    }
+
+    private class RekeyCasFaultInjectionRepository(
+        private val delegate: VideoDownloadRepository,
+        private val targetOldId: String,
+        private val targetNewId: String,
+        private val onRekeyCas: (VideoDownloadAttempt, VideoDownloadAttempt) -> Boolean,
+    ) : VideoDownloadRepository by delegate {
+        override fun replaceAttemptIfCurrent(
+            expected: VideoDownloadAttempt,
+            attempt: VideoDownloadAttempt,
+        ): Boolean {
+            if (expected.managedVideoDownloadId == targetOldId &&
+                attempt.managedVideoDownloadId == targetNewId &&
+                attempt.phase == VideoDownloadAttemptPhase.TransferBytesComplete
+            ) {
+                return onRekeyCas(expected, attempt)
+            }
+            return delegate.replaceAttemptIfCurrent(expected, attempt)
+        }
+    }
+
+    private class RecordingVideoDownloadPublisher : VideoDownloadPublisher {
+        var createCount: Int = 0
+            private set
+        var copyCount: Int = 0
+            private set
+        var finalizeCount: Int = 0
+            private set
+
+        private val owned = VideoOwnedMediaStoreAsset(
+            volumeName = VIDEO_DOWNLOAD_MEDIASTORE_VOLUME_NAME,
+            mediaStoreId = 42L,
+            contentUri = "${VIDEO_DOWNLOAD_MEDIASTORE_COLLECTION_URI}/42",
+        )
+
+        override fun createPending(intent: VideoDownloadPublicationIntent): VideoOwnedMediaStoreAsset {
+            createCount += 1
+            return owned
+        }
+
+        override fun findPending(intent: VideoDownloadPublicationIntent): VideoDownloadPendingLookup =
+            VideoDownloadPendingLookup.None
+
+        override fun inspectOwned(
+            asset: VideoOwnedMediaStoreAsset,
+            intent: VideoDownloadPublicationIntent,
+        ): VideoOwnedPublicationLookup = VideoOwnedPublicationLookup.Pending(owned)
+
+        override fun copyIntoPending(asset: VideoOwnedMediaStoreAsset, privatePartial: File): Long {
+            copyCount += 1
+            return privatePartial.length()
+        }
+
+        override fun finalizePending(
+            asset: VideoOwnedMediaStoreAsset,
+            intent: VideoDownloadPublicationIntent,
+            byteSize: Long,
+        ): VideoPublishedAsset {
+            finalizeCount += 1
+            return VideoPublishedAsset(
+                volumeName = asset.volumeName,
+                mediaStoreId = requireNotNull(asset.mediaStoreId),
+                contentUri = asset.contentUri,
+                byteSize = byteSize,
+            )
+        }
+
+        override fun delete(asset: VideoOwnedMediaStoreAsset): Boolean = true
     }
 }

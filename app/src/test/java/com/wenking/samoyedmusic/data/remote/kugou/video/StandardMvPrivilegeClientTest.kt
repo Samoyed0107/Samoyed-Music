@@ -5,7 +5,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
+import com.wenking.samoyedmusic.feature.video.StandardMvAuthorizedSourceRepository
 import com.wenking.samoyedmusic.feature.video.StandardMvSessionSourceRepository
+import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionFailure
 import com.wenking.samoyedmusic.feature.video.VideoSourceResolutionResult
 import com.wenking.samoyedmusic.core.model.*
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
@@ -190,6 +192,60 @@ class StandardMvPrivilegeClientTest {
         advanceUntilIdle(); runtime.logout()
         assertEquals(StandardMvDecision.AUTH_REQUIRED, StandardMvPrivilegeClient(runtime).check("123", 2, hash, StandardMvBehavior.PLAY).decision)
         assertEquals(0, calls)
+    }
+
+    @Test fun relateGoodsZeroIdGrantsBothBehaviorsAndResolvesAuthorizedSource() = runTest {
+        val zeroIdRelatedGrant = """{"status":1,"error_code":0,"data":[{"id":123,"hash":"$hash","level":2,"status":1,"privilege":0,"pay_type":0,"fail_process":0,"sale_mode":0,"relate_goods":[{"id":0,"hash":"$hash","level":2,"status":1,"privilege":0,"pay_type":0,"fail_process":0,"sale_mode":0}]}]}"""
+        val runtime = runtime(this) { AuthenticatedResponse(200, zeroIdRelatedGrant) }
+        advanceUntilIdle()
+        val client = StandardMvPrivilegeClient(runtime)
+        val rendition = sourceRendition()
+        val authorizedRepos = StandardMvBehavior.entries.map { behavior ->
+            val result = client.check("123", 2, hash, behavior)
+            assertEquals(StandardMvDecision.GRANTED, result.decision)
+            assertTrue(result.fromRelateGoods)
+            assertTrue(client.isCurrent(result))
+
+            val authorized = StandardMvAuthorizedSourceRepository(
+                privileges = client,
+                behavior = behavior,
+                delegate = StandardMvSessionSourceRepository(runtime) {
+                    RemoteDataResult.Success(KugouHttpResponse(200, sourceBody()))
+                },
+            )
+            val resolved = authorized.resolve(rendition)
+            assertTrue(resolved is VideoSourceResolutionResult.Success)
+            assertTrue(authorized.isCurrentSourceAuthority(rendition))
+            authorized
+        }
+
+        runtime.generationAuthority.advance()
+        assertTrue(authorizedRepos.none { it.isCurrentSourceAuthority(rendition) })
+    }
+
+    @Test fun relateGoodsZeroIdConflictRejectsClientAndSuppressesSourceDispatch() = runTest {
+        val conflictingZeroIdGrant = """{"status":1,"error_code":0,"data":[{"id":123,"hash":"$hash","level":2,"status":1,"privilege":0,"pay_type":0,"fail_process":0,"sale_mode":0,"relate_goods":[{"id":0,"hash":"$hash","level":2,"status":0,"privilege":0,"pay_type":0,"fail_process":0,"sale_mode":0}]}]}"""
+        val runtime = runtime(this) { AuthenticatedResponse(200, conflictingZeroIdGrant) }
+        advanceUntilIdle()
+        val client = StandardMvPrivilegeClient(runtime)
+        var sourceCalls = 0
+        for (behavior in StandardMvBehavior.entries) {
+            val result = client.check("123", 2, hash, behavior)
+            assertEquals(StandardMvDecision.INVALID_RESPONSE, result.decision)
+            assertEquals(StandardMvValidation.EXACT_COUNT, result.validation)
+
+            val authorized = StandardMvAuthorizedSourceRepository(
+                privileges = client,
+                behavior = behavior,
+                delegate = StandardMvSessionSourceRepository(runtime) {
+                    sourceCalls++
+                    RemoteDataResult.Success(KugouHttpResponse(200, sourceBody()))
+                },
+            )
+            val resolution = authorized.resolve(sourceRendition())
+            assertEquals(VideoSourceResolutionResult.Failure(VideoSourceResolutionFailure.InvalidResponse), resolution)
+        }
+        assertEquals(0, sourceCalls)
     }
 
     private fun runtime(

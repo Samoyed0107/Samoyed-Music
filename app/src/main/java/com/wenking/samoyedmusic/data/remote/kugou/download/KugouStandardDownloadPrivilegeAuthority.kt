@@ -264,7 +264,8 @@ internal class KugouStandardDownloadPrivilegeAuthority(
 
         val purchaseAware = if (purchasedEvidenceSource != null) {
             val albumAudioId = identity.albumAudioId.toLongOrNull()?.takeIf { it > 0L } ?: return invalid()
-            val currentAlbumId = albumId.toLongOrNull()?.takeIf { it > 0L } ?: return invalid()
+            val currentAlbumId = if (albumId == "0") null
+            else albumId.toLongOrNull()?.takeIf { it > 0L } ?: return invalid()
             val updated = interpreted.renditions.toMutableMap()
             for ((quality, rendition) in interpreted.renditions) {
                 val purchasedCandidateTuple =
@@ -274,8 +275,13 @@ internal class KugouStandardDownloadPrivilegeAuthority(
                     rendition.capability.access !is DownloadAccess.Unavailable ||
                     !rendition.capability.providerRenditionHash.matches(Regex("[0-9a-f]{32}")) ||
                     (quality != AudioQuality.Standard && rendition.goods?.let { goods ->
+                        val albumMatches = if (currentAlbumId != null) {
+                            goods.albumId == currentAlbumId
+                        } else {
+                            goods.albumId == null || goods.albumId == 0L
+                        }
                         goods.goodsId != null && goods.goodsId > 0 &&
-                            goods.albumId == currentAlbumId &&
+                            albumMatches &&
                             goods.albumAudioId == albumAudioId
                     } != true)
                 ) {

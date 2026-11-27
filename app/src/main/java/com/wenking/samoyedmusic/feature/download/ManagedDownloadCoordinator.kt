@@ -133,13 +133,16 @@ class ManagedDownloadCoordinator(
             val normalizedTransferResult = normalizeUnknownCompletedContainer(transferResult, privatePartial)
             when (val validation = DownloadCompletionValidator.validate(normalizedTransferResult, privatePartial)) {
                 is DownloadCompletionValidation.Rejected -> {
+                    val rejectedState = normalizedTransferResult.state
+                    val checkpoint = rejectedState.partial?.takeIf { it.requestIdentity == current.requestIdentity }
+                        ?: current.partialDescriptor
                     repository.putAttempt(
-                        current.copy(
+                        current.withTransferState(
                             phase = ManagedDownloadAttemptPhase.FailedTransfer,
-                            partialPath = privatePartial.absoluteFile.normalize().path,
-                            partialDescriptor = normalizedTransferResult.state.partial ?: current.partialDescriptor,
-                            expectedFileSize = normalizedTransferResult.state.expectedBytes ?: current.expectedFileSize,
-                            updatedAtEpochMillis = now,
+                            state = rejectedState,
+                            privatePartial = privatePartial,
+                            checkpoint = checkpoint,
+                            now = now,
                             failureDetail = validation.reason.name,
                         ),
                     )
@@ -465,7 +468,7 @@ class ManagedDownloadCoordinator(
         providerRenditionHash = checkpoint?.providerRenditionHash ?: providerRenditionHash,
         containerFamily = checkpoint?.containerFamily ?: containerFamily,
         extension = checkpoint?.extension ?: extension,
-        expectedFileSize = state?.expectedBytes ?: checkpoint?.expectedFileSize ?: expectedFileSize,
+        expectedFileSize = if (checkpoint != null) checkpoint.expectedFileSize else state?.expectedBytes ?: expectedFileSize,
         partialDescriptor = checkpoint,
         mediaStoreAssetKey = null,
         updatedAtEpochMillis = now,

@@ -156,7 +156,7 @@ internal object StandardMvPrivilegeContract {
             }
             val distinctExact = exact.distinctBy { (row, _) ->
                 listOf(
-                    row.optNonNegMvInt("id")?.toString() ?: original.videoId,
+                    row.optNonNegMvInt("id")?.takeIf { it > 0 }?.toString() ?: original.videoId,
                     row.mvHash(),
                     row.mvInt("level"),
                     row.mvInt("status"),

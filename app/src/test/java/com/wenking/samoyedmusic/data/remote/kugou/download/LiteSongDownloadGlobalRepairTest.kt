@@ -30,6 +30,8 @@ import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
 import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.feature.account.auth.ProductionMediaAuthAvailability
 import com.wenking.samoyedmusic.feature.account.auth.SessionGeneration
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedDownloadEvidenceSource
+import com.wenking.samoyedmusic.feature.account.purchased.PurchasedPlaybackEvidenceResult
 import com.wenking.samoyedmusic.feature.download.DownloadAccess
 import com.wenking.samoyedmusic.feature.download.DownloadContainerFamily
 import com.wenking.samoyedmusic.feature.download.DownloadRequestIdentity
@@ -158,10 +160,15 @@ class LiteSongDownloadGlobalRepairTest {
             },
             sessionNamespace = KugouSessionNamespace.STANDARD,
         )
+        var purchasedLookups = 0
         val authority = KugouStandardDownloadPrivilegeAuthority(
             { context },
             { it.accountIdentity == account && it.sessionGeneration == generation },
             {},
+            purchasedEvidenceSource = PurchasedDownloadEvidenceSource { _, _ ->
+                purchasedLookups++
+                PurchasedPlaybackEvidenceResult.NotPurchased
+            },
         )
         val repository = KugouDownloadSourceRepository(
             privilegeDataSource = KugouDownloadPrivilegeDataSource { error("Must use authenticated privilege authority") },
@@ -206,6 +213,7 @@ class LiteSongDownloadGlobalRepairTest {
         val result = repository.resolve(request) as DownloadSourceResult.Success
         assertEquals(listOf("http://fsandroid.kugou.com/standard.mp3"), result.descriptor.sourceCandidates)
         assertEquals(DownloadContainerFamily.Mp3, result.descriptor.containerFamily)
+        assertEquals(0, purchasedLookups)
     }
 
     private class LiteFixture(

@@ -4,7 +4,9 @@ import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
+import com.wenking.samoyedmusic.feature.download.data.persistence.AtomicFileManagedDownloadRepository
 import com.wenking.samoyedmusic.feature.download.data.persistence.ManagedDownloadRepository
+import com.wenking.samoyedmusic.feature.download.data.persistence.ManagedDownloadStateFile
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 import java.io.File
 import java.io.IOException
@@ -15,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -741,6 +745,373 @@ class ManagedDownloadCoordinatorTest {
         assertTrue(result is ManagedDownloadOperationResult.Completed)
     }
 
+    @Test
+    fun unknownContainerSniffedAsMp3WithSizeMismatchRejectsAndPersistsFailedTransfer() = runBlocking {
+        listOf(mp3Id3Bytes(8), mp3MpegSyncBytes(8)).forEach { partialBytes ->
+            val repository = FakeRepository()
+            val gateway = FakeMediaStoreGateway()
+            val coordinator = coordinator(repository, gateway)
+            val partial = tempAudioFile(partialBytes)
+            val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+                .attempt.managedDownloadId
+            assertTrue(
+                coordinator.checkpointTransferProgress(
+                    managedId,
+                    unknownTransferState(DownloadTransferPhase.Downloading, expected = 16L, stored = 8L),
+                    partial,
+                    now = 2L,
+                ),
+            )
+
+            val result = coordinator.publishTransferredBytes(
+                managedId,
+                unknownBytesComplete(expected = 16L, stored = 8L),
+                partial,
+                now = 3L,
+            )
+
+            assertEquals(ManagedDownloadOperationResult.Rejected("SizeMismatch"), result)
+            assertEquals(0, gateway.insertCount)
+            val attempt = requireNotNull(repository.getAttempt(managedId))
+            assertEquals(ManagedDownloadAttemptPhase.FailedTransfer, attempt.phase)
+            assertEquals("SizeMismatch", attempt.failureDetail)
+            assertEquals(DownloadContainerFamily.Mp3, attempt.containerFamily)
+            assertEquals("mp3", attempt.extension)
+            assertEquals(16L, attempt.expectedFileSize)
+            assertEquals(DownloadContainerFamily.Mp3, attempt.partialDescriptor?.containerFamily)
+            assertEquals("mp3", attempt.partialDescriptor?.extension)
+            assertEquals(16L, attempt.partialDescriptor?.expectedFileSize)
+            assertEquals(8L, attempt.partialDescriptor?.bytesStored)
+            assertNull(attempt.mediaStoreAssetKey)
+            assertTrue(partial.exists())
+        }
+    }
+
+    @Test
+    fun unknownContainerSniffedAsM4aWithSizeMismatchRejectsAndPersistsFailedTransfer() = runBlocking {
+        val repository = FakeRepository()
+        val gateway = FakeMediaStoreGateway()
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempAudioFile(m4aFtypBytes(16))
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+        assertTrue(
+            coordinator.checkpointTransferProgress(
+                managedId,
+                unknownTransferState(DownloadTransferPhase.Downloading, expected = 64L, stored = 16L),
+                partial,
+                now = 2L,
+            ),
+        )
+
+        val result = coordinator.publishTransferredBytes(
+            managedId,
+            unknownBytesComplete(expected = 64L, stored = 16L),
+            partial,
+            now = 3L,
+        )
+
+        assertEquals(ManagedDownloadOperationResult.Rejected("SizeMismatch"), result)
+        assertEquals(0, gateway.insertCount)
+        val attempt = requireNotNull(repository.getAttempt(managedId))
+        assertEquals(ManagedDownloadAttemptPhase.FailedTransfer, attempt.phase)
+        assertEquals("SizeMismatch", attempt.failureDetail)
+        assertEquals(DownloadContainerFamily.ProviderOriginal, attempt.containerFamily)
+        assertEquals("m4a", attempt.extension)
+        assertEquals(64L, attempt.expectedFileSize)
+        assertEquals(DownloadContainerFamily.ProviderOriginal, attempt.partialDescriptor?.containerFamily)
+        assertEquals("m4a", attempt.partialDescriptor?.extension)
+        assertEquals(64L, attempt.partialDescriptor?.expectedFileSize)
+        assertEquals(16L, attempt.partialDescriptor?.bytesStored)
+        assertNull(attempt.mediaStoreAssetKey)
+        assertTrue(partial.exists())
+    }
+
+    @Test
+    fun unknownContainerSniffedRejectionPersistsAndReloadsCleanlyViaAtomicFileRepository() = runBlocking {
+        listOf(
+            Triple(mp3Id3Bytes(8), DownloadContainerFamily.Mp3, "mp3"),
+            Triple(m4aFtypBytes(16), DownloadContainerFamily.ProviderOriginal, "m4a"),
+        ).forEach { (bytes, expectedFamily, expectedExt) ->
+            val stateFile = tempStateFile()
+            val repository = AtomicFileManagedDownloadRepository(DiskStateFile(stateFile))
+            val gateway = FakeMediaStoreGateway()
+            val coordinator = coordinator(repository, gateway)
+            val partial = tempAudioFile(bytes)
+            val stored = bytes.size.toLong()
+            val expected = 64L
+            val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+                .attempt.managedDownloadId
+            assertTrue(
+                coordinator.checkpointTransferProgress(
+                    managedId,
+                    unknownTransferState(DownloadTransferPhase.Downloading, expected = expected, stored = stored),
+                    partial,
+                    now = 2L,
+                ),
+            )
+
+            val result = coordinator.publishTransferredBytes(
+                managedId,
+                unknownBytesComplete(expected = expected, stored = stored),
+                partial,
+                now = 3L,
+            )
+
+            assertEquals(ManagedDownloadOperationResult.Rejected("SizeMismatch"), result)
+            assertEquals(0, gateway.insertCount)
+            assertTrue(stateFile.exists())
+            val savedJson = stateFile.readText(Charsets.UTF_8)
+            assertTrue(savedJson.contains("\"phase\":\"FailedTransfer\""))
+            assertTrue(savedJson.contains("\"failureDetail\":\"SizeMismatch\""))
+
+            val reloadedRepo = AtomicFileManagedDownloadRepository(DiskStateFile(stateFile))
+            val reloadedState = reloadedRepo.loadState()
+            val reloaded = requireNotNull(reloadedState.activeAttemptsById[managedId])
+            assertEquals(ManagedDownloadAttemptPhase.FailedTransfer, reloaded.phase)
+            assertEquals("SizeMismatch", reloaded.failureDetail)
+            assertEquals(expectedFamily, reloaded.containerFamily)
+            assertEquals(expectedExt, reloaded.extension)
+            assertEquals(expected, reloaded.expectedFileSize)
+            assertEquals(expectedFamily, reloaded.partialDescriptor?.containerFamily)
+            assertEquals(expectedExt, reloaded.partialDescriptor?.extension)
+            assertEquals(expected, reloaded.partialDescriptor?.expectedFileSize)
+            assertEquals(stored, reloaded.partialDescriptor?.bytesStored)
+            assertNull(reloaded.mediaStoreAssetKey)
+        }
+    }
+
+    @Test
+    fun publishTransferredBytesExpectedBytesMismatchWithCheckpointPersistsConsistentFailedTransfer() = runBlocking {
+        listOf(32L to 32L, null to null).forEach { (partialExpectedSize, expectedAttemptSize) ->
+            val repository = FakeRepository()
+            val gateway = FakeMediaStoreGateway()
+            val coordinator = coordinator(repository, gateway)
+            val partial = tempAudioFile(mp3Id3Bytes(16))
+            val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+                .attempt.managedDownloadId
+            assertTrue(
+                coordinator.checkpointTransferProgress(
+                    managedId,
+                    unknownTransferState(DownloadTransferPhase.Downloading, expected = 16L, stored = 16L),
+                    partial,
+                    now = 2L,
+                ),
+            )
+            val mismatchedPartial = DownloadPartialDescriptor.from(unknownDescriptor(expected = partialExpectedSize), 16L)
+            val transferResult = DownloadTransferResult.BytesComplete(
+                DownloadTransferState(
+                    requestIdentity = request(),
+                    phase = DownloadTransferPhase.BytesComplete,
+                    bytesTransferred = 16L,
+                    expectedBytes = 16L,
+                    partial = mismatchedPartial,
+                ),
+            )
+
+            val result = coordinator.publishTransferredBytes(managedId, transferResult, partial, now = 3L)
+
+            assertEquals(ManagedDownloadOperationResult.Rejected("SizeMismatch"), result)
+            assertEquals(0, gateway.insertCount)
+            val attempt = requireNotNull(repository.getAttempt(managedId))
+            assertEquals(ManagedDownloadAttemptPhase.FailedTransfer, attempt.phase)
+            assertEquals("SizeMismatch", attempt.failureDetail)
+            assertEquals(expectedAttemptSize, attempt.expectedFileSize)
+            assertEquals(expectedAttemptSize, attempt.partialDescriptor?.expectedFileSize)
+            assertEquals(DownloadContainerFamily.Mp3, attempt.containerFamily)
+            assertEquals("mp3", attempt.extension)
+            assertNull(attempt.mediaStoreAssetKey)
+        }
+    }
+
+    @Test
+    fun publishTransferredBytesCorruptNonSniffableUnknownBytesPersistsUnsupportedContainer() = runBlocking {
+        val repository = FakeRepository()
+        val gateway = FakeMediaStoreGateway()
+        val coordinator = coordinator(repository, gateway)
+        val partial = tempAudioFile("CORRUPT_AUDIO_00".toByteArray(Charsets.US_ASCII))
+        val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+        assertTrue(
+            coordinator.checkpointTransferProgress(
+                managedId,
+                unknownTransferState(DownloadTransferPhase.Downloading, expected = 16L, stored = 16L),
+                partial,
+                now = 2L,
+            ),
+        )
+
+        val result = coordinator.publishTransferredBytes(
+            managedId,
+            unknownBytesComplete(expected = 16L, stored = 16L),
+            partial,
+            now = 3L,
+        )
+
+        assertEquals(ManagedDownloadOperationResult.Rejected("UnsupportedContainer"), result)
+        assertEquals(0, gateway.insertCount)
+        val attempt = requireNotNull(repository.getAttempt(managedId))
+        assertEquals(ManagedDownloadAttemptPhase.FailedTransfer, attempt.phase)
+        assertEquals("UnsupportedContainer", attempt.failureDetail)
+        assertEquals(DownloadContainerFamily.Unknown, attempt.containerFamily)
+        assertEquals("", attempt.extension)
+        assertEquals(DownloadContainerFamily.Unknown, attempt.partialDescriptor?.containerFamily)
+        assertEquals("", attempt.partialDescriptor?.extension)
+        assertNull(attempt.mediaStoreAssetKey)
+    }
+
+    @Test
+    fun publishTransferredBytesIdentityMismatchPreservesAttemptIdentityWithoutThrowing() = runBlocking {
+        listOf(false, true).forEach { withPriorCheckpoint ->
+            val repository = FakeRepository()
+            val gateway = FakeMediaStoreGateway()
+            val coordinator = coordinator(repository, gateway)
+            val partial = tempAudioFile(mp3Id3Bytes(16))
+            val req = request(AudioQuality.Standard)
+            val otherReq = request(AudioQuality.HighQuality)
+            val managedId = (coordinator.admitTransfer(req, presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+                .attempt.managedDownloadId
+            if (withPriorCheckpoint) {
+                assertTrue(
+                    coordinator.checkpointTransferProgress(
+                        managedId,
+                        unknownTransferState(DownloadTransferPhase.Downloading, expected = 16L, stored = 8L, req = req),
+                        partial,
+                        now = 2L,
+                    ),
+                )
+            }
+            val mismatchedPartial = DownloadPartialDescriptor.from(
+                unknownDescriptor(expected = 16L, req = otherReq),
+                16L,
+            )
+            val transferResult = DownloadTransferResult.BytesComplete(
+                DownloadTransferState(
+                    requestIdentity = req,
+                    phase = DownloadTransferPhase.BytesComplete,
+                    bytesTransferred = 16L,
+                    expectedBytes = 16L,
+                    partial = mismatchedPartial,
+                ),
+            )
+
+            val result = coordinator.publishTransferredBytes(managedId, transferResult, partial, now = 3L)
+
+            assertEquals(ManagedDownloadOperationResult.Rejected("IdentityMismatch"), result)
+            assertEquals(0, gateway.insertCount)
+            val attempt = requireNotNull(repository.getAttempt(managedId))
+            assertEquals(ManagedDownloadAttemptPhase.FailedTransfer, attempt.phase)
+            assertEquals("IdentityMismatch", attempt.failureDetail)
+            assertEquals(req, attempt.requestIdentity)
+            if (withPriorCheckpoint) {
+                assertEquals(req, attempt.partialDescriptor?.requestIdentity)
+                assertEquals(8L, attempt.partialDescriptor?.bytesStored)
+            } else {
+                assertNull(attempt.partialDescriptor)
+            }
+            assertNull(attempt.mediaStoreAssetKey)
+        }
+    }
+
+    @Test
+    fun unknownContainerCompleteSniffedMp3AndM4aPublishAndCommitCleanly() = runBlocking {
+        listOf(
+            Triple(mp3Id3Bytes(16), DownloadContainerFamily.Mp3, "mp3" to "audio/mpeg"),
+            Triple(m4aFtypBytes(16), DownloadContainerFamily.ProviderOriginal, "m4a" to "audio/mp4"),
+        ).forEach { (bytes, expectedFamily, extAndMime) ->
+            val (expectedExt, expectedMime) = extAndMime
+            val repository = FakeRepository()
+            val gateway = FakeMediaStoreGateway()
+            val coordinator = coordinator(repository, gateway)
+            val partial = tempAudioFile(bytes)
+            val managedId = (coordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+                .attempt.managedDownloadId
+            assertTrue(
+                coordinator.checkpointTransferProgress(
+                    managedId,
+                    unknownTransferState(DownloadTransferPhase.Downloading, expected = 16L, stored = 16L),
+                    partial,
+                    now = 2L,
+                ),
+            )
+
+            val result = coordinator.publishTransferredBytes(
+                managedId,
+                unknownBytesComplete(expected = 16L, stored = 16L),
+                partial,
+                now = 3L,
+            )
+
+            assertTrue(result is ManagedDownloadOperationResult.Completed)
+            val completed = (result as ManagedDownloadOperationResult.Completed).completedDownload
+            assertEquals(expectedFamily, completed.containerFamily)
+            assertEquals(expectedExt, completed.extension)
+            assertEquals(expectedMime, completed.mimeType)
+            assertEquals(16L, completed.byteSize)
+            assertEquals(1, gateway.insertCount)
+            assertEquals(1, gateway.finalizeCount)
+            assertNull(repository.getAttempt(managedId))
+            assertEquals(completed, repository.getCompleted(managedId))
+            assertFalse(partial.exists())
+        }
+    }
+
+    @Test
+    fun unknownContainerSniffedMp3RejectionRetriesCleanlyToCompletedPublication() = runBlocking {
+        val stateFile = tempStateFile()
+        val initialRepository = AtomicFileManagedDownloadRepository(DiskStateFile(stateFile))
+        val gateway = FakeMediaStoreGateway()
+        val initialCoordinator = coordinator(initialRepository, gateway)
+        val partial = tempAudioFile(mp3Id3Bytes(8))
+        val managedId = (initialCoordinator.admitTransfer(request(), presentation(), partial, 1L) as ManagedDownloadAdmission.Admitted)
+            .attempt.managedDownloadId
+        assertTrue(
+            initialCoordinator.checkpointTransferProgress(
+                managedId,
+                unknownTransferState(DownloadTransferPhase.Downloading, expected = 16L, stored = 8L),
+                partial,
+                now = 2L,
+            ),
+        )
+
+        val rejected = initialCoordinator.publishTransferredBytes(
+            managedId,
+            unknownBytesComplete(expected = 16L, stored = 8L),
+            partial,
+            now = 3L,
+        )
+        assertEquals(ManagedDownloadOperationResult.Rejected("SizeMismatch"), rejected)
+        assertEquals(0, gateway.insertCount)
+        assertEquals(ManagedDownloadAttemptPhase.FailedTransfer, initialRepository.getAttempt(managedId)?.phase)
+
+        val reloadedRepository = AtomicFileManagedDownloadRepository(DiskStateFile(stateFile))
+        val retryCoordinator = coordinator(reloadedRepository, gateway)
+        val prepared = retryCoordinator.prepareExplicitTransfer(managedId, now = 4L)
+        assertNotNull(prepared)
+        assertEquals(ManagedDownloadAttemptPhase.TransferInProgress, prepared?.phase)
+        assertNull(prepared?.failureDetail)
+
+        partial.writeBytes(mp3Id3Bytes(16))
+        val retried = retryCoordinator.publishTransferredBytes(
+            managedId,
+            unknownBytesComplete(expected = 16L, stored = 16L),
+            partial,
+            now = 5L,
+        )
+
+        assertTrue(retried is ManagedDownloadOperationResult.Completed)
+        val completed = (retried as ManagedDownloadOperationResult.Completed).completedDownload
+        assertEquals(DownloadContainerFamily.Mp3, completed.containerFamily)
+        assertEquals("mp3", completed.extension)
+        assertEquals("audio/mpeg", completed.mimeType)
+        assertEquals(16L, completed.byteSize)
+        assertEquals(1, gateway.insertCount)
+        assertEquals(1, gateway.finalizeCount)
+        assertNull(reloadedRepository.getAttempt(managedId))
+        assertEquals(completed, reloadedRepository.getCompleted(managedId))
+        assertFalse(partial.exists())
+    }
+
     private fun coordinator(repository: ManagedDownloadRepository, gateway: ManagedDownloadMediaStoreGateway) =
         ManagedDownloadCoordinator(repository, gateway)
 
@@ -837,9 +1208,71 @@ class ManagedDownloadCoordinatorTest {
 
     private fun presentation() = ManagedDownloadPresentationMetadata("Song", "Artist", "Album", null, 180_000L)
 
-    private fun tempFile(size: Int): File = kotlin.io.path.createTempFile("d1b-coordinator", ".part").toFile().apply {
+    private fun tempFile(size: Int): File = tempAudioFile(ByteArray(size) { it.toByte() })
+
+    private fun tempAudioFile(bytes: ByteArray): File = kotlin.io.path.createTempFile("d1b-coordinator", ".part").toFile().apply {
         deleteOnExit()
-        writeBytes(ByteArray(size) { it.toByte() })
+        writeBytes(bytes)
+    }
+
+    private fun tempStateFile(): File = kotlin.io.path.createTempFile("d1b-state", ".json").toFile().apply {
+        delete()
+        deleteOnExit()
+    }
+
+    private fun unknownDescriptor(
+        expected: Long? = 16L,
+        req: DownloadRequestIdentity = request(),
+    ) = descriptor(expected).copy(
+        requestIdentity = req,
+        requestedQuality = req.requestedQuality,
+        resolvedQuality = req.requestedQuality,
+        containerFamily = DownloadContainerFamily.Unknown,
+        extension = "",
+    )
+
+    private fun unknownTransferState(
+        phase: DownloadTransferPhase,
+        expected: Long?,
+        stored: Long,
+        req: DownloadRequestIdentity = request(),
+    ): DownloadTransferState {
+        val partial = DownloadPartialDescriptor.from(unknownDescriptor(expected, req), stored)
+        return DownloadTransferState(req, phase, stored, expected, partial)
+    }
+
+    private fun unknownBytesComplete(
+        expected: Long?,
+        stored: Long,
+        req: DownloadRequestIdentity = request(),
+    ) = DownloadTransferResult.BytesComplete(
+        unknownTransferState(DownloadTransferPhase.BytesComplete, expected, stored, req),
+    )
+
+    private fun mp3Id3Bytes(size: Int): ByteArray = ByteArray(size).apply {
+        val header = "ID3\u0003\u0000\u0000\u0000\u0000".toByteArray(Charsets.US_ASCII)
+        header.copyInto(this, endIndex = minOf(size, header.size))
+    }
+
+    private fun mp3MpegSyncBytes(size: Int): ByteArray = ByteArray(size).apply {
+        val header = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x00)
+        header.copyInto(this, endIndex = minOf(size, header.size))
+    }
+
+    private fun m4aFtypBytes(size: Int): ByteArray = ByteArray(size).apply {
+        val header = byteArrayOf(0x00, 0x00, 0x00, 0x18) +
+            "ftypM4A ".toByteArray(Charsets.US_ASCII) +
+            byteArrayOf(0x00, 0x00, 0x00, 0x00)
+        header.copyInto(this, endIndex = minOf(size, header.size))
+    }
+
+    private class DiskStateFile(private val file: File) : ManagedDownloadStateFile {
+        override fun read(): String? = if (!file.exists()) null else file.readText(Charsets.UTF_8)
+
+        override fun write(payload: String) {
+            file.parentFile?.mkdirs()
+            file.writeText(payload, Charsets.UTF_8)
+        }
     }
 
     private class FakeMediaStoreGateway : ManagedDownloadMediaStoreGateway {
