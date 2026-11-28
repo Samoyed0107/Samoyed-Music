@@ -9,7 +9,7 @@ package com.wenking.samoyedmusic.playback
  * never use togglePlayPause here (it would pause an already playing song).
  */
 fun PlayerController.playFromLyric(positionMs: Long) {
-    if (state.currentSong == null) return
+    if (state.currentOccurrence == null) return
     seekTo(positionMs.coerceAtLeast(0L))
     play()
 }

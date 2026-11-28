@@ -53,8 +53,8 @@ internal class RemoteCloudFallbackOrchestrator(
 
     private sealed interface State {
         data object Idle : State
-        data class LookingUp(val key: AttemptKey) : State
-        data class Bound(val key: AttemptKey) : State
+        data class LookingUp(val key: AttemptKey, val boundContext: AuthenticatedRequestContext) : State
+        data class Bound(val key: AttemptKey, val boundContext: AuthenticatedRequestContext) : State
         data class Finished(val key: AttemptKey) : State
     }
 
@@ -131,7 +131,7 @@ internal class RemoteCloudFallbackOrchestrator(
         }
 
         lookupJob?.cancel()
-        state = State.LookingUp(key)
+        state = State.LookingUp(key, context)
         observer?.invoke()
         lookupJob = scope.launch {
             trace("attempt=$remoteAttemptId stage=CANDIDATE_LOOKUP_START")
@@ -152,7 +152,7 @@ internal class RemoteCloudFallbackOrchestrator(
                     val bound = cloudSourceStateMachine.bindEphemeralAlternate(id, result.source)
                     trace("attempt=$remoteAttemptId stage=CLOUD_SOURCE_BOUND success=$bound")
                     state = if (bound) {
-                        State.Bound(key)
+                        State.Bound(key, context)
                     } else {
                         State.Finished(key)
                     }
@@ -168,6 +168,15 @@ internal class RemoteCloudFallbackOrchestrator(
     }
 
     fun onAuthorityChanged() {
+        val activeContext = when (val current = state) {
+            is State.LookingUp -> current.boundContext
+            is State.Bound -> current.boundContext
+            State.Idle, is State.Finished -> null
+        }
+        val activeEntry = currentOccurrenceId?.let(queueByOccurrence::get)
+        if (activeContext != null && activeEntry != null && sameAuthority(contextProvider(activeEntry), activeContext)) {
+            return
+        }
         cancelLookupAndAlternate()
         state = (state as? State.LookingUp)?.let { State.Finished(it.key) }
             ?: (state as? State.Bound)?.let { State.Finished(it.key) }

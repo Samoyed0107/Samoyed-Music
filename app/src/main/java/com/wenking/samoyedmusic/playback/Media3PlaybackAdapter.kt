@@ -666,7 +666,8 @@ internal class ServicePlaybackCoordinator(
     fun playOccurrence(occurrenceId: PlaybackQueueEntryId): Boolean {
         val index = queueEntries.indexOfFirst { it.occurrenceId == occurrenceId }
         if (index < 0) return false
-        if (occurrenceId == currentOccurrenceId &&
+        val wasCurrent = occurrenceId == currentOccurrenceId
+        if (wasCurrent &&
             (shouldDeferNativePrepare() || isCloudRecoveryRetryCandidate(occurrenceId))
         ) {
             onPlayRequested()
@@ -675,6 +676,9 @@ internal class ServicePlaybackCoordinator(
         val restorePoint = prepareRestorePoint() ?: return false
         return executeCoherentMutation("play occurrence", restorePoint) {
             engine.seekToItem(index, playWhenReady = true)
+            if (engine.phase == PlaybackPhase.Idle || engine.error != null) {
+                engine.prepare(playWhenReady = true)
+            }
             val engineOccurrence = requireKnownEngineOccurrence(queueEntries)
             check(engineOccurrence.occurrenceId == occurrenceId) {
                 "Engine seek resolved to ${engineOccurrence.occurrenceId.value} instead of ${occurrenceId.value}"
@@ -682,8 +686,10 @@ internal class ServicePlaybackCoordinator(
             currentOccurrenceId = engineOccurrence.occurrenceId
             stableError = null
             reconcileRemoteSources()
-            remoteSourceStateMachine?.onReselected(occurrenceId)
-            cloudSourceStateMachine?.onReselected(occurrenceId)
+            if (wasCurrent) {
+                remoteSourceStateMachine?.onReselected(occurrenceId)
+                cloudSourceStateMachine?.onReselected(occurrenceId)
+            }
         }
     }
 
@@ -1081,6 +1087,43 @@ internal class ServicePlaybackCoordinator(
         cloudRecoveryIntent = null
     }
 
+    private fun replaceCloudDeferredItem(
+        registry: DeferredRemoteMediaSourceRegistry,
+        entry: PlaybackQueueEntry,
+        index: Int,
+        generation: Long,
+        restoreActivePlayback: Boolean,
+        restorePositionMs: Long = 0L,
+    ): Boolean {
+        val id = entry.occurrenceId
+        val isCurrent = id == currentOccurrenceId
+        val wasPlayWhenReady = engine.playWhenReady
+        val wasActive = engine.phase != PlaybackPhase.Idle &&
+            engine.phase != PlaybackPhase.Ended &&
+            engine.error == null
+        val wasMutating = coordinatorMutationInProgress
+        coordinatorMutationInProgress = true
+        return try {
+            registry.resetGeneration(id, generation) ?: return false
+            engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, generation))
+            engine.applyTimelinePolicy(media3TimelinePolicy(playbackMode, queueEntries, traversalSession))
+            if (isCurrent) {
+                val lostCurrentSelection = engine.currentMediaId != id.value
+                val endedDuringReplacement = restoreActivePlayback && wasActive && engine.phase == PlaybackPhase.Ended
+                if (lostCurrentSelection || endedDuringReplacement) {
+                    val targetPlayWhenReady = if (restoreActivePlayback) wasPlayWhenReady else engine.playWhenReady
+                    engine.seekToItem(index, restorePositionMs, targetPlayWhenReady)
+                    if (restoreActivePlayback && wasActive && engine.phase == PlaybackPhase.Idle) {
+                        engine.prepare(targetPlayWhenReady)
+                    }
+                }
+            }
+            true
+        } finally {
+            coordinatorMutationInProgress = wasMutating
+        }
+    }
+
     private fun prepareFreshCloudGenerationForManualRetry(
         occurrenceId: PlaybackQueueEntryId,
         owner: CloudPlaybackSourceStateMachine,
@@ -1100,9 +1143,19 @@ internal class ServicePlaybackCoordinator(
         val wasMutating = coordinatorMutationInProgress
         coordinatorMutationInProgress = true
         return try {
-            val previousGeneration = registry.resetGeneration(occurrenceId, nextAttempt)
-            check(previousGeneration == generation) { "Cloud source generation changed during manual recovery" }
-            engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, nextAttempt))
+            check(registry.generationFor(occurrenceId) == generation) {
+                "Cloud source generation changed during manual recovery"
+            }
+            check(
+                replaceCloudDeferredItem(
+                    registry = registry,
+                    entry = entry,
+                    index = index,
+                    generation = nextAttempt,
+                    restoreActivePlayback = false,
+                    restorePositionMs = remoteCheckpoint(occurrenceId),
+                ),
+            ) { "Cloud source generation changed during manual recovery" }
             installedCloudGenerations[occurrenceId] = nextAttempt
             pendingCloudSourceRecovery = PendingCloudSourceRecovery(
                 occurrenceId = occurrenceId,
@@ -1743,10 +1796,14 @@ internal class ServicePlaybackCoordinator(
                     "Cloud fallback generation changed during retirement"
                 }
                 engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, nextGeneration))
+                engine.applyTimelinePolicy(media3TimelinePolicy(playbackMode, queueEntries, traversalSession))
                 installedCloudGenerations.remove(id)
                 if (pendingCloudSourceRecovery?.occurrenceId == id) pendingCloudSourceRecovery = null
                 if (cloudRecoveryIntent?.occurrenceId == id) cloudRecoveryIntent = null
-                if (id == currentOccurrenceId) engine.prepare(false)
+                if (id == currentOccurrenceId) {
+                    if (engine.currentMediaId != id.value) engine.seekToItem(index, remoteCheckpoint(id), false)
+                    engine.prepare(false)
+                }
             }
         } catch (_: Exception) {
             stableError = PlaybackError.EngineFailure("Cloud fallback source retirement failed")
@@ -1773,19 +1830,35 @@ internal class ServicePlaybackCoordinator(
                 !entry.requiresPrivateMusicCloudResolution() &&
                 !owner.hasEphemeralAlternate(entry.occurrenceId)
             ) return@forEachIndexed
-            val generation = owner.generationFor(entry.occurrenceId) ?: return@forEachIndexed
-            if (installedCloudGenerations[entry.occurrenceId] == generation) return@forEachIndexed
-            val wasMutating = coordinatorMutationInProgress
-            coordinatorMutationInProgress = true
+            val entryId = entry.occurrenceId
+            val generation = owner.generationFor(entryId) ?: return@forEachIndexed
+            val isCurrent = entryId == currentOccurrenceId
+            val needsInstallOrRetire = isCurrent ||
+                installedCloudGenerations.containsKey(entryId) ||
+                registry.acceptedSourceAttemptIdFor(entryId) != null ||
+                registry.hasActiveHandle(entryId)
+            if (!needsInstallOrRetire || installedCloudGenerations[entryId] == generation) return@forEachIndexed
             try {
-                registry.resetGeneration(entry.occurrenceId, generation) ?: return@forEachIndexed
-                engine.replaceItem(index, sourceAdapter.describeDeferredRemote(entry, generation))
-                installedCloudGenerations[entry.occurrenceId] = generation
-                CloudABTrace.emit("COORDINATOR_RESET_ITEM", entry.occurrenceId, generation = generation)
+                val preservePlayback = isCurrent && !cloudRecoveryIntentMatches(entryId)
+                val restorePositionMs = if (preservePlayback) {
+                    engine.positionMs.nonNegativeTime().takeIf { it > 0L } ?: remoteCheckpoint(entryId)
+                } else {
+                    remoteCheckpoint(entryId)
+                }
+                if (
+                    !replaceCloudDeferredItem(
+                        registry = registry,
+                        entry = entry,
+                        index = index,
+                        generation = generation,
+                        restoreActivePlayback = preservePlayback,
+                        restorePositionMs = restorePositionMs,
+                    )
+                ) return@forEachIndexed
+                installedCloudGenerations[entryId] = generation
+                CloudABTrace.emit("COORDINATOR_RESET_ITEM", entryId, generation = generation)
             } catch (_: Exception) {
                 stableError = PlaybackError.EngineFailure("Cloud deferred source reset failed")
-            } finally {
-                coordinatorMutationInProgress = wasMutating
             }
         }
         bindCloudRecoveryToCurrentAttempt(owner, registry)
