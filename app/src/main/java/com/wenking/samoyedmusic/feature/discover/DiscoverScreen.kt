@@ -1,5 +1,17 @@
 package com.wenking.samoyedmusic.feature.discover
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.util.Calendar
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -308,12 +320,77 @@ private fun DiscoverAmbientBackground() {
     }
 }
 
+internal fun discoverGreetingForMinute(minuteOfDay: Int): String = when (minuteOfDay) {
+    in 300..539 -> "早上好"
+    in 540..689 -> "上午好"
+    in 690..809 -> "中午好"
+    in 810..1109 -> "下午好"
+    else -> "晚上好"
+}
+
+private fun currentDiscoverGreeting(): String {
+    val now = Calendar.getInstance()
+    return discoverGreetingForMinute(now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE))
+}
+
+@Composable
+private fun rememberDiscoverGreeting(): String {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var greeting by remember { mutableStateOf(currentDiscoverGreeting()) }
+    DisposableEffect(context, lifecycle) {
+        var registered = false
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                greeting = currentDiscoverGreeting()
+            }
+        }
+        fun start() {
+            greeting = currentDiscoverGreeting()
+            if (!registered) {
+                ContextCompat.registerReceiver(
+                    context,
+                    receiver,
+                    IntentFilter().apply {
+                        addAction(Intent.ACTION_TIME_TICK)
+                        addAction(Intent.ACTION_TIME_CHANGED)
+                        addAction(Intent.ACTION_TIMEZONE_CHANGED)
+                    },
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
+                registered = true
+            }
+        }
+        fun stop() {
+            if (registered) {
+                context.unregisterReceiver(receiver)
+                registered = false
+            }
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> start()
+                Lifecycle.Event.ON_STOP -> stop()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) start()
+        onDispose {
+            lifecycle.removeObserver(observer)
+            stop()
+        }
+    }
+    return greeting
+}
+
 @Composable
 private fun DiscoverHeader() {
+    val greeting = rememberDiscoverGreeting()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = "下午好",
+                text = greeting,
                 style = MaterialTheme.typography.headlineMedium,
                 fontSize = 26.sp,
                 lineHeight = 32.sp,

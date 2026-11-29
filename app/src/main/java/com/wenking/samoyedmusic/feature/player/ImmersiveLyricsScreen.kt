@@ -352,16 +352,6 @@ private fun ImmersiveLyricsHeader(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        metadata?.highestKnownQuality
-                            ?.let(::playerHighestKnownQualityBadgeLabel)
-                            ?.let { label ->
-                                PlayerBadge(
-                                    text = label,
-                                    background = Color(0xCCF0F9FF),
-                                    foreground = Color(0xFF0284C7),
-                                    border = BorderStroke(1.dp, Color(0xFF37B8EC)),
-                                )
-                            }
                         metadata?.runtimeResolvedQuality
                             ?.let(::playerRuntimeResolvedQualityBadgeLabel)
                             ?.let { label ->
@@ -387,10 +377,7 @@ private fun ImmersiveLyricsHeader(
             Spacer(Modifier.weight(1f))
         }
 
-        SafePlayerDismissHandle(
-            onDismiss = onDismissPlayer,
-            modifier = Modifier.widthIn(min = 72.dp, max = 112.dp),
-        )
+        Spacer(Modifier.width(72.dp))
         PlayerTopAction(
             graphic = KcpIconGraphic.More,
             contentDescription = "更多",
@@ -594,19 +581,8 @@ private fun TimedLyricRow(
     framePosition: State<Long>,
     onCandidateActivated: () -> Unit,
 ) {
-    val lineColor = when {
-        isCandidate -> KcpTheme.colors.accent
-        isCurrent -> KcpTheme.colors.textPrimary
-        else -> KcpTheme.colors.textSecondary.copy(
-            alpha = when (distanceFromCurrent.coerceAtMost(5)) {
-                1 -> 0.72f
-                2 -> 0.50f
-                3 -> 0.34f
-                4 -> 0.24f
-                else -> 0.17f
-            },
-        )
-    }
+    val lineColor = if (isCurrent || isCandidate) NativeLyricColors.Active
+        else NativeLyricColors.surrounding(distanceFromCurrent)
     val animatedLineColor by animateColorAsState(
         targetValue = lineColor,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
@@ -636,8 +612,8 @@ private fun TimedLyricRow(
                     words = line.words,
                     lineStartMs = line.startPositionMs,
                     framePosition = framePosition,
-                    activeColor = if (isStandardPlayer) Color(0xFF111827) else Color(0xFF080F24),
-                    inactiveColor = Color(0xFF8A9CAD),
+                    activeColor = NativeLyricColors.Active,
+                    inactiveColor = NativeLyricColors.Unsung,
                     textStyle = lyricStyle,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
@@ -660,7 +636,7 @@ private fun TimedLyricRow(
                         fontSize = if (isStandardPlayer) 11.sp else 13.sp,
                         fontWeight = FontWeight.Medium,
                     ),
-                    color = if (isCurrent || isCandidate) Color(0xFF00A8FF) else Color(0xFF94A3B8),
+                    color = if (isCurrent || isCandidate) NativeLyricColors.Secondary else NativeLyricColors.surrounding(1),
                     textAlign = TextAlign.Center,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,

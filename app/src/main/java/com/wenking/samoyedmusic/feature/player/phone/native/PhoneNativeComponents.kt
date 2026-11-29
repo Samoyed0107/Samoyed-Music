@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.player.phone.nativeui
 
+import com.wenking.samoyedmusic.feature.player.NativeLyricColors
+
 import com.wenking.samoyedmusic.feature.player.motion.playerMotionArtwork
 import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkRequest
 import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkObserver
@@ -125,8 +127,8 @@ object PhoneNativeTokens {
     val TextPrimary = Color(0xFF111827)
     val TextSecondary = Color(0xFF64748B)
     val TextMuted = Color(0xFF73859E)
-    val TextInactiveLyric = Color(0xFF94A3B8)
-    val TextActiveLyric = Color(0xFF00A8F5)
+    val TextInactiveLyric = NativeLyricColors.surrounding(1)
+    val TextActiveLyric = NativeLyricColors.Active
 
     val AccentCyan = Color(0xFF00B2FE)
     val AccentBlue = Color(0xFF00A8F5)

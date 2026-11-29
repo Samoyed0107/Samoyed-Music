@@ -1,5 +1,10 @@
 package com.wenking.samoyedmusic.feature.player.apple
 
+import com.wenking.samoyedmusic.feature.player.phone.apple.PhoneAppleGlassCircleButton
+import com.wenking.samoyedmusic.feature.player.phone.apple.PhoneAppleFavoriteButton
+import com.wenking.samoyedmusic.core.design.KcpIcon
+import com.wenking.samoyedmusic.core.design.KcpIconGraphic
+
 import com.wenking.samoyedmusic.feature.player.motion.playerMotionArtwork
 import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkRequest
 import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkObserver
@@ -27,7 +32,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,7 +83,6 @@ import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkIdentity
 import com.wenking.samoyedmusic.feature.metadata.metadataArtworkModel
 import com.wenking.samoyedmusic.feature.metadata.metadataTitleLabel
-import com.wenking.samoyedmusic.feature.player.SafePlayerDismissHandle
 import com.wenking.samoyedmusic.feature.player.formatPlayerTime
 import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.playback.PlaybackMode
@@ -282,27 +285,14 @@ fun AppleGlassCircleButton(
     contentDescription: String? = null,
     content: @Composable () -> Unit,
 ) {
-    Surface(
+    PhoneAppleGlassCircleButton(
         onClick = onClick,
+        contentDescription = contentDescription.orEmpty(),
+        modifier = modifier.alpha(if (enabled) 1f else 0.40f),
+        size = buttonSize,
         enabled = enabled,
-        shape = CircleShape,
-        color = Color(0x1FFFFFFF),
-        border = BorderStroke(1.dp, Color(0x2EFFFFFF)),
-        shadowElevation = 2.dp,
-        modifier = modifier
-            .size(buttonSize)
-            .alpha(if (enabled) 1f else 0.40f)
-            .semantics {
-                contentDescription?.let { this.contentDescription = it }
-            },
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            content()
-        }
-    }
+        content = content,
+    )
 }
 
 /**
@@ -367,30 +357,13 @@ fun AppleTopBar(
                 onClick = onBack,
                 contentDescription = "返回",
             ) {
-                // Chevron back icon
-                Canvas(modifier = Modifier.size(14.dp, 16.dp)) {
-                    val path = Path().apply {
-                        moveTo(size.width * 0.75f, 0f)
-                        lineTo(size.width * 0.25f, size.height * 0.5f)
-                        lineTo(size.width * 0.75f, size.height)
-                    }
-                    drawPath(
-                        path = path,
-                        color = Color.White,
-                        style = Stroke(
-                            width = 2.5.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                        ),
-                    )
-                }
+                KcpIcon(
+                    graphic = KcpIconGraphic.Back,
+                    tint = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
-
-        SafePlayerDismissHandle(
-            onDismiss = onDismissPlayer,
-            modifier = Modifier.width(120.dp),
-        )
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -411,20 +384,12 @@ fun AppleTopBar(
                     )
                 },
             ) {
-                // Three horizontal dots
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    repeat(3) {
-                        Box(
-                            modifier = Modifier
-                                .size(4.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xEBFFFFFF)),
-                        )
-                    }
-                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_native_more),
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
     }
@@ -478,24 +443,12 @@ fun AppleTrackInfoRow(
             )
         }
 
-        // Favorite Button
-        val isFav = favoriteMembership == AccountFavoriteMembership.Favorite ||
-            favoriteMembership == AccountFavoriteMembership.PendingFavorite
-        AppleGlassCircleButton(
-            onClick = onFavorite,
+        PhoneAppleFavoriteButton(
+            favoriteMembership = favoriteMembership,
             enabled = isFavoriteEnabled,
-            buttonSize = 44.dp,
-            contentDescription = if (isFav) "取消收藏" else "添加收藏",
-        ) {
-            Icon(
-                painter = painterResource(
-                    if (isFav) R.drawable.ic_apple_star_filled else R.drawable.ic_apple_star_outline,
-                ),
-                contentDescription = null,
-                tint = if (isFav) Color(0xFFFFD54F) else Color(0xEBFFFFFF),
-                modifier = Modifier.size(22.dp),
-            )
-        }
+            onFavorite = onFavorite,
+            size = 44.dp,
+        )
     }
 }
 

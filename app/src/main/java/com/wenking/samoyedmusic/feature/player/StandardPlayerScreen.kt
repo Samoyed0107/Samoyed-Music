@@ -31,11 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -259,12 +257,7 @@ private fun PlayerHeader(
             useDismissIcon = true,
             modifier = if (wide) Modifier.offset(x = (-28).dp) else Modifier,
         )
-        SafePlayerDismissHandle(
-            onDismiss = onDismissPlayer,
-            modifier = Modifier
-                .weight(1f)
-                .widthIn(max = 320.dp),
-        )
+        Spacer(Modifier.weight(1f))
         PlayerTopAction(
             graphic = KcpIconGraphic.More,
             contentDescription = "更多",
@@ -412,32 +405,12 @@ private fun PlayerIdentity(
         horizontalAlignment = Alignment.Start,
         verticalArrangement = if (isNarrow) Arrangement.Center else Arrangement.Top,
     ) {
-        if (isNarrow) {
-            StandardPlayerArtwork(
-                song = song,
-                size = artworkSize,
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            )
-        } else {
-            // Figma G04: translucent vinyl peeks out from behind the actual cover.
-            // The disc is a visual layer only; it never replaces real artwork.
-            Box(modifier = Modifier.width(artworkSize * 1.25f).height(artworkSize)) {
-                Box(
-                    modifier = Modifier
-                        .offset(x = artworkSize * 0.26f, y = artworkSize * 0.035f)
-                        .size(artworkSize * 0.93f)
-                        .shadow(12.dp, CircleShape, ambientColor = Color(0x331AA6F2))
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0x5933BFF2), Color(0x1A1AA6F2), Color(0x47FFFFFF)),
-                            ),
-                        )
-                        .border(1.dp, Color(0x5933BFF2), CircleShape),
-                )
-                StandardPlayerArtwork(song = song, size = artworkSize, cornerRadius = 8.dp)
-            }
-        }
+        StandardPlayerArtwork(
+            song = song,
+            size = artworkSize,
+            modifier = if (isNarrow) Modifier.align(Alignment.CenterHorizontally) else Modifier,
+            cornerRadius = if (isNarrow) KcpRadii.xl else 8.dp,
+        )
         Spacer(modifier = Modifier.height(if (isNarrow) KcpSpacing.md else KcpSpacing.lg))
         if (!isNarrow) {
             Text(
@@ -458,7 +431,6 @@ private fun PlayerIdentity(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                HighestKnownQualityBadge(metadata.highestKnownQuality)
                 RuntimeResolvedQualityBadge(metadata.runtimeResolvedQuality)
                 metadata.vipLabel?.let { vipLabel ->
                     PlayerBadge(
@@ -480,7 +452,6 @@ private fun PlayerIdentity(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                HighestKnownQualityBadge(metadata.highestKnownQuality)
                 RuntimeResolvedQualityBadge(metadata.runtimeResolvedQuality)
                 metadata.vipLabel?.let { vipLabel ->
                     PlayerBadge(
@@ -659,17 +630,7 @@ private fun LyricPreviewPane(
                             lineHeight = if (isNarrow) 21.sp else 25.sp,
                         )
                     }).withPageLyricsTypography(lyricTypography),
-                    color = if (isCurrent) {
-                        KcpTheme.colors.textPrimary
-                    } else {
-                        KcpTheme.colors.textSecondary.copy(
-                            alpha = when (distance) {
-                                1 -> 0.70f
-                                null -> 0.72f
-                                else -> 0.42f
-                            },
-                        )
-                    },
+                    color = if (isCurrent) NativeLyricColors.Active else NativeLyricColors.surrounding(distance ?: 1),
                     fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -679,7 +640,7 @@ private fun LyricPreviewPane(
                     Text(
                         text = romanization,
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = if (isCurrent) 12.sp else 10.sp),
-                        color = if (isCurrent) Color(0xFF00A8FF) else Color(0xFF94A3B8),
+                        color = if (isCurrent) NativeLyricColors.Secondary else NativeLyricColors.surrounding(1),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

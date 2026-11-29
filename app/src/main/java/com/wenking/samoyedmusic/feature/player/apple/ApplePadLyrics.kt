@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.player.apple
 
+import com.wenking.samoyedmusic.feature.player.AppleLyricColors
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -9,7 +11,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -49,14 +50,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -200,8 +198,8 @@ fun AppleWordByWordText(
         words = words,
         lineStartMs = lineStartMs,
         framePosition = framePosition,
-        activeColor = Color.White,
-        inactiveColor = Color(0x82FFFFFF),
+        activeColor = AppleLyricColors.Active,
+        inactiveColor = AppleLyricColors.Unsung,
         textStyle = baseStyle,
         textAlign = textAlign,
         modifier = modifier,
@@ -227,13 +225,9 @@ fun AppleTimedLyricRow(
 ) {
     // Cascading opacity & color
     val targetColor = when {
-        isActive -> Color.White
-        isCandidate -> Color(0xFFFFD54F)
-        distanceFromActive == 1 -> Color(0xD9FFFFFF)
-        distanceFromActive == 2 -> Color(0xADFFFFFF)
-        distanceFromActive == 3 -> Color(0x85FFFFFF)
-        distanceFromActive == 4 -> Color(0x66FFFFFF)
-        else -> Color(0x40FFFFFF)
+        isActive -> AppleLyricColors.Active
+        isCandidate -> AppleLyricColors.Candidate
+        else -> AppleLyricColors.surrounding(distanceFromActive)
     }
     val animatedColor by animateColorAsState(
         targetValue = targetColor,
@@ -355,7 +349,10 @@ fun AppleImmersiveLyricsView(
             LazyColumn(
                 modifier = modifier
                     .fillMaxSize()
-                    .then(if (compactPhoneViewport) Modifier.applePhoneLyricsVerticalEdgeFadeMask() else Modifier),
+                    .applePhoneLyricsVerticalEdgeFadeMask(
+                        topFadeHeight = if (compactPhoneViewport) 44.dp else 56.dp,
+                        bottomFadeHeight = if (compactPhoneViewport) 44.dp else 56.dp,
+                    ),
                 contentPadding = if (compactPhoneViewport) {
                     PaddingValues(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 144.dp)
                 } else {
@@ -464,7 +461,10 @@ private fun AppleTimedLyricsViewport(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (compactPhoneViewport) Modifier.applePhoneLyricsVerticalEdgeFadeMask() else Modifier)
+                .applePhoneLyricsVerticalEdgeFadeMask(
+                        topFadeHeight = if (compactPhoneViewport) 44.dp else 56.dp,
+                        bottomFadeHeight = if (compactPhoneViewport) 44.dp else 56.dp,
+                    )
                 .nestedScroll(scrollConnection),
             contentPadding = if (compactPhoneViewport) {
                 PaddingValues(start = 20.dp, end = 20.dp, top = 72.dp, bottom = 144.dp)

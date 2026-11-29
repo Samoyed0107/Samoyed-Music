@@ -1,10 +1,14 @@
 package com.wenking.samoyedmusic.feature.player.apple
 
+import com.wenking.samoyedmusic.core.design.KcpIcon
+import com.wenking.samoyedmusic.core.design.KcpIconGraphic
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -100,7 +104,11 @@ fun ApplePadImmersivePresentation(
                             contentDescription = "返回标准播放器",
                             buttonSize = 40.dp,
                         ) {
-                            Text("‹", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                            KcpIcon(
+                                graphic = KcpIconGraphic.Back,
+                                tint = Color.White.copy(alpha = 0.92f),
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
 
                         // Mini Cover Artwork

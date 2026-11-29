@@ -2,7 +2,6 @@ package com.wenking.samoyedmusic.feature.player
 
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -25,9 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -156,17 +153,6 @@ internal fun AnchoredLyricRow(
         }
         if (isCandidate) {
             if (trailingOnlyCandidateRail) {
-                Canvas(Modifier.matchParentSize()) {
-                    val railLeft = size.width - trailingRailWidth.toPx()
-                    val hairlineX = (railLeft + 2.dp.toPx()).coerceIn(0f, size.width)
-                    drawLine(
-                        color = accentColor.copy(alpha = 0.36f),
-                        start = Offset(hairlineX, size.height * 0.22f),
-                        end = Offset(hairlineX, size.height * 0.78f),
-                        strokeWidth = 1.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                }
                 Box(
                     modifier = Modifier.matchParentSize(),
                     contentAlignment = Alignment.CenterEnd,
@@ -193,21 +179,6 @@ internal fun AnchoredLyricRow(
                     }
                 }
             } else {
-                Canvas(Modifier.matchParentSize()) {
-                    val y = size.height / 2f
-                    val side = gutter.toPx()
-                    val lineStart = 46.dp.toPx()
-                    val lineEnd = (side - 7.dp.toPx()).coerceAtLeast(lineStart)
-                    val rightStart = size.width - side + 7.dp.toPx()
-                    val rightEnd = size.width - 43.dp.toPx()
-                    val tone = accentColor.copy(alpha = .42f)
-                    if (lineEnd > lineStart) {
-                        drawLine(tone, Offset(lineStart, y), Offset(lineEnd, y), 1.dp.toPx(), StrokeCap.Round)
-                    }
-                    if (rightEnd > rightStart) {
-                        drawLine(tone, Offset(rightStart, y), Offset(rightEnd, y), 1.dp.toPx(), StrokeCap.Round)
-                    }
-                }
                 Row(
                     modifier = Modifier.matchParentSize(),
                     verticalAlignment = Alignment.CenterVertically,

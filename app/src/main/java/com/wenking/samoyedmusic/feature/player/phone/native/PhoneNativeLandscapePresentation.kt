@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.player.phone.nativeui
 
+import com.wenking.samoyedmusic.feature.player.NativeLyricColors
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -35,10 +37,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
@@ -420,8 +419,8 @@ private fun PhoneLandscapeLyricsPreview(
                             words = currentLine.words,
                             lineStartMs = currentLine.startPositionMs,
                             framePosition = framePosition,
-                            activeColor = PhoneNativeTokens.AccentCyan,
-                            inactiveColor = Color(0xFF8A9CAD),
+                            activeColor = NativeLyricColors.Active,
+                            inactiveColor = NativeLyricColors.Unsung,
                             textStyle = activeStyle,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth(),
@@ -430,7 +429,7 @@ private fun PhoneLandscapeLyricsPreview(
                         Text(
                             text = currentLine.text,
                             style = activeStyle,
-                            color = PhoneNativeTokens.AccentCyan,
+                            color = NativeLyricColors.Active,
                             textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -447,7 +446,7 @@ private fun PhoneLandscapeLyricsPreview(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Normal,
                                 ),
-                                color = PhoneNativeTokens.AccentCyan.copy(alpha = 0.9f),
+                                color = NativeLyricColors.Secondary,
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

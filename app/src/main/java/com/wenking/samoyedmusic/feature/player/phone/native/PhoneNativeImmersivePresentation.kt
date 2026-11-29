@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.player.phone.nativeui
 
+import com.wenking.samoyedmusic.feature.player.NativeLyricColors
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -453,13 +455,8 @@ private fun PhoneTimedLyricRow(
     onCandidateActivated: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val targetColor = when {
-        isCandidate -> PhoneNativeTokens.AccentCyan
-        isCurrent -> PhoneNativeTokens.AccentCyan
-        distanceFromCurrent == 1 -> Color(0xBF475569) // 75%
-        distanceFromCurrent == 2 -> Color(0x8C64748B) // 55%
-        else -> Color(0x6664748B) // 40%
-    }
+    val targetColor = if (isCurrent || isCandidate) NativeLyricColors.Active
+        else NativeLyricColors.surrounding(distanceFromCurrent)
     val animatedLineColor by animateColorAsState(
         targetValue = targetColor,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioNoBouncy),
@@ -501,8 +498,8 @@ private fun PhoneTimedLyricRow(
                     words = line.words,
                     lineStartMs = line.startPositionMs,
                     framePosition = framePosition,
-                    activeColor = PhoneNativeTokens.AccentCyan,
-                    inactiveColor = Color(0xFF8A9CAD),
+                    activeColor = NativeLyricColors.Active,
+                    inactiveColor = NativeLyricColors.Unsung,
                     textStyle = lyricStyle,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
@@ -526,7 +523,7 @@ private fun PhoneTimedLyricRow(
                             fontSize = if (isCurrent) 12.sp else 10.sp,
                             fontWeight = if (isCurrent) FontWeight.Medium else FontWeight.Normal,
                         ),
-                        color = if (isCurrent || isCandidate) Color(0xF200A8FF) else Color(0xB394A3B8),
+                        color = if (isCurrent || isCandidate) NativeLyricColors.Secondary else NativeLyricColors.surrounding(1),
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,

@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.player.apple
 
+import com.wenking.samoyedmusic.feature.player.AppleLyricColors
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -252,7 +254,7 @@ private fun AppleStandardLyricPreview(
             val currentIndex = preview.currentLineIndex ?: 0
             preview.lines.forEachIndexed { index, line ->
                 val isActive = index == currentIndex
-                val textColor = if (isActive) Color.White else Color(0x73FFFFFF)
+                val textColor = if (isActive) AppleLyricColors.Active else AppleLyricColors.surrounding(kotlin.math.abs(index - currentIndex))
                 val fontSize = if (isActive) 19.sp else 15.sp
                 val fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal
 
@@ -263,19 +265,7 @@ private fun AppleStandardLyricPreview(
                     fontWeight = fontWeight,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(
-                            if (isActive) {
-                                Modifier.shadow(
-                                    elevation = 8.dp,
-                                    ambientColor = Color(0x40FFFFFF),
-                                    spotColor = Color(0x40FFFFFF),
-                                )
-                            } else {
-                                Modifier
-                            },
-                        ),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         } else {

@@ -1,5 +1,7 @@
 package com.wenking.samoyedmusic.feature.player.phone.apple
 
+import com.wenking.samoyedmusic.feature.player.AppleLyricColors
+
 import com.wenking.samoyedmusic.feature.player.motion.playerMotionArtwork
 import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkRequest
 import com.wenking.samoyedmusic.feature.player.motion.rememberPlayerArtworkObserver
@@ -92,7 +94,6 @@ import com.wenking.samoyedmusic.feature.player.LyricsContent
 import com.wenking.samoyedmusic.feature.player.LyricsDisplayCapabilities
 import com.wenking.samoyedmusic.feature.player.LyricsDisplayMode
 import com.wenking.samoyedmusic.feature.player.PlayerLyricsLoadState
-import com.wenking.samoyedmusic.feature.player.SafePlayerDismissHandle
 import com.wenking.samoyedmusic.feature.player.apple.ApplePalette
 import com.wenking.samoyedmusic.feature.player.formatPlayerTime
 import com.wenking.samoyedmusic.feature.player.rememberPlayerSeekDraft
@@ -573,7 +574,7 @@ fun PhoneAppleLyricsPreview(
                     text = prevLine?.text ?: " ",
                     fontSize = secondarySize,
                     fontWeight = FontWeight.Normal,
-                    color = PhoneAppleTokens.TextSubtle,
+                    color = AppleLyricColors.surrounding(1),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Start,
@@ -585,15 +586,10 @@ fun PhoneAppleLyricsPreview(
                     text = currentLine.text,
                     fontSize = activeSize,
                     fontWeight = FontWeight.Bold,
-                    color = PhoneAppleTokens.TextPrimary,
+                    color = AppleLyricColors.Active,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Start,
-                    modifier = Modifier.shadow(
-                        elevation = 8.dp,
-                        ambientColor = Color.White.copy(alpha = 0.20f),
-                        spotColor = Color.White.copy(alpha = 0.20f),
-                    ),
                 )
 
                 // Line 3: Next
@@ -601,7 +597,7 @@ fun PhoneAppleLyricsPreview(
                     text = nextLine?.text ?: " ",
                     fontSize = secondarySize,
                     fontWeight = FontWeight.Normal,
-                    color = PhoneAppleTokens.TextSubtle,
+                    color = AppleLyricColors.surrounding(1),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Start,
