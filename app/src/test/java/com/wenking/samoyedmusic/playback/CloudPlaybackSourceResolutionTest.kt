@@ -7,6 +7,7 @@ import com.wenking.samoyedmusic.data.remote.kugou.*
 import com.wenking.samoyedmusic.data.remote.kugou.auth.*
 import com.wenking.samoyedmusic.feature.account.auth.*
 import com.wenking.samoyedmusic.feature.cloud.provider.*
+import java.util.Locale
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -149,18 +150,174 @@ class KugouCloudPlaybackProtocolTest {
             assertNull(result.source.resolvedQuality); assertNull(result.source.favoriteWriteMetadata)
         }
     }
-    @Test fun httpsBackupOnlyIsAcceptedWithoutImportingCatalogHttpUpgrade() {
+    @Test fun httpsBackupAndPublicStandardPortHttpAreAcceptedWithoutSchemeRewriting() {
         val backup = parseCloudPlaybackResponse("""{"status":1,"data":{"backup_url":["https://backup.test/cloud"]}}""") as CloudPlaybackSourceResult.Success
         assertEquals("https://backup.test/cloud", backup.source.uri)
-        val catalogHttp = parseCloudPlaybackResponse("""{"status":1,"data":{"url":"http://trackercdn.kugou.com/v5/url"}}""") as CloudPlaybackSourceResult.Failure
-        assertEquals(CloudPlaybackSourceFailure.InvalidResponse, catalogHttp.failure)
+        val publicHttp = parseCloudPlaybackResponse("""{"status":1,"data":{"url":"http://trackercdn.kugou.com/v5/url"}}""") as CloudPlaybackSourceResult.Success
+        assertEquals("http://trackercdn.kugou.com/v5/url", publicHttp.source.uri)
     }
     @Test fun malformedInsecureAndMissingResponsesFailTruthfully() {
         for (body in listOf("""{"status":1,"data":{}}""", """{"status":1,"data":{"url":[]}}""", """{"status":1,"data":{"url":["", " ", null]}}"""))
             assertEquals(CloudPlaybackSourceFailure.SourceMissing, (parseCloudPlaybackResponse(body) as CloudPlaybackSourceResult.Failure).failure)
-        for (body in listOf("bad", "{}", """{"status":1,"data":{"url":"http://media.test/p"}}""", """{"status":1,"data":{"url":"https://user:pass@media.test/p"}}""", """{"status":1,"data":{"url":"file:///p"}}"""))
+        for (body in listOf(
+            "bad",
+            "{}",
+            """{"status":1,"data":{"url":"http://127.0.0.1/p"}}""",
+            """{"status":1,"data":{"url":"http://localhost/p"}}""",
+            """{"status":1,"data":{"url":"http://media.test:8080/p"}}""",
+            """{"status":1,"data":{"url":"https://user:pass@media.test/p"}}""",
+            """{"status":1,"data":{"url":"file:///p"}}""",
+        ))
             assertEquals(CloudPlaybackSourceFailure.InvalidResponse, (parseCloudPlaybackResponse(body) as CloudPlaybackSourceResult.Failure).failure)
         assertEquals(CloudPlaybackSourceFailure.ProviderFailure(20010), (parseCloudPlaybackResponse("""{"status":0,"error_code":20010}""") as CloudPlaybackSourceResult.Failure).failure)
+    }
+    @Test fun publicStandardPortHttpCandidatesAreAcceptedWithoutDomainAllowlistPreservingQueryVerbatim() {
+        val signedQuery = "Key=AbCdEf0123%2B%2F%3D&time=1764310000&k=deadbeef01234567&pid=20026&CaseParam=KeepExact_1"
+        val publicHosts = listOf(
+            "fsandroid.kugou.com",
+            "webfs.cloud.kugou.com",
+            "fs.youthandroid.kugou.com",
+            "legacy-cos.cdn.example",
+            "archive-oss.thirdparty.test",
+        )
+        for (host in publicHosts) {
+            val mixedHost = host.mapIndexed { idx, ch ->
+                if (idx % 2 == 0) ch.uppercaseChar() else ch
+            }.joinToString("")
+            for (candidateUrl in listOf(
+                "http://$host/20261128/legacy.mp3?$signedQuery",
+                "http://$host:80/20261128/legacy.mp3?$signedQuery",
+                "http://${host.uppercase(Locale.ROOT)}/20261128/legacy.mp3?$signedQuery",
+                "http://$mixedHost:80/20261128/legacy.mp3?$signedQuery",
+            )) {
+                for (payload in listOf(
+                    cloudResponsePayload(url = candidateUrl),
+                    cloudResponsePayload(urlList = listOf(candidateUrl)),
+                    cloudResponsePayload(url = "", backupUrl = candidateUrl),
+                    cloudResponsePayload(urlList = emptyList(), backupUrlList = listOf(candidateUrl)),
+                    cloudResponsePayload(
+                        urlList = listOf("http://localhost/skip.mp3", candidateUrl),
+                        backupUrlList = listOf("http://127.0.0.1/skip.mp3"),
+                    ),
+                )) {
+                    val result = parseCloudPlaybackResponse(payload) as CloudPlaybackSourceResult.Success
+                    assertEquals("Exact URI must be preserved for $candidateUrl", candidateUrl, result.source.uri)
+                    assertNull(result.source.resolvedQuality)
+                    assertNull(result.source.favoriteWriteMetadata)
+                }
+            }
+        }
+    }
+    @Test fun httpsCandidateTakesPriorityOverPublicHttpAcrossBackupShapes() {
+        val publicHttp = "http://webfs.cloud.kugou.com/20261128/primary.mp3?Key=HttpSig%2B1"
+        val validHttps = "https://cdn.example.test/20261128/backup.mp3?Key=HttpsSig%2B2"
+        for (payload in listOf(
+            cloudResponsePayload(url = publicHttp, backupUrl = validHttps),
+            cloudResponsePayload(url = publicHttp, backupUrlList = listOf(validHttps)),
+            cloudResponsePayload(urlList = listOf(publicHttp), backupUrlList = listOf(validHttps)),
+            cloudResponsePayload(url = publicHttp, backupCamelUrl = validHttps),
+            cloudResponsePayload(url = publicHttp, backupCamelUrlList = listOf(validHttps)),
+            cloudResponsePayload(urlList = listOf(publicHttp, validHttps)),
+        )) {
+            val result = parseCloudPlaybackResponse(payload) as CloudPlaybackSourceResult.Success
+            assertEquals(validHttps, result.source.uri)
+            assertNull(result.source.resolvedQuality)
+            assertNull(result.source.favoriteWriteMetadata)
+        }
+        val fallbackToHttp = parseCloudPlaybackResponse(
+            cloudResponsePayload(
+                url = publicHttp,
+                backupUrlList = listOf("https://localhost/bad.mp3", "https://127.0.0.1/bad.mp3", "https://cdn.example.test:80/bad.mp3"),
+            ),
+        ) as CloudPlaybackSourceResult.Success
+        assertEquals(publicHttp, fallbackToHttp.source.uri)
+    }
+    @Test fun disallowedHostsPortsUserinfoFragmentsAndControlCharsRemainInvalidResponse() {
+        val rejectedCandidates = listOf(
+            "http://cdn.example.test:8080/a.mp3",
+            "http://cdn.example.test:443/a.mp3",
+            "https://cdn.example.test:80/a.mp3",
+            "https://cdn.example.test:8443/a.mp3",
+            "http://localhost/a.mp3",
+            "https://localhost/a.mp3",
+            "http://localhost./a.mp3",
+            "https://localhost./a.mp3",
+            "https://sub.localhost/a.mp3",
+            "http://sub.localhost./a.mp3",
+            "http://127.0.0.1/a.mp3",
+            "https://127.0.0.1/a.mp3",
+            "http://[::1]/a.mp3",
+            "https://[::1]/a.mp3",
+            "http://service.local/a.mp3",
+            "https://service.local/a.mp3",
+            "http://service.internal/a.mp3",
+            "http://service.internal./a.mp3",
+            "https://service.internal/a.mp3",
+            "http://bad.invalid/a.mp3",
+            "http://user:pass@cdn.example.test/a.mp3",
+            "http://user@cdn.example.test/a.mp3",
+            "https://user:pass@cdn.example.test/a.mp3",
+            "http://cdn.example.test/a.mp3#frag",
+            "http://cdn.example.test/a.mp3#",
+            "https://cdn.example.test/a.mp3#frag",
+            " http://cdn.example.test/a.mp3",
+            "http://cdn.example.test/a.mp3 ",
+            "http://cdn.example.test/a\tb.mp3",
+            "http://cdn.example.test/a\nb.mp3",
+            "http://cdn.example.test/a\u0000b.mp3",
+            "file:///sdcard/a.mp3",
+            "ftp://cdn.example.test/a.mp3",
+        )
+        for (badUri in rejectedCandidates) {
+            for (payload in listOf(
+                cloudResponsePayload(url = badUri),
+                cloudResponsePayload(urlList = listOf(badUri)),
+                cloudResponsePayload(backupUrlList = listOf(badUri)),
+            )) {
+                val failure = parseCloudPlaybackResponse(payload) as CloudPlaybackSourceResult.Failure
+                assertEquals("Expected InvalidResponse for [$badUri]", CloudPlaybackSourceFailure.InvalidResponse, failure.failure)
+            }
+        }
+    }
+    @Test fun standardAndLitePoliciesEnforceSslOne() {
+        val ref = (cloudTestEntry().sourceContext as PlaybackSourceContext.PrivateMusicCloudResolution).sourceRef
+        val device = InstallDeviceIdentity("install", "seed", "final-mid", "final-uuid", "device", "final-dfid")
+
+        val standardReq = cloudPlaybackRequest(ref)
+        val standardCred = AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "17"), "fixture-token", credentialVersion = 1)
+        assertEquals("1", standardReq.query["ssl"])
+        val standardWire = KugouCloudPlaybackAuthenticatedPolicy { 123L }.prepare(standardReq, standardCred, device).request
+        assertEquals("1", standardWire.url.queryParameter("ssl"))
+        for (bad in listOf(standardReq.copy(query = standardReq.query + ("ssl" to "0")), standardReq.copy(query = standardReq.query - "ssl"))) {
+            assertThrows(UnacceptedAuthProviderWireException::class.java) { KugouCloudPlaybackAuthenticatedPolicy().prepare(bad, standardCred, device) }
+        }
+
+        val liteReq = liteCloudPlaybackRequest(ref)
+        val liteCred = AccountCredentialEnvelope(AccountIdentity(AccountProvider.KUGOU, "17"), "fixture-token", protocolProfile = LITE_CREDENTIAL_PROFILE, credentialVersion = 1)
+        assertEquals("1", liteReq.query["ssl"])
+        val liteWire = KugouLiteCloudPlaybackAuthenticatedPolicy { 123L }.prepare(liteReq, liteCred, device).request
+        assertEquals("1", liteWire.url.queryParameter("ssl"))
+        for (bad in listOf(liteReq.copy(query = liteReq.query + ("ssl" to "0")), liteReq.copy(query = liteReq.query - "ssl"))) {
+            assertThrows(IllegalArgumentException::class.java) { KugouLiteCloudPlaybackAuthenticatedPolicy().prepare(bad, liteCred, device) }
+        }
+    }
+    private fun cloudResponsePayload(
+        url: String? = null,
+        urlList: List<String>? = null,
+        backupUrl: String? = null,
+        backupUrlList: List<String>? = null,
+        backupCamelUrl: String? = null,
+        backupCamelUrlList: List<String>? = null,
+    ): String {
+        val gson = com.google.gson.Gson()
+        val data = linkedMapOf<String, Any?>()
+        if (url != null) data["url"] = url
+        if (urlList != null) data["url"] = urlList
+        if (backupUrl != null) data["backup_url"] = backupUrl
+        if (backupUrlList != null) data["backup_url"] = backupUrlList
+        if (backupCamelUrl != null) data["backupUrl"] = backupCamelUrl
+        if (backupCamelUrlList != null) data["backupUrl"] = backupCamelUrlList
+        return gson.toJson(mapOf("status" to 1, "error_code" to 0, "data" to data))
     }
     @Test fun repositoryRechecksGenerationAndClassifiesHttpWithoutUnrelatedExpiry() = runBlocking {
         val source = cloudTestEntry().sourceContext as PlaybackSourceContext.PrivateMusicCloudResolution

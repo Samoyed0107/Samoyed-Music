@@ -6,6 +6,7 @@ import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
 import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
 import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedDeviceContext
+import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestContext
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestExecutor
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedResponse
@@ -85,6 +86,82 @@ class KugouCloudDownloadSourceRepositoryTest {
         )
     }
 
+    @Test
+    fun standardAndLiteResolvePublicStandardPortHttpCloudCandidatesThroughBackendPlaybackParser() = runBlocking {
+        for (backend in KugouBackend.entries) {
+            for (httpUrl in listOf(
+                "http://fsandroid.kugou.com/legacy.mp3",
+                "http://cos.cdn.example/legacy.mp3",
+            )) {
+                val dispatched = mutableListOf<AuthenticatedRequest>()
+                val result = resolveWithBackendPlayback(
+                    backend = backend,
+                    responseBody = """{"status":1,"error_code":0,"data":{"url":"$httpUrl"}}""",
+                    onRequest = dispatched::add,
+                ) as DownloadSourceResult.Success
+
+                assertEquals(1, dispatched.size)
+                assertEquals(backend, dispatched.single().backend)
+                assertEquals("1", dispatched.single().query["ssl"])
+                assertEquals(listOf(httpUrl), result.descriptor.sourceCandidates)
+                assertEquals(DownloadContainerFamily.Mp3, result.descriptor.containerFamily)
+                assertEquals("mp3", result.descriptor.extension)
+                assertTrue(result.descriptor.providerFallback)
+            }
+        }
+    }
+
+    @Test
+    fun standardAndLiteRejectUnsafeHttpUrisAsInvalidResponse() = runBlocking {
+        for (backend in KugouBackend.entries) {
+            for (badUrl in listOf(
+                "http://127.0.0.1/legacy.mp3",
+                "http://localhost/legacy.mp3",
+                "http://cdn.example:8080/legacy.mp3",
+                "http://user:pass@cdn.example/legacy.mp3",
+            )) {
+                val result = resolveWithBackendPlayback(
+                    backend = backend,
+                    responseBody = """{"status":1,"error_code":0,"data":{"url":"$badUrl"}}""",
+                ) as DownloadSourceResult.Failure
+
+                assertEquals("Expected InvalidResponse for $badUrl on $backend", DownloadSourceFailure.InvalidResponse, result.failure)
+            }
+        }
+    }
+
+    private suspend fun resolveWithBackendPlayback(
+        backend: KugouBackend,
+        responseBody: String,
+        onRequest: (AuthenticatedRequest) -> Unit = {},
+    ): DownloadSourceResult {
+        val context = context(
+            namespace = namespaceFor(backend),
+            generation = 9,
+            executor = AuthenticatedRequestExecutor { request ->
+                onRequest(request)
+                AuthenticatedResponse(200, responseBody)
+            },
+        )
+        val currentContext: (KugouBackend) -> AuthenticatedRequestContext? = { requested ->
+            if (requested == backend) context else null
+        }
+        val playbackSources = BackendCloudPlaybackSourceRepository(
+            standard = KugouCloudPlaybackSourceRepository(
+                expectedNamespace = KugouSessionNamespace.STANDARD,
+                requestFactory = ::cloudPlaybackRequest,
+                isCurrent = { currentContext(KugouBackend.STANDARD) == it },
+            ),
+            lite = KugouCloudPlaybackSourceRepository(
+                expectedNamespace = KugouSessionNamespace.LITE,
+                requestFactory = ::liteCloudPlaybackRequest,
+                isCurrent = { currentContext(KugouBackend.LITE) == it },
+            ),
+        )
+        return repository(currentContext = currentContext, playback = playbackSources)
+            .resolve(request(backend, generation = 9, fileName = "legacy.mp3"))
+    }
+
     private fun repository(
         currentContext: (KugouBackend) -> AuthenticatedRequestContext?,
         playback: CloudPlaybackSourceRepository,
@@ -138,12 +215,13 @@ class KugouCloudDownloadSourceRepositoryTest {
     private fun context(
         namespace: KugouSessionNamespace,
         generation: Long,
+        executor: AuthenticatedRequestExecutor = AuthenticatedRequestExecutor { AuthenticatedResponse(500, "unused") },
     ) = AuthenticatedRequestContext(
         accountIdentity = account,
         sessionGeneration = SessionGeneration(generation, namespace),
         provider = AccountProvider.KUGOU,
         deviceContext = AuthenticatedDeviceContext("mid", "uuid", "dfid", "android"),
-        executor = AuthenticatedRequestExecutor { AuthenticatedResponse(500, "unused") },
+        executor = executor,
         sessionNamespace = namespace,
     )
 

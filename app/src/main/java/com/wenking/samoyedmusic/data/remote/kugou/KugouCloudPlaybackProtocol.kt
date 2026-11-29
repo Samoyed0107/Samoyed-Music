@@ -5,6 +5,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.core.remote.RemotePlayableSource
+import com.wenking.samoyedmusic.core.transfer.SafeMediaRedirectSupport
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequest
 import com.wenking.samoyedmusic.feature.account.auth.AuthenticatedRequestPurpose
 import com.wenking.samoyedmusic.playback.CloudPlaybackSourceFailure
@@ -12,6 +13,7 @@ import com.wenking.samoyedmusic.playback.CloudPlaybackSourceRef
 import com.wenking.samoyedmusic.playback.CloudPlaybackSourceResult
 import java.net.URI
 import java.security.MessageDigest
+import java.util.Locale
 
 internal val CLOUD_SOURCE_RESOLVE_PURPOSE = AuthenticatedRequestPurpose("cloud-source-resolve")
 internal const val CLOUD_SOURCE_RESOLVE_URL = "https://gateway.kugou.com/bsstrackercdngz/v2/query_musicclound_url"
@@ -43,11 +45,27 @@ internal fun parseCloudPlaybackResponse(body: String): CloudPlaybackSourceResult
         ?: return failed(CloudPlaybackSourceFailure.InvalidResponse)
     val primary = data.get("url").candidates()
     val backups = data.get("backup_url").candidates() + data.get("backupUrl").candidates()
-    val selected = (primary + backups).firstOrNull(::isSafeCloudPlaybackUri)
+    val selected = selectSafeCloudPlaybackUri(primary + backups)
     if (selected != null) return CloudPlaybackSourceResult.Success(RemotePlayableSource(selected, null))
     val fields = listOf("url", "backup_url", "backupUrl").mapNotNull(data::get)
     val malformed = fields.any { !it.isEmptyCloudCandidate() }
     return failed(if (malformed) CloudPlaybackSourceFailure.InvalidResponse else CloudPlaybackSourceFailure.SourceMissing)
+}
+
+/**
+ * Selects the highest-priority safe Cloud media URI across primary and backup candidates,
+ * preferring HTTPS over public standard-port HTTP without rewriting signed URLs.
+ */
+private fun selectSafeCloudPlaybackUri(candidates: List<String>): String? {
+    var firstSafeHttp: String? = null
+    for (candidate in candidates) {
+        val parsed = parseSafeCloudPlaybackUri(candidate) ?: continue
+        when (parsed.scheme?.lowercase(Locale.ROOT)) {
+            "https" -> return candidate
+            "http" -> if (firstSafeHttp == null) firstSafeHttp = candidate
+        }
+    }
+    return firstSafeHttp
 }
 
 private fun JsonElement.isEmptyCloudCandidate(): Boolean = when {
@@ -68,8 +86,11 @@ private fun JsonObject.integer(key: String): Int? = runCatching {
     get(key)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { Regex("-?[0-9]+").matches(it) }?.toIntOrNull()
 }.getOrNull()
 
-internal fun isSafeCloudPlaybackUri(value: String): Boolean = runCatching {
-    val uri = URI(value)
-    uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.rawUserInfo == null && uri.rawFragment == null &&
-        uri.port in listOf(-1, 443) && value.none { it.isWhitespace() || it.isISOControl() }
-}.getOrDefault(false)
+internal fun isSafeCloudPlaybackUri(value: String): Boolean =
+    parseSafeCloudPlaybackUri(value) != null
+
+private fun parseSafeCloudPlaybackUri(value: String): URI? {
+    if (value.isBlank() || value.any { it.isWhitespace() || it.isISOControl() }) return null
+    val uri = runCatching { URI(value) }.getOrNull() ?: return null
+    return uri.takeIf(SafeMediaRedirectSupport::isApprovedCloudMediaUri)
+}

@@ -29,9 +29,13 @@ internal object VideoTransportPolicy {
     }
 
     private fun isLocalOrIpLiteral(host: String): Boolean {
-        if (host.equals("localhost", ignoreCase = true) || host.endsWith(".localhost", ignoreCase = true)) return true
-        if (':' in host) return true
-        return host.all { it.isDigit() || it == '.' }
+        val normalized = host.trimEnd('.')
+        if (normalized.isEmpty() ||
+            normalized.equals("localhost", ignoreCase = true) ||
+            normalized.endsWith(".localhost", ignoreCase = true)
+        ) return true
+        if (':' in normalized) return true
+        return normalized.all { it.isDigit() || it == '.' }
     }
 
     fun approvedUrls(source: ResolvedVideoSource): List<String> =

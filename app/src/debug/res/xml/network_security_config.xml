@@ -1,22 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
-
-    <!-- Debug/instrumentation-only loopback transport. Release keeps the main config. -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">127.0.0.1</domain>
-    </domain-config>
-
-    <domain-config cleartextTrafficPermitted="true">
-        <!-- Debug-only Lite VIP Standard short-path audio CDN. -->
-        <domain includeSubdomains="false">fsandroid.kugou.com</domain>
-        <domain includeSubdomains="false">kmr.service.kugou.com</domain>
-        <domain includeSubdomains="false">trackermv.kugou.com</domain>
-        <domain includeSubdomains="false">fsmvandroid.kugou.com</domain>
-        <domain includeSubdomains="false">fsmvandroid.tx.kugou.com</domain>
-        <domain includeSubdomains="false">fsmvpc.kugou.com</domain>
-        <domain includeSubdomains="false">fsmvpc.tx.kugou.com</domain>
-        <domain includeSubdomains="false">fs.youthandroid2.kugou.com</domain>
-        <domain includeSubdomains="false">fs.youthandroid.kugou.com</domain>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

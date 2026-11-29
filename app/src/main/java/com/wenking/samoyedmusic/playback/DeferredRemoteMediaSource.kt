@@ -364,6 +364,7 @@ internal class DeferredRemoteMediaSourceFactory(
     private val delegate: MediaSource.Factory,
     private val registry: DeferredRemoteMediaSourceRegistry,
     private val catalogChildFactory: MediaSource.Factory = delegate,
+    private val cloudChildFactory: MediaSource.Factory = delegate,
 ) : ForwardingMediaSourceFactory(delegate) {
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         if (!mediaItem.isDeferredRemote()) {
@@ -383,6 +384,7 @@ internal class DeferredRemoteMediaSourceFactory(
             childFactory = delegate,
             registry = registry,
             catalogChildFactory = catalogChildFactory,
+            cloudChildFactory = cloudChildFactory,
         )
     }
 }
@@ -408,6 +410,7 @@ internal class DeferredRemoteMediaSource private constructor(
         childFactory: MediaSource.Factory,
         registry: DeferredRemoteMediaSourceRegistry,
         catalogChildFactory: MediaSource.Factory = childFactory,
+        cloudChildFactory: MediaSource.Factory = childFactory,
     ) : this(
         occurrenceId = occurrenceId,
         generation = generation,
@@ -416,8 +419,8 @@ internal class DeferredRemoteMediaSource private constructor(
             occurrenceId = occurrenceId,
             generation = generation,
             originalMediaItem = originalMediaItem,
-            childFactory = childFactory,
             catalogChildFactory = catalogChildFactory,
+            cloudChildFactory = cloudChildFactory,
             usesCatalogTransport = { registry.usesCatalogTransport(occurrenceId, generation) },
             sourceOpenFailureReporter = registry::reportSourceOpenFailure,
         ),
@@ -478,8 +481,8 @@ private class DeferredChildMediaSource(
     private val occurrenceId: PlaybackQueueEntryId,
     private val generation: Long,
     private val originalMediaItem: MediaItem,
-    private val childFactory: MediaSource.Factory,
     private val catalogChildFactory: MediaSource.Factory,
+    private val cloudChildFactory: MediaSource.Factory,
     private val usesCatalogTransport: () -> Boolean,
     private val sourceOpenFailureReporter: (RemoteSourceOpenFailureEvent) -> Unit,
 ) : CompositeMediaSource<Unit>() {
@@ -589,7 +592,7 @@ private class DeferredChildMediaSource(
             LiteAudioPlaybackDiagnostics.emit(attempt, LiteAudioPlaybackDiagnostics.Stage.GUARD_ACTIVATE_SUCCESS)
         }
         val createdChild = if (guard == null) {
-            val factory = if (usesCatalogTransport()) catalogChildFactory else childFactory
+            val factory = if (usesCatalogTransport()) catalogChildFactory else cloudChildFactory
             factory.createMediaSource(resolvedItem)
         } else androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory {
             val failureContext = sourceAttemptId?.let {

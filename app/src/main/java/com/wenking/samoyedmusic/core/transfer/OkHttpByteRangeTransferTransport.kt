@@ -1,11 +1,14 @@
 package com.wenking.samoyedmusic.core.transfer
 
 import java.io.IOException
+import java.net.InetAddress
 import java.net.URI
 import java.net.URISyntaxException
+import java.net.UnknownHostException
 import java.util.Locale
 import okhttp3.Authenticator
 import okhttp3.CookieJar
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -13,6 +16,7 @@ import okhttp3.Response
 /** Synchronous HTTP byte transport for one admitted source URL. */
 class OkHttpByteRangeTransferTransport(
     private val client: OkHttpClient = SafeMediaRedirectSupport.defaultTransferClient(),
+    private val isAllowedInitialUri: (URI) -> Boolean = SafeMediaRedirectSupport::isApprovedTransferRedirectUri,
 ) : ByteRangeTransferTransport {
     override fun open(url: String, startByte: Long): ByteRangeTransferResponse =
         openCancellable(url, startByte, ByteTransferControl())
@@ -23,10 +27,15 @@ class OkHttpByteRangeTransferTransport(
         control: ByteTransferControl,
     ): ByteRangeTransferResponse {
         require(startByte >= 0L) { "Byte range start must be non-negative." }
+        val initialUri = SafeMediaRedirectSupport.requireAllowedInitialUri(
+            rawUrl = url,
+            isAllowed = isAllowedInitialUri,
+            errorMessage = "Transfer source URI rejected by transport policy.",
+        )
         var currentCall: okhttp3.Call? = null
         val execution = SafeMediaRedirectSupport.executeWithSafeRedirects(
             client = client,
-            initialUrl = url,
+            initialUrl = initialUri.toASCIIString(),
             buildRequest = { targetUrl ->
                 Request.Builder()
                     .url(targetUrl)
@@ -54,7 +63,7 @@ class OkHttpByteRangeTransferTransport(
         }
         val body = response.body
         val contentLength = body.contentLength().takeIf { it >= 0L }
-        val range = parseContentRange(response.header("Content-Range"))
+        val range = SafeMediaRedirectSupport.parseContentRange(response.header("Content-Range"))
         return ByteRangeTransferResponse(
             statusCode = response.code,
             input = body.byteStream(),
@@ -71,20 +80,9 @@ class OkHttpByteRangeTransferTransport(
 internal object SafeMediaRedirectSupport {
     const val MAX_SAFE_REDIRECT_HOPS: Int = 3
 
-    private val APPROVED_CLEARTEXT_CDN_HOSTS = setOf(
-        "fsandroid.kugou.com",
-        "fsandroid.tx.kugou.com",
-        "fsmobile.kugou.com",
-        "fsmobile.tx.kugou.com",
-        "fs.youthandroid.kugou.com",
-        "fs.youthandroid2.kugou.com",
-        "fsmvandroid.kugou.com",
-        "fsmvandroid.tx.kugou.com",
-        "fsmvpc.kugou.com",
-        "fsmvpc.tx.kugou.com",
-    )
-
     private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+
+    val PUBLIC_ONLY_DNS: Dns = publicOnlyDns(Dns.SYSTEM)
 
     fun defaultTransferClient(): OkHttpClient =
         OkHttpClient.Builder()
@@ -93,7 +91,58 @@ internal object SafeMediaRedirectSupport {
             .cookieJar(CookieJar.NO_COOKIES)
             .authenticator(Authenticator.NONE)
             .proxyAuthenticator(Authenticator.NONE)
+            .dns(PUBLIC_ONLY_DNS)
             .build()
+
+    fun publicOnlyDns(delegate: Dns = Dns.SYSTEM): Dns = Dns { hostname ->
+        val addresses = delegate.lookup(hostname)
+        if (addresses.isEmpty() || addresses.any { !isPublicRoutableAddress(it) }) {
+            throw UnknownHostException("Disallowed non-public host address")
+        }
+        addresses
+    }
+
+    fun isPublicRoutableAddress(address: InetAddress): Boolean {
+        if (address.isAnyLocalAddress ||
+            address.isLoopbackAddress ||
+            address.isLinkLocalAddress ||
+            address.isSiteLocalAddress ||
+            address.isMulticastAddress
+        ) return false
+        val bytes = address.address
+        if (bytes.size == 4) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            if (b0 == 0) return false
+            if (b0 == 100 && b1 in 64..127) return false
+            if (b0 >= 240) return false
+            return true
+        }
+        if (bytes.size == 16) {
+            if ((bytes[0].toInt() and 0xFE) == 0xFC) return false
+            val isV4Mapped = (0..9).all { bytes[it] == 0.toByte() } &&
+                bytes[10] == 0xFF.toByte() &&
+                bytes[11] == 0xFF.toByte()
+            if (isV4Mapped) {
+                return isPublicRoutableAddress(InetAddress.getByAddress(bytes.copyOfRange(12, 16)))
+            }
+            return true
+        }
+        return false
+    }
+
+    fun requireAllowedInitialUri(
+        rawUrl: String,
+        isAllowed: (URI) -> Boolean,
+        errorMessage: String,
+    ): URI {
+        if (rawUrl.isBlank() || rawUrl.any { it.isWhitespace() || it.isISOControl() }) {
+            throw IOException(errorMessage)
+        }
+        return runCatching { URI(rawUrl) }.getOrNull()
+            ?.takeIf(isAllowed)
+            ?: throw IOException(errorMessage)
+    }
 
     data class RedirectExecution(
         val response: Response,
@@ -101,13 +150,28 @@ internal object SafeMediaRedirectSupport {
         val redirectCount: Int,
     )
 
-    fun isApprovedTransferRedirectUri(uri: URI): Boolean =
-        isValidPublicStandardPortUri(uri) { scheme, host ->
-            when (scheme) {
-                "https" -> true
-                "http" -> host in APPROVED_CLEARTEXT_CDN_HOSTS
-                else -> false
-            }
+    data class ParsedContentRange(
+        val start: Long,
+        val end: Long,
+        val total: Long?,
+    )
+
+    fun parseContentRange(raw: String?): ParsedContentRange? {
+        val match = raw?.trim()?.let(CONTENT_RANGE::matchEntire) ?: return null
+        val start = match.groupValues[1].toLongOrNull() ?: return null
+        val end = match.groupValues[2].toLongOrNull() ?: return null
+        val totalToken = match.groupValues[3]
+        val total = if (totalToken == "*") null else (totalToken.toLongOrNull() ?: return null)
+        return ParsedContentRange(start, end, total)
+    }
+
+    fun isApprovedTransferRedirectUri(uri: URI): Boolean = isPublicStandardPortHttpOrHttpsUri(uri)
+
+    fun isApprovedCloudMediaUri(uri: URI): Boolean = isPublicStandardPortHttpOrHttpsUri(uri)
+
+    private fun isPublicStandardPortHttpOrHttpsUri(uri: URI): Boolean =
+        isValidPublicStandardPortUri(uri) { scheme, _ ->
+            scheme == "https" || scheme == "http"
         }
 
     fun isApprovedKugouMediaRedirectUri(
@@ -143,14 +207,16 @@ internal object SafeMediaRedirectSupport {
     }
 
     private fun isDisallowedHost(host: String): Boolean {
-        if (host == "localhost" ||
-            host.endsWith(".localhost") ||
-            host.endsWith(".invalid") ||
-            host.endsWith(".local") ||
-            host.endsWith(".internal")
+        val normalized = host.trimEnd('.')
+        if (normalized.isEmpty() ||
+            normalized == "localhost" ||
+            normalized.endsWith(".localhost") ||
+            normalized.endsWith(".invalid") ||
+            normalized.endsWith(".local") ||
+            normalized.endsWith(".internal")
         ) return true
-        if (':' in host) return true
-        return host.all { it.isDigit() || it == '.' }
+        if (':' in normalized) return true
+        return normalized.all { it.isDigit() || it == '.' }
     }
 
     fun resolveRedirectTarget(currentUri: URI, rawLocation: String?): URI? {
@@ -217,20 +283,5 @@ internal object SafeMediaRedirectSupport {
 class ByteRangeTransferHttpException(
     val statusCode: Int,
 ) : IOException("Transfer source HTTP $statusCode")
-
-private data class ParsedContentRange(
-    val start: Long,
-    val end: Long,
-    val total: Long?,
-)
-
-private fun parseContentRange(raw: String?): ParsedContentRange? {
-    val match = raw?.trim()?.let(CONTENT_RANGE::matchEntire) ?: return null
-    val start = match.groupValues[1].toLongOrNull() ?: return null
-    val end = match.groupValues[2].toLongOrNull() ?: return null
-    val totalToken = match.groupValues[3]
-    val total = totalToken.takeUnless { it == "*" }?.toLongOrNull()
-    return ParsedContentRange(start, end, total)
-}
 
 private val CONTENT_RANGE = Regex("bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)", RegexOption.IGNORE_CASE)

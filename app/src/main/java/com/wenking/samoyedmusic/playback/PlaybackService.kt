@@ -57,17 +57,30 @@ internal fun createPlaybackMediaSourceFactory(
         delegate = defaultDataSourceFactory,
         explicitlyUnsupportedProtectedVariant = explicitlyUnsupportedProtectedVariant,
     )
+    val loadErrorPolicy = remoteMediaLoadErrorHandlingPolicy()
     val catalogFactory = DefaultMediaSourceFactory(
         DataSource.Factory { RemoteHttpBodyDataSource(playbackDataSource.createDataSource()) },
-    ).setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy() {
+    ).setLoadErrorHandlingPolicy(loadErrorPolicy)
+    val cloudChildFactory = DefaultMediaSourceFactory(
+        CloudSafeMediaDataSourceFactory(),
+    ).setLoadErrorHandlingPolicy(loadErrorPolicy)
+    return DeferredRemoteMediaSourceFactory(
+        delegate = DefaultMediaSourceFactory(playbackDataSource),
+        registry = registry,
+        catalogChildFactory = catalogFactory,
+        cloudChildFactory = cloudChildFactory,
+    )
+}
+
+@UnstableApi
+private fun remoteMediaLoadErrorHandlingPolicy(): LoadErrorHandlingPolicy =
+    object : DefaultLoadErrorHandlingPolicy() {
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
             when (loadErrorInfo.exception.remoteMediaHttpStatus()) {
                 401, 403, 404, 410 -> C.TIME_UNSET
                 else -> super.getRetryDelayMsFor(loadErrorInfo)
             }
-    })
-    return DeferredRemoteMediaSourceFactory(DefaultMediaSourceFactory(playbackDataSource), registry, catalogFactory)
-}
+    }
 
 /** Executable production assembly seam: a Lite source may never receive Standard authority. */
 internal data class PlaybackServiceAuthRuntimes(

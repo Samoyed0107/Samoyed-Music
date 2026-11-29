@@ -433,7 +433,14 @@ class LiteVideoDownloadProductionTest {
                     primary = "https://fsmvpc.kugou.com/primary.mp4"
                     backup = "https://fsmvpc.kugou.com/backup.mp4"
                 }
-                val localHttp = com.wenking.samoyedmusic.core.transfer.OkHttpByteRangeTransferTransport()
+                val localClient = com.wenking.samoyedmusic.core.transfer.SafeMediaRedirectSupport.defaultTransferClient()
+                    .newBuilder()
+                    .dns(okhttp3.Dns.SYSTEM)
+                    .build()
+                val localHttp = com.wenking.samoyedmusic.core.transfer.OkHttpByteRangeTransferTransport(
+                    client = localClient,
+                    isAllowedInitialUri = { uri -> uri.host == "127.0.0.1" && uri.port == server.address.port },
+                )
                 val mappedTransport = object : com.wenking.samoyedmusic.core.transfer.ByteRangeTransferTransport {
                     override fun open(url: String, startByte: Long) = localHttp.open(
                         "http://127.0.0.1:${server.address.port}${java.net.URI(url).rawPath}", startByte,

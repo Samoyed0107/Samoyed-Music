@@ -1,19 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
-
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">kmr.service.kugou.com</domain>
-        <domain includeSubdomains="false">trackermv.kugou.com</domain>
-        <domain includeSubdomains="false">fsmvandroid.kugou.com</domain>
-        <domain includeSubdomains="false">fsmvandroid.tx.kugou.com</domain>
-        <domain includeSubdomains="false">fsmvpc.kugou.com</domain>
-        <domain includeSubdomains="false">fsmvpc.tx.kugou.com</domain>
-        <domain includeSubdomains="false">fs.youthandroid2.kugou.com</domain>
-        <domain includeSubdomains="false">fs.youthandroid.kugou.com</domain>
-        <domain includeSubdomains="false">fsandroid.kugou.com</domain>
-        <domain includeSubdomains="false">fsandroid.tx.kugou.com</domain>
-        <domain includeSubdomains="false">fsmobile.kugou.com</domain>
-        <domain includeSubdomains="false">fsmobile.tx.kugou.com</domain>
-    </domain-config>
+    <!-- Media playback/download enforces TLS-first, public standard-port, and no-credential rules in app transport;
+         Auth/API OkHttp clients enforce MODERN_TLS + isHttps independently. -->
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

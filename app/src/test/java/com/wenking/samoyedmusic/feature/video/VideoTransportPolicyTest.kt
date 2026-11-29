@@ -1,8 +1,17 @@
 package com.wenking.samoyedmusic.feature.video
 
+import com.wenking.samoyedmusic.data.remote.kugou.KugouHttpClient
+import com.wenking.samoyedmusic.data.remote.kugou.auth.OkHttpKugouAuthTransport
+import com.wenking.samoyedmusic.feature.update.OkHttpAppUpdateRemoteDataSource
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicInteger
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.concurrent.thread
+import kotlinx.coroutines.runBlocking
+import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -22,6 +31,8 @@ class VideoTransportPolicyTest {
         assertFalse(VideoTransportPolicy.isApproved("http://user@fsmvpc.kugou.com/a.mp4"))
         assertFalse(VideoTransportPolicy.isApproved("http://127.0.0.1/a.mp4"))
         assertFalse(VideoTransportPolicy.isApproved("http://localhost/a.mp4"))
+        assertFalse(VideoTransportPolicy.isApproved("http://localhost./a.mp4"))
+        assertFalse(VideoTransportPolicy.isApproved("http://sub.localhost./a.mp4"))
         assertFalse(VideoTransportPolicy.isApproved("http://unknown.example/a.mp4"))
     }
 
@@ -33,6 +44,7 @@ class VideoTransportPolicyTest {
         assertTrue(VideoTransportPolicy.isApproved("https://CDN.EXAMPLE-PROVIDER.TEST/a.mp4"))
         assertFalse(VideoTransportPolicy.isApproved("https://user@cdn.example-provider.test/a.mp4"))
         assertFalse(VideoTransportPolicy.isApproved("https://127.0.0.1/a.mp4"))
+        assertFalse(VideoTransportPolicy.isApproved("https://localhost./a.mp4"))
         assertFalse(VideoTransportPolicy.isApproved("https://localhost/a.mp4"))
     }
 
@@ -100,35 +112,16 @@ class VideoTransportPolicyTest {
     }
 
     @Test
-    fun networkSecurityConfigAllowsCleartextOnlyForAcceptedLiteVideoHosts() {
-        val document = DocumentBuilderFactory.newInstance().newDocumentBuilder()
-            .parse(File("src/main/res/xml/network_security_config.xml"))
-        val base = document.getElementsByTagName("base-config").item(0) as Element
-        assertEquals("false", base.getAttribute("cleartextTrafficPermitted"))
-        val domainConfig = document.getElementsByTagName("domain-config").item(0) as Element
-        assertEquals("true", domainConfig.getAttribute("cleartextTrafficPermitted"))
-        val domains = document.getElementsByTagName("domain")
-        val actual = (0 until domains.length).associate { index ->
-            val domain = domains.item(index) as Element
-            domain.textContent.trim() to domain.getAttribute("includeSubdomains")
+    fun networkSecurityConfigAllowsPublicCleartextMediaWhileAuthTransportLocksTls() {
+        for (xmlPath in listOf(
+            "src/main/res/xml/network_security_config.xml",
+            "src/debug/res/xml/network_security_config.xml",
+        )) {
+            val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(File(xmlPath))
+            val base = document.getElementsByTagName("base-config").item(0) as Element
+            assertEquals("true", base.getAttribute("cleartextTrafficPermitted"))
+            assertEquals(0, document.getElementsByTagName("domain-config").length)
         }
-        assertEquals(
-            mapOf(
-                "kmr.service.kugou.com" to "false",
-                "trackermv.kugou.com" to "false",
-                "fsmvandroid.kugou.com" to "false",
-                "fsmvandroid.tx.kugou.com" to "false",
-                "fsmvpc.kugou.com" to "false",
-                "fsmvpc.tx.kugou.com" to "false",
-                "fs.youthandroid2.kugou.com" to "false",
-                "fs.youthandroid.kugou.com" to "false",
-                "fsandroid.kugou.com" to "false",
-                "fsandroid.tx.kugou.com" to "false",
-                "fsmobile.kugou.com" to "false",
-                "fsmobile.tx.kugou.com" to "false",
-            ),
-            actual,
-        )
 
         val manifest = File("src/main/AndroidManifest.xml").readText()
         assertTrue(manifest.contains("android:networkSecurityConfig=\"@xml/network_security_config\""))
@@ -136,20 +129,37 @@ class VideoTransportPolicyTest {
             .any { it.readText().contains("usesCleartextTraffic") })
         val owner = File("src/main/java/com/wenking/samoyedmusic/feature/video/VideoPlaybackSessionOwner.kt").readText()
         assertTrue(owner.contains("setAllowCrossProtocolRedirects(false)"))
-    }
 
-    @Test
-    fun debugNetworkSecurityAddsOnlyLoopbackAndExactShortPathAudioHost() {
-        val document = DocumentBuilderFactory.newInstance().newDocumentBuilder()
-            .parse(File("src/debug/res/xml/network_security_config.xml"))
-        val domains = document.getElementsByTagName("domain")
-        val actual = (0 until domains.length).associate { index ->
-            val domain = domains.item(index) as Element
-            domain.textContent.trim() to domain.getAttribute("includeSubdomains")
+        assertFalse(OkHttpAppUpdateRemoteDataSource.defaultClient().followSslRedirects)
+        val acceptedCount = AtomicInteger(0)
+        val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val acceptThread = thread(start = true, isDaemon = true) {
+            while (!server.isClosed) {
+                runCatching { server.accept() }.getOrNull()?.use { acceptedCount.incrementAndGet() }
+            }
         }
-        assertEquals("false", actual["127.0.0.1"])
-        assertEquals("false", actual["fsandroid.kugou.com"])
-        assertFalse(actual.containsKey("kugou.com"))
-        assertFalse(actual.values.contains("true"))
+        try {
+            val authResult = runBlocking {
+                OkHttpKugouAuthTransport().execute(
+                    Request.Builder().url("http://127.0.0.1:${server.localPort}/auth").build(),
+                )
+            }
+            val apiResult = runBlocking {
+                KugouHttpClient().execute(
+                    Request.Builder().url("http://127.0.0.1:${server.localPort}/api").build(),
+                )
+            }
+            val updateResult = runBlocking {
+                OkHttpAppUpdateRemoteDataSource("http://127.0.0.1:${server.localPort}/version.json")
+                    .fetchLatestVersion()
+            }
+            assertTrue(authResult is com.wenking.samoyedmusic.feature.account.auth.AuthGatewayResult.Failure)
+            assertTrue(apiResult is com.wenking.samoyedmusic.core.remote.RemoteDataResult.Failure)
+            assertTrue(updateResult is com.wenking.samoyedmusic.feature.update.AppUpdateFetchResult.Failure)
+            assertEquals(0, acceptedCount.get())
+        } finally {
+            runCatching { server.close() }
+            acceptThread.join(1_000)
+        }
     }
 }

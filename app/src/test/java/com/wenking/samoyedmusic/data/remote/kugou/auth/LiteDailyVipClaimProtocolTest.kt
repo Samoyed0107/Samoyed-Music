@@ -14,6 +14,7 @@ import java.security.MessageDigest
 import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okio.Buffer
 import org.junit.Assert.assertEquals
@@ -114,7 +115,10 @@ class LiteDailyVipClaimProtocolTest {
                 val request = factory.prepare(logical, credential, device).newBuilder()
                     .url("http://127.0.0.1:${server.address.port}/claim")
                     .build()
-                val response = OkHttpKugouAuthTransport().execute(request) as AuthGatewayResult.Success
+                val rejectedCleartext = OkHttpKugouAuthTransport().execute(request)
+                assertTrue(rejectedCleartext is AuthGatewayResult.Failure)
+                assertEquals(0, exchanges.get())
+                val response = OkHttpKugouAuthTransport(OkHttpClient()).execute(request) as AuthGatewayResult.Success
                 assertEquals(status, response.value.statusCode)
                 assertEquals(1, exchanges.get())
             } finally {
