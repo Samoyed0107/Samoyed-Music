@@ -21,7 +21,6 @@ class SettingsProductionizationContractTest {
         SettingsControl.DesktopLyricsFont,
         SettingsControl.DesktopLyricsSize,
         SettingsControl.MessageCenter,
-        SettingsControl.ShowProfileBackground,
         SettingsControl.VersionInformation,
     )
 

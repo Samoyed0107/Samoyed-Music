@@ -302,7 +302,7 @@ private fun ProfileIdentityHeader(
                 ProfileBackgroundLayer(
                     backgroundUrl = projection.backgroundUrl,
                     staticBackgroundUrl = projection.staticBackgroundUrl,
-                    scrimColor = Color.White.copy(alpha = 0.65f),
+                    scrimColor = Color.White.copy(alpha = 0.24f),
                     modifier = Modifier.matchParentSize(),
                 )
             }
@@ -317,8 +317,8 @@ private fun ProfileIdentityHeader(
                     Brush.verticalGradient(
                         colors = listOf(
                             Color.White.copy(alpha = 0f),
+                            Color.White.copy(alpha = 0.04f),
                             Color.White.copy(alpha = 0.12f),
-                            Color.White.copy(alpha = 0.35f),
                         ),
                     ),
                 ),

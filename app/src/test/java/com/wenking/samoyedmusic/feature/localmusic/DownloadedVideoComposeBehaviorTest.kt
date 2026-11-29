@@ -5,10 +5,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -56,7 +59,7 @@ class DownloadedVideoComposeBehaviorTest {
             state = VideoDownloadLibraryState.Content(rows = listOf(item(operationId, available())))
         }
         composeRule.onNodeWithText("Active MV").assertDoesNotExist()
-        composeRule.onNode(hasText(operationId.value, substring = true) and hasClickAction()).performClick()
+        composeRule.onNodeWithTag("downloaded_video_card:${operationId.value}").performClick()
         assertEquals(listOf(operationId), clicks)
     }
 
@@ -111,7 +114,11 @@ class DownloadedVideoComposeBehaviorTest {
         composeRule.onNodeWithText("正在下载").assertExists()
         composeRule.onNodeWithText("暂无已下载视频").assertDoesNotExist()
         composeRule.onNodeWithText("3 B / 8 B").assertExists()
-        composeRule.onNodeWithText("暂停").performClick()
+        composeRule.onNode(hasText(operationId.value, substring = true)).assertDoesNotExist()
+        composeRule.onNode(hasText("O1", substring = true)).assertDoesNotExist()
+        composeRule.onNode(hasText("AVC_H264", substring = true)).assertDoesNotExist()
+        composeRule.onNode(hasText("1280×720", substring = true)).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("暂停").performClick()
         assertEquals(listOf(operationId), pauses)
         composeRule.runOnIdle {
             state = VideoDownloadLibraryState.Content(
@@ -119,8 +126,8 @@ class DownloadedVideoComposeBehaviorTest {
                 activeRows = listOf(activeItem(operationId, VideoDownloadAttemptPhase.Paused)),
             )
         }
-        composeRule.onNodeWithText("继续").performClick()
-        composeRule.onNodeWithText("取消").performClick()
+        composeRule.onNodeWithContentDescription("继续").performClick()
+        composeRule.onNodeWithContentDescription("取消").performClick()
         assertEquals(listOf(operationId), resumes)
         assertEquals(listOf(operationId), cancels)
     }
@@ -132,7 +139,11 @@ class DownloadedVideoComposeBehaviorTest {
         render(listOf(item(operationId, available()))) { clicks += it }
 
         openDownloadedVideos()
-        composeRule.onNode(hasText(operationId.value, substring = true) and hasClickAction())
+        composeRule.onNode(hasText(operationId.value, substring = true)).assertDoesNotExist()
+        composeRule.onNode(hasText("O1", substring = true)).assertDoesNotExist()
+        composeRule.onNode(hasText("AVC_H264", substring = true)).assertDoesNotExist()
+        composeRule.onNode(hasText("1920×1080", substring = true)).assertDoesNotExist()
+        composeRule.onNodeWithTag("downloaded_video_card:${operationId.value}")
             .performClick()
 
         assertEquals(listOf(operationId), clicks)
@@ -154,12 +165,13 @@ class DownloadedVideoComposeBehaviorTest {
 
         openDownloadedVideos()
         rows.forEach { row ->
+            val tag = "downloaded_video_card:${row.operationId.value}"
             // The screen now has a horizontal pager and a vertical video list.
             composeRule.onNode(
                 hasScrollAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange),
             )
-                .performScrollToNode(hasText(row.operationId.value, substring = true))
-            composeRule.onNodeWithText(row.operationId.value, substring = true)
+                .performScrollToNode(hasTestTag(tag))
+            composeRule.onNodeWithTag(tag)
                 .performTouchInput { click() }
         }
 
@@ -174,8 +186,8 @@ class DownloadedVideoComposeBehaviorTest {
         render(listOf(item(first, available()), item(second, available()))) { clicks += it }
 
         openDownloadedVideos()
-        composeRule.onNode(hasText(first.value, substring = true) and hasClickAction()).performClick()
-        composeRule.onNode(hasText(second.value, substring = true) and hasClickAction()).performClick()
+        composeRule.onNodeWithTag("downloaded_video_card:${first.value}").performClick()
+        composeRule.onNodeWithTag("downloaded_video_card:${second.value}").performClick()
 
         assertEquals(listOf(first, second), clicks)
     }

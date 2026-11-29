@@ -13,18 +13,18 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
@@ -57,9 +57,6 @@ import com.wenking.samoyedmusic.feature.video.download.library.DownloadedVideoLi
 import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadActiveItem
 import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadAssetAvailability
 import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadLibraryState
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -148,28 +145,12 @@ internal data class DownloadedVideoRowPresentation(
     val metadataLabel: String,
     val availabilityLabel: String?,
     val isPlayable: Boolean,
+    val durationLabel: String? = null,
 )
 
 internal fun downloadedVideoRowPresentation(
     item: DownloadedVideoLibraryItem,
 ): DownloadedVideoRowPresentation {
-    val currentMetadata = when (val availability = item.assetAvailability) {
-        is VideoDownloadAssetAvailability.Available -> availability.metadata
-        is VideoDownloadAssetAvailability.Unreadable -> availability.metadata
-        else -> null
-    }
-    val rendition = item.rendition
-    val metadataLabel = buildList {
-        add("O1 ${item.operationId.value}")
-        val width = rendition.width?.takeIf { it > 0 }
-        val height = rendition.height?.takeIf { it > 0 }
-        if (width != null && height != null) add("${width}×${height}")
-        rendition.codecFamily?.takeIf(String::isNotBlank)?.let(::add)
-        rendition.containerFamily?.takeIf(String::isNotBlank)?.let(::add)
-        val bytes = currentMetadata?.byteSize?.takeIf { it > 0L } ?: item.publishedAsset.byteSize
-        add(formatDownloadedVideoBytes(bytes))
-        add("完成 ${formatDownloadedVideoCompletionTime(item.completedAtEpochMillis)}")
-    }.joinToString(" · ")
     val availabilityLabel = when (item.assetAvailability) {
         is VideoDownloadAssetAvailability.Available -> null
         VideoDownloadAssetAvailability.Missing -> "本地下载文件已不存在"
@@ -179,9 +160,10 @@ internal fun downloadedVideoRowPresentation(
     }
     return DownloadedVideoRowPresentation(
         title = item.title,
-        metadataLabel = metadataLabel,
+        metadataLabel = availabilityLabel.orEmpty(),
         availabilityLabel = availabilityLabel,
         isPlayable = item.assetAvailability is VideoDownloadAssetAvailability.Available,
+        durationLabel = formatDownloadedVideoDuration(item.durationMs),
     )
 }
 
@@ -192,10 +174,13 @@ private fun formatDownloadedVideoBytes(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
-private fun formatDownloadedVideoCompletionTime(epochMillis: Long): String =
-    Instant.ofEpochMilli(epochMillis)
-        .atZone(ZoneId.systemDefault())
-        .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.getDefault()))
+private fun formatDownloadedVideoDuration(durationMs: Long?): String? {
+    val knownMs = durationMs?.takeIf { it > 0L } ?: return null
+    val totalSeconds = knownMs / 1_000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return String.format(Locale.US, "%02d:%02d", minutes, seconds)
+}
 
 @Composable
 fun LocalDownloadScreen(
@@ -662,7 +647,9 @@ private fun LocalSongsContent(
                 item("managed-download-active-heading") {
                     Text(
                         text = "下载中 ${activeDownloads.size} 首",
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.xs),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = if (isPhone) 4.dp else 0.dp, vertical = KcpSpacing.xs),
                         style = MaterialTheme.typography.titleSmall,
                         color = KcpTheme.colors.textPrimary,
                         fontWeight = FontWeight.SemiBold,
@@ -672,7 +659,13 @@ private fun LocalSongsContent(
                     ManagedDownloadActiveRow(
                         download = download,
                         onAction = { action -> onActiveDownloadAction(download.managedDownloadId, action) },
+                        modifier = Modifier.padding(horizontal = if (isPhone) 4.dp else 0.dp, vertical = 6.dp),
                     )
+                }
+                if (tracks.isNotEmpty()) {
+                    item("managed-download-active-spacer") {
+                        Spacer(Modifier.height(KcpSpacing.xs))
+                    }
                 }
             }
             if (collection.isExplicitNoResult) {
@@ -793,96 +786,37 @@ private fun LazyListScope.localTrackRows(
 @Composable
 internal fun ManagedDownloadActiveRow(
     download: ActiveManagedDownload,
+    modifier: Modifier = Modifier,
     onAction: (ManagedDownloadActiveAction) -> Unit,
 ) {
     val presentation = managedDownloadActiveRowPresentation(download)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = KcpSpacing.xs, vertical = KcpSpacing.xxs),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = KcpSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(KcpTheme.colors.accentSoft),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = download.title.take(1),
-                    color = KcpTheme.colors.accent,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = download.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = KcpTheme.colors.textPrimary,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
-                ) {
-                    Text(
-                        text = download.artist,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = KcpTheme.colors.textSecondary,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = presentation.statusLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = KcpTheme.colors.textSecondary,
-                    )
-                    presentation.progressLabel?.let { label ->
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = KcpTheme.colors.accent,
-                        )
-                    }
-                }
-            }
-            presentation.action?.let { action ->
-                TextButton(onClick = { onAction(action) }) {
-                    Text(
-                        when (action) {
-                            ManagedDownloadActiveAction.Pause -> "暂停"
-                            ManagedDownloadActiveAction.Resume -> "继续"
-                            ManagedDownloadActiveAction.Retry -> "重试"
-                            ManagedDownloadActiveAction.Cancel -> "取消"
-                        },
-                    )
-                }
-            }
-            if (presentation.canCancel) {
-                TextButton(onClick = { onAction(ManagedDownloadActiveAction.Cancel) }) {
-                    Text("取消")
-                }
-            }
+    val primaryAction = presentation.action?.let { action ->
+        val (label, icon) = when (action) {
+            ManagedDownloadActiveAction.Pause -> "暂停" to LibraryIconGraphic.Pause
+            ManagedDownloadActiveAction.Resume -> "继续" to LibraryIconGraphic.Play
+            ManagedDownloadActiveAction.Retry -> "重试" to LibraryIconGraphic.Refresh
+            ManagedDownloadActiveAction.Cancel -> "取消" to LibraryIconGraphic.Close
         }
-        when {
-            presentation.progressFraction != null -> LinearProgressIndicator(
-                progress = { presentation.progressFraction.toFloat() },
-                modifier = Modifier.fillMaxWidth().padding(start = 60.dp, end = KcpSpacing.sm).height(3.dp),
-                color = KcpTheme.colors.accent,
-                trackColor = KcpTheme.colors.divider,
-            )
-            presentation.showIndeterminateProgress -> LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth().padding(start = 60.dp, end = KcpSpacing.sm).height(3.dp),
-                color = KcpTheme.colors.accent,
-                trackColor = KcpTheme.colors.divider,
-            )
-        }
+        ActiveDownloadPrimaryAction(
+            label = label,
+            icon = icon,
+            enabled = true,
+            onClick = { onAction(action) },
+        )
     }
+    ActiveDownloadProgressCard(
+        badgeKind = ActiveDownloadBadgeKind.Song,
+        title = download.title,
+        subtitle = download.artist,
+        statusLabel = presentation.statusLabel,
+        progressFraction = presentation.progressFraction?.toFloat(),
+        progressLabel = presentation.progressLabel,
+        showIndeterminateProgress = presentation.showIndeterminateProgress,
+        primaryAction = primaryAction,
+        canCancel = presentation.canCancel,
+        onCancel = { onAction(ManagedDownloadActiveAction.Cancel) },
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -896,93 +830,111 @@ private fun DownloadedVideosContent(
     categoryTabs: @Composable () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
-    LazyColumn(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(
-            top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
-            bottom = miniPlayerScrollClearance(if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp),
-        ),
-        verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
-    ) {
-        item("local-header") { header() }
-        stickyHeader("download-video-categories") {
-            Box(Modifier.fillMaxWidth()) { categoryTabs() }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val isPhone = CompactPageVisualPolicy.isPhoneCompact(maxWidth)
+        val horizontalInset = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else 0.dp
+        val gridSpacing = if (isPhone) 12.dp else 16.dp
+        val columns = when {
+            maxWidth < 600.dp -> 2
+            maxWidth < 880.dp -> 3
+            else -> 4
         }
-        when (state) {
-            VideoDownloadLibraryState.Loading -> item("download-video-loading") {
-                DownloadedVideoLibraryMessage("正在读取已下载视频…", isPhone = isPhone)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                top = if (isPhone) CompactPageVisualPolicy.PhoneTopContentInset else 0.dp,
+                bottom = miniPlayerScrollClearance(
+                    if (isPhone) CompactPageVisualPolicy.PhoneBottomContentInset else 84.dp,
+                ),
+            ),
+            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
+        ) {
+            item("local-header") { header() }
+            stickyHeader("download-video-categories") {
+                Box(Modifier.fillMaxWidth()) { categoryTabs() }
             }
-            VideoDownloadLibraryState.Empty -> item("download-video-empty") {
-                DownloadedVideoLibraryMessage("暂无已下载视频", isPhone = isPhone)
-            }
-            is VideoDownloadLibraryState.RepositoryError -> item("download-video-error") {
-                DownloadedVideoLibraryMessage("已下载视频列表读取失败", isPhone = isPhone)
-            }
-            is VideoDownloadLibraryState.Content -> {
-                if (state.activeRows.isNotEmpty()) {
-                    item("download-video-active-heading") {
-                        DownloadedVideoLibraryMessage("正在下载", isPhone = isPhone)
-                    }
-                    items(state.activeRows, key = { "active:${it.operationId.value}" }) { item ->
-                        ActiveVideoDownloadRow(item, onPause, onResume, onCancel, isPhone = isPhone)
-                    }
+            when (state) {
+                VideoDownloadLibraryState.Loading -> item("download-video-loading") {
+                    DownloadedVideoLibraryMessage("正在读取已下载视频…", horizontalPadding = horizontalInset)
                 }
-                if (state.rows.isNotEmpty()) {
-                    item("download-video-completed-heading") {
-                        DownloadedVideoLibraryMessage("已下载", isPhone = isPhone)
-                    }
-                    item("download-video-count") {
-                        LibraryBrowseCount(
-                            "${state.rows.size}个视频",
-                            modifier = Modifier.padding(horizontal = if (isPhone) 4.dp else 0.dp),
-                        )
-                    }
+                VideoDownloadLibraryState.Empty -> item("download-video-empty") {
+                    DownloadedVideoLibraryMessage("暂无已下载视频", horizontalPadding = horizontalInset)
                 }
-                if (isPhone) {
-                    items(state.rows.chunked(2), key = { "videos:${it.first().operationId.value}" }) { row ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = CompactPageVisualPolicy.PhoneHorizontalPadding),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            row.forEach { video ->
-                                val presentation = remember(video) { downloadedVideoRowPresentation(video) }
-                                MvGridCard(
-                                    title = presentation.title,
-                                    subtitle = presentation.metadataLabel,
-                                    durationText = null,
-                                    artworkUrl = null,
-                                    onClick = if (presentation.isPlayable) { { onVideoClick(video.operationId) } } else null,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                            repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+                is VideoDownloadLibraryState.RepositoryError -> item("download-video-error") {
+                    DownloadedVideoLibraryMessage("已下载视频列表读取失败", horizontalPadding = horizontalInset)
+                }
+                is VideoDownloadLibraryState.Content -> {
+                    if (state.activeRows.isNotEmpty()) {
+                        item("download-video-active-heading") {
+                            DownloadedVideoSectionHeading("正在下载", horizontalPadding = horizontalInset)
+                        }
+                        items(state.activeRows, key = { "active:${it.operationId.value}" }) { item ->
+                            ActiveVideoDownloadRow(
+                                item = item,
+                                onPause = onPause,
+                                onResume = onResume,
+                                onCancel = onCancel,
+                                modifier = Modifier.padding(horizontal = horizontalInset, vertical = 6.dp),
+                            )
                         }
                     }
-                } else {
-                    items(state.rows.chunked(4), key = { "videos:${it.first().operationId.value}" }) { row ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            row.forEach { video ->
-                                val presentation = remember(video) { downloadedVideoRowPresentation(video) }
-                                MvGridCard(
-                                    title = presentation.title,
-                                    subtitle = presentation.metadataLabel,
-                                    durationText = null,
-                                    artworkUrl = null,
-                                    onClick = if (presentation.isPlayable) { { onVideoClick(video.operationId) } } else null,
-                                    modifier = Modifier.weight(1f),
-                                )
+                    if (state.rows.isNotEmpty()) {
+                        if (state.activeRows.isNotEmpty()) {
+                            item("download-video-section-spacer") {
+                                Spacer(Modifier.height(KcpSpacing.xs))
                             }
-                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                        item("download-video-completed-heading") {
+                            DownloadedVideoSectionHeading("已下载", horizontalPadding = horizontalInset)
+                        }
+                        item("download-video-count") {
+                            LibraryBrowseCount(
+                                "${state.rows.size}个视频",
+                                horizontalPadding = horizontalInset,
+                            )
+                        }
+                        items(state.rows.chunked(columns), key = { "videos:${it.first().operationId.value}" }) { row ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = horizontalInset,
+                                        end = horizontalInset,
+                                        bottom = (gridSpacing - KcpSpacing.xxs).coerceAtLeast(0.dp),
+                                    ),
+                                horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                            ) {
+                                row.forEach { video ->
+                                    val presentation = remember(video) { downloadedVideoRowPresentation(video) }
+                                    val thumbnailBitmap = if (presentation.isPlayable) {
+                                        rememberLocalVideoThumbnail(video.publishedAsset.contentUri)
+                                    } else {
+                                        null
+                                    }
+                                    MvGridCard(
+                                        title = presentation.title,
+                                        subtitle = presentation.availabilityLabel.orEmpty(),
+                                        durationText = presentation.durationLabel,
+                                        artworkUrl = null,
+                                        onClick = if (presentation.isPlayable) {
+                                            { onVideoClick(video.operationId) }
+                                        } else {
+                                            null
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("downloaded_video_card:${video.operationId.value}"),
+                                        thumbnailBitmap = thumbnailBitmap,
+                                    )
+                                }
+                                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
                         }
                     }
                 }
             }
+            item { Spacer(Modifier.height(KcpSpacing.sm)) }
         }
-        item { Spacer(Modifier.height(KcpSpacing.sm)) }
     }
 }
 
@@ -992,7 +944,7 @@ private fun ActiveVideoDownloadRow(
     onPause: (VideoDownloadOperationId) -> Unit,
     onResume: (VideoDownloadOperationId) -> Unit,
     onCancel: (VideoDownloadOperationId) -> Unit,
-    isPhone: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val phaseLabel = when (item.phase) {
         VideoDownloadAttemptPhase.Ready -> "等待下载"
@@ -1013,147 +965,82 @@ private fun ActiveVideoDownloadRow(
         if (total == null) formatDownloadedVideoBytes(stored)
         else "${formatDownloadedVideoBytes(stored)} / ${formatDownloadedVideoBytes(total)}"
     }
-    Column(
-        Modifier.fillMaxWidth().padding(
-            horizontal = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else KcpSpacing.sm,
-            vertical = KcpSpacing.xs,
-        ),
-        verticalArrangement = Arrangement.spacedBy(KcpSpacing.xxs),
-    ) {
-        Text(item.title, style = MaterialTheme.typography.bodyLarge, color = KcpTheme.colors.textPrimary)
-        Text(
-            buildList {
-                add("O1 ${item.operationId.value}")
-                val width = item.rendition.width?.takeIf { it > 0 }
-                val height = item.rendition.height?.takeIf { it > 0 }
-                if (width != null && height != null) add("${width}×${height}")
-                item.rendition.codecFamily?.let(::add)
-            }.joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall,
-            color = KcpTheme.colors.textSecondary,
+    val fraction = item.fraction?.coerceIn(0f, 1f)
+    val progressLabel = fraction?.let { "${(it * 100f).roundToInt()}%" }
+    val showIndeterminate = fraction == null &&
+        item.phase in setOf(VideoDownloadAttemptPhase.Resolving, VideoDownloadAttemptPhase.TransferInProgress)
+    val resumeEnabled = item.commandNotice != "已安排恢复"
+    val primaryAction = when (item.phase) {
+        VideoDownloadAttemptPhase.Ready,
+        VideoDownloadAttemptPhase.Resolving,
+        VideoDownloadAttemptPhase.TransferInProgress -> ActiveDownloadPrimaryAction(
+            label = "暂停",
+            icon = LibraryIconGraphic.Pause,
+            enabled = true,
+            onClick = { onPause(item.operationId) },
         )
-        Text(phaseLabel, style = MaterialTheme.typography.labelMedium, color = KcpTheme.colors.textSecondary)
-        bytesLabel?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = KcpTheme.colors.textSecondary) }
-        item.failureDetail?.takeIf(String::isNotBlank)?.let {
-            Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
-        }
-        item.commandNotice?.let {
-            Text(it, style = MaterialTheme.typography.labelMedium, color = KcpTheme.colors.textSecondary)
-        }
-        val fraction = item.fraction
-        when {
-            fraction != null -> LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.fillMaxWidth().height(3.dp),
-            )
-            item.phase in setOf(VideoDownloadAttemptPhase.Resolving, VideoDownloadAttemptPhase.TransferInProgress) ->
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(3.dp))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(KcpSpacing.xs)) {
-            when (item.phase) {
-                VideoDownloadAttemptPhase.Ready,
-                VideoDownloadAttemptPhase.Resolving,
-                VideoDownloadAttemptPhase.TransferInProgress ->
-                    TextButton(onClick = { onPause(item.operationId) }) { Text("暂停") }
-                VideoDownloadAttemptPhase.Paused ->
-                    TextButton(
-                        onClick = { onResume(item.operationId) },
-                        enabled = item.commandNotice != "已安排恢复",
-                    ) { Text("继续") }
-                VideoDownloadAttemptPhase.FailedSource,
-                VideoDownloadAttemptPhase.FailedTransfer,
-                VideoDownloadAttemptPhase.FailedPublish -> {
-                    TextButton(
-                        onClick = { onResume(item.operationId) },
-                        enabled = item.commandNotice != "已安排恢复",
-                    ) { Text("重试") }
-                }
-                else -> Unit
-            }
-            TextButton(onClick = { onCancel(item.operationId) }) { Text("取消") }
-        }
+        VideoDownloadAttemptPhase.Paused -> ActiveDownloadPrimaryAction(
+            label = "继续",
+            icon = LibraryIconGraphic.Play,
+            enabled = resumeEnabled,
+            onClick = { onResume(item.operationId) },
+        )
+        VideoDownloadAttemptPhase.FailedSource,
+        VideoDownloadAttemptPhase.FailedTransfer,
+        VideoDownloadAttemptPhase.FailedPublish -> ActiveDownloadPrimaryAction(
+            label = "重试",
+            icon = LibraryIconGraphic.Refresh,
+            enabled = resumeEnabled,
+            onClick = { onResume(item.operationId) },
+        )
+        else -> null
     }
+    ActiveDownloadProgressCard(
+        badgeKind = ActiveDownloadBadgeKind.Video,
+        title = item.title,
+        subtitle = bytesLabel,
+        statusLabel = phaseLabel,
+        progressFraction = fraction,
+        progressLabel = progressLabel,
+        showIndeterminateProgress = showIndeterminate,
+        primaryAction = primaryAction,
+        canCancel = true,
+        onCancel = { onCancel(item.operationId) },
+        modifier = modifier,
+        failureDetail = item.failureDetail,
+        commandNotice = item.commandNotice,
+    )
+}
+
+@Composable
+private fun DownloadedVideoSectionHeading(
+    text: String,
+    horizontalPadding: Dp,
+) {
+    Text(
+        text = text,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding, vertical = KcpSpacing.xs),
+        style = MaterialTheme.typography.titleSmall,
+        color = KcpTheme.colors.textPrimary,
+        fontWeight = FontWeight.SemiBold,
+    )
 }
 
 @Composable
 private fun DownloadedVideoLibraryMessage(
     text: String,
-    isPhone: Boolean = false,
+    horizontalPadding: Dp,
 ) {
     Text(
         text = text,
-        modifier = Modifier.fillMaxWidth().padding(
-            horizontal = if (isPhone) CompactPageVisualPolicy.PhoneHorizontalPadding else KcpSpacing.sm,
-            vertical = KcpSpacing.md,
-        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding, vertical = KcpSpacing.md),
         style = MaterialTheme.typography.bodyMedium,
         color = KcpTheme.colors.textSecondary,
     )
-}
-
-@Composable
-private fun DownloadedVideoRow(
-    item: DownloadedVideoLibraryItem,
-    onVideoClick: (VideoDownloadOperationId) -> Unit,
-) {
-    val presentation = remember(item) { downloadedVideoRowPresentation(item) }
-    val interaction = Modifier.then(
-        if (presentation.isPlayable) {
-            Modifier.clickable(role = Role.Button) { onVideoClick(item.operationId) }
-        } else {
-            Modifier
-        },
-    )
-    Row(
-        modifier = interaction
-            .fillMaxWidth()
-            .padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(KcpSpacing.md),
-    ) {
-        Box(
-            modifier = Modifier
-                .width(96.dp)
-                .height(56.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(KcpTheme.colors.surfaceElevated),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = "视频",
-                style = MaterialTheme.typography.labelLarge,
-                color = KcpTheme.colors.textSecondary,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = presentation.title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = KcpTheme.colors.textPrimary,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-            )
-            Text(
-                text = presentation.metadataLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = KcpTheme.colors.textSecondary,
-                maxLines = 2,
-            )
-            presentation.availabilityLabel?.let { unavailable ->
-                Text(
-                    text = unavailable,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        }
-        if (presentation.isPlayable) {
-            Text("›", style = MaterialTheme.typography.titleLarge, color = KcpTheme.colors.textSecondary)
-        } else {
-            Text("不可用", style = MaterialTheme.typography.labelMedium, color = KcpTheme.colors.textSecondary)
-        }
-    }
 }
 
 @Composable

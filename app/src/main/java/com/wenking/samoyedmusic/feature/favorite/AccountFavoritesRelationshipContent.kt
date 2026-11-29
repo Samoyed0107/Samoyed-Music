@@ -1,6 +1,7 @@
 package com.wenking.samoyedmusic.feature.favorite
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -620,57 +622,74 @@ internal fun MvGridCard(
     artworkUrl: String?,
     onClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    thumbnailBitmap: ImageBitmap? = null,
 ) {
+    val isPhone = LocalConfiguration.current.screenWidthDp.dp < 600.dp
+    val cardRadius = if (isPhone) 14.dp else 16.dp
+    val artRadius = if (isPhone) 10.dp else 12.dp
+    val innerPadding = if (isPhone) 10.dp else 12.dp
+    val contentSpacing = if (isPhone) 8.dp else 10.dp
+
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = RoundedCornerShape(16.dp),
+            .clip(RoundedCornerShape(cardRadius))
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier),
+        shape = RoundedCornerShape(cardRadius),
         colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.85f)),
         border = BorderStroke(1.dp, Color(0xFFE0EBF5).copy(alpha = 0.9f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(innerPadding),
+            verticalArrangement = Arrangement.spacedBy(contentSpacing),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(artRadius))
                     .background(Color(0xFF1E293B)),
                 contentAlignment = Alignment.Center,
             ) {
-                if (!artworkUrl.isNullOrBlank()) {
-                    AsyncImage(
+                when {
+                    thumbnailBitmap != null -> Image(
+                        bitmap = thumbnailBitmap,
+                        contentDescription = title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                    !artworkUrl.isNullOrBlank() -> AsyncImage(
                         model = artworkUrl,
                         contentDescription = title,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
                     )
-                } else {
-                    LibraryIcon(
+                    else -> LibraryIcon(
                         graphic = LibraryIconGraphic.EmptyCollection,
                         tint = Color(0xFF94A3B8),
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier.size(if (isPhone) 26.dp else 32.dp),
                     )
                 }
                 if (!durationText.isNullOrBlank()) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(8.dp)
+                            .padding(if (isPhone) 6.dp else 8.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color.Black.copy(alpha = 0.72f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                            .padding(
+                                horizontal = if (isPhone) 6.dp else 8.dp,
+                                vertical = if (isPhone) 2.dp else 3.dp,
+                            ),
                     ) {
                         Text(
                             text = durationText,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -684,13 +703,15 @@ internal fun MvGridCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF73859E),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF73859E),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

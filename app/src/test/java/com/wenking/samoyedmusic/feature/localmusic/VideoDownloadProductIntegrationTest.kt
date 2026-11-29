@@ -21,7 +21,7 @@ import org.junit.Test
 
 class VideoDownloadProductIntegrationTest {
     @Test
-    fun availableRowIsPlayableAndCarriesExactO1AndRenditionAssetEvidence() {
+    fun availableRowIsPlayableWithoutExposingDebugMetadataInUiPresentation() {
         val item = item(
             operation = "vdo_r43_available_0001",
             availability = VideoDownloadAssetAvailability.Available(metadata(mediaStoreId = 41L)),
@@ -30,12 +30,14 @@ class VideoDownloadProductIntegrationTest {
         val presentation = downloadedVideoRowPresentation(item)
 
         assertTrue(presentation.isPlayable)
-        assertTrue(presentation.metadataLabel.contains(item.operationId.value))
-        assertTrue(presentation.metadataLabel.contains("1920×1080"))
-        assertTrue(presentation.metadataLabel.contains("AVC_H264"))
-        assertTrue(presentation.metadataLabel.contains("mp4"))
-        assertTrue(presentation.metadataLabel.contains("MB"))
-        assertTrue(presentation.availabilityLabel == null)
+        assertEquals("02:03", presentation.durationLabel)
+        assertEquals("", presentation.metadataLabel)
+        assertFalse(presentation.metadataLabel.contains(item.operationId.value))
+        assertFalse(presentation.metadataLabel.contains("O1"))
+        assertFalse(presentation.metadataLabel.contains("1920×1080"))
+        assertFalse(presentation.metadataLabel.contains("AVC_H264"))
+        assertFalse(presentation.metadataLabel.contains("mp4"))
+        assertNull(presentation.availabilityLabel)
     }
 
     @Test
@@ -53,8 +55,11 @@ class VideoDownloadProductIntegrationTest {
 
         assertTrue(first.videoRef == second.videoRef)
         assertTrue(first.operationId != second.operationId)
-        assertTrue(presentations.all { it.isPlayable })
-        assertNotEquals(presentations[0].metadataLabel, presentations[1].metadataLabel)
+        assertNotEquals(
+            (first.assetAvailability as VideoDownloadAssetAvailability.Available).metadata.mediaStoreId,
+            (second.assetAvailability as VideoDownloadAssetAvailability.Available).metadata.mediaStoreId,
+        )
+        assertTrue(presentations.all { it.isPlayable && it.availabilityLabel == null })
     }
 
     @Test
@@ -106,9 +111,10 @@ class VideoDownloadProductIntegrationTest {
         assertTrue(screen.contains("is VideoDownloadLibraryState.Content"))
         assertTrue(screen.contains("items(state.activeRows"))
         assertTrue(screen.contains("is VideoDownloadLibraryState.RepositoryError"))
-        assertTrue(screen.contains("items(state.rows, key = { it.operationId.value })"))
+        assertTrue(screen.contains("items(state.rows.chunked(columns)"))
         assertTrue(screen.contains("if (presentation.isPlayable)"))
-        assertTrue(screen.contains("Modifier.clickable(role = Role.Button) { onVideoClick(item.operationId) }"))
+        assertTrue(screen.contains("{ onVideoClick(video.operationId) }"))
+        assertTrue(screen.contains("downloaded_video_card:\${video.operationId.value}"))
         assertTrue(screen.contains("LaunchedEffect(activeCategory)"))
         assertTrue(screen.contains("onDownloadedVideosVisible()"))
         assertFalse(screen.contains("List<VideoEntity>"))

@@ -27,6 +27,7 @@ enum class LibraryIconGraphic {
     Share,
     Equalizer,
     Refresh,
+    Close,
     EmptyCollection,
     HistoryMusic,
 }
@@ -96,6 +97,10 @@ fun LibraryIcon(
                 drawArc(tint, -55f, 255f, false, Offset(w * .16f, h * .16f), Size(w * .68f, h * .68f), style = Stroke(strokeWidth, cap = StrokeCap.Round))
                 drawLine(tint, Offset(w * .76f, h * .16f), Offset(w * .84f, h * .36f), strokeWidth, StrokeCap.Round)
                 drawLine(tint, Offset(w * .76f, h * .16f), Offset(w * .56f, h * .19f), strokeWidth, StrokeCap.Round)
+            }
+            LibraryIconGraphic.Close -> {
+                drawLine(tint, Offset(w * .24f, h * .24f), Offset(w * .76f, h * .76f), strokeWidth, StrokeCap.Round)
+                drawLine(tint, Offset(w * .76f, h * .24f), Offset(w * .24f, h * .76f), strokeWidth, StrokeCap.Round)
             }
             LibraryIconGraphic.EmptyCollection -> {
                 drawPath(Path().apply { moveTo(w * .25f, h * .3f); quadraticTo(w * .5f, h * .05f, w * .75f, h * .3f); quadraticTo(w * .94f, h * .52f, w * .5f, h * .86f); quadraticTo(w * .06f, h * .52f, w * .25f, h * .3f); close() }, tint.copy(alpha = .78f))

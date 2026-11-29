@@ -115,7 +115,7 @@ class LocalDownloadInteractionTest {
         assertFalse(screen.contains("onDownloadAlbumSongs"))
         assertFalse(screen.contains("videos = downloadLibrary.downloadedVideos"))
         assertTrue(screen.contains("state = downloadedVideoLibraryState"))
-        assertTrue(screen.contains("items(state.rows.chunked(4)"))
+        assertTrue(screen.contains("items(state.rows.chunked(columns)"))
         assertTrue(screen.contains("onVideoClick(video.operationId)"))
         assertTrue(screen.contains("presentation.isPlayable"))
         assertTrue(navigation.contains("onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) }"))

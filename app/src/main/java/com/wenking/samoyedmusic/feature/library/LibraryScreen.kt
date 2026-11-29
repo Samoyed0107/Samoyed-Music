@@ -568,7 +568,7 @@ private fun MyIdentityHeader(
             ProfileBackgroundLayer(
                 backgroundUrl = backgroundUrl,
                 staticBackgroundUrl = staticBackgroundUrl,
-                scrimColor = Color.White.copy(alpha = 0.68f),
+                scrimColor = Color.White.copy(alpha = 0.24f),
                 modifier = Modifier.matchParentSize(),
             )
         }

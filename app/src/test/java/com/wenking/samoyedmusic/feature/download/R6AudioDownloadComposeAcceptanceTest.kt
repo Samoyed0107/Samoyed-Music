@@ -244,19 +244,19 @@ class R6AudioDownloadComposeAcceptanceTest {
             Stage1ExternalLocalLibraryState(), library, mediaPermissionGranted = true, onPlayQueueEntries = { entries, _ -> played = entries }) } }
         compose.onNodeWithText("下载").performClick()
         compose.onNodeWithText("50%").assertExists()
-        compose.onNodeWithText("暂停").performClick()
+        compose.onNodeWithContentDescription("暂停").performClick()
         compose.onNodeWithText("已暂停").assertExists()
         compose.runOnIdle { visible = false }
         compose.runOnIdle { visible = true }
         compose.onNodeWithText("下载").performClick()
         compose.onNodeWithText("已暂停").assertExists()
         compose.onNodeWithText("50%").assertExists()
-        compose.onNodeWithText("继续").performClick()
+        compose.onNodeWithContentDescription("继续").performClick()
         assertEquals(listOf(ManagedDownloadActiveAction.Pause, ManagedDownloadActiveAction.Resume), actions)
         compose.runOnIdle { active = active.map { it.copy(bytesTransferred = 6, progressFraction = 0.75) } }
         compose.onNodeWithText("75%").assertExists()
         compose.runOnIdle { active = active.map { it.copy(phase = ManagedDownloadActivePhase.FailedTransfer) } }
-        compose.onNodeWithText("重试").performClick()
+        compose.onNodeWithContentDescription("重试").performClick()
         assertEquals(ManagedDownloadActiveAction.Retry, actions.last())
         compose.runOnIdle {
             val asset = CompletedDownload(request.stableId, request, null, AudioQuality.Standard, AudioQuality.Standard, hash,

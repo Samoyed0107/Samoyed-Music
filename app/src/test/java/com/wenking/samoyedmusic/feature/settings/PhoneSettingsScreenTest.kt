@@ -222,7 +222,11 @@ class PhoneSettingsScreenTest {
         compose.onNodeWithText("主题强调色").assertDoesNotExist()
         compose.onNodeWithText("背景随专辑封面动态取色").assertDoesNotExist()
 
-        compose.onNodeWithText("暂未开放").assertIsDisplayed()
+        compose.onNodeWithText("暂未开放").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(true, state.showProfileBackground) }
+        compose.onNodeWithText("显示个人背景图").performClick()
+        compose.runOnIdle { assertEquals(false, state.showProfileBackground) }
+        compose.onNodeWithText("显示个人背景图").performClick()
         compose.runOnIdle { assertEquals(true, state.showProfileBackground) }
     }
 

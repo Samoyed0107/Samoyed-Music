@@ -28,6 +28,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.wenking.samoyedmusic.core.design.GlassLevel
 import com.wenking.samoyedmusic.core.design.KcpGlassSurface
@@ -40,12 +41,13 @@ import coil3.compose.AsyncImage
 fun LibraryBrowseCount(
     label: String,
     modifier: Modifier = Modifier,
+    horizontalPadding: Dp = KcpSpacing.sm,
 ) {
     Text(
         text = label,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = KcpSpacing.sm, vertical = KcpSpacing.xs),
+            .padding(horizontal = horizontalPadding, vertical = KcpSpacing.xs),
         style = MaterialTheme.typography.titleMedium,
         color = KcpTheme.colors.textPrimary,
         fontWeight = FontWeight.SemiBold,

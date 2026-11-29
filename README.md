@@ -37,7 +37,7 @@ Samoyed Music 使用以浅蓝、白色为主的视觉风格，在 Jetpack Compos
 
 界面主要采用柔和的立体卡片、浅色渐变、边缘高光和轻阴影。弹出菜单与操作浮层使用乳白色材质和圆角设计，使不同页面的视觉效果保持统一。
 
-针对不同设备形态，项目分别适配 Phone 与 Pad 的页面布局、播放器和交互方式。悬浮 Mini Player 在页面切换时持续提供播放控制。
+悬浮 Mini Player 在页面切换时持续提供播放控制。
 
 主要设计元素：
 
@@ -45,6 +45,17 @@ Samoyed Music 使用以浅蓝、白色为主的视觉风格，在 Jetpack Compos
 - **Milky Popover**：乳白色弹出菜单、选择器及操作浮层。
 - **Adaptive Layout**：适配手机和平板的内容布局。
 - **Floating Mini Player**：跨页面持续显示的迷你播放器。
+
+### Adaptive Layout · 响应式布局
+
+Samoyed Music 针对 Android 手机（Phone）与平板电脑（Pad）分别进行了响应式布局设计，而非简单地将同一套界面等比例缩放。
+
+| 设备形态 | 界面适配 |
+| --- | --- |
+| **Phone · 手机端** | 紧凑型页面布局、单列内容组织、适配手机触控操作的播放器，以及针对较大系统字体的布局优化。 |
+| **Pad · 平板端** | 充分利用大屏空间的多列内容布局、宽屏双栏播放器，以及针对横屏和竖屏的页面适配。 |
+
+两端共享核心业务逻辑、播放会话与设计组件，并根据可用窗口尺寸调整内容布局、组件间距和交互区域。两端均支持 Native 与 Apple Music 风格的播放器外观，以及标准播放页面和沉浸式歌词模式。
 
 ## Tech Stack · 技术栈
 
@@ -180,13 +191,14 @@ Samoyed Music 由 [Samoyed0107](https://github.com/Samoyed0107) 开发和维护�
 
 ### AI-assisted Development · AI 辅助开发
 
-Samoyed Music 的开发过程中使用了 **ChatGPT/Codex** 与 **Google Gemini** 辅助架构设计、UI/UX 实现、双后端适配、代码开发和调试审查。
+Samoyed Music 在开发过程中采用多模型协作的 AI 辅助开发工作流，结合 OpenAI ChatGPT / Codex 与 Google Gemini，辅助完成架构设计、界面实现、功能开发、测试验证及代码审查。
 
-| 协作方向 | 主要使用的模型 |
+| 协作工具 | 主要参与方向 |
 | --- | --- |
-| UI/UX 设计与界面实现 | Gemini 4 Argon、Hydrogen、Neon |
-| 应用架构设计与技术审查 | GPT-6 Astra |
-| 双后端协议适配、播放与业务逻辑实现 | GPT-5.6 / 6 / 6.1 / 6.2 Sol |
+| **OpenAI ChatGPT / Codex** | 应用架构设计、双后端协议适配、核心功能开发、问题诊断、测试验证与独立代码审查 |
+| **Google Gemini** | UI/UX 设计、界面实现与响应式布局优化 |
+
+项目由开发者负责产品设计决策、技术方案选择、代码验收及版本发布。
 
 感谢这些工具与模型在不同开发阶段提供的支持。
 

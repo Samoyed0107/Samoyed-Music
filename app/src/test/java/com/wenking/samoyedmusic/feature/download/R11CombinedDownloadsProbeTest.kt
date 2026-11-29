@@ -146,14 +146,14 @@ class R11CombinedDownloadsProbeTest {
         render()
         compose.onNodeWithText("下载").performClick()
         compose.onAllNodesWithText("50%").assertCountEquals(3)
-        compose.onNodeWithText("暂停").performClick()
+        compose.onNodeWithContentDescription("暂停").performClick()
         compose.waitUntil(10_000) { audio.getAttempt(search.managedDownloadId)?.phase == ManagedDownloadAttemptPhase.Paused }
         assertEquals(album, audio.getAttempt(album.managedDownloadId))
         assertEquals(mv, video.getAttempt(mv.managedVideoDownloadId))
-        compose.onAllNodesWithText("继续").onFirst().performClick()
+        compose.onAllNodesWithContentDescription("继续").onFirst().performClick()
         compose.waitUntil(10_000) { executor.started.count { it == search.requestIdentity } == 2 }
         // Retry through the real Compose button; only this exact failed request executes.
-        compose.onNodeWithText("重试").performClick()
+        compose.onNodeWithContentDescription("重试").performClick()
         compose.waitUntil(10_000) { failed.requestIdentity in executor.started }
         assertEquals(setOf(search.requestIdentity, failed.requestIdentity), executor.started.toSet())
         openVideos()
@@ -258,7 +258,7 @@ class R11CombinedDownloadsProbeTest {
         assertEquals("content://media/external_primary/audio/media/102", (nativeEntry.sourceContext as PlaybackSourceContext.LocalMediaLocation).location)
         assertTrue(runBlocking { vm.prepareLocalPlayback(played, playedIndex) } is ManagedLocalPlaybackPreparation.Ready)
         openVideos()
-        compose.onNode(hasText(v.operationId.value, substring = true) and hasClickAction()).performClick()
+        compose.onNodeWithTag("downloaded_video_card:${v.operationId.value}").performClick()
         assertEquals(listOf(v.operationId), videoClicks)
         val localVideo = DownloadedVideoPlaybackRuntime(video, videoInspector).resolve(v.operationId) as DownloadedVideoPlaybackResolution.Ready
         assertEquals(v.asset.contentUri, localVideo.source.contentUri)

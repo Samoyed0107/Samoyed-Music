@@ -34,7 +34,7 @@ enum class SettingsControl(val title: String, val interaction: SettingsControlIn
     ClearCache("清除缓存", SettingsControlInteraction.Passive),
     DefaultMusicService("默认音乐服务", SettingsControlInteraction.Choice),
     ThemeStyle("主题风格", SettingsControlInteraction.Passive),
-    ShowProfileBackground("显示个人背景图", SettingsControlInteraction.Passive),
+    ShowProfileBackground("显示个人背景图", SettingsControlInteraction.Toggle),
     PlayerAppearance("播放器外观", SettingsControlInteraction.Choice),
     Language("语言", SettingsControlInteraction.Passive),
     AppNotificationStyle("使用 App 通知栏样式", SettingsControlInteraction.Passive),
@@ -329,7 +329,7 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
             SettingsRowUiModel(SettingsControl.ThemeStyle, value = "浅色", supportingText = "当前运行时仅支持浅色主题"),
             SettingsRowUiModel(
                 SettingsControl.ShowProfileBackground,
-                value = "暂未开放",
+                toggleValue = state.showProfileBackground,
             ),
             SettingsRowUiModel(
                 SettingsControl.PlayerAppearance,
