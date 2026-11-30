@@ -1,11 +1,11 @@
 # 第三方许可与致谢 / Third-party notices
 
-本清单记录 **Samoyed Music v1.0.0 Beta** 当前源码直接使用、移植或打包的数据/组件。它不替代完整的 Gradle 解析依赖报告；首次正式 APK 分发前仍应确认直接与传递依赖的许可证义务。
+本清单记录 **Samoyed Music v1.0.0 Beta** 当前源码直接使用、移植或打包的数据/组件；完整的直接与传递依赖清单以 Gradle 构建配置（`app/build.gradle.kts`）解析结果为准。
 
 | 组件 / 数据 | 来源及说明 | 许可与注意事项 |
 | --- | --- | --- |
-| [SuperLyricApi](https://github.com/HChenX/SuperLyricApi) 4.0 | 作为 Gradle 依赖接入歌词与 OEM 能力 | **LGPL-2.1**；正式 APK 发行前须核对实际库源码、修改、再链接/替换路径和相应版权声明。仓库内保留原始许可文本。 |
-| [HyperNotification](https://github.com/xzakota/HyperNotification) `focus-api:1.4` | 通知与焦点相关适配 | **Apache-2.0**；最终构件和上游来源映射待二进制检查 |
+| [SuperLyricApi](https://github.com/HChenX/SuperLyricApi/tree/eb8d91dbf7dcda6225338dbe9064149315e32e6a) 4.0 | 作为 Gradle 依赖接入歌词与 OEM 能力；JitPack AAR | 上游根许可证为 **LGPL-2.1**，该版本 API 源码版权头声明 **LGPL-3.0-or-later**（Copyright © 2025–2026 HChenX）；仓库随附原始根许可证（`superlyricapi_LGPL_root_license.txt`）及 `LGPL-3.0.txt`、`GPL-3.0.txt`，详见下方说明。 |
+| [HyperNotification](https://github.com/xzakota/HyperNotification) `focus-api:1.4` | 通知与焦点相关适配 | **Apache-2.0**；许可全文见 `app/src/main/assets/licenses/hypernotification_APACHE_2_0.txt` |
 | [ColorOS Live Lyrics Providers](https://github.com/Andrea-lyz/ColorOS-Live-Lyrics-Providers) | 应用内适配的四份 Kotlin 源码 | **Apache-2.0**；保留版权头与上游 NOTICE |
 | [originos-toolkit](https://github.com/cameleonnbss/originos-toolkit) | OriginOS 音乐模板相关实现参考/移植 | **MIT**；保留上游许可及原有标注 |
 | [MIT KEMAR HRTF](https://sound.media.mit.edu/resources/KEMAR.html) | 用于 HRTF 音效的数据集；引用 Gardner / Martin | 按原资料的使用与作者引用要求保留来源；参见 `app/src/main/assets/licenses/SAMOYED_DSP.txt` |
@@ -13,9 +13,17 @@
 | [Unlock Music CLI](https://pkg.go.dev/unlock-music.dev/cli@v0.2.12) v0.2.12 | 本地音乐格式兼容实现的算法参考；源 Commit 61fba401c7ba83e6a0e69a528460f08b9f0f707c | **MIT**；Copyright (c) 2020-2021 Unlock Music，原始许可全文见 app/src/main/assets/licenses/unlock_music_cli_MIT.txt |
 | [TuneWeave](https://github.com/MOPELotus/TuneWeave) | KuGou 会员/媒体/视频协议与授权分离实现移植参考；源 Commit `2197acdb87ab884345580da07752376ccc426e37` | **MIT OR Apache-2.0**；Copyright (c) 2026 MOPELotus，许可全文见 `app/src/main/assets/licenses/tuneweave_MIT_APACHE2.txt` |
 | [kugouapi](https://github.com/hglcode/kugouapi) | KuGou 设备 DFID 占位、音频/MV 接口与签名协议参考；源 Commit `30850d222b347adeaebddbd6b03a200e4fb87f33` | **MIT**；Copyright (c) 2026 kugou-api contributors，许可全文见 `app/src/main/assets/licenses/kugouapi_MIT.txt` |
-| AndroidX / Compose / Media3 / OkHttp / Gson / Coil / ZXing 及其他依赖 | Gradle 声明与解析依赖 | 各自许可证；发布时复查完整 SBOM（Software Bill of Materials，软件物料清单）及相应 NOTICE |
+| AndroidX / Compose / Media3 / OkHttp / Gson / Coil / ZXing 及其他依赖 | Gradle 声明与解析依赖 | 各自遵循其上游开源许可证与 NOTICE 声明 |
 
 相关上游许可文本保存在 `app/src/main/assets/licenses/`；部分代码内也包含原作者版权信息。
+
+## SuperLyricApi 4.0 源码与许可说明
+
+实际使用的构件为 `com.github.HChenX:SuperLyricApi:4.0`，上游 Tag 对应 Commit `eb8d91dbf7dcda6225338dbe9064149315e32e6a`。实际解析的 AAR 与 JitPack 同版本构件 SHA-256 一致：`251298c537ecc9eb1429a0f78e20c248d5944040d229e7e5283bdf9283d48493`。
+
+对应上游源码：[精确版本源码 ZIP](https://github.com/HChenX/SuperLyricApi/archive/eb8d91dbf7dcda6225338dbe9064149315e32e6a.zip)。该版本上游仓库根目录 `LICENSE` 为 **LGPL-2.1**，而 API 源文件版权头声明为 **LGPL-3.0-or-later**（Copyright © 2025–2026 HChenX）。因此本仓库在 `app/src/main/assets/licenses/` 下同时随附了上游原始根许可证（`superlyricapi_LGPL_root_license.txt`）以及完整的 `LGPL-3.0.txt` 与 `GPL-3.0.txt` 许可文本。
+
+Samoyed Music 以开源形式提供完整的 Gradle 构建配置（`app/build.gradle.kts`）。用户可将 `com.github.HChenX:SuperLyricApi:4.0` 替换为自行修改后的本地 AAR 或源码模块，并重新构建与签名 APK。
 
 ## 接口与协议研究参考
 

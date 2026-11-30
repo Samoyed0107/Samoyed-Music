@@ -193,6 +193,7 @@ internal class OkHttpKugouAuthTransport private constructor(
             val effectiveClient = when {
                 request.tag(KugouNoAutomaticReplay::class.java) != null -> noAutomaticReplayClient
                 request.tag(KugouNoRedirects::class.java) != null -> noRedirectClient
+                admission != null -> noRedirectClient
                 else -> client
             }
             val call = (testCallFactory ?: effectiveClient).newCall(request)
@@ -316,8 +317,9 @@ internal class OkHttpKugouAuthTransport private constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
         fun defaultAuthClient(): OkHttpClient = OkHttpClient.Builder()
+            .followRedirects(false)
             .followSslRedirects(false)
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS, ConnectionSpec.COMPATIBLE_TLS))
             .connectTimeout(10, TimeUnit.SECONDS)
