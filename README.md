@@ -169,16 +169,32 @@ Samoyed Music 由 [Samoyed0107](https://github.com/Samoyed0107) 开发和维护�
 
 ### Open Source
 
-感谢以下开源项目及其作者提供的技术支持与实现参考：
+感谢以下开源项目、资料及其作者为 Samoyed Music 提供的实现参考与技术支持：
+
+**音乐服务与协议研究**
 
 - [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) — 酷狗音乐 Node.js API，Standard/Lite 接口研究与协议实现参考。
-- [SuperLyricApi](https://github.com/HChenX/SuperLyricApi)
-- [HyperNotification](https://github.com/xzakota/HyperNotification)
-- [ColorOS Live Lyrics Providers](https://github.com/Andrea-lyz/ColorOS-Live-Lyrics-Providers)
-- [originos-toolkit](https://github.com/cameleonnbss/originos-toolkit)
-- Freeverb 与 MIT KEMAR HRTF 相关项目及资料
+- [KugouMusic.NET](https://github.com/Linsxyx/KugouMusic.NET) — 酷狗协议及响应数据模型参考。
+- [TuneWeave](https://github.com/MOPELotus/TuneWeave) — 音乐服务授权分离、媒体及视频协议的实现参考与移植。
+- [kugouapi](https://github.com/hglcode/kugouapi) — 酷狗设备标识、接口签名及音频与 MV 协议参考。
 
-具体来源和许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+**系统歌词与设备厂商适配**
+
+- [SuperLyricApi](https://github.com/HChenX/SuperLyricApi) — 系统歌词接口与相关厂商适配能力。
+- [HyperNotification](https://github.com/xzakota/HyperNotification) — 系统通知与焦点相关适配。
+- [ColorOS Live Lyrics Providers](https://github.com/Andrea-lyz/ColorOS-Live-Lyrics-Providers) — ColorOS 实时歌词适配实现参考与移植。
+- [originos-toolkit](https://github.com/cameleonnbss/originos-toolkit) — OriginOS 音乐模板相关实现参考与移植。
+
+**本地音乐格式兼容**
+
+- [Unlock Music CLI](https://pkg.go.dev/unlock-music.dev/cli@v0.2.12) — 本地音乐格式兼容的算法参考。
+
+**数字信号处理与音效**
+
+- [Freeverb](https://github.com/sinshu/freeverb) — Jezar 混响算法的 Kotlin 改编。
+- [MIT KEMAR HRTF](https://sound.media.mit.edu/resources/KEMAR.html) — Gardner 与 Martin 的头部相关传递函数数据，用于空间音频处理。
+
+具体来源、使用方式和许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ### Development & Design Tools
 
