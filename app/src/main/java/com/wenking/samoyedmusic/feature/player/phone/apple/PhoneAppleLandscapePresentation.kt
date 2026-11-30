@@ -17,15 +17,10 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -34,9 +29,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -46,10 +38,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
-import com.wenking.samoyedmusic.R
 import com.wenking.samoyedmusic.core.design.KcpIcon
 import com.wenking.samoyedmusic.core.design.KcpIconGraphic
 import com.wenking.samoyedmusic.core.model.ArtistRef
+import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
@@ -61,9 +53,7 @@ import com.wenking.samoyedmusic.feature.player.PlayerSurface
 import com.wenking.samoyedmusic.feature.player.apple.ApplePalette
 import com.wenking.samoyedmusic.feature.player.broadPlayerDismissGesture
 import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
-import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.playback.PlayerUiState
-import kotlin.math.roundToInt
 
 /**
  * Stage C — PHONE-I: Apple Music Style Phone Landscape Single Player.
@@ -94,7 +84,7 @@ fun PhoneAppleLandscapePresentation(
     lyricTypography: PageLyricsTypographyPreference,
     onBack: () -> Unit,
     onDismissPlayer: () -> Unit,
-    onMore: (SongOverflowAnchor) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onMore: (SongOverflowAnchor) -> Unit,
     onArtistClick: (ArtistRef) -> Unit,
     @Suppress("UNUSED_PARAMETER") commentsEnabled: Boolean,
     @Suppress("UNUSED_PARAMETER") onComments: () -> Unit,
@@ -116,7 +106,6 @@ fun PhoneAppleLandscapePresentation(
         AccountFavoriteMembership.NotFavorite
     }
     val favEnabled = canonicalSong != null && isFavoriteActionEnabled(canonicalSong)
-    var moreAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
 
     Box(
         modifier = modifier
@@ -415,7 +404,7 @@ fun PhoneAppleLandscapePresentation(
                 }
             }
 
-            // 2.2 Independent Top-Level Chrome Row (Top-left Back + Top-right More, shared center Y)
+            // 2.2 Independent Top-Level Chrome Row (Top-left Back only)
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -433,28 +422,6 @@ fun PhoneAppleLandscapePresentation(
                         graphic = KcpIconGraphic.Back,
                         tint = Color.White.copy(alpha = 0.92f),
                         modifier = Modifier.size(16.dp),
-                    )
-                }
-
-                PhoneAppleGlassCircleButton(
-                    onClick = { moreAnchor?.let(onMore) },
-                    contentDescription = "更多",
-                    size = 40.dp,
-                    modifier = Modifier.onGloballyPositioned { coordinates ->
-                        val bounds = coordinates.boundsInWindow()
-                        moreAnchor = SongOverflowAnchor(
-                            bounds.left.roundToInt(),
-                            bounds.top.roundToInt(),
-                            bounds.right.roundToInt(),
-                            bounds.bottom.roundToInt(),
-                        )
-                    },
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_native_more),
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.size(20.dp),
                     )
                 }
             }

@@ -524,16 +524,10 @@ class VisualFifthBatchUiBNativeTest {
         val rootWidth = compose.activity.window.decorView.width.toFloat()
 
         val backNode = compose.onNodeWithContentDescription("返回").assertIsDisplayed()
-        val moreNode = compose.onNodeWithContentDescription("更多").assertIsDisplayed()
+        compose.onNodeWithContentDescription("更多").assertDoesNotExist()
         val backBounds = backNode.fetchSemanticsNode().boundsInRoot
-        val moreBounds = moreNode.fetchSemanticsNode().boundsInRoot
 
         assertTrue("Back must be top-left (${backBounds.center.x} < ${rootWidth * 0.15f})", backBounds.center.x < rootWidth * 0.15f)
-        assertTrue("More must be top-right (${moreBounds.center.x} > ${rootWidth * 0.85f})", moreBounds.center.x > rootWidth * 0.85f)
-        assertTrue(
-            "Back and More must share centerY (${backBounds.center.y} vs ${moreBounds.center.y})",
-            abs(backBounds.center.y - moreBounds.center.y) <= 2f,
-        )
 
         val coverBounds = compose.onNodeWithContentDescription("${song.title} 封面")
             .assertIsDisplayed()
@@ -548,23 +542,17 @@ class VisualFifthBatchUiBNativeTest {
         val elapsedBounds = compose.onNodeWithText("0:42").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
 
         assertTrue("Back must not overlap cover", !rectsOverlap(backBounds, coverBounds))
-        assertTrue("More must not overlap title", !rectsOverlap(moreBounds, titleBounds))
-        assertTrue("More must not overlap artist", !rectsOverlap(moreBounds, artistBounds))
-        assertTrue("More must not overlap progress slider", !rectsOverlap(moreBounds, sliderBounds))
 
         assertTrue(
             "Landscape progress must remain inline (|${elapsedBounds.center.y} - ${sliderBounds.center.y}| <= 12)",
             abs(elapsedBounds.center.y - sliderBounds.center.y) <= 12f,
         )
 
-        moreNode.performClick()
         backNode.performClick()
         settleFrames()
 
         assertEquals(1, backClicks)
-        val anchor = moreAnchor
-        assertNotNull("More click must produce non-null SongOverflowAnchor", anchor)
-        assertTrue("SongOverflowAnchor must have non-zero bounds", anchor!!.right > anchor.left && anchor.bottom > anchor.top)
+        assertTrue("Landscape must not invoke More callback", moreAnchor == null)
     }
 
     private fun verifyPadStandard(

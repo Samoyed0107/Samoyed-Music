@@ -2042,6 +2042,7 @@ fun SamoyedMusicApp(
                 onClearQueue = playerController::clearQueue,
                 onPlaybackModeSelected = playerController::setPlaybackMode,
                 appearance = if (applePlayerChrome) PlayerAppearance.AppleMusic else PlayerAppearance.Native,
+                phoneLandscapePlayerContext = fullPlayerRoute || immersivePlayerRoute,
             )
 
             activePlayerMoreRequest?.let { pendingRequest ->

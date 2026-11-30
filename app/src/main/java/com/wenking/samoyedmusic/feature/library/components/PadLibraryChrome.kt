@@ -116,13 +116,24 @@ internal fun <T> PadLibrarySegmentedControl(
     raisedMaterial: Boolean = true,
     darkSurface: Boolean = false,
     equalWidth: Boolean = false,
+    compactDensity: Boolean = false,
 ) {
     val configuration = LocalConfiguration.current
     val isPhone = configuration.screenWidthDp.dp < 600.dp
+    val useCompact = isPhone || compactDensity
     val compactPhone = isPhone && (configuration.screenWidthDp < 380 || configuration.fontScale > 1.2f)
-    val controlHeight = if (isPhone) 36.dp else 44.dp
-    val itemHeight = if (isPhone) 30.dp else 36.dp
+    val controlHeight = when {
+        compactDensity -> 32.dp
+        isPhone -> 36.dp
+        else -> 44.dp
+    }
+    val itemHeight = when {
+        compactDensity -> 26.dp
+        isPhone -> 30.dp
+        else -> 36.dp
+    }
     val horizontalPadding = when {
+        compactDensity -> if (equalWidth) 4.dp else 10.dp
         equalWidth -> if (isPhone) 4.dp else 12.dp
         !isPhone -> 24.dp
         items.size >= 3 && configuration.fontScale >= 1.4f -> 7.dp
@@ -132,6 +143,8 @@ internal fun <T> PadLibrarySegmentedControl(
         else -> 16.dp
     }
     val itemFontSize = when {
+        compactDensity && configuration.fontScale >= 1.3f -> 11.5.sp
+        compactDensity -> 12.5.sp
         !isPhone -> 15.sp
         items.size >= 3 && configuration.fontScale >= 1.4f -> 12.sp
         items.size >= 3 && compactPhone -> 13.sp
@@ -144,22 +157,22 @@ internal fun <T> PadLibrarySegmentedControl(
     }
     val activeInteractionSource = interactionSources[selected]
     val containerModifier = modifier
-        .then(if (isPhone) Modifier.heightIn(min = controlHeight) else Modifier.height(controlHeight))
+        .then(if (useCompact) Modifier.heightIn(min = controlHeight) else Modifier.height(controlHeight))
         .then(
             when {
                 darkSurface -> Modifier
                     .clip(capsuleShape)
                     .background(Color.White.copy(alpha = 0.10f))
                     .border(1.dp, Color.White.copy(alpha = 0.16f), capsuleShape)
-                    .padding(if (isPhone) 3.dp else 4.dp)
+                    .padding(if (useCompact) 3.dp else 4.dp)
                 raisedMaterial -> Modifier
                     .softRecessedChannel(shape = capsuleShape)
-                    .padding(if (isPhone) 3.dp else 4.dp)
+                    .padding(if (useCompact) 3.dp else 4.dp)
                 else -> Modifier
                     .clip(capsuleShape)
-                    .background(Color(0xFFF8FCFF).copy(alpha = if (isPhone) 0.80f else 0.85f))
-                    .border(1.dp, Color(0xFFEAF8FF).copy(alpha = if (isPhone) 0.95f else 1f), capsuleShape)
-                    .padding(if (isPhone) 3.dp else 4.dp)
+                    .background(Color(0xFFF8FCFF).copy(alpha = if (useCompact) 0.80f else 0.85f))
+                    .border(1.dp, Color(0xFFEAF8FF).copy(alpha = if (useCompact) 0.95f else 1f), capsuleShape)
+                    .padding(if (useCompact) 3.dp else 4.dp)
             },
         )
     MeasuredSelection(
@@ -199,7 +212,7 @@ internal fun <T> PadLibrarySegmentedControl(
                     Modifier
                         .then(if (equalWidth) Modifier.weight(1f) else Modifier)
                         .selectionTarget(item)
-                        .then(if (isPhone) Modifier.heightIn(min = itemHeight) else Modifier.height(itemHeight))
+                        .then(if (useCompact) Modifier.heightIn(min = itemHeight) else Modifier.height(itemHeight))
                         .clip(RoundedCornerShape(100.dp))
                         .selectable(
                             selected = active,
@@ -207,15 +220,15 @@ internal fun <T> PadLibrarySegmentedControl(
                             indication = null,
                             role = Role.Tab,
                         ) { onSelected(item) }
-                        .padding(horizontal = horizontalPadding, vertical = if (isPhone) 3.dp else 4.dp),
+                        .padding(horizontal = horizontalPadding, vertical = if (compactDensity) 2.dp else if (isPhone) 3.dp else 4.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         label(item),
                         fontSize = itemFontSize,
-                        fontWeight = if (equalWidth) FontWeight.SemiBold else if (isPhone && active) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = if (equalWidth) 2 else if (isPhone) 1 else Int.MAX_VALUE,
-                        softWrap = equalWidth || !isPhone,
+                        fontWeight = if (equalWidth) FontWeight.SemiBold else if (useCompact && active) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = if (compactDensity) 1 else if (equalWidth) 2 else if (isPhone) 1 else Int.MAX_VALUE,
+                        softWrap = if (compactDensity) false else equalWidth || !isPhone,
                         textAlign = if (equalWidth) TextAlign.Center else null,
                         color = if (darkSurface) {
                             if (active) Color.White else Color.White.copy(alpha = 0.65f)

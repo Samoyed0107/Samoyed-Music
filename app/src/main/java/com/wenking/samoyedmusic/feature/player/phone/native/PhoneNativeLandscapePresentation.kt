@@ -26,10 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -38,8 +35,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -55,6 +50,7 @@ import com.wenking.samoyedmusic.core.design.KcpTheme
 import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
 import com.wenking.samoyedmusic.core.design.SoftRaisedBox
 import com.wenking.samoyedmusic.core.model.ArtistRef
+import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.core.model.Song
 import com.wenking.samoyedmusic.feature.account.write.AccountFavoriteMembership
 import com.wenking.samoyedmusic.feature.metadata.metadataArtistLabel
@@ -70,9 +66,7 @@ import com.wenking.samoyedmusic.feature.player.presentationMessage
 import com.wenking.samoyedmusic.feature.player.rememberKaraokeFramePosition
 import com.wenking.samoyedmusic.feature.player.withPageLyricsTypography
 import com.wenking.samoyedmusic.feature.settings.PageLyricsTypographyPreference
-import com.wenking.samoyedmusic.feature.songaction.SongOverflowAnchor
 import com.wenking.samoyedmusic.playback.PlayerUiState
-import kotlin.math.roundToInt
 
 /**
  * Stage C — PHONE-E: Single Authoritative Native Player Landscape Screen.
@@ -102,7 +96,7 @@ fun PhoneNativeLandscapePresentation(
     lyricTypography: PageLyricsTypographyPreference,
     onBack: () -> Unit,
     onDismissPlayer: () -> Unit,
-    onMore: (SongOverflowAnchor) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onMore: (SongOverflowAnchor) -> Unit,
     onArtistClick: (ArtistRef) -> Unit,
     commentsEnabled: Boolean,
     onComments: () -> Unit,
@@ -118,7 +112,6 @@ fun PhoneNativeLandscapePresentation(
 ) {
     val song = playerState.currentPresentation
     val canonicalSong = playerState.currentSong
-    var moreAnchor by remember { mutableStateOf<SongOverflowAnchor?>(null) }
 
     PhoneNativeBackground(
         modifier = modifier
@@ -259,7 +252,7 @@ fun PhoneNativeLandscapePresentation(
                 }
             }
 
-            // Independent Top-Level Chrome Row: Back at Top-Left, More at Top-Right, same center Y
+            // Independent Top-Level Chrome Row: Back at Top-Left only
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -300,27 +293,6 @@ fun PhoneNativeLandscapePresentation(
                             )
                         }
                     }
-                }
-
-                PhoneLandscapeTopButton(
-                    onClick = { moreAnchor?.let(onMore) },
-                    contentDescription = "更多",
-                    modifier = Modifier.onGloballyPositioned { coordinates ->
-                        val bounds = coordinates.boundsInWindow()
-                        moreAnchor = SongOverflowAnchor(
-                            bounds.left.roundToInt(),
-                            bounds.top.roundToInt(),
-                            bounds.right.roundToInt(),
-                            bounds.bottom.roundToInt(),
-                        )
-                    },
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_native_more),
-                        contentDescription = null,
-                        tint = PhoneNativeTokens.IconForeground,
-                        modifier = Modifier.size(20.dp),
-                    )
                 }
             }
         }

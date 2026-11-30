@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.player.queue
 
+import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -66,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -184,6 +186,31 @@ private val AppleQueueTokens = QueueTokens(
     shadowColor = Color(0x66000000),
 )
 
+internal fun isPhoneLandscapeImmersiveQueue(
+    phoneLandscapePlayerContext: Boolean,
+    smallestScreenWidthDp: Int,
+    orientation: Int,
+    windowWidth: Dp,
+    windowHeight: Dp,
+    bottomSheet: Boolean,
+): Boolean {
+    if (!phoneLandscapePlayerContext || bottomSheet) return false
+    if (smallestScreenWidthDp >= 600) return false
+    return orientation == Configuration.ORIENTATION_LANDSCAPE ||
+        (windowWidth > windowHeight && windowWidth >= 480.dp)
+}
+
+internal fun phoneLandscapeQueueDrawerWidth(
+    windowWidth: Dp,
+    fontScale: Float,
+): Dp {
+    val fraction = if (fontScale > 1.2f) 0.48f else 0.45f
+    val maxAllowed = (windowWidth * 0.56f).coerceAtLeast(280.dp)
+    val upperBound = minOf(if (fontScale > 1.2f) 416.dp else 396.dp, maxAllowed)
+    val lowerBound = minOf(320.dp, upperBound)
+    return (windowWidth * fraction).coerceIn(lowerBound, upperBound)
+}
+
 @Composable
 fun PlaybackQueueOverlay(
     isOpen: Boolean,
@@ -195,6 +222,7 @@ fun PlaybackQueueOverlay(
     onPlaybackModeSelected: (PlaybackMode) -> Unit,
     modifier: Modifier = Modifier,
     appearance: PlayerAppearance = PlayerAppearance.Native,
+    phoneLandscapePlayerContext: Boolean = false,
 ) {
     val tokens = remember(appearance) {
         when (appearance) {
@@ -210,12 +238,25 @@ fun PlaybackQueueOverlay(
         modifier = modifier,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val configuration = LocalConfiguration.current
             val interactionSource = remember { MutableInteractionSource() }
             val isWidePad = maxWidth >= KcpDimensions.expandedWindowWidth
             val isMediumPad = maxWidth >= KcpDimensions.mediumWindowWidth
             val bottomSheet = playerPaneFromBottom(maxWidth, maxHeight)
+            val phoneLandscapeCompact = isPhoneLandscapeImmersiveQueue(
+                phoneLandscapePlayerContext = phoneLandscapePlayerContext,
+                smallestScreenWidthDp = configuration.smallestScreenWidthDp,
+                orientation = configuration.orientation,
+                windowWidth = maxWidth,
+                windowHeight = maxHeight,
+                bottomSheet = bottomSheet,
+            )
 
             val drawerWidth = when {
+                phoneLandscapeCompact -> phoneLandscapeQueueDrawerWidth(
+                    windowWidth = maxWidth,
+                    fontScale = configuration.fontScale,
+                )
                 isWidePad -> (maxWidth * 0.41f).coerceIn(440.dp, 560.dp)
                 isMediumPad -> (maxWidth * 0.52f).coerceIn(380.dp, 480.dp)
                 else -> maxWidth * 0.90f
@@ -239,7 +280,7 @@ fun PlaybackQueueOverlay(
                     },
             )
 
-            // Compact portrait opens from the bottom. Wide windows retain the side pane.
+            // Compact portrait opens from the bottom. Wide windows and phone landscape retain the side pane.
             // Both render exactly one existing queue content owner.
             AnimatedVisibility(
                 visible = isOpen,
@@ -265,10 +306,26 @@ fun PlaybackQueueOverlay(
                     Modifier.align(Alignment.CenterEnd).width(drawerWidth)
                         .fillMaxHeight().safeDrawingPadding()
                         .padding(
-                            top = if (isWidePad) 24.dp else 16.dp,
-                            bottom = if (isWidePad) 24.dp else 16.dp,
-                            end = if (isWidePad) 24.dp else 16.dp,
-                            start = if (isWidePad) 0.dp else 12.dp,
+                            top = when {
+                                phoneLandscapeCompact -> 10.dp
+                                isWidePad -> 24.dp
+                                else -> 16.dp
+                            },
+                            bottom = when {
+                                phoneLandscapeCompact -> 10.dp
+                                isWidePad -> 24.dp
+                                else -> 16.dp
+                            },
+                            end = when {
+                                phoneLandscapeCompact -> 12.dp
+                                isWidePad -> 24.dp
+                                else -> 16.dp
+                            },
+                            start = when {
+                                phoneLandscapeCompact -> 8.dp
+                                isWidePad -> 0.dp
+                                else -> 12.dp
+                            },
                         )
                 },
             ) {
@@ -276,13 +333,14 @@ fun PlaybackQueueOverlay(
                     state = state,
                     tokens = tokens,
                     bottomSheet = bottomSheet,
+                    phoneLandscapeCompact = phoneLandscapeCompact,
                     darkSurface = appearance == PlayerAppearance.AppleMusic,
                     onDismiss = onDismiss,
                     onPlayIndex = onPlayIndex,
                     onRemoveIndex = onRemoveIndex,
                     onClearQueue = onClearQueue,
                     onPlaybackModeSelected = onPlaybackModeSelected,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().testTag("playback_queue_drawer_surface"),
                 )
             }
         }
@@ -294,6 +352,7 @@ private fun PlaybackQueueDrawer(
     state: PlayerUiState,
     tokens: QueueTokens,
     bottomSheet: Boolean,
+    phoneLandscapeCompact: Boolean,
     darkSurface: Boolean,
     onDismiss: () -> Unit,
     onPlayIndex: (Int) -> Unit,
@@ -302,7 +361,7 @@ private fun PlaybackQueueDrawer(
     onPlaybackModeSelected: (PlaybackMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val drawerShape = RoundedCornerShape(28.dp)
+    val drawerShape = RoundedCornerShape(if (phoneLandscapeCompact) 22.dp else 28.dp)
     var showClearConfirmDialog by remember { mutableStateOf(false) }
 
     Surface(
@@ -333,6 +392,7 @@ private fun PlaybackQueueDrawer(
             QueueHeader(
                 songCount = state.queueEntries.size,
                 tokens = tokens,
+                phoneLandscapeCompact = phoneLandscapeCompact,
                 onDismiss = onDismiss,
                 canClear = state.queueEntries.isNotEmpty(),
                 onRequestClear = { showClearConfirmDialog = true },
@@ -340,6 +400,7 @@ private fun PlaybackQueueDrawer(
             QueueModeTabs(
                 playbackMode = state.playbackMode,
                 darkSurface = darkSurface,
+                phoneLandscapeCompact = phoneLandscapeCompact,
                 onPlaybackModeSelected = onPlaybackModeSelected,
             )
 
@@ -354,10 +415,10 @@ private fun PlaybackQueueDrawer(
                         .weight(1f)
                         .fillMaxWidth(),
                     contentPadding = PaddingValues(
-                        horizontal = 20.dp,
-                        vertical = 8.dp,
+                        horizontal = if (phoneLandscapeCompact) 12.dp else 20.dp,
+                        vertical = if (phoneLandscapeCompact) 6.dp else 8.dp,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (phoneLandscapeCompact) 6.dp else 8.dp),
                 ) {
                     itemsIndexed(state.queueEntries, key = { _, entry -> entry.occurrenceId.value }) { index, entry ->
                         QueueRow(
@@ -366,6 +427,7 @@ private fun PlaybackQueueDrawer(
                             isCurrent = index == state.currentQueueIndex,
                             isPlaying = state.isPlaying,
                             tokens = tokens,
+                            phoneLandscapeCompact = phoneLandscapeCompact,
                             onPlay = { onPlayIndex(index) },
                             onRemove = { onRemoveIndex(index) },
                         )
@@ -391,6 +453,7 @@ private fun PlaybackQueueDrawer(
 private fun QueueHeader(
     songCount: Int,
     tokens: QueueTokens,
+    phoneLandscapeCompact: Boolean,
     onDismiss: () -> Unit,
     canClear: Boolean,
     onRequestClear: () -> Unit,
@@ -401,63 +464,115 @@ private fun QueueHeader(
         modifier = Modifier
             .fillMaxWidth()
             .padding(
-                start = if (compact) 18.dp else 24.dp,
-                end = if (compact) 16.dp else 20.dp,
-                top = if (compact) 14.dp else 24.dp,
-                bottom = if (compact) 8.dp else 12.dp,
+                start = when {
+                    phoneLandscapeCompact -> 14.dp
+                    compact -> 18.dp
+                    else -> 24.dp
+                },
+                end = when {
+                    phoneLandscapeCompact -> 12.dp
+                    compact -> 16.dp
+                    else -> 20.dp
+                },
+                top = when {
+                    phoneLandscapeCompact -> 10.dp
+                    compact -> 14.dp
+                    else -> 24.dp
+                },
+                bottom = when {
+                    phoneLandscapeCompact -> 6.dp
+                    compact -> 8.dp
+                    else -> 12.dp
+                },
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "播放队列",
-                fontSize = if (compact) 20.sp else 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = tokens.titleColor,
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "$songCount 首",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                color = tokens.subtitleColor,
-            )
+        if (phoneLandscapeCompact) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "播放队列",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "$songCount 首",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = tokens.subtitleColor,
+                    maxLines = 1,
+                )
+            }
+        } else {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "播放队列",
+                    fontSize = if (compact) 20.sp else 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.titleColor,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "$songCount 首",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = tokens.subtitleColor,
+                )
+            }
         }
         val clearTint = if (canClear) tokens.clearQueueColor else tokens.clearQueueColor.copy(alpha = 0.38f)
+        val showClearLabel = when {
+            phoneLandscapeCompact -> configuration.fontScale <= 1.2f
+            else -> !compact || configuration.fontScale <= 1.25f
+        }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
-                .heightIn(min = 38.dp)
+                .heightIn(min = if (phoneLandscapeCompact) 32.dp else 38.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .clickable(
                     enabled = canClear,
                     role = Role.Button,
                     onClick = onRequestClear,
                 )
-                .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = 6.dp)
+                .padding(
+                    horizontal = when {
+                        phoneLandscapeCompact -> 8.dp
+                        compact -> 10.dp
+                        else -> 12.dp
+                    },
+                    vertical = if (phoneLandscapeCompact) 4.dp else 6.dp,
+                )
                 .semantics {
                     contentDescription = "清空播放队列"
                 },
         ) {
             DeleteGraphic(
                 tint = clearTint,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(if (phoneLandscapeCompact) 15.dp else 16.dp),
             )
-            if (!compact || configuration.fontScale <= 1.25f) {
+            if (showClearLabel) {
                 Text(
                     text = "清空队列",
-                    fontSize = 13.sp,
+                    fontSize = if (phoneLandscapeCompact) 12.sp else 13.sp,
                     fontWeight = FontWeight.Medium,
                     color = clearTint,
+                    maxLines = 1,
                 )
             }
         }
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(if (phoneLandscapeCompact) 4.dp else 6.dp))
         Surface(
             shape = CircleShape,
             color = tokens.closeButtonBackground,
-            modifier = Modifier.size(36.dp),
+            modifier = Modifier.size(if (phoneLandscapeCompact) 32.dp else 36.dp),
             onClick = onDismiss,
         ) {
             Box(
@@ -471,7 +586,7 @@ private fun QueueHeader(
             ) {
                 CloseGraphic(
                     tint = tokens.closeButtonTint,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(if (phoneLandscapeCompact) 14.dp else 16.dp),
                 )
             }
         }
@@ -485,18 +600,30 @@ private fun QueueRow(
     isCurrent: Boolean,
     isPlaying: Boolean,
     tokens: QueueTokens,
+    phoneLandscapeCompact: Boolean,
     onPlay: () -> Unit,
     onRemove: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val configuration = LocalConfiguration.current
     val compact = configuration.screenWidthDp < 600
-    val rowShape = RoundedCornerShape(if (isCurrent) 20.dp else 16.dp)
+    val rowShape = RoundedCornerShape(
+        when {
+            phoneLandscapeCompact -> if (isCurrent) 14.dp else 12.dp
+            else -> if (isCurrent) 20.dp else 16.dp
+        },
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (isCurrent) (if (compact) 64.dp else 72.dp) else (if (compact) 56.dp else 62.dp))
+            .heightIn(
+                min = when {
+                    phoneLandscapeCompact -> if (isCurrent) 52.dp else 46.dp
+                    isCurrent -> if (compact) 64.dp else 72.dp
+                    else -> if (compact) 56.dp else 62.dp
+                },
+            )
             .clip(rowShape)
             .background(
                 if (isCurrent) tokens.activeRowBackground else tokens.inactiveRowBackground,
@@ -511,54 +638,77 @@ private fun QueueRow(
                 onClick = onPlay,
             )
             .padding(
-                horizontal = if (compact) 10.dp else 16.dp,
-                vertical = if (compact) 6.dp else 8.dp,
+                horizontal = when {
+                    phoneLandscapeCompact -> 8.dp
+                    compact -> 10.dp
+                    else -> 16.dp
+                },
+                vertical = when {
+                    phoneLandscapeCompact -> 5.dp
+                    compact -> 6.dp
+                    else -> 8.dp
+                },
             ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(
+            when {
+                phoneLandscapeCompact -> 8.dp
+                compact -> 7.dp
+                else -> 14.dp
+            },
+        ),
     ) {
         // Leading indicator: Waveform for active, Index for others
         Box(
-            modifier = Modifier.width(if (compact) 18.dp else 28.dp),
+            modifier = Modifier.width(if (phoneLandscapeCompact || compact) 18.dp else 28.dp),
             contentAlignment = Alignment.Center,
         ) {
             if (isCurrent) {
                 PlayingIndicator(
                     isPlaying = isPlaying,
                     tint = tokens.activeRowWaveformColor,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(if (phoneLandscapeCompact) 18.dp else 24.dp),
                 )
             } else {
                 Text(
                     text = (queueIndex + 1).toString(),
-                    fontSize = 14.sp,
+                    fontSize = if (phoneLandscapeCompact) 12.sp else 14.sp,
                     fontWeight = FontWeight.Normal,
                     color = tokens.inactiveRowIndexColor,
                 )
             }
         }
 
-        // Cover artwork (48dp x 48dp, 10dp rounded corners)
+        // Cover artwork
         QueueArtwork(
             song = song,
-            modifier = Modifier.size(if (compact) 38.dp else 48.dp),
-            cornerRadius = 10.dp,
+            modifier = Modifier.size(
+                when {
+                    phoneLandscapeCompact -> 34.dp
+                    compact -> 38.dp
+                    else -> 48.dp
+                },
+            ),
+            cornerRadius = if (phoneLandscapeCompact) 8.dp else 10.dp,
         )
 
         // Song Title & Artist
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = metadataTitleLabel(song.title),
-                fontSize = if (isCurrent) 17.sp else 15.sp,
+                fontSize = when {
+                    phoneLandscapeCompact -> if (isCurrent) 14.sp else 13.5.sp
+                    else -> if (isCurrent) 17.sp else 15.sp
+                },
                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                 color = if (isCurrent) tokens.activeRowTitleColor else tokens.inactiveRowTitleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(if (phoneLandscapeCompact) 1.dp else 2.dp))
             Text(
                 text = metadataArtistLabel(song.artist),
-                fontSize = 13.sp,
+                fontSize = if (phoneLandscapeCompact) 11.5.sp else 13.sp,
                 fontWeight = FontWeight.Normal,
                 color = if (isCurrent) tokens.activeRowArtistColor else tokens.inactiveRowArtistColor,
                 maxLines = 1,
@@ -567,10 +717,14 @@ private fun QueueRow(
         }
 
         // Duration is secondary on compact windows at large font scales; keep title/artist legible.
-        if (!compact || configuration.fontScale <= 1.2f) {
+        if ((!(compact || phoneLandscapeCompact)) || configuration.fontScale <= 1.2f) {
             Text(
                 text = formatQueueDuration(song.durationMs),
-                fontSize = if (compact) 12.sp else 13.sp,
+                fontSize = when {
+                    phoneLandscapeCompact -> 11.5.sp
+                    compact -> 12.sp
+                    else -> 13.sp
+                },
                 maxLines = 1,
                 color = tokens.rowDurationColor,
             )
@@ -581,7 +735,7 @@ private fun QueueRow(
             IconButton(
                 onClick = { menuExpanded = true },
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(if (phoneLandscapeCompact) 32.dp else 36.dp)
                     .semantics {
                         contentDescription = "${song.title} 的队列操作"
                     },
@@ -589,7 +743,7 @@ private fun QueueRow(
                 KcpIcon(
                     graphic = KcpIconGraphic.More,
                     tint = tokens.rowMoreTint,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(if (phoneLandscapeCompact) 18.dp else 20.dp),
                 )
             }
             DropdownMenu(
@@ -613,6 +767,7 @@ private fun QueueRow(
 private fun QueueModeTabs(
     playbackMode: PlaybackMode,
     darkSurface: Boolean,
+    phoneLandscapeCompact: Boolean,
     onPlaybackModeSelected: (PlaybackMode) -> Unit,
 ) {
     val compact = LocalConfiguration.current.screenWidthDp < 600
@@ -622,7 +777,18 @@ private fun QueueModeTabs(
         label = { it.displayLabel },
         onSelected = onPlaybackModeSelected,
         darkSurface = darkSurface,
-        modifier = Modifier.padding(horizontal = if (compact) 16.dp else 24.dp, vertical = 4.dp),
+        equalWidth = phoneLandscapeCompact,
+        compactDensity = phoneLandscapeCompact,
+        modifier = Modifier
+            .then(if (phoneLandscapeCompact) Modifier.fillMaxWidth() else Modifier)
+            .padding(
+                horizontal = when {
+                    phoneLandscapeCompact -> 12.dp
+                    compact -> 16.dp
+                    else -> 24.dp
+                },
+                vertical = if (phoneLandscapeCompact) 2.dp else 4.dp,
+            ),
     )
 }
 

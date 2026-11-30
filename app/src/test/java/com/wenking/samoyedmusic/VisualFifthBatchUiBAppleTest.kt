@@ -552,9 +552,8 @@ class VisualFifthBatchUiBAppleTest {
         val viewportHeightPx = heightDp * density
 
         val backNode = compose.onNodeWithContentDescription("返回").assertIsDisplayed()
-        val moreNode = compose.onNodeWithContentDescription("更多").assertIsDisplayed()
+        compose.onNodeWithContentDescription("更多").assertDoesNotExist()
         val backBounds = backNode.fetchSemanticsNode().boundsInRoot
-        val moreBounds = moreNode.fetchSemanticsNode().boundsInRoot
         val coverBounds = compose.onNodeWithContentDescription(SONG_TITLE).assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
         val titleBounds = compose.onNodeWithText(SONG_TITLE).assertIsDisplayed()
@@ -568,32 +567,17 @@ class VisualFifthBatchUiBAppleTest {
         val playPauseBounds = compose.onNodeWithContentDescription("播放").assertIsDisplayed()
             .fetchSemanticsNode().boundsInRoot
 
-        // Top-left Back & Top-right More with unified center Y
+        // Top-left Back; landscape More removed
         assertTrue("Back should be in top-left quadrant", backBounds.center.x < viewportWidthPx * 0.25f)
         assertTrue("Back should be near top", backBounds.center.y < viewportHeightPx * 0.30f)
-        assertTrue("More should be in top-right quadrant", moreBounds.center.x > viewportWidthPx * 0.75f)
-        assertTrue("More should be near top", moreBounds.center.y < viewportHeightPx * 0.30f)
-        assertEquals(
-            "Back centerY (${backBounds.center.y}) must match More centerY (${moreBounds.center.y})",
-            backBounds.center.y,
-            moreBounds.center.y,
-            2.0f,
-        )
 
         // Back does not overlap cover
         assertFalse("Back must not overlap cover", rectsOverlap(backBounds, coverBounds))
 
-        // More does not overlap title, artist, lyrics, progress, or transport
-        assertFalse("More must not overlap title", rectsOverlap(moreBounds, titleBounds))
-        assertFalse("More must not overlap artist", rectsOverlap(moreBounds, artistBounds))
-        assertFalse("More must not overlap lyrics", rectsOverlap(moreBounds, activeLyricBounds))
-        assertFalse("More must not overlap progress", rectsOverlap(moreBounds, elapsedBounds))
-        assertFalse("More must not overlap play/pause", rectsOverlap(moreBounds, playPauseBounds))
 
         // All elements within viewport
         listOf(
             "back" to backBounds,
-            "more" to moreBounds,
             "cover" to coverBounds,
             "title" to titleBounds,
             "artist" to artistBounds,
@@ -604,15 +588,8 @@ class VisualFifthBatchUiBAppleTest {
             assertWithinViewport(label, rect, viewportWidthPx, viewportHeightPx)
         }
 
-        // Real SongOverflowAnchor and Back callback
-        moreNode.performClick()
-        compose.waitForIdle()
-        assertNotNull("SongOverflowAnchor must be reported", capturedAnchor)
-        assertTrue(
-            "SongOverflowAnchor must have non-zero size",
-            capturedAnchor!!.right > capturedAnchor!!.left &&
-                capturedAnchor!!.bottom > capturedAnchor!!.top,
-        )
+        // Landscape no longer exposes the More callback; Back still works.
+        assertTrue("Landscape must not invoke More callback", capturedAnchor == null)
 
         backNode.performClick()
         compose.waitForIdle()
@@ -622,7 +599,7 @@ class VisualFifthBatchUiBAppleTest {
         surface = PlayerSurface.ImmersiveLyrics
         compose.waitForIdle()
         compose.onNodeWithContentDescription("返回").assertIsDisplayed()
-        compose.onNodeWithContentDescription("更多").assertIsDisplayed()
+        compose.onNodeWithContentDescription("更多").assertDoesNotExist()
     }
 
     // -------------------------------------------------------------------------

@@ -227,12 +227,12 @@ private fun LoginOutlineButton(
             .semantics {
                 role = Role.Button
                 contentDescription = label
-            }
-            .padding(horizontal = KcpSpacing.xl),
+            },
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
+            modifier = Modifier.padding(horizontal = KcpSpacing.xl),
             style = MaterialTheme.typography.labelLarge,
             color = KcpTheme.colors.accent,
             fontWeight = FontWeight.SemiBold,

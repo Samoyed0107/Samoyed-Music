@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.feature.video
 
 import android.view.SurfaceView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -16,12 +17,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -42,7 +46,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -50,12 +56,16 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.wenking.samoyedmusic.core.common.CompactPageVisualPolicy
 import com.wenking.samoyedmusic.core.common.KcpPage
 import com.wenking.samoyedmusic.core.design.KcpContentLane
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.design.SoftMaterialLevel
+import com.wenking.samoyedmusic.core.design.softRaisedRelief
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
@@ -202,10 +212,17 @@ fun RemoteSingleVideoPlaybackScreen(
 
     val displayVideo = ready?.video ?: owner.state.video?.takeIf { it.remoteRef == request?.videoRef }
     var moreMenuExpanded by remember { mutableStateOf(false) }
-    KcpPage(modifier, KcpContentLane.Default) {
+    val isPhoneStandardVideo = isPhoneStandardVideoLayout(LocalConfiguration.current.smallestScreenWidthDp)
+    KcpPage(
+        modifier = modifier,
+        contentLane = KcpContentLane.Default,
+        compactHorizontalPadding = if (isPhoneStandardVideo) CompactPageVisualPolicy.PhoneHorizontalPadding else null,
+    ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(vertical = KcpSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(vertical = if (isPhoneStandardVideo) KcpSpacing.xs else KcpSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(if (isPhoneStandardVideo) KcpSpacing.xs else KcpSpacing.xs),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().videoRouteChromeEntrance(),
@@ -217,6 +234,8 @@ fun RemoteSingleVideoPlaybackScreen(
                     contentDescription = "返回",
                     onClick = onBack,
                     glass = false,
+                    raisedMaterial = isPhoneStandardVideo,
+                    compactRaisedFace = isPhoneStandardVideo,
                 )
                 if (displayVideo != null) {
                     Box {
@@ -225,6 +244,8 @@ fun RemoteSingleVideoPlaybackScreen(
                             contentDescription = "视频更多操作",
                             onClick = { moreMenuExpanded = true },
                             glass = false,
+                            raisedMaterial = isPhoneStandardVideo,
+                            compactRaisedFace = isPhoneStandardVideo,
                         )
                         DropdownMenu(
                             expanded = moreMenuExpanded,
@@ -251,18 +272,21 @@ fun RemoteSingleVideoPlaybackScreen(
             }
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 val preferredFrameHeight = maxWidth / REMOTE_VIDEO_ASPECT_RATIO
-                val verticalBudget = maxHeight * 0.70f
+                val verticalBudget = maxHeight * if (isPhoneStandardVideo) 0.56f else 0.70f
                 val frameHeight = minOf(preferredFrameHeight, verticalBudget)
                 Column(
                     modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(KcpSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(if (isPhoneStandardVideo) KcpSpacing.md else KcpSpacing.md),
                 ) {
                     RemoteVideoPlayerFrame(
                         owner = owner,
                         resolution = resolution,
                         displayVideo = displayVideo,
                         onFullscreen = onFullscreen,
-                        modifier = Modifier.fillMaxWidth().height(frameHeight),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(frameHeight)
+                            .testTag("remote_single_video_frame"),
                     )
                     if (displayVideo != null) {
                         val downloadAction = downloadOwner?.let {
@@ -272,33 +296,50 @@ fun RemoteSingleVideoPlaybackScreen(
                                 else -> compactDownloadAction(it.state.phase)
                             }
                         }
-                        RemoteVideoMetadataActions(
-                            video = displayVideo,
-                            isFavorite = isFavorite,
-                            onFavoriteToggle = onFavoriteToggle,
-                            favoriteLabel = favoriteLabel,
-                            favoriteEnabled = favoriteEnabled,
-                            downloadLabel = downloadAction?.label ?: "下载暂不可用",
-                            downloadEnabled = downloadAction?.enabled == true,
-                            onDownload = {
-                                when {
-                                    downloadOwner?.canRetryOptions == true ->
-                                        downloadOwner.refresh()
-                                    downloadOwner?.state?.phase == VideoDownloadProductPhase.Available ->
-                                        downloadOwner.download(onVideoDownloadScheduled)
-                                    downloadOwner?.canRetryActiveFailure == true ->
-                                        downloadOwner.retryActiveFailure()
-                                }
-                            },
-                            onShare = onShare,
-                            modifier = Modifier.fillMaxWidth().videoRouteChromeEntrance(),
-                        )
-                        if (downloadOwner?.state?.phase == VideoDownloadProductPhase.ChoosingRendition) {
-                            VideoDownloadRenditionChooser(
-                                options = downloadOwner.state.options,
-                                onSelect = { downloadOwner.selectRendition(it, onVideoDownloadScheduled) },
-                                onDismiss = downloadOwner::dismissRenditionChooser,
+                        val detailContent: @Composable () -> Unit = {
+                            RemoteVideoMetadataActions(
+                                video = displayVideo,
+                                isFavorite = isFavorite,
+                                onFavoriteToggle = onFavoriteToggle,
+                                favoriteLabel = favoriteLabel,
+                                favoriteEnabled = favoriteEnabled,
+                                downloadLabel = downloadAction?.label ?: "下载暂不可用",
+                                downloadEnabled = downloadAction?.enabled == true,
+                                onDownload = {
+                                    when {
+                                        downloadOwner?.canRetryOptions == true ->
+                                            downloadOwner.refresh()
+                                        downloadOwner?.state?.phase == VideoDownloadProductPhase.Available ->
+                                            downloadOwner.download(onVideoDownloadScheduled)
+                                        downloadOwner?.canRetryActiveFailure == true ->
+                                            downloadOwner.retryActiveFailure()
+                                    }
+                                },
+                                onShare = onShare,
+                                isPhoneLayout = isPhoneStandardVideo,
+                                modifier = Modifier.fillMaxWidth().videoRouteChromeEntrance(),
                             )
+                            if (downloadOwner?.state?.phase == VideoDownloadProductPhase.ChoosingRendition) {
+                                VideoDownloadRenditionChooser(
+                                    options = downloadOwner.state.options,
+                                    onSelect = { downloadOwner.selectRendition(it, onVideoDownloadScheduled) },
+                                    onDismiss = downloadOwner::dismissRenditionChooser,
+                                )
+                            }
+                        }
+                        if (isPhoneStandardVideo) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(bottom = KcpSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(KcpSpacing.sm),
+                            ) {
+                                detailContent()
+                            }
+                        } else {
+                            detailContent()
                         }
                     }
                 }
@@ -462,6 +503,9 @@ private fun RemoteVideoLoadingOverlay(label: String) {
     }
 }
 
+internal fun isPhoneStandardVideoLayout(smallestScreenWidthDp: Int): Boolean =
+    smallestScreenWidthDp < 600
+
 @Composable
 internal fun RemoteVideoMetadataActions(
     video: Video,
@@ -474,8 +518,141 @@ internal fun RemoteVideoMetadataActions(
     onDownload: () -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier,
+    isPhoneLayout: Boolean = false,
 ) {
     BoxWithConstraints(modifier) {
+        val configuration = LocalConfiguration.current
+        val resolvedFavoriteLabel = favoriteLabel ?: if (isFavorite) "已收藏" else "收藏"
+        if (isPhoneLayout) {
+            val useEqualRow = configuration.fontScale <= 1.2f &&
+                maxWidth >= 300.dp &&
+                resolvedFavoriteLabel.length <= 4 &&
+                downloadLabel.length <= 4
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFD6E5F5))
+                            .border(1.dp, Color(0xFFE7F0FA), RoundedCornerShape(14.dp))
+                            .semantics { contentDescription = "视频封面不可用：${video.title}" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "MV",
+                            color = Color(0xFF4F6B8E),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = video.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = KcpTheme.colors.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "MV",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = KcpTheme.colors.accent,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(KcpTheme.colors.accentSoft)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                        remoteVideoArtistLabel(video)?.let { artist ->
+                            Text(
+                                text = artist,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = KcpTheme.colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (useEqualRow) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PhoneVideoCapsuleAction(
+                            label = resolvedFavoriteLabel,
+                            contentDescription = favoriteLabel ?: if (isFavorite) "已收藏视频" else "收藏视频",
+                            graphic = LibraryIconGraphic.EmptyCollection,
+                            emphasized = isFavorite,
+                            enabled = favoriteEnabled,
+                            onClick = onFavoriteToggle,
+                            fillWidth = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PhoneVideoCapsuleAction(
+                            label = downloadLabel,
+                            contentDescription = "下载视频",
+                            graphic = LibraryIconGraphic.Download,
+                            enabled = downloadEnabled,
+                            onClick = onDownload,
+                            fillWidth = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PhoneVideoCapsuleAction(
+                            label = "分享",
+                            contentDescription = "分享视频",
+                            graphic = LibraryIconGraphic.Share,
+                            onClick = onShare,
+                            fillWidth = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PhoneVideoCapsuleAction(
+                            label = resolvedFavoriteLabel,
+                            contentDescription = favoriteLabel ?: if (isFavorite) "已收藏视频" else "收藏视频",
+                            graphic = LibraryIconGraphic.EmptyCollection,
+                            emphasized = isFavorite,
+                            enabled = favoriteEnabled,
+                            onClick = onFavoriteToggle,
+                        )
+                        PhoneVideoCapsuleAction(
+                            label = downloadLabel,
+                            contentDescription = "下载视频",
+                            graphic = LibraryIconGraphic.Download,
+                            enabled = downloadEnabled,
+                            onClick = onDownload,
+                        )
+                        PhoneVideoCapsuleAction(
+                            label = "分享",
+                            contentDescription = "分享视频",
+                            graphic = LibraryIconGraphic.Share,
+                            onClick = onShare,
+                        )
+                    }
+                }
+            }
+            return@BoxWithConstraints
+        }
         val compact = maxWidth < 820.dp
         val metadata: @Composable () -> Unit = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -527,7 +704,7 @@ internal fun RemoteVideoMetadataActions(
                 verticalArrangement = Arrangement.spacedBy(KcpSpacing.xs),
             ) {
                 VideoMetadataPillAction(
-                    label = favoriteLabel ?: if (isFavorite) "已收藏" else "收藏",
+                    label = resolvedFavoriteLabel,
                     contentDescription = favoriteLabel ?: if (isFavorite) "已收藏视频" else "收藏视频",
                     graphic = LibraryIconGraphic.EmptyCollection,
                     emphasized = isFavorite,
@@ -561,6 +738,81 @@ internal fun RemoteVideoMetadataActions(
                 actions()
             }
         }
+    }
+}
+
+@Composable
+private fun PhoneVideoCapsuleAction(
+    label: String,
+    contentDescription: String,
+    graphic: LibraryIconGraphic,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    emphasized: Boolean = false,
+    fillWidth: Boolean = false,
+) {
+    val pillShape = RoundedCornerShape(999.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val foreground = when {
+        emphasized && graphic == LibraryIconGraphic.EmptyCollection -> Color(0xFFE84C64)
+        !enabled -> KcpTheme.colors.textSecondary.copy(alpha = .52f)
+        emphasized -> KcpTheme.colors.accent
+        else -> KcpTheme.colors.textPrimary
+    }
+    val surfaceModifier = if (emphasized) {
+        val accentBg = if (graphic == LibraryIconGraphic.EmptyCollection) {
+            Color(0xFFFFEEF1)
+        } else {
+            KcpTheme.colors.accentSoft
+        }
+        val accentBorder = if (graphic == LibraryIconGraphic.EmptyCollection) {
+            Color(0x38E84C64)
+        } else {
+            Color(0x400385C7)
+        }
+        Modifier
+            .clip(pillShape)
+            .background(accentBg)
+            .border(1.dp, accentBorder, pillShape)
+    } else {
+        Modifier.softRaisedRelief(
+            shape = pillShape,
+            level = SoftMaterialLevel.ControlPill,
+            interactionSource = interactionSource,
+            compactShadow = true,
+        )
+    }
+    Row(
+        modifier = modifier
+            .heightIn(min = 42.dp)
+            .then(surfaceModifier)
+            .clip(pillShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .semantics {
+                role = Role.Button
+                this.contentDescription = contentDescription
+            }
+            .padding(horizontal = if (fillWidth) 10.dp else 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    ) {
+        LibraryIcon(graphic, foreground, Modifier.size(18.dp))
+        Text(
+            text = label,
+            color = foreground,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

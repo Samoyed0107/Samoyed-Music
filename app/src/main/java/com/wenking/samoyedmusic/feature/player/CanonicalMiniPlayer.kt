@@ -503,6 +503,8 @@ private fun StackedProgressInfo(
             color = KcpTheme.colors.accent,
             trackColor = KcpTheme.colors.divider,
             strokeCap = StrokeCap.Round,
+            gapSize = 0.dp,
+            drawStopIndicator = {},
         )
         StackedProgressTimestamps(
             elapsed = formatMiniPlayerTime(state.currentPositionMs),
@@ -607,6 +609,8 @@ private fun ProgressInfo(
             color = KcpTheme.colors.accent,
             trackColor = KcpTheme.colors.divider,
             strokeCap = StrokeCap.Round,
+            gapSize = 0.dp,
+            drawStopIndicator = {},
         )
         Text(
             text = formatPlayerDurationTime(state.durationMs),
