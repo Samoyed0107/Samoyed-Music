@@ -4,7 +4,9 @@
 
 项目整合了酷狗音乐（Standard）与酷狗概念版（Lite）双后端，支持在线音乐搜索、播放、歌词、下载、本地音乐管理、私人音乐云盘及 MV 等功能，同时针对 Phone 和 Pad 设计了不同的界面布局。
 
-**当前版本：v1.0.0 Beta 1** · **支持系统：Android 13 及以上**
+**当前版本：v1.0.0 Beta 2** · **支持系统：Android 13 及以上**
+
+**[下载 Beta 2 APK](https://github.com/Samoyed0107/Samoyed-Music/releases/download/v1.0.0-beta.2/Samoyed-Music-v1.0.0-beta.2.apk)** · [Release 详情](https://github.com/Samoyed0107/Samoyed-Music/releases/tag/v1.0.0-beta.2) · [全部版本](https://github.com/Samoyed0107/Samoyed-Music/releases)
 
 ## Features · 功能特性
 
@@ -56,6 +58,45 @@ Samoyed Music 针对 Android 手机（Phone）与平板电脑（Pad）分别进�
 | **Pad · 平板端** | 充分利用大屏空间的多列内容布局、宽屏双栏播放器，以及针对横屏和竖屏的页面适配。 |
 
 两端共享核心业务逻辑、播放会话与设计组件，并根据可用窗口尺寸调整内容布局、组件间距和交互区域。两端均支持 Native 与 Apple Music 风格的播放器外观，以及标准播放页面和沉浸式歌词模式。
+
+## Screenshots · 界面预览
+
+以下为实际应用截图，部分个人资料、歌单名称与封面及系统状态栏信息已作脱敏处理。
+
+### Pad · 平板端
+
+| 发现首页 · Discover | 我的音乐 · My Library |
+| :---: | :---: |
+| <img src="docs/screenshots/pad-discover.png" alt="Pad 发现首页" width="480"> | <img src="docs/screenshots/pad-my-logged-in.png" alt="Pad 已登录音乐库（脱敏）" width="480"> |
+| **Apple Music 风格播放器** | **未登录界面** |
+| <img src="docs/screenshots/pad-apple-music-landscape.png" alt="Pad 横屏 Apple Music 风格播放器" width="480"> | <img src="docs/screenshots/pad-my-logged-out.png" alt="Pad 未登录音乐库" width="480"> |
+
+### Phone · 手机端
+
+| Apple Music 风格 · 标准播放 | Native 风格 · 沉浸式歌词 |
+| :---: | :---: |
+| <img src="docs/screenshots/phone-apple-standard-portrait.jpg" alt="Phone 竖屏 Apple Music 标准播放器" width="280"> | <img src="docs/screenshots/phone-native-immersive-portrait.jpg" alt="Phone 竖屏 Native 沉浸式歌词" width="280"> |
+
+**横屏沉浸式播放器 · Landscape Immersive**
+
+<p align="center">
+  <img src="docs/screenshots/phone-apple-immersive-landscape.jpg" alt="Phone 横屏 Apple Music 沉浸式播放器" width="780">
+</p>
+
+### Dual Backends & Personalization · 双后端与个性化
+
+| 音乐服务切换 | 个性化设置 |
+| :---: | :---: |
+| <img src="docs/screenshots/backend-switch.jpg" alt="Standard 与 Lite 双后端切换" width="420"> | <img src="docs/screenshots/phone-personalization.jpg" alt="主题、背景与播放器外观设置" width="420"> |
+
+<details>
+<summary>更多平板界面 · More Pad Screenshots</summary>
+
+| 账号登录 | 双栏设置 |
+| :---: | :---: |
+| <img src="docs/screenshots/pad-login.png" alt="Pad 账号登录" width="480"> | <img src="docs/screenshots/pad-settings.png" alt="Pad 双栏设置" width="480"> |
+
+</details>
 
 ## Tech Stack · 技术栈
 
