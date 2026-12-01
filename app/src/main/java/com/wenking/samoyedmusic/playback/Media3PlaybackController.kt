@@ -304,8 +304,8 @@ class Media3PlaybackController private constructor(
             bufferedPositionMs = controller.bufferedPosition.safeMediaTime(),
             phase = Media3PlaybackStateMapper.phase(controller.playbackState, playerError),
             error = playerError?.let(Media3PlaybackStateMapper::engineError),
-            hasPrevious = controller.hasPreviousMediaItem(),
-            hasNext = controller.hasNextMediaItem(),
+            hasPrevious = controller.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM),
+            hasNext = controller.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM),
         )
         projectState()
         positionSampler.sync()

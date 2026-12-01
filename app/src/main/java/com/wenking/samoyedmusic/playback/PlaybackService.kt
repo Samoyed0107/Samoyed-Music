@@ -498,6 +498,7 @@ class PlaybackService : MediaSessionService() {
         ) AndroidValidatedNetworkMonitor(application, includeValidatedHandoffs = true) else null
         val serviceCoordinator = ServicePlaybackCoordinator(
             engine = Media3PlaybackEngine(servicePlayer),
+            modePreferenceStore = SharedPreferencesPlaybackModePreferenceStore(this),
             remoteSourceStateMachine = remoteSourceStateMachine,
             remoteMaterializationRegistry = remoteMaterializationRegistry,
             cloudSourceStateMachine = cloudSourceStateMachine,
@@ -537,6 +538,7 @@ class PlaybackService : MediaSessionService() {
             onPauseRequested = serviceCoordinator::onPauseRequested,
             pauseBeforeStop = serviceCoordinator::isOrdinaryRemotePlayback,
             onStopRequested = serviceCoordinator::onStopRequested,
+            manualNavigation = serviceCoordinator::navigateManually,
         )
         val serviceSession = MediaSession.Builder(this, colorOsPresentation)
             .setCallback(sessionCallback)

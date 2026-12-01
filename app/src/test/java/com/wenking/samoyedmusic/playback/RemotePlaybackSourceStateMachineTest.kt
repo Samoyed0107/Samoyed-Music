@@ -41,6 +41,33 @@ import org.junit.Test
 
 class RemotePlaybackSourceStateMachineTest {
     @Test
+    fun `manual singleton navigation keeps resolved occurrence without a new provider request`() = runBlocking {
+        Harness().use { h ->
+            val engine = TestPlaybackEngine()
+            val coordinator = ServicePlaybackCoordinator(engine,
+                sourceAdapter = Media3PlaybackSourceAdapter(PlaybackSourceResolver {
+                    PlaybackSourceResolution.Resolved(ResolvedPlaybackSource.DeterministicDemo("singleton.wav"))
+                }), remoteSourceStateMachine = h.owner)
+            assertTrue(coordinator.replaceQueue(listOf(remoteEntry("singleton")), 0, false))
+            h.repository.calls.single().result.complete(success("singleton"))
+            yield()
+            val id = coordinator.snapshot.currentOccurrence!!.occurrenceId
+            val accepted = h.owner.stateFor(id)
+            val mutations = engine.playlistMutationCount
+            repeat(3) {
+                assertTrue(coordinator.navigateManually(PlaybackTraversalCommand.ExplicitPrevious))
+                assertTrue(coordinator.navigateManually(PlaybackTraversalCommand.ExplicitNext))
+            }
+            assertEquals(1, h.repository.calls.size)
+            assertSame(accepted, h.owner.stateFor(id))
+            assertEquals(id, coordinator.snapshot.currentOccurrence!!.occurrenceId)
+            assertEquals(mutations, engine.playlistMutationCount)
+            assertEquals(1, coordinator.snapshot.queueEntries.size)
+            coordinator.release()
+        }
+    }
+
+    @Test
     fun `qualified Lite occurrence carries HiRes preference and exact manual intent through shared source state machine`() = runBlocking {
         Harness(initialRequestedQuality = AudioQuality.HiRes).use { harness ->
             val id = "42"

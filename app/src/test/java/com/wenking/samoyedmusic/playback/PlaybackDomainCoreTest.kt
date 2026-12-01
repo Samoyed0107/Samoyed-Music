@@ -103,7 +103,7 @@ class PlaybackDomainCoreTest {
     }
 
     @Test
-    fun sequentialManualAndAutomaticTraversalDoNotWrap() {
+    fun sequentialCompletionStopsButManualNavigationWraps() {
         val controller = FakePlayerController(songs.take(3), initiallyPlaying = true)
 
         controller.playNext()
@@ -115,7 +115,10 @@ class PlaybackDomainCoreTest {
         assertEquals(songs[2], controller.state.currentSong)
         assertEquals(PlaybackPhase.Ended, controller.state.playbackPhase)
         assertFalse(controller.state.isPlaying)
-        assertFalse(controller.state.hasNext)
+        assertTrue(controller.state.hasNext)
+        controller.playNext()
+        assertEquals(songs[0], controller.state.currentSong)
+        assertFalse(controller.state.isPlaying)
     }
 
     @Test
@@ -147,15 +150,14 @@ class PlaybackDomainCoreTest {
         controller.playNext()
 
         assertEquals(firstNext, controller.state.currentOccurrence?.occurrenceId)
-        while (controller.state.hasNext) {
+        repeat(songs.size - 2) {
             controller.playNext()
             visited += controller.state.currentOccurrence!!.occurrenceId
         }
         assertNotEquals(songs, visited.map { id -> controller.state.queueEntries.first { it.occurrenceId == id }.song })
         assertEquals(songs.size, visited.distinct().size)
-        val lastId = controller.state.currentOccurrence?.occurrenceId
         controller.playNext()
-        assertEquals(lastId, controller.state.currentOccurrence?.occurrenceId)
+        assertEquals(visited.first(), controller.state.currentOccurrence?.occurrenceId)
     }
 
     @Test
@@ -165,7 +167,7 @@ class PlaybackDomainCoreTest {
         controller.setPlaybackMode(PlaybackMode.Shuffle)
         val visited = mutableListOf(controller.state.currentOccurrence!!.occurrenceId)
 
-        while (controller.state.hasNext) {
+        repeat(duplicateQueue.size - 1) {
             controller.playNext()
             visited += controller.state.currentOccurrence!!.occurrenceId
         }

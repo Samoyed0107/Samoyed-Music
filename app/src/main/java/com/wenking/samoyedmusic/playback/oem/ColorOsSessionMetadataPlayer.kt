@@ -8,6 +8,7 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.wenking.samoyedmusic.playback.PlaybackTraversalCommand
 
 /** Single-session lyrics presentation. Never mutates the wrapped ExoPlayer playlist or sources. */
 @UnstableApi
@@ -17,6 +18,7 @@ internal class ColorOsSessionMetadataPlayer(
     private val onPauseRequested: () -> Unit = {},
     private val pauseBeforeStop: () -> Boolean = { false },
     private val onStopRequested: () -> Unit = {},
+    private val manualNavigation: ((PlaybackTraversalCommand) -> Boolean)? = null,
 ) : ForwardingSimpleBasePlayer(player) {
     private data class Line(val occurrenceId: String, val text: String)
     private data class Document(val occurrenceId: String, val lyricInfo: String)
@@ -24,6 +26,22 @@ internal class ColorOsSessionMetadataPlayer(
     private var currentDocument: Document? = null
     private var recoveringRemoteOccurrenceId: String? = null
     private var remoteRecoveryInProgress = false
+
+    override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+        val command = when (seekCommand) {
+            Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM ->
+                PlaybackTraversalCommand.ExplicitPrevious
+            Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM ->
+                PlaybackTraversalCommand.ExplicitNext
+            else -> null
+        }
+        val navigate = manualNavigation
+        if (command == null || navigate == null) return super.handleSeek(mediaItemIndex, positionMs, seekCommand)
+        // BasePlayer also calls handleSeek with INDEX_UNSET at a native boundary.
+        // Resolve by occurrence in the coordinator; never also forward the native seek.
+        return if (navigate(command)) Futures.immediateVoidFuture()
+            else Futures.immediateFailedFuture<Any>(IllegalStateException("Manual navigation rejected"))
+    }
 
     // The session's Play callback will prepare the current deferred generation when needed.
     override fun handlePrepare(): ListenableFuture<*> =
@@ -68,7 +86,16 @@ internal class ColorOsSessionMetadataPlayer(
     }
 
     override fun getState(): SimpleBasePlayer.State {
-        val native = super.getState()
+        val forwarded = super.getState()
+        val native = if (manualNavigation != null) {
+            val commands = forwarded.availableCommands.buildUpon()
+            val hasCurrent = getPlayer().currentMediaItem != null && !forwarded.timeline.isEmpty
+            for (command in intArrayOf(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_NEXT)) {
+                if (hasCurrent) commands.add(command) else commands.remove(command)
+            }
+            forwarded.buildUpon().setAvailableCommands(commands.build()).build()
+        } else forwarded
         val item = getPlayer().currentMediaItem ?: return native
         val recoveringCurrentItem = recoveringRemoteOccurrenceId == item.mediaId
         val faultEnded = native.playbackState == Player.STATE_ENDED && deferPrepare()

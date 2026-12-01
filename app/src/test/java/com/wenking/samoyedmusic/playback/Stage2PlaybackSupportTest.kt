@@ -46,10 +46,10 @@ class Stage2PlaybackSupportTest {
     }
 
     private fun captureTraversal(controller: FakePlayerController): List<PlaybackQueueEntryId> {
-        while (controller.state.hasPrevious) controller.playPrevious()
+        controller.playQueueOccurrence(controller.state.queueEntries.first().occurrenceId)
         return buildList {
             add(requireNotNull(controller.state.currentOccurrence).occurrenceId)
-            while (controller.state.hasNext) {
+            repeat(controller.state.queueEntries.size - 1) {
                 controller.playNext()
                 add(requireNotNull(controller.state.currentOccurrence).occurrenceId)
             }

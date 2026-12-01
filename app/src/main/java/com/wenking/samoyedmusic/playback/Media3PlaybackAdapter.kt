@@ -444,6 +444,7 @@ internal class ServicePlaybackCoordinator(
     private val publishDestructiveAuthority: (PlaybackEngineSnapshot?) -> Unit = {},
     private val postRemoteRecovery: (() -> Unit) -> Unit = {},
     private val hasValidatedNetwork: () -> Boolean = { false },
+    private val modePreferenceStore: PlaybackModePreferenceStore? = null,
 ) {
     private val diagnosticPlayerInstanceId = FourIssuePadDiagnostics.nextPlayerInstanceId()
     private sealed interface DescriptorPreparation {
@@ -515,7 +516,7 @@ internal class ServicePlaybackCoordinator(
     private var traversalSession = PlaybackTraversalSession.Empty
     private var queueEntries: List<PlaybackQueueEntry> = emptyList()
     private var currentOccurrenceId: PlaybackQueueEntryId? = null
-    private var playbackMode: PlaybackMode = PlaybackMode.Sequential
+    private var playbackMode: PlaybackMode = modePreferenceStore?.read() ?: PlaybackMode.Sequential
     private var stableError: PlaybackError? = null
     private var snapshotObserver: ((PlaybackEngineSnapshot) -> Unit)? = null
     private var coordinatorMutationInProgress = false
@@ -536,6 +537,7 @@ internal class ServicePlaybackCoordinator(
         private set
 
     init {
+        engine.applyTimelinePolicy(media3TimelinePolicy(playbackMode, queueEntries, traversalSession))
         engine.setObserver(::onEngineChanged)
         engine.setSeekObserver(::recordRemoteSeek)
         remoteMaterializationRegistry?.setSourceOpenFailureObserver { event ->
@@ -710,9 +712,9 @@ internal class ServicePlaybackCoordinator(
         val previousOccurrenceId = currentOccurrenceId
         val wasCurrent = previousOccurrenceId == occurrenceId
         val wasPlaying = snapshot.isPlaying
-        val nextId = if (wasCurrent) traversalTarget(PlaybackTraversalCommand.ExplicitNext) else null
+        val nextId = if (wasCurrent) traversalTarget(PlaybackTraversalCommand.ExplicitNext, wrapManual = false) else null
         val previousId = if (wasCurrent && nextId == null) {
-            traversalTarget(PlaybackTraversalCommand.ExplicitPrevious)
+            traversalTarget(PlaybackTraversalCommand.ExplicitPrevious, wrapManual = false)
         } else null
         val targetId = nextId ?: previousId
         val candidateEntries = queueEntries.toMutableList().apply { removeAt(removeIndex) }
@@ -752,10 +754,30 @@ internal class ServicePlaybackCoordinator(
         }
     }
 
+    /** Standard App/session/media-key transport. Automatic transitions remain native Media3. */
+    fun navigateManually(command: PlaybackTraversalCommand): Boolean {
+        if (command == PlaybackTraversalCommand.AutomaticCompletion) return false
+        val target = traversalTarget(command) ?: return false
+        val index = queueEntries.indexOfFirst { it.occurrenceId == target }
+        if (index < 0) return false
+        val restorePoint = prepareRestorePoint() ?: return false
+        return executeCoherentMutation("manual navigation", restorePoint) {
+            engine.seekToItem(index, playWhenReady = restorePoint.playWhenReady)
+            val occurrence = requireKnownEngineOccurrence(queueEntries)
+            check(occurrence.occurrenceId == target) { "Manual seek selected a different occurrence" }
+            currentOccurrenceId = target
+            stableError = null
+            reconcileRemoteSources()
+        }
+    }
+
     fun setPlaybackMode(mode: PlaybackMode): Boolean {
+        if (mode == playbackMode) return true
         val candidatePolicy = media3TimelinePolicy(mode, queueEntries, traversalSession)
         val restorePoint = prepareRestorePoint() ?: return false
-        return executeCoherentMutation("set playback mode", restorePoint) {
+        return executeCoherentMutation("set playback mode", restorePoint,
+            rollbackEngine = { engine.applyTimelinePolicy(restorePoint.timelinePolicy) },
+        ) {
             engine.applyTimelinePolicy(candidatePolicy)
             if (queueEntries.isNotEmpty()) {
                 val engineOccurrence = requireKnownEngineOccurrence(queueEntries)
@@ -763,6 +785,7 @@ internal class ServicePlaybackCoordinator(
                     "Mode change moved current occurrence from ${currentOccurrenceId?.value} to ${engineOccurrence.occurrenceId.value}"
                 }
             }
+            check(modePreferenceStore?.write(mode) != false) { "Unable to persist playback mode" }
             playbackMode = mode
             stableError = null
         }
@@ -1249,12 +1272,13 @@ internal class ServicePlaybackCoordinator(
         )
     }
 
-    private fun traversalTarget(command: PlaybackTraversalCommand): PlaybackQueueEntryId? =
+    private fun traversalTarget(command: PlaybackTraversalCommand, wrapManual: Boolean = true): PlaybackQueueEntryId? =
         (traversalSession.decide(
             command = command,
             mode = playbackMode,
             entries = queueEntries,
             currentOccurrenceId = currentOccurrenceId,
+            wrapManual = wrapManual,
         ) as? PlaybackTraversalDecision.Play)?.occurrenceId
 
     private fun prepareRestorePoint(): CoordinatorRestorePoint? {
@@ -1282,6 +1306,7 @@ internal class ServicePlaybackCoordinator(
     private inline fun executeCoherentMutation(
         operation: String,
         restorePoint: CoordinatorRestorePoint,
+        rollbackEngine: () -> Unit = { restoreEngine(restorePoint) },
         mutation: () -> Unit,
     ): Boolean {
         check(!coordinatorMutationInProgress) { "Nested coordinator mutation is not supported" }
@@ -1293,7 +1318,7 @@ internal class ServicePlaybackCoordinator(
         } catch (caught: Exception) {
             failure = caught
             try {
-                restoreEngine(restorePoint)
+                rollbackEngine()
             } catch (rollback: Exception) {
                 rollbackFailure = rollback
             }

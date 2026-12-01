@@ -33,21 +33,21 @@ class FakePlayerControllerTest {
         )
 
         controller.playPrevious()
-        assertEquals(FakeMusicData.songs.first(), controller.state.currentSong)
-        assertEquals(12_000L, controller.state.currentPositionMs)
+        assertEquals(FakeMusicData.songs.last(), controller.state.currentSong)
+        assertEquals(0L, controller.state.currentPositionMs)
 
         controller.playNext()
-        assertEquals(FakeMusicData.songs[1], controller.state.currentSong)
+        assertEquals(FakeMusicData.songs.first(), controller.state.currentSong)
         assertEquals(0L, controller.state.currentPositionMs)
         assertTrue(controller.state.isPlaying)
 
         controller.playPrevious()
-        assertEquals(FakeMusicData.songs.first(), controller.state.currentSong)
+        assertEquals(FakeMusicData.songs.last(), controller.state.currentSong)
         assertEquals(0L, controller.state.currentPositionMs)
     }
 
     @Test
-    fun nextStopsAtTheEndOfTheFakeQueue() {
+    fun manualNextWrapsAtTheEndOfTheFakeQueue() {
         val controller = FakePlayerController(
             queue = FakeMusicData.songs,
             initialQueueIndex = FakeMusicData.songs.lastIndex,
@@ -55,8 +55,8 @@ class FakePlayerControllerTest {
 
         controller.playNext()
 
-        assertEquals(FakeMusicData.songs.last(), controller.state.currentSong)
-        assertFalse(controller.state.hasNext)
+        assertEquals(FakeMusicData.songs.first(), controller.state.currentSong)
+        assertTrue(controller.state.hasNext)
     }
 
     @Test
@@ -102,7 +102,7 @@ class FakePlayerControllerTest {
         controller.playNext()
         assertEquals(2, controller.state.currentQueueIndex)
         assertEquals(PlaybackQueueSource.RemoteCatalog, controller.state.currentQueueSource)
-        assertFalse(controller.state.hasNext)
+        assertTrue(controller.state.hasNext)
     }
 
     @Test

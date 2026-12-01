@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.wenking.samoyedmusic.BuildConfig
 import com.sun.net.httpserver.HttpServer
 import com.wenking.samoyedmusic.feature.settings.SettingsDocumentId
 import com.wenking.samoyedmusic.feature.settings.settingsDocument
@@ -61,7 +62,7 @@ class AppUpdateCheckerAndCoordinatorTest {
     }
 
     @Test
-    fun repositoryVersionManifestMatchesCurrentBuildAndDoesNotClaimFutureRelease() {
+    fun repositoryVersionManifestRetainsPublishedBeta2BeforeCandidateRelease() {
         val repoRoot = File(System.getProperty("user.dir") ?: ".").let { cwd ->
             if (File(cwd, "update/version.json").exists()) cwd else cwd.parentFile
         }
@@ -70,11 +71,14 @@ class AppUpdateCheckerAndCoordinatorTest {
 
         val parsed = parseRemoteAppVersion(manifestFile.readText())
         assertNotNull("update/version.json must be valid JSON matching contract", parsed)
-        assertEquals(1L, parsed!!.versionCode)
-        assertEquals("1.0.0-beta.1", parsed.versionName)
-        assertEquals("v1.0.0-beta.1", parsed.displayVersionName)
-        assertTrue(parsed.releaseNotes.isEmpty())
-        assertFalse(isRemoteVersionNewer(parsed.versionCode, installedVersionCode = 1L))
+        assertEquals(2L, parsed!!.versionCode)
+        assertEquals("1.0.0-beta.2", parsed.versionName)
+        assertEquals("v1.0.0-beta.2", parsed.displayVersionName)
+        assertTrue(parsed.releaseNotes.isNotEmpty())
+        assertEquals(3, BuildConfig.VERSION_CODE)
+        assertEquals("1.0.0-beta.3", BuildConfig.VERSION_NAME)
+        assertEquals("com.wenking.samoyedmusic", BuildConfig.APPLICATION_ID)
+        assertFalse(isRemoteVersionNewer(parsed.versionCode, installedVersionCode = BuildConfig.VERSION_CODE.toLong()))
     }
 
     @Test

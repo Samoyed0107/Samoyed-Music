@@ -25,6 +25,7 @@ data class PlaybackTraversalSession(val shuffleOrder: List<PlaybackQueueEntryId>
         mode: PlaybackMode,
         entries: List<PlaybackQueueEntry>,
         currentOccurrenceId: PlaybackQueueEntryId?,
+        wrapManual: Boolean = true,
     ): PlaybackTraversalDecision {
         if (currentOccurrenceId == null || entries.none { it.occurrenceId == currentOccurrenceId }) {
             return PlaybackTraversalDecision.End
@@ -38,11 +39,13 @@ data class PlaybackTraversalSession(val shuffleOrder: List<PlaybackQueueEntryId>
             entries.map(PlaybackQueueEntry::occurrenceId)
         }
         val cursor = order.indexOf(currentOccurrenceId)
+        if (cursor < 0) return PlaybackTraversalDecision.End
         val target = when (command) {
-            PlaybackTraversalCommand.ExplicitPrevious -> order.getOrNull(cursor - 1)
-            PlaybackTraversalCommand.AutomaticCompletion,
-            PlaybackTraversalCommand.ExplicitNext,
-            -> order.getOrNull(cursor + 1)
+            PlaybackTraversalCommand.ExplicitPrevious ->
+                order.getOrNull(cursor - 1) ?: order.lastOrNull().takeIf { wrapManual }
+            PlaybackTraversalCommand.ExplicitNext ->
+                order.getOrNull(cursor + 1) ?: order.firstOrNull().takeIf { wrapManual }
+            PlaybackTraversalCommand.AutomaticCompletion -> order.getOrNull(cursor + 1)
         }
         return target?.let(PlaybackTraversalDecision::Play) ?: PlaybackTraversalDecision.End
     }

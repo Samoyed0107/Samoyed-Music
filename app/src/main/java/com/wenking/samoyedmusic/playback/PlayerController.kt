@@ -157,9 +157,9 @@ class FakePlayerController(
     override fun removeQueueItem(index: Int) {
         val removed = state.queueEntries.getOrNull(index) ?: return
         val wasCurrent = removed.occurrenceId == state.currentOccurrence?.occurrenceId
-        val nextWhenCurrent = if (wasCurrent) decisionFor(PlaybackTraversalCommand.ExplicitNext) else null
+        val nextWhenCurrent = if (wasCurrent) decisionFor(PlaybackTraversalCommand.ExplicitNext, wrapManual = false) else null
         val previousWhenCurrent = if (wasCurrent && nextWhenCurrent == null) {
-            decisionFor(PlaybackTraversalCommand.ExplicitPrevious)
+            decisionFor(PlaybackTraversalCommand.ExplicitPrevious, wrapManual = false)
         } else null
         val updatedEntries = state.queueEntries.toMutableList().apply { removeAt(index) }
         traversalSession = traversalSession.remove(removed.occurrenceId)
@@ -242,8 +242,8 @@ class FakePlayerController(
 
     override fun requestPlaybackQuality(occurrenceId: PlaybackQueueEntryId, requestedQuality: AudioQuality) = Unit
 
-    private fun decisionFor(command: PlaybackTraversalCommand): PlaybackTraversalDecision.Play? =
-        traversalSession.decide(command, state.playbackMode, state.queueEntries, state.currentOccurrence?.occurrenceId)
+    private fun decisionFor(command: PlaybackTraversalCommand, wrapManual: Boolean = true): PlaybackTraversalDecision.Play? =
+        traversalSession.decide(command, state.playbackMode, state.queueEntries, state.currentOccurrence?.occurrenceId, wrapManual)
             as? PlaybackTraversalDecision.Play
 
     private fun traverse(command: PlaybackTraversalCommand) {
