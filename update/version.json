@@ -1,11 +1,9 @@
 {
-  "versionCode": 2,
-  "versionName": "1.0.0-beta.2",
+  "versionCode": 3,
+  "versionName": "1.0.0-beta.3",
   "releaseNotes": [
-    "优化 Phone 横屏沉浸式播放器的右侧播放队列，适配紧凑窗口及较大字体。",
-    "优化 Phone 标准 MV 播放页面的视频尺寸、信息排版及操作按钮布局。",
-    "移除 Phone Native / Apple Music 横屏播放器右上角的 More 按钮。",
-    "修复 Phone / Pad 我的页面未登录状态下「立即登录」按钮的材质边框。",
-    "修复 Mini Player 进度条间隙及末端圆点。"
+    "优化播放队列切歌体验，支持队列首尾手动循环切换。",
+    "统一应用内播放器与系统媒体控制的切歌行为。",
+    "支持永久记忆顺序播放、列表随机和单曲循环设置。"
   ]
 }

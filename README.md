@@ -4,9 +4,9 @@
 
 项目整合了酷狗音乐（Standard）与酷狗概念版（Lite）双后端，支持在线音乐搜索、播放、歌词、下载、本地音乐管理、私人音乐云盘及 MV 等功能，同时针对 Phone 和 Pad 设计了不同的界面布局。
 
-**当前版本：v1.0.0 Beta 2** · **支持系统：Android 13 及以上**
+**当前版本：v1.0.0 Beta 3** · **支持系统：Android 13 及以上**
 
-**[下载 Beta 2 APK](https://github.com/Samoyed0107/Samoyed-Music/releases/download/v1.0.0-beta.2/Samoyed-Music-v1.0.0-beta.2.apk)** · [Release 详情](https://github.com/Samoyed0107/Samoyed-Music/releases/tag/v1.0.0-beta.2) · [全部版本](https://github.com/Samoyed0107/Samoyed-Music/releases)
+**[下载 Beta 3 APK](https://github.com/Samoyed0107/Samoyed-Music/releases/download/v1.0.0-beta.3/Samoyed-Music-v1.0.0-beta.3.apk)** · [Release 详情](https://github.com/Samoyed0107/Samoyed-Music/releases/tag/v1.0.0-beta.3) · [全部版本](https://github.com/Samoyed0107/Samoyed-Music/releases)
 
 ## Features · 功能特性
 
