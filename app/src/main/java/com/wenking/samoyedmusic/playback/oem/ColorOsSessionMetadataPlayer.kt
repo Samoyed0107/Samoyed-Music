@@ -175,16 +175,21 @@ internal class ColorOsSessionMetadataPlayer(
         mediaId: String,
         isPlaying: Boolean,
     ): MediaMetadata {
-        val document = currentDocument?.takeIf { it.occurrenceId == mediaId }
+        val document = currentDocument?.takeIf { !titleProjectionEnabled && it.occurrenceId == mediaId }
+        val stripBaseLyricInfo = titleProjectionEnabled && base.extras?.containsKey("lyricInfo") == true
         val descriptionLine = currentDescriptionLine?.takeIf {
             it.occurrenceId == mediaId && isPlaying
         }
         val line = currentLine?.takeIf {
             titleProjectionEnabled && it.occurrenceId == mediaId && isPlaying
         }
-        if (document == null && descriptionLine == null && line == null) return base
+        if (document == null && !stripBaseLyricInfo && descriptionLine == null && line == null) return base
         var presented = base
-        if (document != null) presented = colorOsDocumentMetadata(presented, document.lyricInfo)
+        if (document != null) {
+            presented = colorOsDocumentMetadata(presented, document.lyricInfo)
+        } else if (stripBaseLyricInfo) {
+            presented = colorOsStripLyricDocumentMetadata(presented)
+        }
         if (descriptionLine != null) presented = colorOsDescriptionMetadata(presented, descriptionLine.text)
         if (line != null) presented = colorOsLyricMetadata(presented, line.text)
         return presented
@@ -195,6 +200,14 @@ internal class ColorOsSessionMetadataPlayer(
 internal fun colorOsDocumentMetadata(original: MediaMetadata, lyricInfo: String): MediaMetadata {
     val extras = Bundle(original.extras ?: Bundle()).apply { putString("lyricInfo", lyricInfo) }
     return original.buildUpon().setExtras(extras).build()
+}
+
+/** Remove only lyricInfo from extras when title projection is active, preserving unrelated extras. */
+internal fun colorOsStripLyricDocumentMetadata(original: MediaMetadata): MediaMetadata {
+    val originalExtras = original.extras ?: return original
+    if (!originalExtras.containsKey("lyricInfo")) return original
+    val extras = Bundle(originalExtras).apply { remove("lyricInfo") }
+    return original.buildUpon().setExtras(if (extras.isEmpty) null else extras).build()
 }
 
 /** Non-invasive single-line lyric via standard DISPLAY_DESCRIPTION without mutating song identity. */
