@@ -14,6 +14,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.PlatformLyricsMetadataBridge
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
@@ -35,7 +36,9 @@ import com.wenking.samoyedmusic.data.remote.kugou.liteaudio.KugouLiteVipSourceRe
 import com.wenking.samoyedmusic.feature.recent.AudioRecentPlaybackRecorder
 import com.wenking.samoyedmusic.feature.recent.ProductionPlaybackHistoryRepositoryProvider
 import com.wenking.samoyedmusic.feature.player.SharedPlayerLyricsRuntime
+import com.wenking.samoyedmusic.playback.oem.BluetoothAudioRouteMonitor
 import com.wenking.samoyedmusic.playback.oem.MultiOemLyricsPublisher
+import com.wenking.samoyedmusic.playback.oem.shouldProjectLyricTitle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -297,10 +300,13 @@ class PlaybackService : MediaSessionService() {
     private var remoteSourceStateMachine: RemotePlaybackSourceStateMachine? = null
     private var cloudSourceStateMachine: CloudPlaybackSourceStateMachine? = null
     private var oemLyricsPublisher: MultiOemLyricsPublisher? = null
+    private var bluetoothAudioRouteMonitor: BluetoothAudioRouteMonitor? = null
+    private var colorOsPresentationPlayer: com.wenking.samoyedmusic.playback.oem.ColorOsSessionMetadataPlayer? = null
     private var networkMonitor: AndroidValidatedNetworkMonitor? = null
 
     override fun onCreate() {
         super.onCreate()
+        SharedPlayerLyricsRuntime.attachContext(this)
         check(player == null && mediaSession == null) { "PlaybackService already initialized" }
 
         val serviceJob = SupervisorJob()
@@ -499,6 +505,7 @@ class PlaybackService : MediaSessionService() {
         val serviceCoordinator = ServicePlaybackCoordinator(
             engine = Media3PlaybackEngine(servicePlayer),
             modePreferenceStore = SharedPreferencesPlaybackModePreferenceStore(this),
+            sessionPersistence = AudioSessionPersistence.production(this),
             remoteSourceStateMachine = remoteSourceStateMachine,
             remoteMaterializationRegistry = remoteMaterializationRegistry,
             cloudSourceStateMachine = cloudSourceStateMachine,
@@ -543,6 +550,30 @@ class PlaybackService : MediaSessionService() {
         val serviceSession = MediaSession.Builder(this, colorOsPresentation)
             .setCallback(sessionCallback)
             .build()
+        val systemLyricsPreferenceOwner = SystemLyricsPreferenceOwner.production(this)
+        val bluetoothRouteMonitor = BluetoothAudioRouteMonitor(this)
+        fun syncPlatformMetadata(force: Boolean) {
+            runCatching {
+                val (item, metadata) = colorOsPresentation.currentPresentedItemAndMetadata() ?: return@runCatching
+                PlatformLyricsMetadataBridge.syncCurrentMetadata(serviceSession, item, metadata, force)
+            }
+        }
+        fun updateTitleProjectionPolicy() {
+            runCatching {
+                colorOsPresentation.setTitleProjectionEnabled(
+                    shouldProjectLyricTitle(
+                        preference = systemLyricsPreferenceOwner.currentPreference,
+                        bluetoothAudioConnected = bluetoothRouteMonitor.isBluetoothConnected(),
+                    ),
+                )
+            }
+        }
+        colorOsPresentation.setPlatformMetadataSyncListener(::syncPlatformMetadata)
+        updateTitleProjectionPolicy()
+        bluetoothRouteMonitor.start { updateTitleProjectionPolicy() }
+        serviceScope.launch {
+            systemLyricsPreferenceOwner.preference.collect { updateTitleProjectionPolicy() }
+        }
         val recentPlaybackRecorder = AudioRecentPlaybackRecorder(
             ProductionPlaybackHistoryRepositoryProvider.get(this),
         )
@@ -551,20 +582,28 @@ class PlaybackService : MediaSessionService() {
             player = servicePlayer,
             playerLyrics = SharedPlayerLyricsRuntime.playerLyrics,
             scope = serviceScope,
-            colorOsLineObserver = if (
-                com.wenking.samoyedmusic.BuildConfig.DEBUG &&
-                android.os.Build.MANUFACTURER.equals("OPPO", ignoreCase = true)
-            ) colorOsPresentation::updateLyricLine else null,
+            colorOsLineObserver = colorOsPresentation::updateLyricLine,
+            descriptionLineObserver = colorOsPresentation::updateDescriptionLyricLine,
             colorOsDocumentObserver = colorOsPresentation::updateLyricDocument,
+            colorOsDocumentReapplyObserver = colorOsPresentation::republishCurrentLyricDocument,
         )
         serviceCoordinator.setSnapshotObserver { snapshot ->
             colorOsPresentation.updateRecoveringRemoteOccurrence(
-                serviceCoordinator.freshRemoteRecoveryOccurrenceId()?.value,
+                serviceCoordinator.deferredSeekOccurrenceId()?.value
+                    ?: serviceCoordinator.freshRemoteRecoveryOccurrenceId()?.value,
                 serviceCoordinator.isFreshRemoteRecoveryInProgress(),
             )
             recentPlaybackRecorder.onSnapshot(snapshot)
             sessionCallback.publishSnapshot(serviceSession, snapshot)
             oemLyricsPublisher.onPlaybackSnapshot(snapshot)
+            if (systemLyricsPreferenceOwner.currentPreference.carBluetoothLyrics) {
+                updateTitleProjectionPolicy()
+            }
+            syncPlatformMetadata(false)
+        }
+
+        serviceScope.launch {
+            AudioSessionPersistence.production(this@PlaybackService).read()?.let(serviceCoordinator::restoreSessionIfEmpty)
         }
 
         player = servicePlayer
@@ -575,6 +614,8 @@ class PlaybackService : MediaSessionService() {
         this.remoteSourceStateMachine = remoteSourceStateMachine
         this.cloudSourceStateMachine = cloudSourceStateMachine
         this.oemLyricsPublisher = oemLyricsPublisher
+        this.bluetoothAudioRouteMonitor = bluetoothRouteMonitor
+        this.colorOsPresentationPlayer = colorOsPresentation
         networkMonitor = playbackNetworkMonitor
     }
 
@@ -583,6 +624,10 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         networkMonitor?.stop()
         networkMonitor = null
+        bluetoothAudioRouteMonitor?.stop()
+        bluetoothAudioRouteMonitor = null
+        colorOsPresentationPlayer?.setPlatformMetadataSyncListener(null)
+        colorOsPresentationPlayer = null
         oemLyricsPublisher?.close()
         oemLyricsPublisher = null
         cloudSourceStateMachine?.release()

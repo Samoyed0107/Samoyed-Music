@@ -124,11 +124,11 @@ class PlayerLyricsPre5qBindingTest {
     }
 
     @Test
-    fun nonCanonicalLocalItemDoesNotFabricateProviderLyricsLookup() = runTest {
-        var calls = 0
+    fun nonCanonicalLocalItemExtractsEvidenceWithoutFabricatingCanonicalOrRemoteBinding() = runTest {
+        val calls = mutableListOf<com.wenking.samoyedmusic.core.model.LyricsLookupEvidence>()
         val owner = PlayerLyrics(
-            repository = PlayerLyricsRepository {
-                calls += 1
+            repository = PlayerLyricsRepository { evidence ->
+                calls += evidence
                 RemoteDataResult.Success(LyricsContent.None)
             },
             requestScope = this,
@@ -139,7 +139,52 @@ class PlayerLyricsPre5qBindingTest {
         owner.acceptCurrentPlayback(local)
         runCurrent()
 
+        assertNull(local.remoteBinding)
+        val evidence = calls.single()
+        assertNull(evidence.canonicalSongRef)
+        assertEquals("HASH-local-only", evidence.hash)
+        assertEquals("Artist - Local local-only", evidence.keyword)
+        assertEquals("content://media/audio/local-only", evidence.localMediaLocation)
+        assertEquals(KugouBackend.STANDARD, evidence.backend)
+    }
+
+    @Test
+    fun emptyIdentityLocalItemReturnsNullEvidenceAndMakesZeroRepositoryCalls() = runTest {
+        var calls = 0
+        val owner = PlayerLyrics(
+            repository = PlayerLyricsRepository {
+                calls += 1
+                RemoteDataResult.Success(LyricsContent.None)
+            },
+            requestScope = this,
+        )
+        val emptySong = Song(
+            id = "local-empty-id",
+            hash = null,
+            title = "未知歌曲",
+            artist = "未知歌手",
+            album = null,
+            artworkUrl = null,
+            durationMs = null,
+            quality = AudioQuality.Unknown,
+            playbackAccess = PlaybackAccess.Free,
+        )
+        val emptyEntry = PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId("local-empty-occ"),
+            song = emptySong,
+            source = PlaybackQueueSource.LocalLibrary,
+            sourceContext = PlaybackSourceContext.RemoteResolution,
+        )
+
+        assertNull(emptySong.lyricsLookupEvidence())
+        assertNull(emptyEntry.lyricsLookupEvidence())
+        assertNull(emptyEntry.remoteBinding)
+
+        owner.acceptCurrentPlayback(emptyEntry)
+        runCurrent()
+
         assertEquals(0, calls)
+        assertEquals(LyricsContent.None, owner.content)
     }
 
     private fun entry(occurrence: String, backend: KugouBackend): PlaybackQueueEntry {

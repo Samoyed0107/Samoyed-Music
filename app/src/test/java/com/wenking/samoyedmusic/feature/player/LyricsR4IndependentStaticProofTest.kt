@@ -31,18 +31,33 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class LyricsR4IndependentStaticProofTest {
     @Test
-    fun unknownLegacyProvenanceDoesNotGuessStandardEvenWithStrongProviderIdentity() = runTest {
+    fun unknownLegacyProvenanceKeepsBindingUntouchedAndQueriesAnonymousStandard() = runTest {
         val original = parsedLiteEntry()
         val unknown = original.copy(remoteBinding = requireNotNull(original.remoteBinding).copy(
             provenance = KugouBackendProvenance.UnknownLegacy,
         ))
-        var calls = 0
-        val owner = PlayerLyrics(PlayerLyricsRepository { calls++; success("must not load") }, this)
+        val evidence = requireNotNull(unknown.lyricsLookupEvidence())
+        assertEquals(KugouBackend.STANDARD, evidence.backend)
+        assertEquals("222", evidence.providerAlbumAudioId)
+        assertEquals(HASH_A, evidence.hash)
+        assertNull(evidence.canonicalSongRef)
+        assertEquals(KugouBackendProvenance.UnknownLegacy, unknown.remoteBinding?.provenance)
+
+        val requests = mutableListOf<Request>()
+        val owner = PlayerLyrics(repository(requests), this)
         owner.acceptCurrentPlayback(unknown)
         runCurrent()
-        assertEquals(0, calls)
-        assertNull(unknown.lyricsLookupEvidence())
-        assertTrue(owner.state is PlayerLyricsLoadState.Unavailable)
+
+        assertTrue(owner.state is PlayerLyricsLoadState.Content)
+        assertEquals(LyricsContent.PlainText(listOf("qualified lyrics")), owner.content)
+        assertEquals(KugouBackendProvenance.UnknownLegacy, unknown.remoteBinding?.provenance)
+        assertEquals(listOf("/v1/search", "/download"), requests.map { it.url.encodedPath })
+        requests.forEach {
+            assertEquals("1005", it.url.queryParameter("appid"))
+            assertEquals("0", it.url.queryParameter("userid"))
+            assertFalse("token" in it.url.queryParameterNames)
+            assertNull(it.header("token"))
+        }
     }
 
     @Test

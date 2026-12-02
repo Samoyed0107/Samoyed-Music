@@ -1,15 +1,21 @@
 package com.wenking.samoyedmusic.playback.oem
 
+import android.media.MediaMetadata as PlatformMediaMetadata
 import android.net.Uri
 import android.os.Bundle
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
+import androidx.media3.session.PlatformLyricsMetadataBridge
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -54,6 +60,159 @@ class ColorOsSessionMetadataPlayerTest {
             controller?.release()
             session.release()
             engine.release()
+        }
+    }
+
+    @Test fun platformMediaControllerReceivesNonNullExtrasUpdatesAndLineProjectionsWithoutEngineMutation() {
+        val context = RuntimeEnvironment.getApplication()
+        val engine = ExoPlayer.Builder(context).build()
+        var playingFlag = true
+        val livePlayer = object : ForwardingPlayer(engine) {
+            override fun isPlaying(): Boolean = playingFlag
+        }
+        val items = listOf("occ-0", "occ-1").mapIndexed { index, mediaId ->
+            MediaItem.Builder()
+                .setMediaId(mediaId)
+                .setUri("asset:///not-opened-$index.wav")
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle("Song $index")
+                        .setArtist("Artist $index")
+                        .build(),
+                )
+                .build()
+        }
+        engine.setMediaItems(items, 0, 0L)
+        val presentation = ColorOsSessionMetadataPlayer(livePlayer)
+        presentation.setTitleProjectionEnabled(false)
+        val session = MediaSession.Builder(context, presentation).build()
+        presentation.setPlatformMetadataSyncListener { force ->
+            val (item, metadata) = presentation.currentPresentedItemAndMetadata() ?: return@setPlatformMetadataSyncListener
+            PlatformLyricsMetadataBridge.syncCurrentMetadata(session, item, metadata, force)
+        }
+        try {
+            idleLoopers()
+            // 1. Initial publish (null -> json1) reaches Android platform MediaMetadata.
+            presentation.updateLyricDocument("occ-0", "{\"lyric\":\"[00:01.00]First\"}")
+            awaitCondition {
+                readPlatformMediaMetadata(session)?.getString("lyricInfo") == "{\"lyric\":\"[00:01.00]First\"}"
+            }
+            assertEquals("Song 0", readPlatformMediaMetadata(session)?.getString(PlatformMediaMetadata.METADATA_KEY_TITLE))
+            assertEquals("Artist 0", readPlatformMediaMetadata(session)?.getString(PlatformMediaMetadata.METADATA_KEY_ARTIST))
+
+            // 2. Subsequent non-null -> non-null extras change (bypassing MediaMetadata.equals) ALSO reaches platform!
+            presentation.updateLyricDocument("occ-0", "{\"lyric\":\"[00:01.00]Updated\"}")
+            awaitCondition {
+                readPlatformMediaMetadata(session)?.getString("lyricInfo") == "{\"lyric\":\"[00:01.00]Updated\"}"
+            }
+
+            // 3. Non-invasive DISPLAY_DESCRIPTION updates current line while preserving song title/artist.
+            presentation.updateDescriptionLyricLine("occ-0", "Line via description")
+            awaitCondition {
+                readPlatformMediaMetadata(session)?.getString(PlatformMediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION) ==
+                    "Line via description"
+            }
+            assertEquals("Song 0", readPlatformMediaMetadata(session)?.getString(PlatformMediaMetadata.METADATA_KEY_TITLE))
+            assertEquals("Artist 0", readPlatformMediaMetadata(session)?.getString(PlatformMediaMetadata.METADATA_KEY_ARTIST))
+
+            // 4. Opt-in title projection activates current lyric immediately and restores on pause or toggle off.
+            presentation.updateLyricLine("occ-0", "Projected line")
+            assertEquals("Song 0", readPlatformMediaMetadata(session)?.getString(PlatformMediaMetadata.METADATA_KEY_TITLE))
+
+            presentation.setTitleProjectionEnabled(true)
+            awaitCondition {
+                readPlatformMediaMetadata(session)?.getString(PlatformMediaMetadata.METADATA_KEY_TITLE) == "Projected line"
+            }
+            assertEquals(
+                "Song 0 · Artist 0",
+                readPlatformMediaMetadata(session)?.getString(PlatformMediaMetadata.METADATA_KEY_ARTIST),
+            )
+            assertEquals(
+                "Song 0 · Artist 0",
+                readPlatformMediaMetadata(session)?.getString(PlatformMediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE),
+            )
+            assertEquals(
+                "{\"lyric\":\"[00:01.00]Updated\"}",
+                readPlatformMediaMetadata(session)?.getString("lyricInfo"),
+            )
+
+            // Pausing while toggle stays ON restores real song title/artist on platform MediaMetadata.
+            playingFlag = false
+            presentation.republishCurrentLyricDocument("occ-0")
+            awaitCondition {
+                readPlatformMediaMetadata(session)?.getString(PlatformMediaMetadata.METADATA_KEY_TITLE) == "Song 0"
+            }
+            assertEquals("Artist 0", readPlatformMediaMetadata(session)?.getString(PlatformMediaMetadata.METADATA_KEY_ARTIST))
+
+            // Resuming re-projects, and toggling OFF restores immediately even while playing.
+            playingFlag = true
+            presentation.republishCurrentLyricDocument("occ-0")
+            awaitCondition {
+                readPlatformMediaMetadata(session)?.getString(PlatformMediaMetadata.METADATA_KEY_TITLE) == "Projected line"
+            }
+            presentation.setTitleProjectionEnabled(false)
+            awaitCondition {
+                readPlatformMediaMetadata(session)?.getString(PlatformMediaMetadata.METADATA_KEY_TITLE) == "Song 0"
+            }
+            assertEquals("Artist 0", readPlatformMediaMetadata(session)?.getString(PlatformMediaMetadata.METADATA_KEY_ARTIST))
+
+            // 5. Track transition & clear keep ExoPlayer item intact and clear stale lyricInfo.
+            engine.seekTo(1, 0L)
+            presentation.updateLyricDocument("occ-1", "{\"lyric\":\"[00:02.00]Track1\"}")
+            awaitCondition {
+                readPlatformMediaMetadata(session)?.getString("lyricInfo") == "{\"lyric\":\"[00:02.00]Track1\"}"
+            }
+            presentation.updateLyricDocument(null, null)
+            awaitCondition {
+                readPlatformMediaMetadata(session)?.getString("lyricInfo") == null
+            }
+            assertNull(engine.mediaMetadata.extras?.getString("lyricInfo"))
+            assertEquals("occ-1", engine.currentMediaItem?.mediaId)
+        } finally {
+            session.release()
+            engine.release()
+        }
+    }
+
+    @Test fun descriptionOverlayPreservesTitleArtistAndExtras() {
+        val original = MediaMetadata.Builder()
+            .setTitle("Song Title")
+            .setArtist("Song Artist")
+            .setExtras(Bundle().apply { putString("lyricInfo", "{\"ok\":true}") })
+            .build()
+        val projected = colorOsDescriptionMetadata(original, "Current line")
+        assertEquals("Song Title", projected.title)
+        assertEquals("Song Artist", projected.artist)
+        assertEquals("Current line", projected.description)
+        assertEquals("{\"ok\":true}", projected.extras?.getString("lyricInfo"))
+    }
+
+    private fun readPlatformMediaMetadata(session: MediaSession): PlatformMediaMetadata? {
+        val impl = readField(session, "impl") ?: return null
+        val stub = readField(impl, "sessionLegacyStub") ?: return null
+        val compat = readField(stub, "sessionCompat") ?: return null
+        val compatImpl = readField(compat, "impl") ?: return null
+        val metadataCompat = readField(compatImpl, "metadata") ?: return null
+        val getMediaMetadataMethod = metadataCompat.javaClass.getMethod("getMediaMetadata")
+        return getMediaMetadataMethod.invoke(metadataCompat) as? PlatformMediaMetadata
+    }
+
+    private fun readField(target: Any, name: String): Any? {
+        var current: Class<*>? = target.javaClass
+        while (current != null) {
+            val field = runCatching { current.getDeclaredField(name) }.getOrNull()
+            if (field != null) {
+                field.isAccessible = true
+                return field.get(target)
+            }
+            current = current.superclass
+        }
+        error("Field '$name' not found on ${target.javaClass.name}")
+    }
+
+    private fun idleLoopers() {
+        ShadowLooper.getAllLoopers().forEach { looper ->
+            runCatching { Shadows.shadowOf(looper).idle() }
         }
     }
 

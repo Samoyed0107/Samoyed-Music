@@ -2,6 +2,7 @@ package com.wenking.samoyedmusic.playback.oem
 
 import android.os.Bundle
 import androidx.media3.common.ForwardingSimpleBasePlayer
+import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.SimpleBasePlayer
@@ -23,9 +24,12 @@ internal class ColorOsSessionMetadataPlayer(
     private data class Line(val occurrenceId: String, val text: String)
     private data class Document(val occurrenceId: String, val lyricInfo: String)
     private var currentLine: Line? = null
+    private var currentDescriptionLine: Line? = null
     private var currentDocument: Document? = null
+    private var titleProjectionEnabled: Boolean = false
     private var recoveringRemoteOccurrenceId: String? = null
     private var remoteRecoveryInProgress = false
+    private var platformMetadataSyncListener: ((Boolean) -> Unit)? = null
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
         val command = when (seekCommand) {
@@ -69,12 +73,40 @@ internal class ColorOsSessionMetadataPlayer(
         return super.handleStop()
     }
 
+    fun setPlatformMetadataSyncListener(listener: ((Boolean) -> Unit)?) {
+        platformMetadataSyncListener = listener
+    }
+
+    fun setTitleProjectionEnabled(enabled: Boolean) {
+        if (titleProjectionEnabled == enabled) return
+        titleProjectionEnabled = enabled
+        invalidateState()
+        platformMetadataSyncListener?.invoke(false)
+    }
+
     fun updateLyricDocument(occurrenceId: String?, lyricInfo: String?) {
         val next = if (occurrenceId.isNullOrBlank() || lyricInfo.isNullOrBlank()) null
             else Document(occurrenceId, lyricInfo)
         if (currentDocument == next) return
         currentDocument = next
         invalidateState()
+        platformMetadataSyncListener?.invoke(false)
+    }
+
+    fun republishCurrentLyricDocument(occurrenceId: String?) {
+        val current = currentDocument ?: return
+        if (occurrenceId.isNullOrBlank() || current.occurrenceId != occurrenceId) return
+        invalidateState()
+        platformMetadataSyncListener?.invoke(true)
+    }
+
+    fun updateDescriptionLyricLine(occurrenceId: String?, text: String?) {
+        val next = if (occurrenceId.isNullOrBlank() || text.isNullOrBlank()) null
+            else Line(occurrenceId, text)
+        if (currentDescriptionLine == next) return
+        currentDescriptionLine = next
+        invalidateState()
+        platformMetadataSyncListener?.invoke(false)
     }
 
     fun updateLyricLine(occurrenceId: String?, text: String?) {
@@ -82,7 +114,10 @@ internal class ColorOsSessionMetadataPlayer(
             else Line(occurrenceId, text)
         if (currentLine == next) return
         currentLine = next
-        invalidateState()
+        if (titleProjectionEnabled) {
+            invalidateState()
+            platformMetadataSyncListener?.invoke(false)
+        }
     }
 
     override fun getState(): SimpleBasePlayer.State {
@@ -113,15 +148,46 @@ internal class ColorOsSessionMetadataPlayer(
         } else {
             native
         }
-        val document = currentDocument?.takeIf { it.occurrenceId == item.mediaId }
-        val line = currentLine?.takeIf { it.occurrenceId == item.mediaId && getPlayer().isPlaying }
-        if (document == null && line == null) return state
-        var presented = state.currentMetadata
-        if (document != null) presented = colorOsDocumentMetadata(presented, document.lyricInfo)
-        if (line != null) presented = colorOsLyricMetadata(presented, line.text)
+        val presented = applyPresentationMetadata(
+            base = state.currentMetadata,
+            mediaId = item.mediaId,
+            isPlaying = getPlayer().isPlaying,
+        )
+        if (presented === state.currentMetadata) return state
         return state.buildUpon()
             .setPlaylist(state.timeline, state.currentTracks, presented)
             .build()
+    }
+
+    internal fun currentPresentedItemAndMetadata(): Pair<MediaItem, MediaMetadata>? {
+        val wrapped = getPlayer()
+        val item = wrapped.currentMediaItem ?: return null
+        val presented = applyPresentationMetadata(
+            base = wrapped.mediaMetadata,
+            mediaId = item.mediaId,
+            isPlaying = wrapped.isPlaying,
+        )
+        return item to presented
+    }
+
+    private fun applyPresentationMetadata(
+        base: MediaMetadata,
+        mediaId: String,
+        isPlaying: Boolean,
+    ): MediaMetadata {
+        val document = currentDocument?.takeIf { it.occurrenceId == mediaId }
+        val descriptionLine = currentDescriptionLine?.takeIf {
+            it.occurrenceId == mediaId && isPlaying
+        }
+        val line = currentLine?.takeIf {
+            titleProjectionEnabled && it.occurrenceId == mediaId && isPlaying
+        }
+        if (document == null && descriptionLine == null && line == null) return base
+        var presented = base
+        if (document != null) presented = colorOsDocumentMetadata(presented, document.lyricInfo)
+        if (descriptionLine != null) presented = colorOsDescriptionMetadata(presented, descriptionLine.text)
+        if (line != null) presented = colorOsLyricMetadata(presented, line.text)
+        return presented
     }
 }
 
@@ -130,6 +196,10 @@ internal fun colorOsDocumentMetadata(original: MediaMetadata, lyricInfo: String)
     val extras = Bundle(original.extras ?: Bundle()).apply { putString("lyricInfo", lyricInfo) }
     return original.buildUpon().setExtras(extras).build()
 }
+
+/** Non-invasive single-line lyric via standard DISPLAY_DESCRIPTION without mutating song identity. */
+internal fun colorOsDescriptionMetadata(original: MediaMetadata, lyricLine: String): MediaMetadata =
+    original.buildUpon().setDescription(lyricLine).build()
 
 internal fun colorOsLyricMetadata(original: MediaMetadata, lyricLine: String): MediaMetadata {
     val song = original.title?.toString().orEmpty()

@@ -29,15 +29,20 @@ object ColorOSLyricJsonEncoder {
         track: TrackIdentity,
         lines: List<RichLyricLine>,
         trackGeneration: Long,
-        playerPackage: String
+        playerPackage: String,
+        includeWords: Boolean = true,
+        includeTranslation: Boolean = true,
     ): EncodedPayload? {
         val validLines = lines.filter { !it.text.isNullOrBlank() }.sortedBy { it.begin }
         if (validLines.isEmpty()) return null
 
         val plainLyric = toPlainLrc(track, validLines)
         if (plainLyric.isBlank()) return null
-        val rawLyric = toEnhancedLrc(track, validLines)
-        val translationLyric = toTranslationLrc(track, validLines)
+        val hasWordTiming = includeWords && validLines.any { line ->
+            line.words.orEmpty().any { !it.text.isNullOrEmpty() }
+        }
+        val rawLyric = if (hasWordTiming) toEnhancedLrc(track, validLines) else ""
+        val translationLyric = if (includeTranslation) toTranslationLrc(track, validLines) else ""
 
         val fields = mutableListOf(
             jsonStringField("songName", track.title.orEmpty()),
@@ -53,8 +58,10 @@ object ColorOSLyricJsonEncoder {
             "\"sessionGeneration\":$trackGeneration"
         )
 
-        if (containsTimedLrc(rawLyric)) fields += jsonStringField("rawLyric", rawLyric)
-        if (containsTimedLrc(translationLyric)) fields += jsonStringField("translationLyric", translationLyric)
+        if (hasWordTiming && containsTimedLrc(rawLyric)) fields += jsonStringField("rawLyric", rawLyric)
+        if (includeTranslation && containsTimedLrc(translationLyric)) {
+            fields += jsonStringField("translationLyric", translationLyric)
+        }
 
         return EncodedPayload(
             jsonValue = fields.joinToString(prefix = "{", postfix = "}"),

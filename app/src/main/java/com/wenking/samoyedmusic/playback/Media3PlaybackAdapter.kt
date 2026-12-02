@@ -445,6 +445,7 @@ internal class ServicePlaybackCoordinator(
     private val postRemoteRecovery: (() -> Unit) -> Unit = {},
     private val hasValidatedNetwork: () -> Boolean = { false },
     private val modePreferenceStore: PlaybackModePreferenceStore? = null,
+    private val sessionPersistence: AudioSessionPersistence? = null,
 ) {
     private val diagnosticPlayerInstanceId = FourIssuePadDiagnostics.nextPlayerInstanceId()
     private sealed interface DescriptorPreparation {
@@ -468,13 +469,14 @@ internal class ServicePlaybackCoordinator(
         val playbackMode: PlaybackMode,
         val timelinePolicy: Media3TimelinePolicy,
         val playWhenReady: Boolean,
+        val awaitingRestoredPlay: Boolean,
+        val positionMs: Long,
     )
 
     private data class PendingPositionRestore(
         val occurrenceId: PlaybackQueueEntryId,
         val generation: Long,
         val targetPositionMs: Long,
-        val playWhenReady: Boolean,
     )
 
     private data class RemotePlaybackPosition(
@@ -517,6 +519,8 @@ internal class ServicePlaybackCoordinator(
     private var queueEntries: List<PlaybackQueueEntry> = emptyList()
     private var currentOccurrenceId: PlaybackQueueEntryId? = null
     private var playbackMode: PlaybackMode = modePreferenceStore?.read() ?: PlaybackMode.Sequential
+    private var hasSessionAuthority = false
+    private var awaitingRestoredPlay = false
     private var stableError: PlaybackError? = null
     private var snapshotObserver: ((PlaybackEngineSnapshot) -> Unit)? = null
     private var coordinatorMutationInProgress = false
@@ -569,6 +573,37 @@ internal class ServicePlaybackCoordinator(
         observer?.invoke(snapshot)
     }
 
+    /** Only service creation calls this; reconnecting controllers observe the existing live timeline. */
+    fun restoreSessionIfEmpty(session: DurableAudioSession): Boolean {
+        if (hasSessionAuthority || queueEntries.isNotEmpty() || engine.currentMediaId != null || session.entries.isEmpty()) return false
+        if (session.entries.map { it.occurrenceId }.toSet().size != session.entries.size) return false
+        val index = session.entries.indexOfFirst { it.occurrenceId == session.currentOccurrenceId }.takeIf { it >= 0 } ?: 0
+        val ids = session.entries.map { it.occurrenceId }
+        val order = session.shuffleOrder.takeIf { it.size == ids.size && it.toSet() == ids.toSet() } ?: ids
+        val items = when (val prepared = prepareDescriptors(session.entries)) {
+            is DescriptorPreparation.Ready -> prepared.items
+            is DescriptorPreparation.Failed -> return false
+        }
+        val restorePoint = prepareRestorePoint() ?: return false
+        return executeCoherentMutation("restore audio session", restorePoint) {
+            awaitingRestoredPlay = true
+            engine.applyPlayWhenReady(false)
+            engine.setQueue(items, index)
+            queueEntries = session.entries
+            traversalSession = PlaybackTraversalSession(order)
+            currentOccurrenceId = session.entries[index].occurrenceId
+            engine.applyTimelinePolicy(media3TimelinePolicy(playbackMode, queueEntries, traversalSession))
+            val duration = session.entries[index].presentation.durationMs ?: C.TIME_UNSET
+            val position = if (session.currentOccurrenceId == currentOccurrenceId) session.positionMs.clampToKnownDuration(duration) else 0L
+            engine.seekToItem(index, position, playWhenReady = false)
+            requireKnownEngineOccurrence(queueEntries)
+            remotePlaybackPosition = RemotePlaybackPosition(requireNotNull(currentOccurrenceId), position)
+            stableError = null
+            // No prepare, audio focus or source lookup. Media3 owns the metadata and real idle cursor.
+            reconcileRemoteSources()
+        }
+    }
+
     fun replaceQueue(
         entries: List<PlaybackQueueEntry>,
         startIndex: Int,
@@ -599,6 +634,7 @@ internal class ServicePlaybackCoordinator(
             emptyList()
         }
         val replaced = executeCoherentMutation("replace queue", restorePoint) {
+            awaitingRestoredPlay = false
             engine.setQueue(prepared.items, prepared.startIndex)
             engine.applyTimelinePolicy(prepared.timelinePolicy)
             engine.prepare(playWhenReady)
@@ -677,6 +713,7 @@ internal class ServicePlaybackCoordinator(
         }
         val restorePoint = prepareRestorePoint() ?: return false
         return executeCoherentMutation("play occurrence", restorePoint) {
+            awaitingRestoredPlay = false
             engine.seekToItem(index, playWhenReady = true)
             if (engine.phase == PlaybackPhase.Idle || engine.error != null) {
                 engine.prepare(playWhenReady = true)
@@ -793,9 +830,12 @@ internal class ServicePlaybackCoordinator(
 
     fun clearQueue(): Boolean {
         if (queueEntries.isEmpty() && engine.currentMediaId == null) {
+            hasSessionAuthority = true
+            awaitingRestoredPlay = false
             stableError = null
             reconcileRemoteSources()
             publishSnapshot()
+            persistSession(force = true)
             return true
         }
         val restorePoint = prepareRestorePoint() ?: return false
@@ -803,6 +843,7 @@ internal class ServicePlaybackCoordinator(
             engine.clearItems()
             check(engine.currentMediaId == null) { "Engine retained a current mediaId after clear" }
             queueEntries = emptyList()
+            awaitingRestoredPlay = false
             traversalSession = PlaybackTraversalSession.Empty
             currentOccurrenceId = null
             stableError = null
@@ -811,6 +852,29 @@ internal class ServicePlaybackCoordinator(
     }
 
     fun onPlayRequested() {
+        if (awaitingRestoredPlay) {
+            val restoredId = currentOccurrenceId
+            val restoredPosition = engine.positionMs.nonNegativeTime()
+            coordinatorMutationInProgress = true
+            try {
+                awaitingRestoredPlay = false
+                engine.applyPlayWhenReady(true)
+                reconcileRemoteSources()
+                if (restoredId != null && queueEntries.getOrNull(currentQueueIndex())?.requiresDeferredSourceMaterialization() == true) {
+                    remoteMaterializationRegistry?.generationFor(restoredId)?.let { generation ->
+                        // Cloud may replace its deferred generation while resolution starts. Reuse
+                        // the native-duration restore fence and retain its checkpoint until attached.
+                        pendingPositionRestore = PendingPositionRestore(restoredId, generation, restoredPosition)
+                    }
+                }
+                engine.prepare(playWhenReady = true)
+            } finally {
+                coordinatorMutationInProgress = false
+            }
+            publishSnapshot()
+            persistSession(force = true)
+            return
+        }
         discardStalePendingFreshSourceRecovery()
         val pending = currentFreshRemoteRecovery()
         if (pending != null && remoteSourceStateMachine?.stateFor(pending.occurrenceId) !is RemotePlaybackSourceState.Failed) {
@@ -865,6 +929,7 @@ internal class ServicePlaybackCoordinator(
         pendingFreshSourceRecovery?.playWhenReady = false
         pendingCloudSourceRecovery = pendingCloudSourceRecovery?.copy(playWhenReady = false)
         cloudRecoveryIntent = cloudRecoveryIntent?.copy(playWhenReady = false)
+        persistSession(force = true)
     }
 
     fun onStopRequested() {
@@ -877,6 +942,13 @@ internal class ServicePlaybackCoordinator(
     fun isOrdinaryRemotePlayback(): Boolean = currentOrdinaryRemoteEntry() != null
 
     fun freshRemoteRecoveryOccurrenceId(): PlaybackQueueEntryId? = currentFreshRemoteRecovery()?.occurrenceId
+
+    /** Presentation-only command capability; the native idle/buffering cursor remains authoritative. */
+    fun deferredSeekOccurrenceId(): PlaybackQueueEntryId? = currentOccurrenceId?.takeIf { id ->
+        awaitingRestoredPlay || pendingPositionRestore?.let {
+            it.occurrenceId == id && remoteMaterializationRegistry?.generationFor(id) == it.generation
+        } == true
+    }
 
     fun isFreshRemoteRecoveryInProgress(): Boolean {
         val pending = currentFreshRemoteRecovery() ?: return false
@@ -896,6 +968,7 @@ internal class ServicePlaybackCoordinator(
     }
 
     fun shouldDeferNativePrepare(): Boolean {
+        if (awaitingRestoredPlay) return true
         val id = currentOccurrenceId
         if (id != null && (isCloudRecoveryRetryCandidate(id) || cloudRecoveryIntentMatches(id))) return true
         val entry = currentOrdinaryRemoteEntry() ?: return false
@@ -911,6 +984,7 @@ internal class ServicePlaybackCoordinator(
     }
 
     fun sampleAndExpireRemoteSources() {
+        persistSession()
         sampleRemotePlaybackPosition()
         val currentRemoteId = currentOrdinaryRemoteEntry()?.occurrenceId
         remoteSourceStateMachine?.expireInvalidSources { id ->
@@ -958,10 +1032,16 @@ internal class ServicePlaybackCoordinator(
 
     private fun recordRemoteSeek(mediaId: String, positionMs: Long) {
         if (coordinatorMutationInProgress || positionMs < 0L) return
-        val id = currentCheckpointEntry()?.occurrenceId?.takeIf { it.value == mediaId } ?: return
-        val target = positionMs.clampToKnownDuration(engine.durationMs)
-        remotePlaybackPosition = RemotePlaybackPosition(id, target)
-        remoteMediaInterruption?.takeIf { it.occurrenceId == id }?.positionMs = target
+        val id = currentCheckpointEntry()?.occurrenceId?.takeIf { it.value == mediaId }
+        if (id != null) {
+            val target = positionMs.clampToKnownDuration(engine.durationMs)
+            remotePlaybackPosition = RemotePlaybackPosition(id, target)
+            remoteMediaInterruption?.takeIf { it.occurrenceId == id }?.positionMs = target
+            pendingPositionRestore?.takeIf { it.occurrenceId == id }?.let {
+                pendingPositionRestore = it.copy(targetPositionMs = target)
+            }
+        }
+        if (mediaId == currentOccurrenceId?.value) persistSession(force = true)
     }
 
     private fun currentCheckpointEntry(): PlaybackQueueEntry? {
@@ -1197,6 +1277,7 @@ internal class ServicePlaybackCoordinator(
     }
 
     fun release() {
+        persistSession(force = true)
         publishDestructiveAuthority(null)
         remoteMediaInterruption = null
         pendingFreshSourceRecovery = null
@@ -1300,6 +1381,8 @@ internal class ServicePlaybackCoordinator(
             playbackMode = playbackMode,
             timelinePolicy = media3TimelinePolicy(playbackMode, queueEntries, traversalSession),
             playWhenReady = engine.playWhenReady,
+            awaitingRestoredPlay = awaitingRestoredPlay,
+            positionMs = engine.positionMs.nonNegativeTime(),
         )
     }
 
@@ -1326,6 +1409,7 @@ internal class ServicePlaybackCoordinator(
             currentOccurrenceId = restorePoint.currentOccurrenceId
             traversalSession = restorePoint.traversalSession
             playbackMode = restorePoint.playbackMode
+            awaitingRestoredPlay = restorePoint.awaitingRestoredPlay
         } finally {
             coordinatorMutationInProgress = false
         }
@@ -1339,7 +1423,9 @@ internal class ServicePlaybackCoordinator(
             return false
         }
 
+        hasSessionAuthority = hasSessionAuthority || queueEntries.isNotEmpty()
         publishSnapshot()
+        persistSession(force = true)
         return true
     }
 
@@ -1354,7 +1440,10 @@ internal class ServicePlaybackCoordinator(
             ?: 0
         engine.setQueue(restorePoint.items, restoreIndex)
         engine.applyTimelinePolicy(restorePoint.timelinePolicy)
-        engine.prepare(restorePoint.playWhenReady)
+        if (restorePoint.awaitingRestoredPlay) {
+            engine.applyPlayWhenReady(false)
+            engine.seekToItem(restoreIndex, restorePoint.positionMs, playWhenReady = false)
+        } else engine.prepare(restorePoint.playWhenReady)
     }
 
     private fun requireKnownEngineOccurrence(entries: List<PlaybackQueueEntry>): EngineOccurrenceResolution.Known =
@@ -1436,7 +1525,6 @@ internal class ServicePlaybackCoordinator(
                     occurrenceId = occurrenceId,
                     generation = candidateGeneration,
                     targetPositionMs = latestPositionMs,
-                    playWhenReady = intendedPlayWhenReady,
                 )
             } else {
                 null
@@ -1509,7 +1597,7 @@ internal class ServicePlaybackCoordinator(
             engine.seekToItem(
                 index = index,
                 positionMs = pending.targetPositionMs.clampToKnownDuration(durationMs),
-                playWhenReady = pending.playWhenReady,
+                playWhenReady = engine.playWhenReady,
             )
         } finally {
             coordinatorMutationInProgress = false
@@ -1540,6 +1628,7 @@ internal class ServicePlaybackCoordinator(
         settlePendingPositionRestore()
         reconcileRemoteSources()
         publishSnapshot()
+        persistSession()
     }
 
     private fun invalidateCloudSourceAfterEngineFailure() {
@@ -1563,6 +1652,10 @@ internal class ServicePlaybackCoordinator(
     }
 
     private fun reconcileRemoteSources() {
+        if (awaitingRestoredPlay) {
+            remoteMaterializationRegistry?.reconcile(queueEntries)
+            return
+        }
         if (remotePlaybackPosition?.occurrenceId != currentOccurrenceId) remotePlaybackPosition = null
         if (remoteMediaInterruption?.occurrenceId != currentOccurrenceId) remoteMediaInterruption = null
         RankPlaybackDiagnosticRegistry.retainOccurrences(queueEntries.mapTo(mutableSetOf()) { it.occurrenceId.value })
@@ -1956,6 +2049,7 @@ internal class ServicePlaybackCoordinator(
         val effectiveError = stableError ?: sourceError ?: engine.error.takeUnless { freshRecoveryPending }
         val phase = when {
             effectiveError != null -> PlaybackPhase.Error
+            awaitingRestoredPlay -> PlaybackPhase.Idle
             freshRecoveryPending || remoteSourceState.isRemoteSourcePreparing() || cloudPreparing -> PlaybackPhase.Preparing
             queueEntries.isNotEmpty() && engine.phase == PlaybackPhase.Idle -> PlaybackPhase.Preparing
             else -> engine.phase
@@ -1972,7 +2066,7 @@ internal class ServicePlaybackCoordinator(
                 queueEntries.getOrNull(index)?.requiresRemoteSourceResolution() == true &&
                 queueEntries.getOrNull(index)?.isEligibleForCurrentRemoteQualitySwitch() == true &&
                 hasRemoteAuthority,
-            isPlaying = !freshRecoveryPending && !remoteSourceState.isRemoteSourcePreparing() &&
+            isPlaying = !awaitingRestoredPlay && !freshRecoveryPending && !remoteSourceState.isRemoteSourcePreparing() &&
                 !cloudPreparing && sourceError == null && engine.isPlaying,
             positionMs = engine.positionMs.nonNegativeTime(),
             durationMs = engine.durationMs.nonNegativeTime(),
@@ -1995,6 +2089,20 @@ internal class ServicePlaybackCoordinator(
         publishDestructiveAuthority(snapshot)
         emitMedia3Diagnostic(currentId, remoteSourceState, phase)
         snapshotObserver?.invoke(snapshot)
+    }
+
+    private fun persistSession(force: Boolean = false) {
+        if (!hasSessionAuthority || coordinatorMutationInProgress) return
+        val pendingCheckpoint = pendingPositionRestore?.takeIf {
+            it.occurrenceId == currentOccurrenceId && remoteMaterializationRegistry?.generationFor(it.occurrenceId) == it.generation
+        }?.targetPositionMs
+        val position = pendingCheckpoint ?: if (engine.error != null || isFreshRemoteRecoveryInProgress()) {
+            remotePlaybackPosition?.takeIf { it.occurrenceId == currentOccurrenceId }?.positionMs ?: engine.positionMs.nonNegativeTime()
+        } else engine.positionMs.nonNegativeTime()
+        sessionPersistence?.record(
+            DurableAudioSession(queueEntries, traversalSession.shuffleOrder, currentOccurrenceId, position),
+            engine.isPlaying, force,
+        )
     }
 
     private fun emitMedia3Diagnostic(

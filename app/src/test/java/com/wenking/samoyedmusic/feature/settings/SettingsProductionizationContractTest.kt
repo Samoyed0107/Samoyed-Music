@@ -14,9 +14,7 @@ class SettingsProductionizationContractTest {
         SettingsControl.ThemeStyle,
         SettingsControl.Language,
         SettingsControl.AppNotificationStyle,
-        SettingsControl.CarBluetoothLyrics,
         SettingsControl.DesktopLyrics,
-        SettingsControl.LockScreenLyrics,
         SettingsControl.StatusBarLyrics,
         SettingsControl.DesktopLyricsFont,
         SettingsControl.DesktopLyricsSize,
@@ -87,14 +85,20 @@ class SettingsProductionizationContractTest {
         val lyrics = rows(SettingsCategory.LyricsAndSystem)
         listOf(
             SettingsControl.AppNotificationStyle,
-            SettingsControl.CarBluetoothLyrics,
             SettingsControl.DesktopLyrics,
-            SettingsControl.LockScreenLyrics,
             SettingsControl.StatusBarLyrics,
             SettingsControl.DesktopLyricsFont,
             SettingsControl.DesktopLyricsSize,
         ).forEach { control ->
             assertEquals("当前版本暂不支持", lyrics.single { it.control == control }.value)
+        }
+        listOf(
+            SettingsControl.CarBluetoothLyrics,
+            SettingsControl.LockScreenLyrics,
+        ).forEach { control ->
+            val row = lyrics.single { it.control == control }
+            assertEquals(SettingsControlInteraction.Toggle, row.interaction)
+            assertEquals(false, row.toggleValue)
         }
     }
 

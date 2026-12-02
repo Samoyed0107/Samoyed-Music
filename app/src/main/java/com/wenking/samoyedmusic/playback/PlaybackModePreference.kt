@@ -3,7 +3,7 @@ package com.wenking.samoyedmusic.playback
 import android.content.Context
 import android.content.SharedPreferences
 
-/** Only the mode is durable. The service coordinator owns the live playback state. */
+/** Stores only mode preference. The service coordinator owns the live playback state. */
 internal interface PlaybackModePreferenceStore {
     fun read(): PlaybackMode
     fun write(mode: PlaybackMode): Boolean

@@ -100,7 +100,7 @@ class ComprehensiveR2RankIdentityReviewTest {
     }
 
     @Test
-    fun keywordOnlyLyricsCandidateMustNotBecomeFinalIdentity() = runTest {
+    fun keywordOnlyLyricsLookupMaterializesWithoutFabricatingOccurrenceIdentity() = runTest {
         val song = Song(
             id = RemoteCatalogRef(RemoteCatalogProvider.Kugou, RemoteCatalogEntityKind.Song, "103").canonicalId(),
             hash = null, title = "Ambiguous title", artist = "Same artist", album = null,
@@ -113,24 +113,24 @@ class ComprehensiveR2RankIdentityReviewTest {
         assertNull(evidence.providerAlbumAudioId)
         assertNotNull(evidence.canonicalSongRef)
         val context = KugouAnonymousContext()
-        val payload = Base64.getEncoder().encodeToString("Unproven other-version lyrics".toByteArray())
+        val payload = Base64.getEncoder().encodeToString("[00:01.00]Keyword matched lyrics".toByteArray())
         val repository = KugouRemoteLyricsRepository(
             KugouLyricsSearchRequestFactory(context), KugouLyricsDownloadRequestFactory(context),
             executeRequest = { request ->
                 val body = if (request.url.encodedPath == "/v1/search") {
                     assertEquals("0", request.url.queryParameter("album_audio_id"))
                     assertEquals("", request.url.queryParameter("hash"))
-                    """{"status":200,"errcode":200,"candidates":[{"id":"unverified-candidate","accesskey":"key"}]}"""
+                    assertEquals("Same artist - Ambiguous title", request.url.queryParameter("keyword"))
+                    """{"status":200,"errcode":200,"candidates":[{"id":"keyword-candidate","accesskey":"key"}]}"""
                 } else {
                     """{"status":200,"error_code":0,"fmt":"lrc","content":"$payload"}"""
                 }
                 RemoteDataResult.Success(KugouHttpResponse(200, body))
             },
         )
-        val result = repository.load(evidence)
-        assertTrue("Title/artist candidate without occurrence identity proof must not materialize final lyrics; actual=$result",
-            result is RemoteDataResult.Failure ||
-                (result is RemoteDataResult.Success && result.value == LyricsContent.None))
+        val result = repository.load(evidence) as RemoteDataResult.Success
+        val timed = result.value as LyricsContent.Timed
+        assertEquals("Keyword matched lyrics", timed.lines.single().text)
     }
 
     private fun request(entry: PlaybackQueueEntry) = ProviderNativeSongActionRequest(

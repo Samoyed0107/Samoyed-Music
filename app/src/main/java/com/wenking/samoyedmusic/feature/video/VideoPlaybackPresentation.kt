@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -62,6 +64,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.wenking.samoyedmusic.core.design.KcpRadii
 import com.wenking.samoyedmusic.core.design.KcpSpacing
 import com.wenking.samoyedmusic.core.design.KcpTheme
+import com.wenking.samoyedmusic.core.design.SoftSeekOrbThumb
+import com.wenking.samoyedmusic.core.design.SoftSeekTrack
 import com.wenking.samoyedmusic.feature.library.components.LibraryIcon
 import com.wenking.samoyedmusic.feature.library.components.LibraryIconGraphic
 import kotlinx.coroutines.delay
@@ -374,6 +378,7 @@ internal fun VideoPlaybackFrameControls(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun VideoPlaybackTimeline(
     positionMs: Long,
@@ -389,6 +394,7 @@ internal fun VideoPlaybackTimeline(
     val dragState = remember(duration) { VideoPlaybackTimelineDragState() }
     val sliderInteractionSource = remember(duration) { MutableInteractionSource() }
     val sliderDragging by sliderInteractionSource.collectIsDraggedAsState()
+    val sliderPressed by sliderInteractionSource.collectIsPressedAsState()
     LaunchedEffect(sliderDragging) {
         onInteractionActiveChanged(sliderDragging)
     }
@@ -413,6 +419,24 @@ internal fun VideoPlaybackTimeline(
                 enabled = transportEnabled,
                 interactionSource = sliderInteractionSource,
                 modifier = sliderModifier.semantics { contentDescription = "视频播放进度" },
+                thumb = {
+                    // Retain the old 44dp thumb slot; only its visible material changes.
+                    Box(Modifier.size(width = 22.dp, height = 44.dp), contentAlignment = Alignment.Center) {
+                        SoftSeekOrbThumb(
+                            pressed = sliderDragging || sliderPressed,
+                            enabled = transportEnabled,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                },
+                track = {
+                    SoftSeekTrack(
+                        fraction = displayedSliderPosition.toFloat() / duration.coerceAtLeast(1L).toFloat(),
+                        enabled = transportEnabled,
+                        inactiveColor = tint.copy(alpha = .35f),
+                        modifier = Modifier.fillMaxWidth().height(10.dp),
+                    )
+                },
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
                     activeTrackColor = KcpTheme.colors.accent,

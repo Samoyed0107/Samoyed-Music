@@ -248,9 +248,7 @@ class SettingsUiStateTest {
         val initial = SettingsUiState()
         val controls = listOf(
             SettingsControl.AppNotificationStyle,
-            SettingsControl.CarBluetoothLyrics,
             SettingsControl.DesktopLyrics,
-            SettingsControl.LockScreenLyrics,
         )
         val changed = controls.fold(initial) { state, control ->
             updateSettingsState(state, SettingsAction.Toggle(control))
@@ -264,6 +262,35 @@ class SettingsUiStateTest {
             assertEquals(SettingsControlInteraction.Passive, row.interaction)
             assertEquals("当前版本暂不支持", row.value)
         }
+    }
+
+    @Test fun carBluetoothAndLockScreenLyrics_areDurableDefaultFalseToggles() {
+        val initial = SettingsUiState()
+        val rows = rows(initial, SettingsCategory.LyricsAndSystem)
+        val carRow = rows.single { it.control == SettingsControl.CarBluetoothLyrics }
+        val lockRow = rows.single { it.control == SettingsControl.LockScreenLyrics }
+        assertEquals(SettingsControlInteraction.Toggle, carRow.interaction)
+        assertEquals(SettingsControlInteraction.Toggle, lockRow.interaction)
+        assertEquals(false, carRow.toggleValue)
+        assertEquals(false, lockRow.toggleValue)
+
+        val currentPref = com.wenking.samoyedmusic.playback.SystemLyricsPreference()
+        val toggledCar = SettingsAction.Toggle(SettingsControl.CarBluetoothLyrics)
+            .systemLyricsPreferenceEditOrNull(currentPref)
+        val toggledLock = SettingsAction.Toggle(SettingsControl.LockScreenLyrics)
+            .systemLyricsPreferenceEditOrNull(currentPref)
+        assertEquals(true, toggledCar?.carBluetoothLyrics)
+        assertEquals(false, toggledCar?.lockScreenLyrics)
+        assertEquals(false, toggledLock?.carBluetoothLyrics)
+        assertEquals(true, toggledLock?.lockScreenLyrics)
+        assertEquals(
+            true,
+            initial.projectSystemLyricsPreference(requireNotNull(toggledCar)).carBluetoothLyrics,
+        )
+        assertEquals(
+            true,
+            initial.projectSystemLyricsPreference(requireNotNull(toggledLock)).lockScreenLyrics,
+        )
     }
 
     @Test fun statusBarLyrics_isPassiveUnavailableAndCannotMutateState() {

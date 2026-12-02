@@ -6,7 +6,9 @@
 | --- | --- | --- |
 | [SuperLyricApi](https://github.com/HChenX/SuperLyricApi/tree/eb8d91dbf7dcda6225338dbe9064149315e32e6a) 4.0 | 作为 Gradle 依赖接入歌词与 OEM 能力；JitPack AAR | 上游根许可证为 **LGPL-2.1**，该版本 API 源码版权头声明 **LGPL-3.0-or-later**（Copyright © 2025–2026 HChenX）；仓库随附原始根许可证（`superlyricapi_LGPL_root_license.txt`）及 `LGPL-3.0.txt`、`GPL-3.0.txt`，详见下方说明。 |
 | [HyperNotification](https://github.com/xzakota/HyperNotification) `focus-api:1.4` | 通知与焦点相关适配 | **Apache-2.0**；许可全文见 `app/src/main/assets/licenses/hypernotification_APACHE_2_0.txt` |
-| [ColorOS Live Lyrics Providers](https://github.com/Andrea-lyz/ColorOS-Live-Lyrics-Providers) | 应用内适配的四份 Kotlin 源码 | **Apache-2.0**；保留版权头与上游 NOTICE |
+| [ColorOS Live Lyrics Providers](https://github.com/Andrea-lyz/ColorOS-Live-Lyrics-Providers) | 应用内适配的四份 Kotlin 源码；本地 Apache-2.0 `ColorOSLyricJsonEncoder.kt` 已补充 `includeWords` 与 `includeTranslation` 分级降级参数（关闭或缺失逐字时间时省略 `rawLyric`） | **Apache-2.0**；保留版权头与上游 `NOTICE`（见 `app/src/main/assets/licenses/coloros_live_lyrics_providers_APACHE_2_0.txt` 与 `coloros_live_lyrics_providers_NOTICE.txt`） |
+| [ColorOS Live Lyrics Bridge](https://github.com/Andrea-lyz/ColorOS-Live-Lyrics-Bridge) (`main`, commit `2a578c4a`, tag `v5.1.3`) | ColorOS 实况歌词协议与接入契约参考（`docs/PLAYER_INTEGRATION.zh-CN.md`、`lyricInfo` 数据格式、`OPLUS_MEDIA_HISTORY` 清单 `<meta-data>` 声明） | **Apache-2.0**；仅作协议与契约参考，无上游代码复制 |
+| [Halcyon](https://github.com/Kifranei/Halcyon) (`main`, commit `8aaca37f`, tag `v1.3.1`) | OEM 与 MediaSession 兼容性模式参考（`LegacyArtworkCompat.java` 启发 `PlatformLyricsMetadataBridge.java`、`OPlusLyricPublishPolicy.kt` 的 800ms 有界 ColorOS 重发时机、`LyricRomanizationScript.kt` 的非拉丁字符判定；均为 Samoyed 原创 Kotlin/Java 实现，零逐文件/逐段原样复制） | **Apache-2.0**；仅参考工程兼容模式，无逐文件复制 |
 | [originos-toolkit](https://github.com/cameleonnbss/originos-toolkit) | OriginOS 音乐模板相关实现参考/移植 | **MIT**；保留上游许可及原有标注 |
 | [MIT KEMAR HRTF](https://sound.media.mit.edu/resources/KEMAR.html) | 用于 HRTF 音效的数据集；引用 Gardner / Martin | 按原资料的使用与作者引用要求保留来源；参见 `app/src/main/assets/licenses/SAMOYED_DSP.txt` |
 | [Freeverb](https://github.com/sinshu/freeverb) | Jezar 的混响算法 Kotlin 改编 | 上游声明 **public domain（公有领域）**；原始声明保留于 App 资产中 |
@@ -29,8 +31,9 @@ Samoyed Music 以开源形式提供完整的 Gradle 构建配置（`app/build.gr
 
 - [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi) — 酷狗音乐 Node.js API，Standard/Lite 接口研究与协议实现参考。
 - [KugouMusic.NET](https://github.com/Linsxyx/KugouMusic.NET) — 酷狗协议及响应数据模型参考。
+- [HoH-music](https://github.com/Huomnh/HoH-music)（commit `3da9ee42`，**GPL-3.0**）— 仅用于研究标准 Android `MediaMetadata` `METADATA_KEY_DISPLAY_DESCRIPTION` 的系统/桌面兼容行为；**Samoyed Music 零复制任何 GPL-3.0 源码**。
 
-这两项属于协议研究参考，不代表将其作为 Android App 的运行依赖，也不代表第三方音乐服务与本项目存在官方合作关系。
+以上条目均仅属于协议或平台行为研究参考，不代表将其作为 Android App 的运行依赖或代码复制来源，也不代表第三方音乐服务与本项目存在官方合作关系。
 
 ## 开发与设计工具
 

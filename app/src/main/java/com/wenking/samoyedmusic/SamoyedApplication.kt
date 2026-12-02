@@ -6,9 +6,15 @@ import com.wenking.samoyedmusic.core.lite.LiteProductionRegistrationCoordinator
 import com.wenking.samoyedmusic.core.lite.SamoyedLiteRegistrationStore
 import com.wenking.samoyedmusic.feature.account.auth.LiteDailyVipClaimOwner
 import com.wenking.samoyedmusic.feature.account.auth.ProductionAuthRuntimes
+import com.wenking.samoyedmusic.feature.player.SharedPlayerLyricsRuntime
 
 /** Process-owned dependencies. Never send registration traffic at application startup. */
 class SamoyedApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        SharedPlayerLyricsRuntime.attachContext(this)
+    }
+
     private val liteDailyVipClaim by lazy {
         LiteDailyVipClaimOwner.production(this, ProductionAuthRuntimes.production(this).lite)
     }

@@ -8,6 +8,7 @@ import com.wenking.samoyedmusic.feature.download.data.mediastore.MANAGED_DOWNLOA
 import com.wenking.samoyedmusic.playback.AudioEffectPreset
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreference
 import com.wenking.samoyedmusic.playback.PlaybackAudioPreference
+import com.wenking.samoyedmusic.playback.SystemLyricsPreference
 import com.wenking.samoyedmusic.feature.player.PlayerAppearance
 import com.wenking.samoyedmusic.feature.player.PlayerAppearanceAvailability
 
@@ -38,9 +39,9 @@ enum class SettingsControl(val title: String, val interaction: SettingsControlIn
     PlayerAppearance("播放器外观", SettingsControlInteraction.Choice),
     Language("语言", SettingsControlInteraction.Passive),
     AppNotificationStyle("使用 App 通知栏样式", SettingsControlInteraction.Passive),
-    CarBluetoothLyrics("车载蓝牙歌词", SettingsControlInteraction.Passive),
+    CarBluetoothLyrics("车载蓝牙歌词", SettingsControlInteraction.Toggle),
     DesktopLyrics("桌面歌词", SettingsControlInteraction.Passive),
-    LockScreenLyrics("锁屏歌词", SettingsControlInteraction.Passive),
+    LockScreenLyrics("锁屏歌词", SettingsControlInteraction.Toggle),
     StatusBarLyrics("状态栏歌词", SettingsControlInteraction.Passive),
     PageLyricsFont("页面歌词字体", SettingsControlInteraction.Choice),
     PageLyricsSize("页面歌词字号", SettingsControlInteraction.Choice),
@@ -103,6 +104,8 @@ data class SettingsUiState(
     val downloadQuality: DownloadQualityPreference = DownloadQualityPreference.Standard,
     val pageLyricsFont: LyricFontChoice = LyricFontChoice.FollowDefault,
     val pageLyricsSize: LyricSizeLevel = LyricSizeLevel.Standard,
+    val carBluetoothLyrics: Boolean = false,
+    val lockScreenLyrics: Boolean = false,
     val playbackQualityPreference: GlobalPlaybackQualityPreference = GlobalPlaybackQualityPreference.Default,
     val defaultMusicServiceBackend: KugouBackend = KugouBackend.STANDARD,
     val playerAppearance: PlayerAppearance = PlayerAppearance.Native,
@@ -158,6 +161,20 @@ internal fun SettingsUiState.projectPlaybackAudioPreference(
     copy(playWithOtherApps = preference.playWithOtherApps)
 }
 
+internal fun SettingsUiState.projectSystemLyricsPreference(
+    preference: SystemLyricsPreference,
+): SettingsUiState = if (
+    carBluetoothLyrics == preference.carBluetoothLyrics &&
+    lockScreenLyrics == preference.lockScreenLyrics
+) {
+    this
+} else {
+    copy(
+        carBluetoothLyrics = preference.carBluetoothLyrics,
+        lockScreenLyrics = preference.lockScreenLyrics,
+    )
+}
+
 fun SettingsUiState.projectPageLyricsTypography(
     preference: PageLyricsTypographyPreference,
 ): SettingsUiState = if (pageLyricsTypography == preference) {
@@ -187,6 +204,14 @@ internal fun SettingsAction.playbackAudioPreferenceEditOrNull(
     (this as? SettingsAction.Toggle)
         ?.takeIf { it.control == SettingsControl.PlayWithOtherApps }
         ?.let { current.copy(playWithOtherApps = !current.playWithOtherApps) }
+
+internal fun SettingsAction.systemLyricsPreferenceEditOrNull(
+    current: SystemLyricsPreference,
+): SystemLyricsPreference? = when ((this as? SettingsAction.Toggle)?.control) {
+    SettingsControl.CarBluetoothLyrics -> current.copy(carBluetoothLyrics = !current.carBluetoothLyrics)
+    SettingsControl.LockScreenLyrics -> current.copy(lockScreenLyrics = !current.lockScreenLyrics)
+    else -> null
+}
 
 fun SettingsAction.pageLyricsFontEditOrNull(): LyricFontChoice? =
     (this as? SettingsAction.SelectChoice)
@@ -340,9 +365,17 @@ fun settingsContentFor(state: SettingsUiState, category: SettingsCategory = stat
         ))
         SettingsCategory.LyricsAndSystem -> SettingsPanelContent.Rows(listOf(
             unavailableRow(SettingsControl.AppNotificationStyle),
-            unavailableRow(SettingsControl.CarBluetoothLyrics),
+            SettingsRowUiModel(
+                SettingsControl.CarBluetoothLyrics,
+                supportingText = "媒体音频当前输出至蓝牙设备时，将实时歌词投射至共享媒体会话标题与副标题（同步影响锁屏、控制中心与车载/蓝牙显示）",
+                toggleValue = state.carBluetoothLyrics,
+            ),
             unavailableRow(SettingsControl.DesktopLyrics),
-            unavailableRow(SettingsControl.LockScreenLyrics),
+            SettingsRowUiModel(
+                SettingsControl.LockScreenLyrics,
+                supportingText = "播放时将实时歌词投射至共享媒体会话标题与副标题，在锁屏、控制中心媒体卡片及已连接媒体设备显示",
+                toggleValue = state.lockScreenLyrics,
+            ),
             unavailableRow(SettingsControl.StatusBarLyrics),
             SettingsRowUiModel(SettingsControl.PageLyricsFont, value = state.pageLyricsFont.label),
             SettingsRowUiModel(SettingsControl.PageLyricsSize, value = state.pageLyricsSize.label),

@@ -65,11 +65,13 @@ fun LyricsContent.displayCapabilities(): LyricsDisplayCapabilities {
         line.translation.isMeaningfulAuxiliaryTo(line.text)
     }
     // Romanization of already-Latin original text is not a meaningful
-    // additional rendering; HAN_ONLY is conservatively treated as Chinese-
-    // style text unless additional language evidence is later introduced.
+    // additional rendering; any non-Latin script (including HAN_ONLY for
+    // Chinese, Cantonese, or kanji-only Japanese) exposes romanization when
+    // actual meaningful auxiliary text is supplied on a non-Latin line.
     val romanization = script != LyricsPrimaryScript.LATIN_ONLY &&
-        script != LyricsPrimaryScript.HAN_ONLY &&
-        timed.lines.any { line -> line.romanization.isMeaningfulAuxiliaryTo(line.text) }
+        timed.lines.any { line ->
+            line.romanization.isMeaningfulAuxiliaryTo(line.text) && containsNonLatinLetter(line.text)
+        }
     return LyricsDisplayCapabilities(
         translation = translation,
         romanization = romanization,
@@ -92,7 +94,11 @@ fun LyricsContent.forDisplayMode(mode: LyricsDisplayMode): LyricsContent {
                 translation = line.translation
                     .takeIf { resolved == LyricsDisplayMode.TRANSLATION && it.isMeaningfulAuxiliaryTo(line.text) },
                 romanization = line.romanization
-                    .takeIf { resolved == LyricsDisplayMode.ROMANIZATION && it.isMeaningfulAuxiliaryTo(line.text) },
+                    .takeIf {
+                        resolved == LyricsDisplayMode.ROMANIZATION &&
+                            containsNonLatinLetter(line.text) &&
+                            it.isMeaningfulAuxiliaryTo(line.text)
+                    },
             )
         },
     )
@@ -102,6 +108,10 @@ private fun String?.isMeaningfulAuxiliaryTo(original: String): Boolean {
     val secondary = this?.trim()?.takeIf(String::isNotEmpty) ?: return false
     return secondary.replace("\\s+".toRegex(), " ")
         .equals(original.trim().replace("\\s+".toRegex(), " "), ignoreCase = true).not()
+}
+
+private fun containsNonLatinLetter(text: String): Boolean = text.any { char ->
+    char.isLetter() && Character.UnicodeScript.of(char.code) != Character.UnicodeScript.LATIN
 }
 
 private fun primaryLyricScript(original: String): LyricsPrimaryScript {

@@ -15,6 +15,7 @@ import com.wenking.samoyedmusic.core.remote.KugouBackendProvenance
 import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntryId
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
@@ -227,49 +228,135 @@ internal fun interface PlayerLyricsRepository {
 }
 
 internal fun Song.lyricsLookupEvidence(): LyricsLookupEvidence? {
+    if (PlayerLyricsCatalog.contains(id)) return null
     val canonicalSongRef = RemoteCatalogRef.parseCanonicalId(id)
         ?.takeIf { it.provider == RemoteCatalogProvider.Kugou && it.entityKind == RemoteCatalogEntityKind.Song }
-        ?: return null
-    val normalizedTitle = title.trim().takeIf(String::isNotEmpty)
-    val normalizedArtist = artist.trim().takeIf(String::isNotEmpty)
-    val keyword = normalizedTitle?.let { usableTitle ->
-        normalizedArtist?.let { usableArtist -> "$usableArtist - $usableTitle" } ?: usableTitle
+    val normalizedAlbumAudioId = providerAlbumAudioId?.trim()?.takeIf(String::isNotEmpty)
+    val normalizedHash = hash?.trim()?.takeIf(String::isNotEmpty)
+    val keyword = usableLyricsKeyword(title = title, artist = artist)
+    if (canonicalSongRef == null && normalizedAlbumAudioId == null && normalizedHash == null && keyword == null) {
+        return null
     }
     return LyricsLookupEvidence(
         canonicalSongRef = canonicalSongRef,
-        providerAlbumAudioId = providerAlbumAudioId?.trim()?.takeIf(String::isNotEmpty),
-        hash = hash?.trim()?.takeIf(String::isNotEmpty),
+        providerAlbumAudioId = normalizedAlbumAudioId,
+        hash = normalizedHash,
         durationMs = durationMs?.takeIf { it >= 0L },
         keyword = keyword,
     )
 }
 
 internal fun PlaybackQueueEntry.lyricsLookupEvidence(): LyricsLookupEvidence? {
-    val providerBound =
-        (source == PlaybackQueueSource.RemoteCatalog && sourceContext == PlaybackSourceContext.RemoteResolution) ||
-            (source == PlaybackQueueSource.ProviderNativeRemote &&
-                sourceContext is PlaybackSourceContext.KugouProviderNativeResolution)
-    val backend = if (providerBound) {
-        (remoteBinding?.provenance as? KugouBackendProvenance.Known)?.backend ?: return null
-    } else {
-        KugouBackend.STANDARD
+    if (sourceContext is PlaybackSourceContext.DeterministicDemo) return null
+    if (song != null && PlayerLyricsCatalog.contains(song.id)) return null
+
+    val backend = (remoteBinding?.provenance as? KugouBackendProvenance.Known)?.backend
+        ?: when (val context = sourceContext) {
+            is PlaybackSourceContext.PrivateMusicCloudResolution -> when (context.membershipId.sessionNamespace) {
+                KugouSessionNamespace.LITE -> KugouBackend.LITE
+                else -> KugouBackend.STANDARD
+            }
+            else -> KugouBackend.STANDARD
+        }
+
+    val canonicalSongRef = song?.id?.let(RemoteCatalogRef::parseCanonicalId)
+        ?.takeIf { it.provider == RemoteCatalogProvider.Kugou && it.entityKind == RemoteCatalogEntityKind.Song }
+    val providerAlbumAudioId = when (val context = sourceContext) {
+        is PlaybackSourceContext.KugouProviderNativeResolution ->
+            context.providerAlbumAudioId.trim().takeIf(String::isNotEmpty)
+        is PlaybackSourceContext.PrivateMusicCloudResolution ->
+            context.sourceRef.albumAudioId?.trim()?.takeIf(String::isNotEmpty)
+                ?: song?.providerAlbumAudioId?.trim()?.takeIf(String::isNotEmpty)
+        else -> song?.providerAlbumAudioId?.trim()?.takeIf(String::isNotEmpty)
     }
-    song?.let { return it.lyricsLookupEvidence()?.copy(backend = backend) }
-    val context = sourceContext as? PlaybackSourceContext.KugouProviderNativeResolution ?: return null
-    val normalizedTitle = presentation.title.trim().takeIf(String::isNotEmpty)
-    val normalizedArtist = presentation.artist.trim().takeIf(String::isNotEmpty)
-    val keyword = normalizedTitle?.let { usableTitle ->
-        normalizedArtist?.let { usableArtist -> "$usableArtist - $usableTitle" } ?: usableTitle
+    val hash = when (val context = sourceContext) {
+        is PlaybackSourceContext.KugouProviderNativeResolution ->
+            context.providerHash.trim().takeIf(String::isNotEmpty)
+        is PlaybackSourceContext.PrivateMusicCloudResolution ->
+            context.sourceRef.providerHash.trim().takeIf(String::isNotEmpty)
+                ?: song?.hash?.trim()?.takeIf(String::isNotEmpty)
+        else -> song?.hash?.trim()?.takeIf(String::isNotEmpty)
+    }
+    val localMediaLocation = (sourceContext as? PlaybackSourceContext.LocalMediaLocation)
+        ?.location?.trim()?.takeIf(String::isNotEmpty)
+
+    val (keyword, durationMs) = when (val context = sourceContext) {
+        is PlaybackSourceContext.PrivateMusicCloudResolution -> {
+            val rawFileName = context.sourceRef.fileName
+            val cleanedPresentationTitle =
+                if (rawFileName != null && presentation.title.trim() == rawFileName.trim()) {
+                    cleanFileNameTitle(rawFileName)
+                } else {
+                    presentation.title
+                }
+            val resolvedTitle = usableTitle(cleanedPresentationTitle)
+                ?: usableTitle(song?.title)
+                ?: usableTitle(cleanFileNameTitle(rawFileName))
+            val resolvedArtist = usableArtist(presentation.artist)
+                ?: usableArtist(song?.artist)
+            val resolvedKeyword = resolvedTitle?.let { usableTitle ->
+                resolvedArtist?.let { usableArtist -> "$usableArtist - $usableTitle" } ?: usableTitle
+            }
+            val resolvedDuration = presentation.durationMs?.takeIf { it >= 0L }
+                ?: song?.durationMs?.takeIf { it >= 0L }
+            resolvedKeyword to resolvedDuration
+        }
+        is PlaybackSourceContext.KugouProviderNativeResolution -> {
+            usableLyricsKeyword(title = presentation.title, artist = presentation.artist) to
+                presentation.durationMs?.takeIf { it >= 0L }
+        }
+        else -> {
+            val titleSource = song?.title ?: presentation.title
+            val artistSource = song?.artist ?: presentation.artist
+            usableLyricsKeyword(title = titleSource, artist = artistSource) to
+                (song?.durationMs ?: presentation.durationMs)?.takeIf { it >= 0L }
+        }
+    }
+
+    if (
+        canonicalSongRef == null &&
+        hash == null &&
+        localMediaLocation == null &&
+        keyword == null
+    ) {
+        return null
     }
     return LyricsLookupEvidence(
-        canonicalSongRef = null,
-        providerAlbumAudioId = context.providerAlbumAudioId,
-        hash = context.providerHash,
-        durationMs = presentation.durationMs?.takeIf { it >= 0L },
+        canonicalSongRef = canonicalSongRef,
+        providerAlbumAudioId = providerAlbumAudioId,
+        hash = hash,
+        durationMs = durationMs,
         keyword = keyword,
         backend = backend,
+        localMediaLocation = localMediaLocation,
     )
 }
+
+private fun cleanFileNameTitle(fileName: String?): String? {
+    val trimmed = fileName?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    return trimmed.replace(AUDIO_FILE_EXTENSION_REGEX, "").trim().takeIf(String::isNotEmpty)
+}
+
+private fun usableTitle(raw: String?): String? {
+    val trimmed = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    return trimmed.takeUnless { it.lowercase() in PLACEHOLDER_LYRIC_TITLES }
+}
+
+private fun usableArtist(raw: String?): String? {
+    val trimmed = raw?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    return trimmed.takeUnless { it.lowercase() in PLACEHOLDER_LYRIC_ARTISTS }
+}
+
+private fun usableLyricsKeyword(title: String?, artist: String?): String? {
+    val cleanTitle = usableTitle(title) ?: return null
+    val cleanArtist = usableArtist(artist)
+    return if (cleanArtist != null) "$cleanArtist - $cleanTitle" else cleanTitle
+}
+
+private val PLACEHOLDER_LYRIC_TITLES = setOf("未知歌曲", "云盘歌曲", "unknown", "unknown song", "<unknown>")
+private val PLACEHOLDER_LYRIC_ARTISTS = setOf("未知歌手", "unknown", "unknown artist", "<unknown>")
+private val AUDIO_FILE_EXTENSION_REGEX =
+    Regex("\\.(?:mp3|flac|m4a|aac|ogg|wav|wma|opus|ape|alac|kgm|kgma|vpr|ncm)$", RegexOption.IGNORE_CASE)
 
 @Immutable
 internal data class QualifiedLyricsNotificationIdentity(
@@ -515,14 +602,7 @@ private fun PlaybackQueueEntry.lyricsPlaybackKey(): String = buildString {
     }
 }
 
-private fun PlaybackQueueEntry.isProviderLyricsUnavailable(): Boolean {
-    val providerBound =
-        (source == PlaybackQueueSource.RemoteCatalog && sourceContext == PlaybackSourceContext.RemoteResolution) ||
-            (source == PlaybackQueueSource.ProviderNativeRemote &&
-                sourceContext is PlaybackSourceContext.KugouProviderNativeResolution)
-    if (!providerBound) return false
-    return remoteBinding?.provenance !is KugouBackendProvenance.Known
-}
+private fun PlaybackQueueEntry.isProviderLyricsUnavailable(): Boolean = false
 
 object PlayerLyricsCatalog {
     private val lyricsBySongId: Map<String, LyricsContent> = mapOf(
@@ -594,6 +674,8 @@ object PlayerLyricsCatalog {
         ),
         "song-008" to LyricsContent.None,
     )
+
+    internal fun contains(songId: String): Boolean = songId in lyricsBySongId
 
     fun forSong(songId: String): LyricsContent = lyricsBySongId[songId] ?: LyricsContent.None
 }

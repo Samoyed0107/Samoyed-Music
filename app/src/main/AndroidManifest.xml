@@ -24,6 +24,9 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.KugouConceptPad">
+        <meta-data
+            android:name="io.github.andrealtb.lockscreenlyrics.OPLUS_MEDIA_HISTORY"
+            android:value="true" />
         <provider
             android:name=".feature.localmusic.artwork.EmbeddedArtworkProvider"
             android:authorities="${applicationId}.artwork"

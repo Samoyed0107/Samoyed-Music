@@ -277,6 +277,7 @@ import com.wenking.samoyedmusic.playback.PlaybackRecentContext
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
 import com.wenking.samoyedmusic.playback.AudioEffectPreferenceOwner
 import com.wenking.samoyedmusic.playback.PlaybackAudioPreferenceOwner
+import com.wenking.samoyedmusic.playback.SystemLyricsPreferenceOwner
 import com.wenking.samoyedmusic.playback.GlobalPlaybackQualityPreferenceOwner
 import kotlinx.coroutines.launch
 
@@ -483,6 +484,10 @@ fun KcpNavHost(
         PlaybackAudioPreferenceOwner.production(context.applicationContext)
     }
     val playbackAudioPreference by playbackAudioPreferenceOwner.preference.collectAsState()
+    val systemLyricsPreferenceOwner = remember(context.applicationContext) {
+        SystemLyricsPreferenceOwner.production(context.applicationContext)
+    }
+    val systemLyricsPreference by systemLyricsPreferenceOwner.preference.collectAsState()
     val kugouBackendPreferenceOwner = remember(context.applicationContext) {
         KugouBackendPreferenceOwner.production(context.applicationContext)
     }
@@ -672,6 +677,7 @@ fun KcpNavHost(
     }
     val projectedSettingsUiState = settingsUiState
         .projectPlaybackAudioPreference(playbackAudioPreference)
+        .projectSystemLyricsPreference(systemLyricsPreference)
         .projectPageLyricsTypography(pageLyricsTypography)
         .projectPlayerAppearance(playerAppearanceForRenderer, playerAppearanceAvailability)
         .projectPlaybackQualityPreference(globalPlaybackQualityPreference)
@@ -1847,6 +1853,9 @@ fun KcpNavHost(
                     val playbackAudioEdit = action.playbackAudioPreferenceEditOrNull(
                         playbackAudioPreferenceOwner.currentPreference,
                     )
+                    val systemLyricsEdit = action.systemLyricsPreferenceEditOrNull(
+                        systemLyricsPreferenceOwner.currentPreference,
+                    )
                     val pageLyricsFontEdit = action.pageLyricsFontEditOrNull()
                     val pageLyricsSizeEdit = action.pageLyricsSizeEditOrNull()
                     val playerAppearanceEdit = action.playerAppearanceEditOrNull(playerAppearanceAvailability)
@@ -1858,6 +1867,10 @@ fun KcpNavHost(
                         playbackAudioEdit != null -> playbackAudioPreferenceOwner.setPlayWithOtherApps(
                             playbackAudioEdit.playWithOtherApps,
                         )
+                        systemLyricsEdit != null -> {
+                            systemLyricsPreferenceOwner.setCarBluetoothLyrics(systemLyricsEdit.carBluetoothLyrics)
+                            systemLyricsPreferenceOwner.setLockScreenLyrics(systemLyricsEdit.lockScreenLyrics)
+                        }
                         pageLyricsFontEdit != null -> {
                             pageLyricsPresentationPreferenceStore.setFont(pageLyricsFontEdit)
                             pageLyricsTypography = pageLyricsPresentationPreferenceStore.read()

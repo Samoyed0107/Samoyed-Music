@@ -92,10 +92,16 @@ class DiscoverLyricsPlaybackTest {
         playerLyrics.acceptCurrentPlayback(lite)
         runCurrent()
         assertEquals(listOf("3116", "3116"), requests.takeLast(2).map { it.url.queryParameter("appid") })
-        playerLyrics.acceptCurrentPlayback(PlaybackQueueEntry(song = heroSong, source = PlaybackQueueSource.RemoteCatalog))
+        val legacyEntry = PlaybackQueueEntry(song = heroSong, source = PlaybackQueueSource.RemoteCatalog)
+        assertEquals(KugouBackendProvenance.UnknownLegacy, legacyEntry.remoteBinding?.provenance)
+        playerLyrics.acceptCurrentPlayback(legacyEntry)
         runCurrent()
-        assertTrue(playerLyrics.state is PlayerLyricsLoadState.Unavailable)
-        assertEquals(8, requests.size)
+        assertTrue(playerLyrics.state is PlayerLyricsLoadState.Content)
+        assertEquals("Fixture lyric", (playerLyrics.content as LyricsContent.Timed).lines.single().text)
+        assertEquals(KugouBackendProvenance.UnknownLegacy, legacyEntry.remoteBinding?.provenance)
+        assertEquals(10, requests.size)
+        assertEquals(listOf("1005", "1005"), requests.takeLast(2).map { it.url.queryParameter("appid") })
+        assertEquals(listOf("0", "0"), requests.takeLast(2).map { it.url.queryParameter("userid") })
     }
 
     private fun fixture(name: String): String =

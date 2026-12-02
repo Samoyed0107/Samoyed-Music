@@ -140,6 +140,59 @@ class LyricsDisplayContractTest {
             .lines.all { it.translation == null })
     }
 
+    @Test
+    fun hanOnlyChineseAndKanjiJapaneseWithRomanizationEnableRomanizationMode() {
+        val chinesePinyin = timed(
+            TimedLyricLine(
+                text = "你好世界",
+                startPositionMs = 1_000L,
+                romanization = "ni hao shi jie",
+            ),
+        )
+        val chineseCap = chinesePinyin.displayCapabilities()
+        assertEquals(LyricsPrimaryScript.HAN_ONLY, chineseCap.primaryScript)
+        assertTrue(chineseCap.romanization)
+        assertFalse(chineseCap.translation)
+        assertNull((chinesePinyin.forDisplayMode(LyricsDisplayMode.ORIGINAL) as LyricsContent.Timed).lines[0].romanization)
+        assertEquals(
+            "ni hao shi jie",
+            (chinesePinyin.forDisplayMode(LyricsDisplayMode.ROMANIZATION) as LyricsContent.Timed).lines[0].romanization,
+        )
+
+        val kanjiJapanese = timed(
+            TimedLyricLine(
+                text = "夜空星光",
+                startPositionMs = 2_000L,
+                romanization = "yozora hoshikage",
+                translation = "夜空星光译文",
+            ),
+        )
+        val kanjiCap = kanjiJapanese.displayCapabilities()
+        assertEquals(LyricsPrimaryScript.HAN_ONLY, kanjiCap.primaryScript)
+        assertTrue(kanjiCap.romanization)
+        assertTrue(kanjiCap.translation)
+    }
+
+    @Test
+    fun mixedScriptLyricsRequireNonLatinLineForRomanizationCapability() {
+        val englishOnlyRomanized = timed(
+            TimedLyricLine(text = "中文副歌", startPositionMs = 1_000L),
+            TimedLyricLine(text = "Baby tonight", startPositionMs = 2_000L, romanization = "ba by to night"),
+        )
+        val cap = englishOnlyRomanized.displayCapabilities()
+        assertEquals(LyricsPrimaryScript.MIXED_OR_UNKNOWN, cap.primaryScript)
+        assertFalse(cap.romanization)
+
+        val mixedWithNonLatinRomanized = timed(
+            TimedLyricLine(text = "中文副歌", startPositionMs = 1_000L, romanization = "zhong wen fu ge"),
+            TimedLyricLine(text = "Baby tonight", startPositionMs = 2_000L, romanization = "ba by to night"),
+        )
+        assertTrue(mixedWithNonLatinRomanized.displayCapabilities().romanization)
+        val rendered = mixedWithNonLatinRomanized.forDisplayMode(LyricsDisplayMode.ROMANIZATION) as LyricsContent.Timed
+        assertEquals("zhong wen fu ge", rendered.lines[0].romanization)
+        assertNull(rendered.lines[1].romanization)
+    }
+
     private fun song(id: String) = Song(
         id = id,
         hash = null,

@@ -18,6 +18,8 @@ internal object ColorOsLyricPort {
         durationMs: Long?,
         generation: Long,
         sourceLines: List<TimedLyricLine>,
+        includeWords: Boolean = true,
+        includeTranslation: Boolean = true,
     ): String? {
         val track = TrackIdentity(
             id = songId, title = title, artist = artist,
@@ -28,14 +30,18 @@ internal object ColorOsLyricPort {
             .sortedBy { it.startPositionMs }
             .map { line ->
                 val start = line.startPositionMs
-                val candidateWords = line.words.mapNotNull { word ->
-                    if (word.text.isBlank() || word.offsetMs < 0L || word.durationMs <= 0L ||
-                        start > Long.MAX_VALUE - word.offsetMs
-                    ) return@mapNotNull null
-                    val begin = start + word.offsetMs
-                    if (begin > Long.MAX_VALUE - word.durationMs) return@mapNotNull null
-                    LyricWord(begin = begin, end = begin + word.durationMs,
-                        duration = word.durationMs, text = word.text)
+                val candidateWords = if (!includeWords) {
+                    emptyList()
+                } else {
+                    line.words.mapNotNull { word ->
+                        if (word.text.isBlank() || word.offsetMs < 0L || word.durationMs < 0L ||
+                            start > Long.MAX_VALUE - word.offsetMs
+                        ) return@mapNotNull null
+                        val begin = start + word.offsetMs
+                        if (begin > Long.MAX_VALUE - word.durationMs) return@mapNotNull null
+                        LyricWord(begin = begin, end = begin + word.durationMs,
+                            duration = word.durationMs, text = word.text)
+                    }
                 }
                 // Do not invent word times when the provider's order is unreliable.
                 val validWords = candidateWords.takeIf { words ->
@@ -52,7 +58,7 @@ internal object ColorOsLyricPort {
                     duration = (maxOf(lineEnd, measuredEnd) - start).coerceAtLeast(0L),
                     text = line.text,
                     words = validWords,
-                    secondary = line.translation,
+                    secondary = if (includeTranslation) line.translation else null,
                 )
             }.toList()
         return ColorOSLyricJsonEncoder.encode(
@@ -60,6 +66,8 @@ internal object ColorOsLyricPort {
             lines = rows,
             trackGeneration = generation,
             playerPackage = "com.wenking.samoyedmusic",
+            includeWords = includeWords,
+            includeTranslation = includeTranslation,
         )?.jsonValue
     }
 }

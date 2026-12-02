@@ -14,11 +14,17 @@ import com.wenking.samoyedmusic.core.remote.KugouNativeIdentityRole
 import com.wenking.samoyedmusic.core.remote.KugouRemoteBinding
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
+import com.wenking.samoyedmusic.feature.account.auth.AccountIdentity
+import com.wenking.samoyedmusic.feature.account.auth.AccountProvider
+import com.wenking.samoyedmusic.feature.account.auth.KugouSessionNamespace
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudMembershipId
+import com.wenking.samoyedmusic.feature.cloud.provider.CloudProviderItem
 import com.wenking.samoyedmusic.playback.PlaybackPresentation
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntry
 import com.wenking.samoyedmusic.playback.PlaybackQueueEntryId
 import com.wenking.samoyedmusic.playback.PlaybackQueueSource
 import com.wenking.samoyedmusic.playback.PlaybackSourceContext
+import com.wenking.samoyedmusic.playback.toCloudPlaybackQueueEntryOrNull
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
@@ -471,6 +477,146 @@ class PlayerLyricsRemoteTest {
         assertTrue(viewModel.contains("SharedPlayerLyricsRuntime.playerLyrics"))
         assertFalse(app.contains("playerLyrics.acceptCurrentPlayback(playerState.currentOccurrence)"))
         assertFalse(app.contains("playerLyrics.acceptCurrentSong(playerState.currentSong)"))
+    }
+
+    @Test
+    fun privateMusicCloudEntriesExtractHashAlbumAudioIdAndCleanedKeywordWithAndWithoutCanonicalSong() = runTest {
+        val calls = mutableListOf<LyricsLookupEvidence>()
+        val owner = PlayerLyrics(
+            repository = PlayerLyricsRepository { evidence ->
+                calls += evidence
+                RemoteDataResult.Success(LyricsContent.PlainText(listOf("cloud lyrics")))
+            },
+            requestScope = this,
+        )
+        val cloudOnlyItem = CloudProviderItem(
+            membershipId = CloudMembershipId(
+                accountIdentity = AccountIdentity(AccountProvider.KUGOU, "u1"),
+                providerKvId = "kv-1",
+                sessionNamespace = KugouSessionNamespace.LITE,
+            ),
+            canonicalSong = null,
+            providerHash = "0123456789abcdef0123456789abcdef",
+            providerStandardHash = null,
+            audioId = "888",
+            albumAudioId = "999",
+            rawFlag = null,
+            sizeBytes = 1024L,
+            fileName = "Jay Chou - Sunny Day.flac",
+            providerTitle = null,
+            providerArtist = null,
+            providerAlbum = null,
+            providerDurationMs = 269_000L,
+        )
+        val cloudOnlyEntry = requireNotNull(cloudOnlyItem.toCloudPlaybackQueueEntryOrNull())
+        owner.acceptCurrentPlayback(cloudOnlyEntry)
+        runCurrent()
+
+        assertEquals(null, cloudOnlyEntry.remoteBinding)
+        val cloudOnlyEvidence = calls.last()
+        assertEquals(null, cloudOnlyEvidence.canonicalSongRef)
+        assertEquals("0123456789abcdef0123456789abcdef", cloudOnlyEvidence.hash)
+        assertEquals("999", cloudOnlyEvidence.providerAlbumAudioId)
+        assertEquals("Jay Chou - Sunny Day", cloudOnlyEvidence.keyword)
+        assertEquals(269_000L, cloudOnlyEvidence.durationMs)
+        assertEquals(KugouBackend.LITE, cloudOnlyEvidence.backend)
+        assertEquals(LyricsContent.PlainText(listOf("cloud lyrics")), owner.content)
+
+        val canonicalCloudItem = cloudOnlyItem.copy(
+            membershipId = cloudOnlyItem.membershipId.copy(
+                providerKvId = "kv-2",
+                sessionNamespace = KugouSessionNamespace.STANDARD,
+            ),
+            canonicalSong = remoteSong("cloud-canonical").copy(providerAlbumAudioId = "777"),
+            albumAudioId = null,
+            fileName = null,
+            providerTitle = null,
+            providerArtist = null,
+        )
+        val canonicalCloudEntry = requireNotNull(canonicalCloudItem.toCloudPlaybackQueueEntryOrNull())
+        owner.acceptCurrentPlayback(canonicalCloudEntry)
+        runCurrent()
+
+        val canonicalEvidence = calls.last()
+        assertEquals(canonicalCloudItem.canonicalSong?.id, canonicalEvidence.canonicalSongRef?.canonicalId())
+        assertEquals("0123456789abcdef0123456789abcdef", canonicalEvidence.hash)
+        assertEquals("777", canonicalEvidence.providerAlbumAudioId)
+        assertEquals("Artist - cloud-canonical", canonicalEvidence.keyword)
+        assertEquals(KugouBackend.STANDARD, canonicalEvidence.backend)
+
+        // Placeholder-only cloud item without canonicalSong/fileName still extracts hash without polluting keyword.
+        val placeholderCloudItem = cloudOnlyItem.copy(
+            membershipId = cloudOnlyItem.membershipId.copy(providerKvId = "kv-3"),
+            fileName = null,
+            providerTitle = null,
+            providerArtist = null,
+        )
+        val placeholderEvidence = requireNotNull(placeholderCloudItem.toCloudPlaybackQueueEntryOrNull()?.lyricsLookupEvidence())
+        assertEquals("0123456789abcdef0123456789abcdef", placeholderEvidence.hash)
+        assertEquals(null, placeholderEvidence.keyword)
+    }
+
+    @Test
+    fun nonCanonicalLocalAndManagedDownloadExtractLocalPathAndCleanedKeywordWhileDemoStaysStatic() = runTest {
+        val calls = mutableListOf<LyricsLookupEvidence>()
+        val owner = PlayerLyrics(
+            repository = PlayerLyricsRepository { evidence ->
+                calls += evidence
+                RemoteDataResult.Success(LyricsContent.None)
+            },
+            requestScope = this,
+        )
+        val downloadEntry = PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId("dl-non-canonical"),
+            song = Song(
+                id = "download-local-42",
+                hash = "abcdef0123456789abcdef0123456789",
+                title = "Midnight City",
+                artist = "未知歌手",
+                album = null,
+                artworkUrl = null,
+                durationMs = 210_000L,
+                quality = AudioQuality.Standard,
+                playbackAccess = PlaybackAccess.Free,
+            ),
+            source = PlaybackQueueSource.ManagedDownload,
+            sourceContext = PlaybackSourceContext.LocalMediaLocation("/storage/emulated/0/Music/midnight.flac"),
+        )
+        owner.acceptCurrentPlayback(downloadEntry)
+        runCurrent()
+
+        assertEquals(null, downloadEntry.remoteBinding)
+        val evidence = calls.single()
+        assertEquals(null, evidence.canonicalSongRef)
+        assertEquals("abcdef0123456789abcdef0123456789", evidence.hash)
+        assertEquals("Midnight City", evidence.keyword)
+        assertEquals("/storage/emulated/0/Music/midnight.flac", evidence.localMediaLocation)
+        assertEquals(KugouBackend.STANDARD, evidence.backend)
+
+        val demoEntry = PlaybackQueueEntry(
+            occurrenceId = PlaybackQueueEntryId("demo-1"),
+            song = Song(
+                id = "song-001",
+                hash = null,
+                title = "Demo",
+                artist = "Demo Artist",
+                album = null,
+                artworkUrl = null,
+                durationMs = 180_000L,
+                quality = AudioQuality.Standard,
+                playbackAccess = PlaybackAccess.Free,
+            ),
+            source = PlaybackQueueSource.LocalLibrary,
+            sourceContext = PlaybackSourceContext.DeterministicDemo("demo-asset-1"),
+        )
+        owner.acceptCurrentPlayback(demoEntry)
+        runCurrent()
+
+        assertEquals(1, calls.size)
+        assertEquals(
+            PlayerLyricsCatalog.forSong("song-001").forDisplayMode(LyricsDisplayMode.ORIGINAL),
+            owner.content,
+        )
     }
 
     private fun success(text: String): RemoteDataResult<LyricsContent> =

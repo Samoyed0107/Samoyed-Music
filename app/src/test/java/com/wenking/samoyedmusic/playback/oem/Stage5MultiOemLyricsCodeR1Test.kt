@@ -205,14 +205,50 @@ class Stage5MultiOemLyricsCodeR1Test {
     }
 
     @Test
+    fun colorOsLineOnlyPayloadOmitsRawLyric() {
+        val lineOnly = listOf(
+            TimedLyricLine(
+                text = "Line only one",
+                startPositionMs = 1_000L,
+                translation = "仅逐行一句",
+            ),
+            TimedLyricLine(
+                text = "Line only two",
+                startPositionMs = 3_000L,
+            ),
+        )
+        val json = checkNotNull(
+            ColorOsLyricPort.encode(
+                songId = "song-line-only",
+                title = "Line Track",
+                artist = "Artist",
+                album = null,
+                durationMs = 60_000L,
+                generation = 2L,
+                sourceLines = lineOnly,
+            ),
+        )
+        assertTrue(json.contains("\"lyric\":\""))
+        assertTrue(json.contains("[00:01.000]Line only one"))
+        assertTrue(json.contains("translationLyric"))
+        assertFalse(json.contains("\"rawLyric\""))
+    }
+
+    @Test
     fun productionWiringKeepsOneSessionAndOneSharedLyricsAuthority() {
         val service = File("src/main/java/com/wenking/samoyedmusic/playback/PlaybackService.kt").readText()
         val vm = File("src/main/java/com/wenking/samoyedmusic/playback/PlaybackConnectionViewModel.kt").readText()
         val app = File("src/main/java/com/wenking/samoyedmusic/SamoyedMusicApp.kt").readText()
+        val manifest = File("src/main/AndroidManifest.xml").readText()
 
         assertEquals(1, Regex("MediaSession\\.Builder").findAll(service).count())
         assertTrue(service.contains("SharedPlayerLyricsRuntime.playerLyrics"))
         assertTrue(service.contains("MultiOemLyricsPublisher"))
+        assertFalse(service.contains("colorOsLineObserver = if"))
+        assertFalse(service.contains("equals(\"OPPO\""))
+        assertTrue(service.contains("PlatformLyricsMetadataBridge"))
+        assertTrue(service.contains("SystemLyricsPreferenceOwner"))
+        assertTrue(manifest.contains("io.github.andrealtb.lockscreenlyrics.OPLUS_MEDIA_HISTORY"))
         assertTrue(vm.contains("SharedPlayerLyricsRuntime.playerLyrics"))
         assertFalse(vm.contains("PlayerLyrics("))
         assertFalse(app.contains("playerLyrics.acceptCurrentPlayback"))

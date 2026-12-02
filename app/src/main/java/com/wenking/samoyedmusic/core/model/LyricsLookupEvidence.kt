@@ -10,6 +10,7 @@ data class LyricsLookupEvidence(
     val durationMs: Long?,
     val keyword: String?,
     val backend: KugouBackend = KugouBackend.STANDARD,
+    val localMediaLocation: String? = null,
 ) {
     init {
         require(durationMs == null || durationMs >= 0L) { "Lyrics duration evidence must be non-negative." }

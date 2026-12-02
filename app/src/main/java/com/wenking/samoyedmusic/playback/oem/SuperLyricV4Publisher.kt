@@ -17,6 +17,9 @@ internal fun buildSuperLyricDocument(
     album: String?,
     durationMs: Long?,
     source: List<TimedLyricLine>,
+    includeWords: Boolean = true,
+    includeTranslation: Boolean = true,
+    includePhonetic: Boolean = true,
 ): Lyric? {
     if (mediaId.isBlank() || title.isBlank()) return null
     val sorted = source.filter { it.startPositionMs >= 0L && it.text.isNotBlank() }
@@ -25,12 +28,16 @@ internal fun buildSuperLyricDocument(
     val endOfTrack = durationMs?.takeIf { it > 0L } ?: 0L
     val lines = sorted.mapIndexed { index, sourceLine ->
             val start = sourceLine.startPositionMs
-            val words = sourceLine.words.mapNotNull { word ->
-                if (word.text.isBlank() || word.offsetMs < 0L || word.durationMs < 0L ||
-                    start > Long.MAX_VALUE - word.offsetMs) return@mapNotNull null
-                val begin = start + word.offsetMs
-                if (begin > Long.MAX_VALUE - word.durationMs) return@mapNotNull null
-                Word(word.text, begin, begin + word.durationMs)
+            val words = if (!includeWords) {
+                emptyList()
+            } else {
+                sourceLine.words.mapNotNull { word ->
+                    if (word.text.isBlank() || word.offsetMs < 0L || word.durationMs < 0L ||
+                        start > Long.MAX_VALUE - word.offsetMs) return@mapNotNull null
+                    val begin = start + word.offsetMs
+                    if (begin > Long.MAX_VALUE - word.durationMs) return@mapNotNull null
+                    Word(word.text, begin, begin + word.durationMs)
+                }
             }
             val knownEnd = sourceLine.lineDurationMs
                 ?.takeIf { it >= 0L && start <= Long.MAX_VALUE - it }
@@ -39,8 +46,14 @@ internal fun buildSuperLyricDocument(
                 ?: endOfTrack.takeIf { it >= start }
                 ?: start
             val end = maxOf(knownEnd, words.maxOfOrNull { it.end } ?: start)
-            Line(sourceLine.text, start, end, words.takeIf { it.isNotEmpty() },
-                sourceLine.translation, sourceLine.romanization)
+            Line(
+                sourceLine.text,
+                start,
+                end,
+                words.takeIf { it.isNotEmpty() },
+                if (includeTranslation) sourceLine.translation else null,
+                if (includePhonetic) sourceLine.romanization else null,
+            )
         }
     return Lyric(mediaId, title, artist, album.orEmpty(), endOfTrack, lines)
 }
@@ -53,9 +66,20 @@ internal object SuperLyricV4Publisher {
         album: String?,
         durationMs: Long?,
         source: List<TimedLyricLine>,
+        includeWords: Boolean = true,
+        includeTranslation: Boolean = true,
+        includePhonetic: Boolean = true,
     ): Publisher.PublishResult {
         val document = buildSuperLyricDocument(
-            mediaId, title, artist, album, durationMs, source,
+            mediaId,
+            title,
+            artist,
+            album,
+            durationMs,
+            source,
+            includeWords = includeWords,
+            includeTranslation = includeTranslation,
+            includePhonetic = includePhonetic,
         ) ?: return Publisher.PublishResult.REJECTED
         return runCatching {
             SuperLyric.publisher().publish(document)
