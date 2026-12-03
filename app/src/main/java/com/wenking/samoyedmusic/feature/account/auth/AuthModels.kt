@@ -311,6 +311,7 @@ data class AuthenticatedResponse(
     val safeProviderHeaders: Map<String, String> = emptyMap(),
     val failureCategory: AuthFailureDiagnosticCategory? = null,
     val transportFailure: AuthFailure? = null,
+    val automaticRecoveryAllowed: Boolean = false,
 )
 
 const val AUTHENTICATED_RESPONSE_STALE_SESSION_STATUS = 409
@@ -372,6 +373,7 @@ sealed interface AuthGatewayResult<out T> {
     data class Failure(
         val error: AuthFailure,
         val diagnosticCategory: AuthFailureDiagnosticCategory = error.diagnosticCategory(),
+        val automaticRecoveryAllowed: Boolean = false,
     ) : AuthGatewayResult<Nothing>
 }
 

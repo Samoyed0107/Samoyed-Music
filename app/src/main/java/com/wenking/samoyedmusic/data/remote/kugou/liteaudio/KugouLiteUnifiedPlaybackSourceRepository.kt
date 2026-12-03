@@ -243,7 +243,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                     }
                 }
                 is LiteVipSourceResult.Failure ->
-                    RemotePlaybackSourceResult.Failure(result.failure.toRemoteFailure())
+                    RemotePlaybackSourceResult.Failure(result.failure.toRemoteFailure(result.automaticRecoveryAllowed))
             }
             return LiteShortAttempt.ProviderResult(remote)
         }
@@ -351,7 +351,7 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                 LiteVipSourceFailure.InvalidIdentity,
             )
         ) {
-            return RemotePlaybackSourceResult.Failure(failure.toRemoteFailure())
+            return RemotePlaybackSourceResult.Failure(failure.toRemoteFailure((vipResult as? LiteVipSourceResult.Failure)?.automaticRecoveryAllowed == true && vipAuthorityCurrent))
         }
 
         LiteAudioPlaybackDiagnostics.emitRenditionDecision(
@@ -420,20 +420,20 @@ internal class KugouLiteUnifiedPlaybackSourceRepository(
                 it == RemotePlaybackSourceFailure.SourceMissing ||
                     it == RemotePlaybackSourceFailure.VipRequired ||
                     it == RemotePlaybackSourceFailure.AuthenticatedFreeListenRequired
-            } ?: failure.toRemoteFailure(),
+            } ?: failure.toRemoteFailure((vipResult as? LiteVipSourceResult.Failure)?.automaticRecoveryAllowed == true && vipAuthorityCurrent),
         )
     }
 }
 
-internal fun LiteVipSourceFailure.toRemoteFailure(): RemotePlaybackSourceFailure = when (this) {
+internal fun LiteVipSourceFailure.toRemoteFailure(automaticRecoveryAllowed: Boolean = false): RemotePlaybackSourceFailure = when (this) {
     LiteVipSourceFailure.WrongBackend, LiteVipSourceFailure.InvalidIdentity ->
         RemotePlaybackSourceFailure.InvalidSource("Lite playback identity is unqualified.")
     LiteVipSourceFailure.Restoring, LiteVipSourceFailure.LoggedOut ->
         RemotePlaybackSourceFailure.AuthRequired
     is LiteVipSourceFailure.ReAuthRequired -> RemotePlaybackSourceFailure.AuthRequired
     LiteVipSourceFailure.DeviceValidationRequired -> RemotePlaybackSourceFailure.DeviceValidationRequired
-    LiteVipSourceFailure.Network -> RemotePlaybackSourceFailure.Transport(RemoteDataError.Network)
-    LiteVipSourceFailure.Timeout -> RemotePlaybackSourceFailure.Transport(RemoteDataError.Timeout)
+    LiteVipSourceFailure.Network -> RemotePlaybackSourceFailure.Transport(RemoteDataError.Network, automaticRecoveryAllowed)
+    LiteVipSourceFailure.Timeout -> RemotePlaybackSourceFailure.Transport(RemoteDataError.Timeout, automaticRecoveryAllowed)
     LiteVipSourceFailure.RateLimited -> RemotePlaybackSourceFailure.Transport(RemoteDataError.RateLimited)
     LiteVipSourceFailure.AccessDenied -> RemotePlaybackSourceFailure.AccessDenied
     LiteVipSourceFailure.StaleSession -> RemotePlaybackSourceFailure.AuthRequired

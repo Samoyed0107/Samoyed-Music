@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.data.remote.kugou.liteaudio
 
+import com.wenking.samoyedmusic.core.remote.isTransientRemoteTransportFailure
 import com.wenking.samoyedmusic.core.model.AudioQuality
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
@@ -25,7 +26,7 @@ import com.wenking.samoyedmusic.diagnostics.LiteHashIdentityCorrelationDiagnosti
 
 internal sealed interface LiteAudioSourceExchangeResult {
     data class Response(val httpStatus: Int, val body: ByteArray) : LiteAudioSourceExchangeResult
-    data class Transport(val timeout: Boolean) : LiteAudioSourceExchangeResult
+    data class Transport(val timeout: Boolean, val automaticRecoveryAllowed: Boolean = false) : LiteAudioSourceExchangeResult
     data object InvalidResponse : LiteAudioSourceExchangeResult
 }
 
@@ -92,6 +93,7 @@ internal class KugouLiteProductionAudioSourceProvider(
                 failure(
                 RemotePlaybackSourceFailure.Transport(
                     if (response.timeout) RemoteDataError.Timeout else RemoteDataError.Network,
+                    automaticRecoveryAllowed = response.automaticRecoveryAllowed,
                 ),
                 )
             }
@@ -248,6 +250,7 @@ internal class OkHttpLiteAudioSourceExchange(
     override suspend fun execute(request: Request): LiteAudioSourceExchangeResult =
         suspendCancellableCoroutine { continuation ->
             val call = client.newCall(request)
+            val callStartedNanos = System.nanoTime()
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
@@ -256,6 +259,7 @@ internal class OkHttpLiteAudioSourceExchange(
                         LiteAudioSourceExchangeResult.Transport(
                             e is SocketTimeoutException ||
                                 e.message?.contains("timeout", ignoreCase = true) == true,
+                            automaticRecoveryAllowed = e.isTransientRemoteTransportFailure(call.timeout().timeoutNanos(), System.nanoTime() - callStartedNanos),
                         ),
                     )
                 }
@@ -298,9 +302,10 @@ internal class OkHttpLiteAudioSourceExchange(
                                     LiteAudioSourceExchangeResult.Response(reply.code, buffer.readByteArray()),
                                 )
                             }
-                        } catch (_: IOException) {
+                        } catch (error: IOException) {
                             if (continuation.isActive) {
-                                continuation.resume(LiteAudioSourceExchangeResult.Transport(timeout = false))
+                                continuation.resume(LiteAudioSourceExchangeResult.Transport(timeout = false,
+                                    automaticRecoveryAllowed = error.isTransientRemoteTransportFailure(call.timeout().timeoutNanos(), System.nanoTime() - callStartedNanos)))
                             }
                         }
                     }

@@ -17,5 +17,5 @@ sealed interface RemoteDataError {
 
 sealed interface RemoteDataResult<out T> {
     data class Success<T>(val value: T) : RemoteDataResult<T>
-    data class Failure(val error: RemoteDataError) : RemoteDataResult<Nothing>
+    data class Failure(val error: RemoteDataError, val automaticRecoveryAllowed: Boolean = false) : RemoteDataResult<Nothing>
 }

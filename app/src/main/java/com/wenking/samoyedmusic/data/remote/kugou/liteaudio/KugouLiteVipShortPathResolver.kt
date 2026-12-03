@@ -127,7 +127,7 @@ internal class KugouLiteVipShortPathResolver(
                 when (membershipTransportFailure) {
                     LiteVipSourceFailure.StaleSession,
                     is LiteVipSourceFailure.ReAuthRequired,
-                    -> return fail(membershipTransportFailure)
+                    -> return fail(membershipTransportFailure, entitlementResponse.automaticRecoveryAllowed)
                     else -> {
                         trace(
                             LiteAudioPlaybackDiagnostics.Stage.AUTHORIZATION_ADMISSION,
@@ -210,7 +210,7 @@ internal class KugouLiteVipShortPathResolver(
                                 ?.takeIf { it == "LOCAL_POLICY_REJECT" || it == "PROVIDER_HTTP_ERROR" } ?: "FAILURE",
                             hydration.statusCode,
                         )
-                        return fail(it)
+                        return fail(it, hydration.automaticRecoveryAllowed)
                     }
                     val lookup = KugouAudioIdentityLookup(
                         mixSongId = mixSongId,
@@ -272,7 +272,7 @@ internal class KugouLiteVipShortPathResolver(
             ?: return fail(LiteVipSourceFailure.StaleSession)
         responseFailure(userVerify)?.let {
             trace(LiteAudioPlaybackDiagnostics.Stage.SONG_AUTH_RESULT, "FAILURE", userVerify.statusCode)
-            return fail(it)
+            return fail(it, userVerify.automaticRecoveryAllowed)
         }
         val userAuthorization = parseLiteVipUserAuthorization(userVerify.body, context.accountIdentity.nativeUserId)
             ?: run {
@@ -286,7 +286,7 @@ internal class KugouLiteVipShortPathResolver(
         ) ?: return fail(LiteVipSourceFailure.StaleSession)
         responseFailure(songAuth)?.let {
             trace(LiteAudioPlaybackDiagnostics.Stage.SONG_AUTH_RESULT, "FAILURE", songAuth.statusCode)
-            return fail(it)
+            return fail(it, songAuth.automaticRecoveryAllowed)
         }
         val grant = when (
             val authorization = parseLiteVipSongAuthorizationResult(
@@ -327,7 +327,7 @@ internal class KugouLiteVipShortPathResolver(
             ?: return fail(LiteVipSourceFailure.StaleSession)
         responseFailure(sourceResponse)?.let {
             trace(LiteAudioPlaybackDiagnostics.Stage.AUTH_URL_RESULT, "FAILURE", sourceResponse.statusCode)
-            return fail(it)
+            return fail(it, sourceResponse.automaticRecoveryAllowed)
         }
         trace(LiteAudioPlaybackDiagnostics.Stage.AUTH_URL_RESULT, "SUCCESS", sourceResponse.statusCode)
         val source = when (val parsed = sourceParser.parse(sourceResponse.body)) {
@@ -439,9 +439,9 @@ internal class KugouLiteVipShortPathResolver(
         else -> null
     }
 
-    private suspend fun fail(failure: LiteVipSourceFailure): LiteVipSourceResult {
+    private suspend fun fail(failure: LiteVipSourceFailure, automaticRecoveryAllowed: Boolean = false): LiteVipSourceResult {
         trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_FAILURE, failure.toShortPathDiagnosticCategory())
-        return LiteVipSourceResult.Failure(failure)
+        return LiteVipSourceResult.Failure(failure, automaticRecoveryAllowed)
     }
 
     private suspend fun trace(

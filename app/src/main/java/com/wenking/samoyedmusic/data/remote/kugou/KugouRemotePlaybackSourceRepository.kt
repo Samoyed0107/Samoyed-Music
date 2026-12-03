@@ -131,7 +131,7 @@ internal class KugouRemotePlaybackSourceRepository(
         val privilegeResult = privilegeDataSource.fetch(fileHash)
         if (!bindingCurrent()) return staleFailure()
         val privilege = when (val result = privilegeResult) {
-            is RemoteDataResult.Failure -> return failure(result.error.toSourceFailure())
+            is RemoteDataResult.Failure -> return failure(result.error.toSourceFailure(result.automaticRecoveryAllowed))
             is RemoteDataResult.Success -> result.value
         }
         diagnostic?.let { attempt ->
@@ -418,7 +418,7 @@ internal class KugouRemotePlaybackSourceRepository(
                 val result = authenticatedResult
             ) {
                 is KugouAuthenticatedTrackerDataResult.Failure -> {
-                    val sourceFailure = result.failure.toSourceFailure()
+                    val sourceFailure = result.failure.toSourceFailure(result.automaticRecoveryAllowed)
                     emitFinal(failureClass = sourceFailure.toDiagnosticFailureClass())
                     return when (sourceFailure) {
                         RemotePlaybackSourceFailure.SourceMissing -> fallbackAfterSourceMissing()
@@ -436,7 +436,7 @@ internal class KugouRemotePlaybackSourceRepository(
             if (!bindingCurrent()) return staleFailure()
             when (val result = sourceResult) {
                 is RemoteDataResult.Failure -> {
-                    val sourceFailure = result.error.toSourceFailure()
+                    val sourceFailure = result.error.toSourceFailure(result.automaticRecoveryAllowed)
                     emitFinal(failureClass = sourceFailure.toDiagnosticFailureClass())
                     return if (sourceFailure == RemotePlaybackSourceFailure.SourceMissing) fallbackAfterSourceMissing() else failure(sourceFailure)
                 }
@@ -712,15 +712,15 @@ private fun mapProviderFailure(
     return null
 }
 
-private fun RemoteDataError.toSourceFailure(): RemotePlaybackSourceFailure = when (this) {
+private fun RemoteDataError.toSourceFailure(automaticRecoveryAllowed: Boolean = false): RemotePlaybackSourceFailure = when (this) {
     RemoteDataError.AuthRequired -> RemotePlaybackSourceFailure.AuthRequired
     RemoteDataError.AccessDenied -> RemotePlaybackSourceFailure.AccessDenied
     RemoteDataError.InvalidResponse -> RemotePlaybackSourceFailure.InvalidResponse
     RemoteDataError.NotFound -> RemotePlaybackSourceFailure.SourceMissing
-    else -> RemotePlaybackSourceFailure.Transport(this)
+    else -> RemotePlaybackSourceFailure.Transport(this, automaticRecoveryAllowed)
 }
 
-private fun KugouAuthenticatedTrackerFailure.toSourceFailure(): RemotePlaybackSourceFailure = when (this) {
+private fun KugouAuthenticatedTrackerFailure.toSourceFailure(automaticRecoveryAllowed: Boolean = false): RemotePlaybackSourceFailure = when (this) {
     KugouAuthenticatedTrackerFailure.HydrationUnauthorized,
     KugouAuthenticatedTrackerFailure.Restoring,
     KugouAuthenticatedTrackerFailure.LoggedOut,
@@ -733,7 +733,7 @@ private fun KugouAuthenticatedTrackerFailure.toSourceFailure(): RemotePlaybackSo
     is KugouAuthenticatedTrackerFailure.PreFinalSourceMissing -> RemotePlaybackSourceFailure.InvalidResponse
     KugouAuthenticatedTrackerFailure.IdentityHydrationSourceMissing -> RemotePlaybackSourceFailure.InvalidResponse
     KugouAuthenticatedTrackerFailure.InvalidResponse -> RemotePlaybackSourceFailure.InvalidResponse
-    KugouAuthenticatedTrackerFailure.Transport -> RemotePlaybackSourceFailure.Transport(RemoteDataError.Network)
+    KugouAuthenticatedTrackerFailure.Transport -> RemotePlaybackSourceFailure.Transport(RemoteDataError.Network, automaticRecoveryAllowed)
     is KugouAuthenticatedTrackerFailure.ProviderFailure ->
         RemotePlaybackSourceFailure.ProtocolFailure("Authenticated tracker provider status ${statusCode ?: "unknown"}.")
     is KugouAuthenticatedTrackerFailure.TransientAuthFailure -> when (error) {

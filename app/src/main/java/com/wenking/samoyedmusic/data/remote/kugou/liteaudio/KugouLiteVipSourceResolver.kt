@@ -119,7 +119,7 @@ internal sealed interface LiteVipSourceFailure {
 
 internal sealed interface LiteVipSourceResult {
     data class Success(val source: LiteVipResolvedSource) : LiteVipSourceResult
-    data class Failure(val failure: LiteVipSourceFailure) : LiteVipSourceResult
+    data class Failure(val failure: LiteVipSourceFailure, val automaticRecoveryAllowed: Boolean = false) : LiteVipSourceResult
 }
 
 private data class LiteCanonicalRebindProof(
@@ -289,7 +289,7 @@ internal class KugouLiteVipSourceResolver(
                 ),
                 privilegeResponse.statusCode,
             )
-            return failure(sourceFailure)
+            return failure(sourceFailure, privilegeResponse.automaticRecoveryAllowed)
         }
         val privilege = when (val parsed = privilegeParser.parse(privilegeResponse.body)) {
             is LiteVipPrivilegeParseResult.Success -> parsed.evidence
@@ -478,7 +478,7 @@ internal class KugouLiteVipSourceResolver(
                     trace(LiteAudioPlaybackDiagnostics.Stage.VIP_IDENTITY_HYDRATION)
                     val hydrationResponse = executeCurrent(context, liteVipIdentityRequest(mixSongId))
                         ?: return failure(LiteVipSourceFailure.StaleSession)
-                    responseFailure(hydrationResponse)?.let { return failure(it) }
+                    responseFailure(hydrationResponse)?.let { return failure(it, hydrationResponse.automaticRecoveryAllowed) }
                     val lookup = KugouAudioIdentityLookup(
                         mixSongId = mixSongId,
                         expectedStandardHash = baseHash,
@@ -841,7 +841,7 @@ internal class KugouLiteVipSourceResolver(
                     "TERMINAL_FAILURE",
                     (sourceFailure as? LiteVipSourceFailure.ProviderFailure)?.statusCode,
                 )
-                return failure(sourceFailure)
+                return failure(sourceFailure, sourceResponse.automaticRecoveryAllowed)
             }
             var sourceEvidence = when (val parsed = sourceParser.parse(sourceResponse.body)) {
                 is LiteChargedSourceParseResult.Success -> parsed.evidence
@@ -926,7 +926,7 @@ internal class KugouLiteVipSourceResolver(
                             "TERMINAL_FAILURE",
                             (retryFailure as? LiteVipSourceFailure.ProviderFailure)?.statusCode,
                         )
-                        return failure(retryFailure)
+                        return failure(retryFailure, retryResponse.automaticRecoveryAllowed)
                     }
                     sourceEvidence = when (val parsed = sourceParser.parse(retryResponse.body)) {
                         is LiteChargedSourceParseResult.Success -> parsed.evidence
@@ -1297,8 +1297,8 @@ internal class KugouLiteVipSourceResolver(
         return uri.liteVipPlaybackMediaUriAdmission().name
     }
 
-    private fun failure(value: LiteVipSourceFailure): LiteVipSourceResult =
-        LiteVipSourceResult.Failure(value)
+    private fun failure(value: LiteVipSourceFailure, automaticRecoveryAllowed: Boolean = false): LiteVipSourceResult =
+        LiteVipSourceResult.Failure(value, automaticRecoveryAllowed)
 
     companion object {
         /** Samoyed-local safety bound; Concept 5.2.9 did not expose an official charged URL TTL. */

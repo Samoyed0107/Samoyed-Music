@@ -282,7 +282,7 @@ internal sealed interface KugouAuthenticatedTrackerFailure {
 
 internal sealed interface KugouAuthenticatedTrackerDataResult<out T> {
     data class Success<T>(val value: T) : KugouAuthenticatedTrackerDataResult<T>
-    data class Failure(val failure: KugouAuthenticatedTrackerFailure) : KugouAuthenticatedTrackerDataResult<Nothing>
+    data class Failure(val failure: KugouAuthenticatedTrackerFailure, val automaticRecoveryAllowed: Boolean = false) : KugouAuthenticatedTrackerDataResult<Nothing>
 }
 
 internal enum class TrackerDispatchStage { USER_VERIFY, TRACK_AUTHORIZATION, FINAL_SOURCE }
@@ -533,7 +533,8 @@ internal class KugouAuthenticatedTrackerClient(
         return if (failure == null) {
             KugouAuthenticatedTrackerDataResult.Success(response.body)
         } else {
-            KugouAuthenticatedTrackerDataResult.Failure(failure)
+            KugouAuthenticatedTrackerDataResult.Failure(failure,
+                automaticRecoveryAllowed = response.automaticRecoveryAllowed)
         }
     }
 

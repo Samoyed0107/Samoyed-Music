@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.data.remote.kugou.auth
 
+import com.wenking.samoyedmusic.core.remote.isTransientRemoteTransportFailure
 import com.wenking.samoyedmusic.core.remote.KugouBackend
 import com.wenking.samoyedmusic.feature.account.auth.authenticatedAuthorityMismatchResponse
 import com.google.gson.Gson
@@ -197,6 +198,7 @@ internal class OkHttpKugouAuthTransport private constructor(
                 else -> client
             }
             val call = (testCallFactory ?: effectiveClient).newCall(request)
+            val callStartedNanos = System.nanoTime()
             var lease: AuthenticatedDispatchCoordinator.Lease? = null
             val cancellationClaimed = AtomicBoolean(false)
             val cancellation = AuthenticatedDispatchCancellation {
@@ -234,7 +236,7 @@ internal class OkHttpKugouAuthTransport private constructor(
 
             val callback = object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    complete(e.toAuthGatewayFailure())
+                    complete(e.toAuthGatewayFailure(call.timeout().timeoutNanos(), System.nanoTime() - callStartedNanos))
                 }
 
                 override fun onResponse(call: Call, response: Response) {
@@ -269,7 +271,7 @@ internal class OkHttpKugouAuthTransport private constructor(
                             )
                         }
                     } catch (e: IOException) {
-                        e.toAuthGatewayFailure()
+                        e.toAuthGatewayFailure(call.timeout().timeoutNanos(), System.nanoTime() - callStartedNanos)
                     }
                     complete(result)
                 }
@@ -335,8 +337,9 @@ private fun IOException.toAuthFailure(): AuthFailure = when {
     else -> AuthFailure.Network
 }
 
-private fun IOException.toAuthGatewayFailure(): AuthGatewayResult.Failure = AuthGatewayResult.Failure(
+private fun IOException.toAuthGatewayFailure(callTimeoutNanos: Long = 0L, elapsedNanos: Long = 0L): AuthGatewayResult.Failure = AuthGatewayResult.Failure(
     error = toAuthFailure(),
+    automaticRecoveryAllowed = isTransientRemoteTransportFailure(callTimeoutNanos, elapsedNanos),
     diagnosticCategory = when {
         this is SSLException -> AuthFailureDiagnosticCategory.TLS
         this is SocketTimeoutException -> AuthFailureDiagnosticCategory.TIMEOUT
@@ -509,6 +512,7 @@ class KugouAuthProviderGateway(
                     body = result.error.toString(),
                     failureCategory = result.diagnosticCategory,
                     transportFailure = result.error,
+                    automaticRecoveryAllowed = result.automaticRecoveryAllowed,
                 )
             }
         }

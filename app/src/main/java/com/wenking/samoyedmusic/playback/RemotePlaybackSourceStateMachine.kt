@@ -34,7 +34,12 @@ internal sealed interface RemotePlaybackSourceState {
     data object Unresolved : RemotePlaybackSourceState
     data class Resolving(val attemptId: Long) : RemotePlaybackSourceState
     data class Resolved(val source: RemotePlayableSource) : RemotePlaybackSourceState
-    data class Failed(val failure: RemotePlaybackSourceFailure) : RemotePlaybackSourceState
+    data class Failed(
+        val failure: RemotePlaybackSourceFailure,
+        val permitsNetworkRecovery: Boolean = failure is RemotePlaybackSourceFailure.Transport && failure.automaticRecoveryAllowed &&
+            failure.error in setOf(com.wenking.samoyedmusic.core.remote.RemoteDataError.Network,
+                com.wenking.samoyedmusic.core.remote.RemoteDataError.Timeout),
+    ) : RemotePlaybackSourceState
 }
 
 internal data class OccurrencePlaybackQualityOverride(
@@ -154,7 +159,7 @@ internal class RemotePlaybackSourceStateMachine(
         return if (slot.state.isRetryable()) startResolution(entry.occurrenceId, slot) else false
     }
 
-    fun onMediaRetryRequested(occurrenceId: PlaybackQueueEntryId, refreshSource: Boolean): Boolean {
+    fun onMediaRetryRequested(occurrenceId: PlaybackQueueEntryId, refreshSource: Boolean, manual: Boolean = true): Boolean {
         if (occurrenceId != currentOccurrenceId) return false
         val slot = sourceSlots[occurrenceId] ?: return false
         val state = slot.state
@@ -162,7 +167,7 @@ internal class RemotePlaybackSourceStateMachine(
         pendingQualitySwitches[occurrenceId]?.let { rollbackQualitySwitch(occurrenceId, it.attemptId) }
         if (!refreshSource) return true
 
-        if (state is RemotePlaybackSourceState.Failed) {
+        if (manual && state is RemotePlaybackSourceState.Failed) {
             slot.automaticFreshSourceRetryCount = 0
             slot.pendingFreshSourceRetryFromAttemptId = null
         }
@@ -199,16 +204,16 @@ internal class RemotePlaybackSourceStateMachine(
         ) {
             return FreshSourceRecoveryAdmission.Rejected
         }
-        // The DataSource emits PRE_RESPONSE_HEADER_EOF only while its guard is current, and the
-        // registry fences occurrence + generation + sourceAttemptId before this callback crosses
-        // to the Player application thread. Media3 may release that same failed MediaSource in the
-        // meantime, which retires the guard; that self-caused retirement must not revoke an already
-        // accepted failure event.
+        // The DataSource tags Header EOF only while its guard is current. Media3 owns its period
+        // until a terminal error is relevant to playback; the registry then fences generation and
+        // attempt on the application thread. Native error handling may already have released the
+        // source and retired its guard, which must not revoke this correctly attributed failure.
         slot.favoriteWriteMetadataFenced = true
         if (slot.automaticFreshSourceRetryCount >= MAX_AUTOMATIC_FRESH_SOURCE_RETRIES) {
             slot.pendingFreshSourceRetryFromAttemptId = null
             slot.state = RemotePlaybackSourceState.Failed(
                 RemotePlaybackSourceFailure.Unavailable("Remote source terminated before an HTTP response."),
+                permitsNetworkRecovery = true, // Proven typed Header EOF, never arbitrary Unavailable.
             )
             retiredSourceOccurrences += occurrenceId
             stateObserver?.invoke()
@@ -249,6 +254,17 @@ internal class RemotePlaybackSourceStateMachine(
 
     fun automaticFreshSourceRetryCountFor(occurrenceId: PlaybackQueueEntryId): Int =
         sourceSlots[occurrenceId]?.automaticFreshSourceRetryCount ?: 0
+
+    /** A new budget follows proven playback of the recovered source, never just resolve/READY. */
+    fun confirmFreshSourceRecovery(occurrenceId: PlaybackQueueEntryId, expectedAttemptId: Long) {
+        if (occurrenceId != currentOccurrenceId) return
+        val slot = sourceSlots[occurrenceId] ?: return
+        val source = (slot.state as? RemotePlaybackSourceState.Resolved)?.source ?: return
+        if (slot.lastAttemptId != expectedAttemptId || slot.pendingFreshSourceRetryFromAttemptId != null ||
+            source.guard?.isCurrent() == false
+        ) return
+        slot.automaticFreshSourceRetryCount = 0
+    }
 
     fun expireInvalidSources(shouldInspect: (PlaybackQueueEntryId) -> Boolean = { true }) {
         var changed = false

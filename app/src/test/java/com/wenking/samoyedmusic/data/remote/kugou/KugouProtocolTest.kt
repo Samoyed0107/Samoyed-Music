@@ -85,7 +85,7 @@ class KugouProtocolTest {
 
         val result = KugouHttpClient(client).execute(simpleRequest())
 
-        assertEquals(RemoteDataResult.Failure(RemoteDataError.Timeout), result)
+        assertEquals(RemoteDataResult.Failure(RemoteDataError.Timeout, automaticRecoveryAllowed = true), result)
     }
 
     @Test
@@ -105,7 +105,7 @@ class KugouProtocolTest {
             .execute(simpleRequest())
 
         assertTrue(bodyReadStarted.get())
-        assertEquals(RemoteDataResult.Failure(RemoteDataError.Timeout), result)
+        assertEquals(RemoteDataResult.Failure(RemoteDataError.Timeout, automaticRecoveryAllowed = true), result)
     }
 
     private fun fixtureFactory() = KugouSearchRequestFactory(

@@ -58,6 +58,15 @@ class KugouAudioIdentityRepositoryTest {
         assertFalse(published)
     }
 
+    @Test
+    fun provenTransportFailureSurvivesHydrationWithoutChangingAuthority() = runBlocking {
+        val current = context { AuthenticatedResponse(599, "Network", transportFailure = AuthFailure.Network,
+            automaticRecoveryAllowed = true) }
+        val result = repository.hydrate(lookup, current) { it === current } as KugouAuthenticatedTrackerDataResult.Failure
+        assertEquals(KugouAuthenticatedTrackerFailure.Transport, result.failure)
+        assertTrue("concrete transport proof must survive identity resolution", result.automaticRecoveryAllowed)
+    }
+
     private fun context(execute: suspend (AuthenticatedRequest) -> AuthenticatedResponse) = AuthenticatedRequestContext(
         AccountIdentity(AccountProvider.KUGOU, "42"), SessionGeneration(1), AccountProvider.KUGOU,
         AuthenticatedDeviceContext("123", "uuid", "fixture-dfid", "android-test"), AuthenticatedRequestExecutor(execute),

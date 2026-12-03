@@ -60,6 +60,7 @@ import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -87,6 +88,10 @@ class LiteAudioMediaDataSourceRepairTest {
         assertHeaderEofRecovery(HeaderEofRecovery.TransportEof)
 
     @Test
+    fun realHeaderEofOnSeekToZeroNeverRetriesTheOldExtractorOffset() =
+        assertHeaderEofRecovery(HeaderEofRecovery.TransportEofSeekZero)
+
+    @Test
     fun headerEofRecoveryKeepsUserPausedAtTheNewSeekPosition() =
         assertHeaderEofRecovery(HeaderEofRecovery.PausedSeek)
 
@@ -111,17 +116,21 @@ class LiteAudioMediaDataSourceRepairTest {
         assertHeaderEofRecovery(HeaderEofRecovery.NativePause)
 
     private enum class HeaderEofRecovery {
-        Delayed, Immediate, TransportEof, PausedSeek, ManualDuringResolution, ManualAfterFailure,
+        Delayed, Immediate, TransportEof, TransportEofSeekZero, PausedSeek, ManualDuringResolution, ManualAfterFailure,
         ManualAfterEndedFailure, ManualAfterStoppedSeek, NativePause,
     }
 
     private fun assertHeaderEofRecovery(scenario: HeaderEofRecovery) {
-        val transportEof = scenario == HeaderEofRecovery.TransportEof
+        val seekZero = scenario == HeaderEofRecovery.TransportEofSeekZero
+        val transportEof = scenario == HeaderEofRecovery.TransportEof || seekZero
         val immediate = transportEof || scenario == HeaderEofRecovery.Immediate
         val wave = silentWave(seconds = 180, sampleRate = if (transportEof) 48_000 else 8_000)
+        val failZeroReopen = AtomicBoolean(false)
         TestServer { socket, request, headers ->
             val start = headers["range"]?.substringAfter("bytes=")?.substringBefore('-')?.toIntOrNull() ?: 0
-            if (transportEof && request.contains("/initial.wav") && start >= 16_000_000) return@TestServer
+            if (transportEof) println("RANGE_PROOF start=$start")
+            if (transportEof && request.contains("/initial.wav") &&
+                ((!seekZero && start >= 16_000_000) || (seekZero && start <= 44 && failZeroReopen.compareAndSet(true, false)))) return@TestServer
             val range = if (start > 0) "Content-Range: bytes $start-${wave.lastIndex}/${wave.size}\r\n" else ""
             val status = if (start > 0) "206 Partial Content" else "200 OK"
             socket.getOutputStream().apply {
@@ -183,7 +192,9 @@ class LiteAudioMediaDataSourceRepairTest {
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
                 while (!condition()) {
                     assertTrue("$label state=${player.playbackState} error=${player.playerError} " +
-                        "position=${player.currentPosition} requests=${resolutions.size} hits=${server.hits}",
+                        "position=${player.currentPosition} pwr=${player.playWhenReady} playing=${player.isPlaying} " +
+                            "requests=${resolutions.size} hits=${server.hits} " +
+                            org.robolectric.shadows.ShadowLog.getLogsForTag("SamoyedPeriod").takeLast(8).map { it.msg },
                         System.nanoTime() < deadline)
                     ShadowLooper.getAllLoopers().forEach {
                         runCatching { Shadows.shadowOf(it).idleFor(Duration.ofMillis(10)) }
@@ -213,8 +224,15 @@ class LiteAudioMediaDataSourceRepairTest {
                 if (transportEof) {
                     // Seek beyond the old buffer so the guarded source reopens and gets a socket EOF.
                     assertTrue(player.bufferedPosition < 175_000L)
-                    player.seekTo(175_000L)
+                    if (seekZero) {
+                        player.pause()
+                        failZeroReopen.set(true)
+                    }
+                    player.seekTo(if (seekZero) 0L else 175_000L)
                     await("transport EOF starts a fresh attempt") { resolutions.size == 2 }
+                    if (seekZero) {
+                        assertFalse(player.playWhenReady)
+                    }
                 } else {
                     // Control admission so the test can hold the resolver through the native ENDED state.
                     registry.reportSourceOpenFailure(
@@ -271,6 +289,9 @@ class LiteAudioMediaDataSourceRepairTest {
                         assertEquals(3, resolutions.size)
                         expectedAttempt = 3L
                     }
+                    // Exhaustion is tested without healthy playback; otherwise real >=1s
+                    // progress legitimately rearms the budget before the next injected failure.
+                    if (scenario == HeaderEofRecovery.Delayed) sessionPlayer.pause()
                     resolutions[expectedAttempt.toInt() - 1].complete(resolvedSource("fresh"))
                     if (scenario == HeaderEofRecovery.ManualAfterStoppedSeek) {
                         assertEquals(null, registry.acceptedSourceAttemptIdFor(occurrence))
@@ -298,7 +319,8 @@ class LiteAudioMediaDataSourceRepairTest {
                 assertEquals(expectedAttempt, registry.acceptedSourceAttemptIdFor(occurrence))
                 if (scenario == HeaderEofRecovery.PausedSeek ||
                     scenario == HeaderEofRecovery.NativePause ||
-                    scenario == HeaderEofRecovery.ManualAfterStoppedSeek
+                    scenario == HeaderEofRecovery.ManualAfterStoppedSeek ||
+                    scenario == HeaderEofRecovery.Delayed || seekZero
                 ) {
                     await("fresh source prepared while paused") {
                         player.playbackState == Player.STATE_READY && registry.isAttached(occurrence)
@@ -307,43 +329,59 @@ class LiteAudioMediaDataSourceRepairTest {
                     assertFalse(player.isPlaying)
                     if (scenario == HeaderEofRecovery.PausedSeek) assertEquals(75_000L, player.currentPosition)
                     if (scenario == HeaderEofRecovery.PausedSeek) assertEquals(1.25f, player.playbackParameters.speed, 0f)
+                    if (scenario == HeaderEofRecovery.Delayed) {
+                        assertTrue("paused fresh source preserves the nonzero checkpoint", player.currentPosition >= 120_000L)
+                        assertEquals("paused recovery has no healthy progress to rearm Fresh", 1,
+                            owner.automaticFreshSourceRetryCountFor(occurrence))
+                        println("PAUSED_EXHAUSTION_PROOF position=${player.currentPosition} attempt=$expectedAttempt " +
+                            "count=${owner.automaticFreshSourceRetryCountFor(occurrence)} pwr=${player.playWhenReady}")
+                        registry.reportSourceOpenFailure(
+                            RemoteSourceOpenFailureEvent(
+                                RemoteSourceOpenAttemptContext(occurrence, expectedAttempt, expectedAttempt - 1),
+                                RemoteSourceOpenFailureKind.PRE_RESPONSE_HEADER_EOF,
+                            ),
+                        )
+                        await("exhausted budget projects native ENDED as session IDLE") {
+                            player.playbackState == Player.STATE_ENDED && sessionPlayer.playbackState == Player.STATE_IDLE
+                        }
+                        assertEquals(2, resolutions.size)
+                        clickSessionPlay()
+                        assertEquals(3, resolutions.size)
+                        resolutions[2].complete(resolvedSource("after-exhaustion"))
+                        await("manual retry after exhaustion preserves the checkpoint") {
+                            player.isPlaying && registry.isAttached(occurrence) && player.currentPosition >= 120_000L
+                        }
+                        val manualRestored = player.currentPosition
+                        println("MANUAL_PROGRESS_PROOF restored=$manualRestored generation=${registry.generationFor(occurrence)} " +
+                            "attempt=${registry.acceptedSourceAttemptIdFor(occurrence)}")
+                        await("manual fresh source advances restored=$manualRestored") {
+                            player.currentPosition > manualRestored && player.isPlaying && registry.isAttached(occurrence)
+                        }
+                        assertTrue(coordinator.setPlaybackMode(PlaybackMode.Sequential))
+                        player.seekTo(179_999L)
+                        await("natural end") { player.playbackState == Player.STATE_ENDED }
+                        clickSessionPlay()
+                        assertEquals(0L, player.currentPosition)
+                        await("native replay plays again") { player.isPlaying }
+                        assertEquals(3, resolutions.size)
+                        return
+                    }
                     clickSessionPlay()
                 }
                 await("fresh source playing") { player.isPlaying && registry.isAttached(occurrence) }
                 val checkpoint = when (scenario) {
                     HeaderEofRecovery.TransportEof -> 175_000L
+                    HeaderEofRecovery.TransportEofSeekZero -> 0L
                     HeaderEofRecovery.PausedSeek, HeaderEofRecovery.ManualAfterStoppedSeek -> 75_000L
                     else -> 120_000L
                 }
                 assertTrue("Fresh source must restore the nonzero checkpoint", player.currentPosition >= checkpoint)
+                if (seekZero) assertTrue("Seek to zero must start new audio near zero", player.currentPosition < 5_000L)
                 val restored = player.currentPosition
-                await("fresh source advancing") { player.currentPosition > restored }
+                println("RESTORED_PROGRESS_PROOF scenario=$scenario restored=$restored state=${player.playbackState} " +
+                    "generation=${registry.generationFor(occurrence)} attempt=$expectedAttempt")
+                await("fresh source advancing restored=$restored scenario=$scenario") { player.currentPosition > restored }
 
-                if (scenario == HeaderEofRecovery.Delayed) {
-                    registry.reportSourceOpenFailure(
-                        RemoteSourceOpenFailureEvent(
-                            RemoteSourceOpenAttemptContext(occurrence, expectedAttempt, expectedAttempt - 1),
-                            RemoteSourceOpenFailureKind.PRE_RESPONSE_HEADER_EOF,
-                        ),
-                    )
-                    await("exhausted budget projects native ENDED as session IDLE") {
-                        player.playbackState == Player.STATE_ENDED && sessionPlayer.playbackState == Player.STATE_IDLE
-                    }
-                    assertEquals(2, resolutions.size)
-                    clickSessionPlay()
-                    assertEquals(3, resolutions.size)
-                    resolutions[2].complete(resolvedSource("after-exhaustion"))
-                    await("manual retry after exhaustion preserves the checkpoint") {
-                        player.isPlaying && registry.isAttached(occurrence) && player.currentPosition >= 120_000L
-                    }
-                    assertTrue(coordinator.setPlaybackMode(PlaybackMode.Sequential))
-                    player.seekTo(179_999L)
-                    await("natural end") { player.playbackState == Player.STATE_ENDED }
-                    clickSessionPlay()
-                    assertEquals(0L, player.currentPosition)
-                    await("native replay plays again") { player.isPlaying }
-                    assertEquals(3, resolutions.size)
-                }
             } finally {
                 session.release()
                 coordinator.release()
@@ -882,12 +920,11 @@ class LiteAudioMediaDataSourceRepairTest {
     }
 
     @Test
-    fun preResponseHeaderEofReportsExactlyOneTypedFreshSourceFailure() {
+    fun preResponseHeaderEofCarriesTypedFailureThroughTheNativeLoad() {
         TestServer { socket, _, _ ->
             // Accept the request and close before writing any HTTP status line or response header.
             socket.shutdownOutput()
         }.use { server ->
-            val events = mutableListOf<RemoteSourceOpenFailureEvent>()
             val context = RemoteSourceOpenAttemptContext(
                 occurrenceId = PlaybackQueueEntryId("pre-response-eof"),
                 sourceAttemptId = 7L,
@@ -898,13 +935,34 @@ class LiteAudioMediaDataSourceRepairTest {
                     guard = CurrentGuard(server.uri),
                     diagnosticAttempt = attempt,
                     sourceOpenFailureContext = context,
-                    sourceOpenFailureReporter = events::add,
                 )
-                assertTrue(runCatching { source.open(spec(server.uri)) }.exceptionOrNull() is IOException)
+                val failure = runCatching { source.open(spec(server.uri)) }.exceptionOrNull()
+                assertTrue(failure is RemoteSourceOpenException)
+                assertEquals(RemoteSourceOpenFailureEvent(context, RemoteSourceOpenFailureKind.PRE_RESPONSE_HEADER_EOF),
+                    failure?.remoteSourceOpenFailure())
                 source.close()
             }
-            assertEquals(listOf(RemoteSourceOpenFailureEvent(context, RemoteSourceOpenFailureKind.PRE_RESPONSE_HEADER_EOF)), events)
             assertTrue(lines.any { it.contains("stage=PRE_RESPONSE_HEADER_EOF") })
+        }
+    }
+
+    @Test
+    fun headerEofAtZeroAfterSuccessfulOpenCannotRetryAnOldExtractorInPlace() {
+        val failOpen = AtomicBoolean(false)
+        TestServer { socket, _, _ ->
+            if (!failOpen.get()) reply(socket, 200, "", "abcd")
+        }.use { server ->
+            val context = RemoteSourceOpenAttemptContext(PlaybackQueueEntryId("reopened-zero"), 1L, 0L)
+            val source = LiteAudioMediaDataSource(CurrentGuard(server.uri), sourceOpenFailureContext = context)
+            assertEquals(4L, source.open(spec(server.uri)))
+            assertEquals(1, source.read(ByteArray(1), 0, 1))
+            source.close()
+            failOpen.set(true)
+            val failure = runCatching { source.open(spec(server.uri)) }.exceptionOrNull()
+            assertTrue(failure is RemoteSourceOpenException)
+            assertFalse("zero byte offset does not prove a new period", (failure as RemoteSourceOpenException).canRetryInPlace)
+            assertEquals(context, failure.event.context)
+            source.close()
         }
     }
 
@@ -912,60 +970,56 @@ class LiteAudioMediaDataSourceRepairTest {
     fun httpAndPolicyFailuresNeverReportFreshSourceFailure() {
         listOf(403, 404, 429, 500).forEach { status ->
             TestServer { socket, _, _ -> reply(socket, status, "", "rejected") }.use { server ->
-                val events = mutableListOf<RemoteSourceOpenFailureEvent>()
                 val context = RemoteSourceOpenAttemptContext(PlaybackQueueEntryId("http-$status"), 1L, 0L)
                 val source = LiteAudioMediaDataSource(
                     guard = CurrentGuard(server.uri),
                     sourceOpenFailureContext = context,
-                    sourceOpenFailureReporter = events::add,
                 )
-                assertTrue(runCatching { source.open(spec(server.uri)) }.exceptionOrNull() is IOException)
+                val failure = runCatching { source.open(spec(server.uri)) }.exceptionOrNull()
+                assertTrue(failure is IOException)
                 source.close()
-                assertTrue("HTTP $status must not request a fresh source", events.isEmpty())
+                assertNull(failure?.remoteSourceOpenFailure())
             }
         }
 
         TestServer { socket, _, _ -> reply(socket, 200, "", "ok") }.use { server ->
-            val events = mutableListOf<RemoteSourceOpenFailureEvent>()
             val context = RemoteSourceOpenAttemptContext(PlaybackQueueEntryId("policy"), 1L, 0L)
             val source = LiteAudioMediaDataSource(
                 guard = CurrentGuard(server.uri),
                 sourceOpenFailureContext = context,
-                sourceOpenFailureReporter = events::add,
             )
             val badSpec = DataSpec.Builder()
                 .setUri(Uri.parse(server.uri))
                 .setHttpRequestHeaders(mapOf("Authorization" to "forbidden"))
                 .build()
-            assertTrue(runCatching { source.open(badSpec) }.exceptionOrNull() is IOException)
+            val failure = runCatching { source.open(badSpec) }.exceptionOrNull()
+            assertTrue(failure is IOException)
             source.close()
             assertEquals(0, server.hits)
-            assertTrue(events.isEmpty())
+            assertNull(failure?.remoteSourceOpenFailure())
         }
     }
 
     @Test
     fun staleGuardConnectFailureAndPost200EofNeverReportFreshSourceFailure() {
-        val staleEvents = mutableListOf<RemoteSourceOpenFailureEvent>()
         val staleContext = RemoteSourceOpenAttemptContext(PlaybackQueueEntryId("stale"), 1L, 0L)
         val staleSource = LiteAudioMediaDataSource(
             guard = CurrentGuard("https://fsandroid.kugou.com/stale.mp3", AtomicBoolean(false)),
             sourceOpenFailureContext = staleContext,
-            sourceOpenFailureReporter = staleEvents::add,
         )
-        assertTrue(runCatching { staleSource.open(spec("https://fsandroid.kugou.com/stale.mp3")) }.exceptionOrNull() is IOException)
-        assertTrue(staleEvents.isEmpty())
+        val staleFailure = runCatching { staleSource.open(spec("https://fsandroid.kugou.com/stale.mp3")) }.exceptionOrNull()
+        assertTrue(staleFailure is IOException)
+        assertNull(staleFailure?.remoteSourceOpenFailure())
 
-        val connectEvents = mutableListOf<RemoteSourceOpenFailureEvent>()
         val connectUri = "https://fsandroid.kugou.com/connect.mp3"
         val connectSource = LiteAudioMediaDataSource(
             guard = CurrentGuard(connectUri),
             client = OkHttpClient.Builder().addInterceptor(Interceptor { throw ConnectException("synthetic") }).build(),
             sourceOpenFailureContext = RemoteSourceOpenAttemptContext(PlaybackQueueEntryId("connect"), 1L, 0L),
-            sourceOpenFailureReporter = connectEvents::add,
         )
-        assertTrue(runCatching { connectSource.open(spec(connectUri)) }.exceptionOrNull() is ConnectException)
-        assertTrue(connectEvents.isEmpty())
+        val connectFailure = runCatching { connectSource.open(spec(connectUri)) }.exceptionOrNull()
+        assertTrue(connectFailure is ConnectException)
+        assertNull(connectFailure?.remoteSourceOpenFailure())
 
         TestServer { socket, _, _ ->
             val output = socket.getOutputStream()
@@ -975,17 +1029,16 @@ class LiteAudioMediaDataSourceRepairTest {
             )
             output.flush()
         }.use { server ->
-            val events = mutableListOf<RemoteSourceOpenFailureEvent>()
             val source = LiteAudioMediaDataSource(
                 guard = CurrentGuard(server.uri),
                 sourceOpenFailureContext = RemoteSourceOpenAttemptContext(PlaybackQueueEntryId("post-200"), 1L, 0L),
-                sourceOpenFailureReporter = events::add,
             )
             assertEquals(4L, source.open(spec(server.uri, 4, 4)))
             assertEquals(3, source.read(ByteArray(4), 0, 4))
-            assertTrue(runCatching { source.read(ByteArray(4), 0, 4) }.exceptionOrNull() is IOException)
+            val failure = runCatching { source.read(ByteArray(4), 0, 4) }.exceptionOrNull()
+            assertTrue(failure is IOException)
             source.close()
-            assertTrue(events.isEmpty())
+            assertNull(failure?.remoteSourceOpenFailure())
         }
     }
 

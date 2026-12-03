@@ -72,7 +72,7 @@ class RemoteSourceOpenRecoveryTest {
     }
 
     @Test
-    fun automaticRecoveryUsesOneBudgetUntilPlaybackProgressAndManualPlayStillWorks() = runBlocking {
+    fun automaticRecoveryCoalescesImmediateDuplicatesAndManualPlayStillWorks() = runBlocking {
         withInterruptedLite { h, coordinator, engine, registry, id, post ->
             assertEquals(1, h.repository.calls.size)
             assertEquals(1, post.size)
@@ -85,7 +85,7 @@ class RemoteSourceOpenRecoveryTest {
             engine.reportMidstreamError()
             repeat(5) { coordinator.onValidatedNetworkAvailable() }
             assertEquals(2, h.repository.calls.size)
-            assertEquals(1, post.size)
+            assertEquals(2, post.size)
 
             repeat(5) { coordinator.onPlayRequested() }
             assertEquals(3, h.repository.calls.size)

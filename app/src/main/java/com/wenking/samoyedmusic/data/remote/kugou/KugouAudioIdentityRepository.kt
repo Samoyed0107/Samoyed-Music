@@ -37,7 +37,8 @@ internal class KugouAudioIdentityRepository(
             599 -> KugouAuthenticatedTrackerFailure.Transport
             else -> KugouAuthenticatedTrackerFailure.ProviderFailure(response.statusCode)
         }
-        if (transportFailure != null) return failure(transportFailure)
+        if (transportFailure != null) return KugouAuthenticatedTrackerDataResult.Failure(
+            transportFailure, automaticRecoveryAllowed = response.automaticRecoveryAllowed)
         val result = parser.parseDetailed(response.body, lookup)
         coroutineContext[PlaybackDiagnosticAttempt]?.let { attempt ->
             emitAudioIdentityDiagnostics(attempt, result, lookup.requiredQuality)

@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.data.remote.kugou
 
+import com.wenking.samoyedmusic.core.remote.isTransientRemoteTransportFailure
 import com.wenking.samoyedmusic.core.remote.RemoteDataError
 import com.wenking.samoyedmusic.core.remote.RemoteDataResult
 import java.io.IOException
@@ -130,6 +131,7 @@ internal class KugouHttpClient(
     ): RemoteDataResult<KugouHttpResponse> =
         suspendCancellableCoroutine { continuation ->
             val call = callFactory.newCall(request)
+            val callStartedNanos = System.nanoTime()
             val completionClaimed = AtomicBoolean(false)
             continuation.invokeOnCancellation {
                 completionClaimed.set(true)
@@ -145,7 +147,8 @@ internal class KugouHttpClient(
             call.enqueue(
                 object : Callback {
                     override fun onFailure(call: Call, e: IOException) {
-                        complete(RemoteDataResult.Failure(e.toRemoteDataError()))
+                        complete(RemoteDataResult.Failure(e.toRemoteDataError(),
+                            automaticRecoveryAllowed = e.isTransientRemoteTransportFailure(call.timeout().timeoutNanos(), System.nanoTime() - callStartedNanos)))
                     }
 
                     override fun onResponse(call: Call, response: Response) {
@@ -161,7 +164,8 @@ internal class KugouHttpClient(
                                 )
                             }
                         } catch (e: IOException) {
-                            RemoteDataResult.Failure(e.toRemoteDataError())
+                            RemoteDataResult.Failure(e.toRemoteDataError(),
+                            automaticRecoveryAllowed = e.isTransientRemoteTransportFailure(call.timeout().timeoutNanos(), System.nanoTime() - callStartedNanos))
                         }
                         complete(result)
                     }

@@ -126,7 +126,11 @@ data class RemoteFavoriteWriteMetadata(
 }
 
 sealed interface RemotePlaybackSourceFailure {
-    data class Transport(val error: RemoteDataError) : RemotePlaybackSourceFailure
+    data class Transport(
+        val error: RemoteDataError,
+        /** Set only by a transport that still has the concrete failure evidence. */
+        val automaticRecoveryAllowed: Boolean = false,
+    ) : RemotePlaybackSourceFailure
     data object DeviceValidationRequired : RemotePlaybackSourceFailure
     data object AuthRequired : RemotePlaybackSourceFailure
     data object VipRequired : RemotePlaybackSourceFailure
@@ -153,4 +157,27 @@ sealed interface RemotePlaybackSourceResult {
 
 fun interface RemotePlaybackSourceRepository {
     suspend fun resolve(request: RemotePlaybackSourceRequest): RemotePlaybackSourceResult
+}
+
+/** Closed transport proof. Opaque IOException, TLS, protocol errors and cancellation are not proof. */
+internal fun Throwable.isTransientRemoteTransportFailure(
+    callTimeoutNanos: Long = 0L, elapsedNanos: Long = 0L,
+): Boolean {
+    var transient = false
+    for (cause in generateSequence(this) { it.cause }) {
+        when (cause) {
+            is javax.net.ssl.SSLException, is java.net.ProtocolException,
+            is java.io.EOFException, is java.util.concurrent.CancellationException -> return false
+            is java.net.SocketTimeoutException -> transient = true
+            is java.io.InterruptedIOException -> {
+                // OkHttp 5.4.0 emits this exact outer exception when its call deadline wins.
+                // Require the transport's elapsed configured deadline; generic interruption
+                // and cancellation remain ineligible, including any nested TLS/protocol cause.
+                if (cause === this && cause.message == "timeout" && callTimeoutNanos > 0L &&
+                    elapsedNanos >= callTimeoutNanos) transient = true else return false
+            }
+            is java.net.SocketException, is java.net.UnknownHostException -> transient = true
+        }
+    }
+    return transient
 }

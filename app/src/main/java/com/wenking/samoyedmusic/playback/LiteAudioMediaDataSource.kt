@@ -32,12 +32,12 @@ internal class LiteAudioMediaDataSource(
     private val diagnosticAttempt: PlaybackDiagnosticAttempt? = null,
     private val client: OkHttpClient = CLIENT,
     private val sourceOpenFailureContext: RemoteSourceOpenAttemptContext? = null,
-    private val sourceOpenFailureReporter: ((RemoteSourceOpenFailureEvent) -> Unit)? = null,
 ) : BaseDataSource(true) {
     private var response: Response? = null
     private var input: InputStream? = null
     private var remaining = C.LENGTH_UNSET.toLong()
     private var started = false
+    private var hasOpenedSuccessfully = false
     private var openCurrentReported = false
     private var readCurrentReported = false
     private var firstByteReported = false
@@ -105,9 +105,11 @@ internal class LiteAudioMediaDataSource(
             throw e
         } catch (e: IOException) {
             trace(classifyNetwork(e))
-            reportEligiblePreResponseTermination(e)
+            val failure = eligiblePreResponseTermination(e)
             close()
-            throw e
+            throw if (failure == null) e else RemoteSourceOpenException(
+                failure, e, canRetryInPlace = !hasOpenedSuccessfully && dataSpec.position == 0L,
+            )
         }
         response = reply
         requireCurrent(GuardCheck.OPEN)
@@ -164,6 +166,7 @@ internal class LiteAudioMediaDataSource(
         }
         input = body.byteStream()
         started = true
+        hasOpenedSuccessfully = true
         transferStarted(dataSpec)
         trace(LiteAudioPlaybackDiagnostics.Stage.SOURCE_OPEN_SUCCESS, httpStatus = reply.code)
         return remaining
@@ -264,9 +267,8 @@ internal class LiteAudioMediaDataSource(
         else -> LiteAudioPlaybackDiagnostics.Stage.NETWORK_OTHER
     }
 
-    private fun reportEligiblePreResponseTermination(failure: IOException) {
-        val context = sourceOpenFailureContext ?: return
-        val reporter = sourceOpenFailureReporter ?: return
+    private fun eligiblePreResponseTermination(failure: IOException): RemoteSourceOpenFailureEvent? {
+        val context = sourceOpenFailureContext ?: return null
         if (
             response != null ||
             started ||
@@ -274,14 +276,12 @@ internal class LiteAudioMediaDataSource(
             !guard.isCurrent() ||
             !failure.isResponseHeaderEof()
         ) {
-            return
+            return null
         }
         trace(LiteAudioPlaybackDiagnostics.Stage.PRE_RESPONSE_HEADER_EOF)
-        reporter(
-            RemoteSourceOpenFailureEvent(
-                context = context,
-                kind = RemoteSourceOpenFailureKind.PRE_RESPONSE_HEADER_EOF,
-            ),
+        return RemoteSourceOpenFailureEvent(
+            context = context,
+            kind = RemoteSourceOpenFailureKind.PRE_RESPONSE_HEADER_EOF,
         )
     }
 

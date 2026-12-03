@@ -422,7 +422,6 @@ internal class DeferredRemoteMediaSource private constructor(
             catalogChildFactory = catalogChildFactory,
             cloudChildFactory = cloudChildFactory,
             usesCatalogTransport = { registry.usesCatalogTransport(occurrenceId, generation) },
-            sourceOpenFailureReporter = registry::reportSourceOpenFailure,
         ),
     )
 
@@ -484,7 +483,6 @@ private class DeferredChildMediaSource(
     private val catalogChildFactory: MediaSource.Factory,
     private val cloudChildFactory: MediaSource.Factory,
     private val usesCatalogTransport: () -> Boolean,
-    private val sourceOpenFailureReporter: (RemoteSourceOpenFailureEvent) -> Unit,
 ) : CompositeMediaSource<Unit>() {
     private val stateLock = Any()
     private var playbackHandler: Handler? = null
@@ -606,25 +604,25 @@ private class DeferredChildMediaSource(
                 guard = guard,
                 diagnosticAttempt = attempt,
                 sourceOpenFailureContext = failureContext,
-                sourceOpenFailureReporter = { event ->
-                    val handler = synchronized(stateLock) { playbackHandler }
-                    if (handler == null) {
-                        sourceOpenFailureReporter(event)
-                    } else {
-                        handler.post { sourceOpenFailureReporter(event) }
-                    }
-                },
             )
         }.setLoadErrorHandlingPolicy(object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(1) {
-            private var retriedLoadTaskId: Long? = null
+            private val retriedLoadTasks = mutableSetOf<Long>()
+
+            override fun onLoadTaskConcluded(loadTaskId: Long) {
+                retriedLoadTasks.remove(loadTaskId)
+            }
 
             override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
                 val loadTaskId = loadErrorInfo.loadEventInfo.loadTaskId
-                if (retriedLoadTaskId == loadTaskId || !guard.isCurrent() ||
-                    classifyRemoteMediaLoadFailure(loadErrorInfo.exception)?.isTransient != true
+                // Only a never-opened period has no old extractor input. Even Seek(0) after a
+                // successful open can otherwise retry the old byte position from native finally.
+                val retryHeaderOpen = loadErrorInfo.exception.remoteSourceOpenException()?.canRetryInPlace == true
+                if (loadTaskId in retriedLoadTasks || !guard.isCurrent() ||
+                    (!retryHeaderOpen &&
+                        classifyRemoteMediaLoadFailure(loadErrorInfo.exception)?.isTransient != true)
                 ) return androidx.media3.common.C.TIME_UNSET
 
-                retriedLoadTaskId = loadTaskId
+                retriedLoadTasks += loadTaskId
                 return 500L
             }
         }).createMediaSource(resolvedItem)

@@ -98,6 +98,19 @@ internal object LiteAudioPlaybackDiagnostics {
         "PREMATURE_EOF", "SOURCE_CLOSED", "IO_OTHER",
     )
 
+    /** Low frequency release evidence. Closed labels and numeric fields contain no user/source data. */
+    fun recovery(event: String, trigger: String, category: String, generation: Long, attempt: Long, used: Int,
+        intendedPlay: Boolean, positionMs: Long) {
+        if (event !in setOf("RECOVERY_WAITING", "RECOVERY_ATTEMPT", "RECOVERY_SUCCESS",
+                "RECOVERY_EXHAUSTED", "RECOVERY_CANCELLED")) return
+        if (trigger !in setOf("TERMINAL", "TIMER", "NETWORK", "ERROR_RECHECK", "EXPIRED_REOPEN", "PROGRESS", "INTENT", "AUTHORITY")) return
+        if (category !in setOf("Network", "Timeout", "ExpiredUrl", "HttpAccessRejected", "StaleGuard", "HeaderEof", "Permanent", "None")) return
+        runCatching {
+            android.util.Log.i("SamoyedRecovery", "$event trigger=$trigger category=$category generation=$generation " +
+                "attempt=$attempt used=$used/2 intent=$intendedPlay position_ms=$positionMs")
+        }
+    }
+
     enum class Stage {
         QUEUE_ACCEPTED, QUEUE_REJECTED, IDENTITY_VALID, IDENTITY_INVALID,
         CREDENTIAL_AVAILABLE, CREDENTIAL_MISSING, REQUEST_BUILT, REQUEST_REJECTED,
