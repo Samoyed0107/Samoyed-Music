@@ -1002,6 +1002,7 @@ fun KcpNavHost(
             )
         },
     ) {
+        val secondaryPages = SecondaryPageDestinations(this)
         composable(
             AppDestination.Discover.route,
             enterTransition = { if (initialState.destination.route == AppDestination.Library.route) EnterTransition.None else primaryTabEnter(initialState.destination.route, targetState.destination.route) },
@@ -1011,7 +1012,7 @@ fun KcpNavHost(
         ) {
             topLevelSwipeContent()
         }
-        composable(AppDestination.DiscoverMore.route) {
+        secondaryPages.composable(AppDestination.DiscoverMore.route) {
             MoreRecommendationsScreen(
                 onBack = navController::navigateUp,
                 onDailyClick = { navController.navigate(AppDestination.DailyRecommendation.route) },
@@ -1021,7 +1022,7 @@ fun KcpNavHost(
                 },
             )
         }
-        composable(AppDestination.DailyRecommendation.route) {
+        secondaryPages.composable(AppDestination.DailyRecommendation.route) {
             DailyRecommendationScreen(
                 playerState = playerState,
                 downloadLibrary = downloadLibrary,
@@ -1034,7 +1035,7 @@ fun KcpNavHost(
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
             )
         }
-        composable(AppDestination.DiscoverRanking.route) {
+        secondaryPages.composable(AppDestination.DiscoverRanking.route) {
             RankingScreen(
                 playerState = playerState,
                 downloadLibrary = downloadLibrary,
@@ -1057,7 +1058,7 @@ fun KcpNavHost(
                 },
             )
         }
-        composable(AppDestination.DiscoverPlaylistRecommendations.route) {
+        secondaryPages.composable(AppDestination.DiscoverPlaylistRecommendations.route) {
             val discoverPlaylistRecommendationStateOwner: DiscoverPlaylistRecommendationStateOwner = viewModel()
             LaunchedEffect(discoverPlaylistRecommendationStateOwner) {
                 discoverPlaylistRecommendationStateOwner.ensureLoaded()
@@ -1071,7 +1072,7 @@ fun KcpNavHost(
                 },
             )
         }
-        composable(AppDestination.DiscoverAlbumRecommendations.route) {
+        secondaryPages.composable(AppDestination.DiscoverAlbumRecommendations.route) {
             AlbumRecommendationScreen(
                 onBack = navController::navigateUp,
                 onAlbumClick = { album ->
@@ -1079,7 +1080,7 @@ fun KcpNavHost(
                 },
             )
         }
-        composable(AppDestination.DiscoverNewSongRecommendations.route) {
+        secondaryPages.composable(AppDestination.DiscoverNewSongRecommendations.route) {
             LaunchedEffect(landingOwner) { landingOwner.ensureLoaded() }
             NewSongRecommendationScreen(
                 feed = landingOwner.newSongFeed,
@@ -1098,7 +1099,7 @@ fun KcpNavHost(
                 onVideoClick = { navController.navigate(AppDestination.VideoPlayback.routeFor(it)) },
             )
         }
-        composable(AppDestination.Recognition.route) {
+        secondaryPages.composable(AppDestination.Recognition.route) {
             RecognitionScreen(
                 onBack = navController::navigateUp,
                 backendPreferenceState = kugouBackendPreference,
@@ -1414,7 +1415,7 @@ fun KcpNavHost(
                 },
             )
         }
-        composable(AppDestination.Favorites.route) {
+        secondaryPages.composable(AppDestination.Favorites.route) {
             val favoritesPresentationScope =
                 "favorites:${selectedAccountBackend.name}:${authenticatedAccountIdentity}"
             val favoritesPresentationState =
@@ -1676,7 +1677,7 @@ fun KcpNavHost(
                 }
             }
         }
-        composable(AppDestination.LocalDownload.route) {
+        secondaryPages.composable(AppDestination.LocalDownload.route) {
             val activity = remember(context) { context.findActivity() }
             val lifecycleOwner = LocalLifecycleOwner.current
             val videoDownloadGraph = remember(context.applicationContext) {
@@ -1965,7 +1966,7 @@ fun KcpNavHost(
                 )
             }
         }
-        composable(AppDestination.Profile.route) {
+        secondaryPages.composable(AppDestination.Profile.route) {
             ProfileScreen(
                 sessionState = selectedAccountSessionState,
                 accountIdentity = authenticatedAccountIdentity,
@@ -2008,7 +2009,7 @@ fun KcpNavHost(
                 },
             )
         }
-        composable(AppDestination.ListeningRank.route) {
+        secondaryPages.composable(AppDestination.ListeningRank.route) {
             val access = myCapabilityAccess(MyCapability.ListeningRank)
             val loginRequest = access.loginRequestOrNull()
             if (access != MyCapabilityAccess.Available) {
@@ -2059,7 +2060,7 @@ fun KcpNavHost(
                 )
             }
         }
-        composable(AppDestination.PrivateMusicCloud.route) {
+        secondaryPages.composable(AppDestination.PrivateMusicCloud.route) {
             val access = myCapabilityAccess(MyCapability.PrivateMusicCloud)
             val loginRequest = access.loginRequestOrNull()
             LaunchedEffect(Unit) { onCloudCapacityRefreshIfStale() }
@@ -2106,7 +2107,7 @@ fun KcpNavHost(
                 )
             }
         }
-        composable(AppDestination.PrivateMusicCloudSearch.route) {
+        secondaryPages.composable(AppDestination.PrivateMusicCloudSearch.route) {
             val access = myCapabilityAccess(MyCapability.PrivateMusicCloud)
             val loginRequest = access.loginRequestOrNull()
             if (access != MyCapabilityAccess.Available) {
@@ -2141,7 +2142,7 @@ fun KcpNavHost(
                 )
             }
         }
-        composable(AppDestination.PrivateMusicCloudUpload.route) {
+        secondaryPages.composable(AppDestination.PrivateMusicCloudUpload.route) {
             val access = myCapabilityAccess(MyCapability.PrivateMusicCloud)
             val loginRequest = access.loginRequestOrNull()
             if (access != MyCapabilityAccess.Available) {
@@ -2170,7 +2171,7 @@ fun KcpNavHost(
                 )
             }
         }
-        composable(AppDestination.PrivateMusicCloudUploads.route) {
+        secondaryPages.composable(AppDestination.PrivateMusicCloudUploads.route) {
             CloudUploadManagerScreen(
                 tasks = currentCloudUploadTasks,
                 onBack = navController::navigateUp,
@@ -2180,7 +2181,7 @@ fun KcpNavHost(
                 onRecheck = cloudUploadStateOwner::recheck,
             )
         }
-        composable(AppDestination.PlaylistDetail.route) { entry ->
+        secondaryPages.composable(AppDestination.PlaylistDetail.route) { entry ->
             val playlistId = entry.arguments?.getString(AppDestination.PlaylistDetail.playlistIdArgument)
             val playlistSortScope = playlistId?.takeIf(String::isNotBlank)?.let { qualifiedId ->
                 collectionSortPreferenceScope(
@@ -2670,7 +2671,7 @@ fun KcpNavHost(
                 )
             }
         }
-        composable(AppDestination.ArtistDetail.route) { entry ->
+        secondaryPages.composable(AppDestination.ArtistDetail.route) { entry ->
             val artistId = entry.arguments?.getString(AppDestination.ArtistDetail.artistIdArgument)
             when (val source = resolveArtistDetailRouteSource(artistId)) {
                 is ArtistDetailRouteSource.Remote -> RemoteArtistDetailDestination(
@@ -2721,7 +2722,7 @@ fun KcpNavHost(
                 ArtistDetailRouteSource.Missing -> EntityNotFound(AppDestination.ArtistDetail.label, navController::navigateUp)
             }
         }
-        composable(AppDestination.AlbumDetail.route) { entry ->
+        secondaryPages.composable(AppDestination.AlbumDetail.route) { entry ->
             val albumId = entry.arguments?.getString(AppDestination.AlbumDetail.albumIdArgument)
             when (val source = resolveAlbumDetailRouteSource(albumId)) {
                 is AlbumDetailRouteSource.Lite -> LiteAlbumDetailDestination(
@@ -2875,7 +2876,7 @@ fun KcpNavHost(
                 },
             ),
         ) {
-            composable(AppDestination.RemoteVideoPlayback.route) { entry ->
+            SecondaryPageDestinations(this).composable(AppDestination.RemoteVideoPlayback.route) { entry ->
                 val parentEntry = remember(entry) {
                     navController.getBackStackEntry(AppDestination.RemoteVideoGraph.route)
                 }
@@ -3061,7 +3062,7 @@ fun KcpNavHost(
                 },
             ),
         ) {
-            composable(AppDestination.DownloadedVideoPlayback.route) { entry ->
+            SecondaryPageDestinations(this).composable(AppDestination.DownloadedVideoPlayback.route) { entry ->
                 val parentEntry = remember(entry) {
                     navController.getBackStackEntry(AppDestination.DownloadedVideoGraph.route)
                 }
@@ -3111,7 +3112,7 @@ fun KcpNavHost(
                 )
             }
         }
-        composable(AppDestination.VideoPlayback.route) { entry ->
+        secondaryPages.composable(AppDestination.VideoPlayback.route) { entry ->
             val detail = FakeEntityDetailCatalog.video(entry.arguments?.getString(AppDestination.VideoPlayback.videoIdArgument))
             if (detail == null) EntityNotFound(AppDestination.VideoPlayback.label, navController::navigateUp) else SingleVideoPlaybackScreen(
                 video = detail,
@@ -3136,7 +3137,7 @@ fun KcpNavHost(
                 onFavoriteToggle = null,
             )
         }
-        composable(AppDestination.LocalArtistSongs.route) { entry ->
+        secondaryPages.composable(AppDestination.LocalArtistSongs.route) { entry ->
             val detail = realLocalArtistDetail(
                 entry.arguments?.getString(AppDestination.LocalArtistSongs.artistIdArgument),
                 localTracks,
@@ -3158,7 +3159,7 @@ fun KcpNavHost(
                 onAddToPlaylist = onAddToPlaylist,
             )
         }
-        composable(AppDestination.LocalAlbumSongs.route) { entry ->
+        secondaryPages.composable(AppDestination.LocalAlbumSongs.route) { entry ->
             val detail = realLocalAlbumDetail(
                 entry.arguments?.getString(AppDestination.LocalAlbumSongs.albumIdArgument),
                 localTracks,
@@ -3180,7 +3181,7 @@ fun KcpNavHost(
                 onAddToPlaylist = onAddToPlaylist,
             )
         }
-        composable(AppDestination.DownloadArtistSongs.route) { entry ->
+        secondaryPages.composable(AppDestination.DownloadArtistSongs.route) { entry ->
             val detail = FakeEntityDetailCatalog.downloadArtist(
                 entry.arguments?.getString(AppDestination.DownloadArtistSongs.artistIdArgument),
                 downloadLibrary.downloadedTracks,
@@ -3202,7 +3203,7 @@ fun KcpNavHost(
                 onAddToPlaylist = onAddToPlaylist,
             )
         }
-        composable(AppDestination.DownloadAlbumSongs.route) { entry ->
+        secondaryPages.composable(AppDestination.DownloadAlbumSongs.route) { entry ->
             val detail = FakeEntityDetailCatalog.downloadAlbum(
                 entry.arguments?.getString(AppDestination.DownloadAlbumSongs.albumIdArgument),
                 downloadLibrary.downloadedTracks,
