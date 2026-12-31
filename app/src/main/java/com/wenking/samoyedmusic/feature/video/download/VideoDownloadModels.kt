@@ -401,6 +401,8 @@ sealed interface VideoOwnedPublicationLookup {
 }
 
 interface VideoDownloadPublisher {
+    /** Name persisted before insert, so recovery never depends on the device's current OS version. */
+    fun pendingDisplayName(token: String, extension: String): String = ".samoyed_pending_$token.$extension"
     fun createPending(intent: VideoDownloadPublicationIntent): VideoOwnedMediaStoreAsset
     fun findPending(intent: VideoDownloadPublicationIntent): VideoDownloadPendingLookup
     fun inspectOwned(

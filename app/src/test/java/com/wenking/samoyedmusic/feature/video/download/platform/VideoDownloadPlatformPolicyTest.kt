@@ -22,16 +22,18 @@ import org.junit.Test
 
 class VideoDownloadPlatformPolicyTest {
     @Test
-    fun apiRoutingUsesUidtFor34PlusAndWorkManagerOnlyFor33() {
-        assertEquals(VideoDownloadPlatformRoute.WorkManagerApi33, videoDownloadPlatformRoute(33))
+    fun apiRoutingUsesUidtFor34PlusAndWorkManagerFor29Through33() {
+        for (sdk in 29..33) {
+            assertEquals(VideoDownloadPlatformRoute.WorkManager, videoDownloadPlatformRoute(sdk))
+        }
         listOf(34, 35, 36).forEach { sdk ->
             assertEquals(VideoDownloadPlatformRoute.UserInitiatedJob, videoDownloadPlatformRoute(sdk))
         }
     }
 
     @Test(expected = IllegalArgumentException::class)
-    fun unsupportedPre33RuntimeDoesNotInventThirdScheduler() {
-        videoDownloadPlatformRoute(32)
+    fun unsupportedPre29RuntimeDoesNotInventThirdScheduler() {
+        videoDownloadPlatformRoute(28)
     }
 
     @Test

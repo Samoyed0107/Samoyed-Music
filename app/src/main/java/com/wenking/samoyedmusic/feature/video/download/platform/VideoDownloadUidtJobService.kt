@@ -24,6 +24,7 @@ abstract class VideoDownloadBaseUidtJobService : JobService() {
     protected abstract suspend fun invokeOperation(operationId: VideoDownloadOperationId): VideoDownloadExecutionResult
 
     override fun onStartJob(params: JobParameters): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return false
         val operationId = params.extras.getString(VIDEO_DOWNLOAD_OPERATION_ID_KEY)
             ?.let { runCatching { VideoDownloadOperationId(it) }.getOrNull() }
             ?: return false
@@ -74,6 +75,7 @@ abstract class VideoDownloadBaseUidtJobService : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return false
         val record = running[params.jobId] ?: return false
         if (record.params !== params || !record.terminal.compareAndSet(false, true)) return false
         running.remove(params.jobId, record)

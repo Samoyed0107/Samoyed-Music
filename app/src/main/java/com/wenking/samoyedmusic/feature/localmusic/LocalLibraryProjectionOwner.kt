@@ -38,14 +38,14 @@ class LocalLibraryProjectionOwner internal constructor(
     private val contentLocation: (MediaStoreAssetKey) -> String,
     private val ioDispatcher: CoroutineDispatcher,
     private val requestScope: CoroutineScope? = null,
-    private val artworkVolumeRevision: (String) -> Long = { 0L },
+    private val artworkVolumeRevision: (String) -> Long? = { 0L },
 ) : ViewModel() {
     val externalLibrary = Stage1ExternalLocalLibraryState()
 
     private val reloadGate = Mutex()
     private val scope: CoroutineScope get() = requestScope ?: viewModelScope
     private var durableRecords: List<ImportedAssetRecord> = emptyList()
-    private var artworkRevisions: Map<String, Long> = emptyMap()
+    private var artworkRevisions: Map<String, Long?> = emptyMap()
     private var projectionGeneration: Long = 0L
     private var projectionFresh: Boolean = false
 

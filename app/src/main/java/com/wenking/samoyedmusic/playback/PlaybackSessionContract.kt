@@ -364,6 +364,16 @@ internal object PlaybackSessionBundleCodec {
         return raw as ArrayList<Bundle>
     }
 
+    private fun Bundle.entriesForSchema(schemaVersion: Int): List<Bundle>? =
+        if (schemaVersion == PlaybackSessionContract.SCHEMA_VERSION ||
+            android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU
+        ) {
+            // Q-S have no typed Parcelable list getter; validate every element, not just the list.
+            strictBundleList(KEY_ENTRIES)
+        } else {
+            getParcelableArrayList(KEY_ENTRIES, Bundle::class.java)
+        }
+
     private fun schemaVersion(bundle: Bundle): Int? {
         if (
             !bundle.hasExactRuntimeTypes(
@@ -534,11 +544,7 @@ internal object PlaybackSessionBundleCodec {
             schemaVersion == PlaybackSessionContract.SCHEMA_VERSION &&
             !v6SnapshotEnvelopeTypesValid(bundle)
         ) return null
-        val encoded = if (schemaVersion == PlaybackSessionContract.SCHEMA_VERSION) {
-            bundle.strictBundleList(KEY_ENTRIES)
-        } else {
-            bundle.getParcelableArrayList(KEY_ENTRIES, Bundle::class.java)
-        } ?: return null
+        val encoded = bundle.entriesForSchema(schemaVersion) ?: return null
         val entries = encoded.map { decodeEntry(it, schemaVersion) ?: return null }
         if (entries.map(PlaybackQueueEntry::occurrenceId).toSet().size != entries.size) return null
         val currentIndex = bundle.getInt(KEY_CURRENT_INDEX, -2)
@@ -603,11 +609,7 @@ internal object PlaybackSessionBundleCodec {
     }
 
     private fun decodeSeeds(args: Bundle, schemaVersion: Int): List<PlaybackQueueSeed>? {
-        val encoded = if (schemaVersion == PlaybackSessionContract.SCHEMA_VERSION) {
-            args.strictBundleList(KEY_ENTRIES)
-        } else {
-            args.getParcelableArrayList(KEY_ENTRIES, Bundle::class.java)
-        } ?: return null
+        val encoded = args.entriesForSchema(schemaVersion) ?: return null
         return encoded.map { decodeSeed(it, schemaVersion) ?: return null }
     }
 

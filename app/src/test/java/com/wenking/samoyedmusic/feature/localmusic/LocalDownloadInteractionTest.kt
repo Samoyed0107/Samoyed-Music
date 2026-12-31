@@ -226,13 +226,17 @@ class LocalDownloadInteractionTest {
             "DocumentFile",
             "ACTION_OPEN_DOCUMENT",
             "ACTION_OPEN_DOCUMENT_TREE",
-            "READ_EXTERNAL_STORAGE",
+            "WRITE_EXTERNAL_STORAGE",
             "MANAGE_EXTERNAL_STORAGE",
             "Files.walk",
             "walkTopDown",
         ).forEach { forbidden ->
             assertFalse(localSource.contains(forbidden))
         }
+        val legacyReadUsers = localRoot.walkTopDown().filter { file ->
+            file.isFile && file.extension == "kt" && file.readText().contains("READ_EXTERNAL_STORAGE")
+        }.map { it.relativeTo(localRoot).invariantSeparatorsPath }.toList()
+        assertEquals(listOf("data/mediastore/MediaStoreAudioDiscoveryAdapter.kt"), legacyReadUsers)
         assertTrue(storageLeaks.isEmpty())
         assertTrue(localStorageApiLeak("LocalDownloadScreen.kt", "val resolver: ContentResolver"))
         assertTrue(localStorageApiLeak("ui/Fake.kt", "MediaMetadataRetriever()"))

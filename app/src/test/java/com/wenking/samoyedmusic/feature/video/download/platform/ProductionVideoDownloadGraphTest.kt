@@ -1,5 +1,6 @@
 package com.wenking.samoyedmusic.feature.video.download.platform
 
+import android.app.NotificationManager
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogProvider
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
@@ -22,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -43,6 +45,7 @@ class ProductionVideoDownloadGraphTest {
     }
 
     @Test
+    @Config(sdk = [29, 33, 34])
     fun reconstructedRuntimeReadsR1DurableTruthUsingOnlyStableOperationIdentity() = runBlocking {
         val storageA = VideoDownloadStorageLayout(context.noBackupFilesDir)
         val first = ProductionVideoDownloadGraph.createRuntime(context)
@@ -87,6 +90,20 @@ class ProductionVideoDownloadGraphTest {
             VideoDownloadAttemptPhase.Paused,
             reconstructed.repository.getAttemptByOperationId(OPERATION_RECONSTRUCTION)?.phase,
         )
+    }
+
+    @Test
+    @Config(sdk = [29, 32, 33, 34])
+    fun foregroundNotificationUsesChannelAndOperationSpecificCancelAction() {
+        val notification = VideoDownloadNotificationFactory(context).running(OPERATION_A, null)
+        val manager = requireNotNull(context.getSystemService(NotificationManager::class.java))
+        assertEquals(VIDEO_DOWNLOAD_NOTIFICATION_CHANNEL_ID, notification.channelId)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(notification.channelId).importance)
+        val intent = shadowOf(notification.actions.single().actionIntent).savedIntent
+        assertEquals(VideoDownloadCancelReceiver::class.java.name, intent.component?.className)
+        assertEquals(VIDEO_DOWNLOAD_CANCEL_ACTION, intent.action)
+        assertEquals(OPERATION_A.value, intent.data?.lastPathSegment)
+        assertEquals(OPERATION_A.value, intent.getStringExtra(VIDEO_DOWNLOAD_OPERATION_ID_KEY))
     }
 
     @Test

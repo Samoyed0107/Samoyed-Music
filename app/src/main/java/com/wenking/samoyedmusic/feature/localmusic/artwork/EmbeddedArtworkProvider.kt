@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.system.Os
@@ -63,7 +64,10 @@ class EmbeddedArtworkProvider : ContentProvider() {
             try {
                 val audioUri = Uri.parse(mediaStoreAudioContentUri(key))
                 val version = audioVersion(app, audioUri) ?: return@firstNotNullOfOrNull null
-                thumbnails.open("${key.volumeName}:${key.mediaStoreId}", version) {
+                // On Q even a replacement can have the same size and second-resolution mtime.
+                // A refreshed library revision must also invalidate our on-disk positive/negative entry.
+                val cacheVersion = embeddedArtworkCacheVersion(version, uri)
+                thumbnails.open("${key.volumeName}:${key.mediaStoreId}", cacheVersion) {
                     if (readerGone()) throw IOException("Artwork reader closed")
                     stableArtworkExtraction(version, { audioVersion(app, audioUri) }) {
                         val bytes = readEmbeddedPicture(app, audioUri)
@@ -91,9 +95,17 @@ private fun pipeReaderGone(output: ParcelFileDescriptor): Boolean {
     return poll.revents.toInt() and (OsConstants.POLLERR or OsConstants.POLLHUP or OsConstants.POLLNVAL) != 0
 }
 
-private fun audioVersion(context: Context, audio: Uri): String? = context.contentResolver.query(
+internal fun embeddedArtworkCacheVersion(rowVersion: String, request: Uri): String =
+    if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) "$rowVersion:${request.encodedQuery.orEmpty()}"
+    else rowVersion
+
+internal fun audioVersion(context: Context, audio: Uri): String? = context.contentResolver.query(
     audio,
-    arrayOf(MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.GENERATION_MODIFIED),
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        arrayOf(MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.GENERATION_MODIFIED)
+    } else {
+        arrayOf(MediaStore.Audio.Media.SIZE, MediaStore.Audio.Media.DATE_MODIFIED)
+    },
     null, null, null,
 )?.use { cursor ->
     if (!cursor.moveToFirst()) return null
@@ -139,5 +151,7 @@ internal fun embeddedArtworkThumbnail(bytes: ByteArray): ByteArray? {
 }
 
 /** One cheap generation read per storage volume on projection reload; no MediaStore rescan. */
-internal fun localArtworkVolumeRevision(context: Context, volume: String): Long =
-    runCatching { MediaStore.getGeneration(context, volume) }.getOrDefault(0L)
+internal fun localArtworkVolumeRevision(context: Context, volume: String): Long? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        runCatching { MediaStore.getGeneration(context, volume) }.getOrDefault(0L)
+    } else null // Projection uses each record's last reconciliation timestamp instead.

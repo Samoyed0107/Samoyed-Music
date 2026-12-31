@@ -9,7 +9,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.rememberLazyListState
 
 import android.app.Activity
-import android.content.pm.PackageManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -55,7 +54,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.navigation
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import com.wenking.samoyedmusic.core.model.RemoteCatalogEntityKind
 import com.wenking.samoyedmusic.core.model.RemoteCatalogRef
 import com.wenking.samoyedmusic.core.model.Song
@@ -265,6 +263,7 @@ import com.wenking.samoyedmusic.feature.video.download.library.RepositoryVideoDo
 import com.wenking.samoyedmusic.feature.video.download.library.ProductionVideoDownloadLibraryCommands
 import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadLibraryOwner
 import com.wenking.samoyedmusic.feature.video.download.library.VideoDownloadLibraryProjector
+import com.wenking.samoyedmusic.feature.video.download.hasVideoDownloadNotificationRuntimePermission
 import com.wenking.samoyedmusic.feature.video.download.tryAutoRequestVideoDownloadNotificationPermission
 import com.wenking.samoyedmusic.playback.PlayerUiState
 import com.wenking.samoyedmusic.playback.AudioPlaybackAlbumContext
@@ -464,15 +463,14 @@ fun KcpNavHost(
         // Denial deliberately leaves the transient session guard attempted; Android remains grant truth.
     }
     val requestVideoDownloadNotificationPermission: () -> Unit = {
-        val permissionGranted =
-            ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED
         tryAutoRequestVideoDownloadNotificationPermission(
-            permissionGranted = permissionGranted,
+            permissionGranted = hasVideoDownloadNotificationRuntimePermission(context),
             attemptedThisSession = videoDownloadNotificationPermissionAttempted,
             setAttemptedThisSession = { videoDownloadNotificationPermissionAttempted = it },
             launchRequest = {
-                videoDownloadNotificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    videoDownloadNotificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
             },
         )
     }

@@ -6,6 +6,7 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRouter
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import com.wenking.samoyedmusic.playback.SystemLyricsPreference
@@ -39,9 +40,14 @@ internal class BluetoothAudioRouteMonitor(context: Context) {
     private var lastConnected: Boolean? = null
 
     fun isBluetoothConnected(): Boolean = runCatching {
-        audioManager
-            ?.getAudioDevicesForAttributes(MEDIA_AUDIO_ATTRIBUTES)
-            ?.any { isBluetoothAudioOutputType(it.type) } == true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            audioManager?.getAudioDevicesForAttributes(MEDIA_AUDIO_ATTRIBUTES)
+                ?.any { isBluetoothAudioOutputType(it.type) } == true
+        } else {
+            // Connected/paired is not necessarily selected for media playback.
+            mediaRouter?.getSelectedRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO)?.deviceType ==
+                MediaRouter.RouteInfo.DEVICE_TYPE_BLUETOOTH
+        }
     }.getOrDefault(false)
 
     fun start(onChanged: (Boolean) -> Unit) {

@@ -3,13 +3,14 @@ package com.wenking.samoyedmusic.feature.localmusic.data.mediastore
 import android.Manifest
 import android.content.ContentResolver
 import android.content.Context
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.media.MediaCodecList
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
-import android.content.pm.PackageManager
 import com.wenking.samoyedmusic.feature.localmusic.ProtectedContainerCapability
 import com.wenking.samoyedmusic.feature.localmusic.ProtectedContainerProbeResult
 import com.wenking.samoyedmusic.feature.localmusic.isKugouProtectedContainerCandidate
@@ -20,7 +21,12 @@ import com.wenking.samoyedmusic.feature.localmusic.domain.FormatEligibility
 import com.wenking.samoyedmusic.feature.localmusic.domain.MediaStoreAssetKey
 
 object MediaStoreAudioPermissionContract {
-    const val requiredPermission: String = Manifest.permission.READ_MEDIA_AUDIO
+    val requiredPermission: String
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
 
     fun isGranted(context: Context): Boolean = ContextCompat.checkSelfPermission(
         context,
@@ -268,10 +274,12 @@ internal val AUDIO_PROJECTION = arrayOf(
     MediaStore.Audio.Media.IS_RINGTONE,
     MediaStore.Audio.Media.IS_NOTIFICATION,
     MediaStore.Audio.Media.IS_ALARM,
-    MediaStore.Audio.Media.IS_RECORDING,
     MediaStore.Audio.Media.IS_AUDIOBOOK,
     MediaStore.Audio.Media.IS_PODCAST,
-)
+).let { common ->
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) common + MediaStore.Audio.Media.IS_RECORDING
+    else common
+}
 
 internal fun readAudioRows(source: Cursor): MediaStoreAudioRows {
     val rows = mutableListOf<MediaStoreAudioRow>()
@@ -304,7 +312,9 @@ internal fun Cursor.readAudioRow(): MediaStoreAudioRow = MediaStoreAudioRow(
     isRingtone = getNullableBoolean(MediaStore.Audio.Media.IS_RINGTONE),
     isNotification = getNullableBoolean(MediaStore.Audio.Media.IS_NOTIFICATION),
     isAlarm = getNullableBoolean(MediaStore.Audio.Media.IS_ALARM),
-    isRecording = getNullableBoolean(MediaStore.Audio.Media.IS_RECORDING),
+    isRecording = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        getNullableBoolean(MediaStore.Audio.Media.IS_RECORDING)
+    } else null,
     isAudiobook = getNullableBoolean(MediaStore.Audio.Media.IS_AUDIOBOOK),
     isPodcast = getNullableBoolean(MediaStore.Audio.Media.IS_PODCAST),
 )

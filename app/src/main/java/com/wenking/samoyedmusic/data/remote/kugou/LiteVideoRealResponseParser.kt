@@ -626,7 +626,7 @@ private fun JsonObject.strictInt(name: String): Int? = get(name)?.strictIntEleme
 private fun JsonElement.strictIntElement(): Int? {
     if (!isJsonPrimitive || !asJsonPrimitive.isNumber) return null
     return try {
-        asBigDecimal.toBigIntegerExact().intValueExact()
+        asBigDecimal.intValueExact()
     } catch (_: RuntimeException) {
         null
     } catch (_: ArithmeticException) {
@@ -643,10 +643,10 @@ private fun JsonObject.optionalStrictInt(name: String): Int? {
 private fun JsonObject.strictLongNumber(name: String): Long? =
     get(name)?.strictLongNumberElement()
 
-private fun JsonElement.strictLongNumberElement(): Long? {
+internal fun JsonElement.strictLongNumberElement(): Long? {
     if (!isJsonPrimitive || !asJsonPrimitive.isNumber) return null
     return try {
-        asBigDecimal.toBigIntegerExact().longValueExact()
+        asBigDecimal.longValueExact()
     } catch (_: RuntimeException) {
         null
     } catch (_: ArithmeticException) {

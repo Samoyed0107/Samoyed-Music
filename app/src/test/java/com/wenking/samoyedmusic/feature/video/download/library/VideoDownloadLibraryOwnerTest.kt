@@ -54,7 +54,7 @@ class VideoDownloadLibraryOwnerTest {
             override fun scheduleResume(operationId: VideoDownloadOperationId): VideoDownloadScheduleResult {
                 resumed += operationId
                 return VideoDownloadScheduleResult.Rejected(
-                    VideoDownloadPlatformRoute.WorkManagerApi33,
+                    VideoDownloadPlatformRoute.WorkManager,
                     VideoDownloadScheduleRejection.PlatformRejected,
                 )
             }
@@ -403,7 +403,7 @@ class VideoDownloadLibraryOwnerTest {
             override fun cancelScheduledExecution(operationId: VideoDownloadOperationId) = error("unexpected unschedule")
             override fun scheduleResume(operationId: VideoDownloadOperationId): VideoDownloadScheduleResult {
                 calls += "resume:${operationId.value}"
-                return VideoDownloadScheduleResult.Scheduled(VideoDownloadPlatformRoute.WorkManagerApi33)
+                return VideoDownloadScheduleResult.Scheduled(VideoDownloadPlatformRoute.WorkManager)
             }
             override fun cancel(operationId: VideoDownloadOperationId): VideoDownloadExecutionResult = error("unexpected cancel")
         }
@@ -514,7 +514,7 @@ class VideoDownloadLibraryOwnerTest {
             }
             override fun scheduleResume(operationId: VideoDownloadOperationId): VideoDownloadScheduleResult {
                 calls += "resume:${operationId.value}"
-                return VideoDownloadScheduleResult.Scheduled(VideoDownloadPlatformRoute.WorkManagerApi33)
+                return VideoDownloadScheduleResult.Scheduled(VideoDownloadPlatformRoute.WorkManager)
             }
             override fun cancel(operationId: VideoDownloadOperationId): VideoDownloadExecutionResult {
                 calls += "cancel:${operationId.value}"

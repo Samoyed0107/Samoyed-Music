@@ -1,11 +1,12 @@
 package com.wenking.samoyedmusic.feature.video.download.data.mediastore
 
-import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
+import com.wenking.samoyedmusic.core.transfer.queryOwnedPending
 import com.wenking.samoyedmusic.feature.video.download.VIDEO_DOWNLOAD_MEDIASTORE_COLLECTION_URI
 import com.wenking.samoyedmusic.feature.video.download.VIDEO_DOWNLOAD_MEDIASTORE_RELATIVE_PATH
 import com.wenking.samoyedmusic.feature.video.download.VIDEO_DOWNLOAD_MEDIASTORE_VOLUME_NAME
@@ -20,10 +21,14 @@ import java.io.IOException
 
 internal const val MANAGED_VIDEO_DOWNLOAD_RELATIVE_PATH = "Movies/Samoyed Music/Downloads/"
 
-class MediaStoreVideoDownloadPublisher internal constructor(
-    private val contentResolver: ContentResolver,
-) : VideoDownloadPublisher {
-    constructor(context: Context) : this(context.applicationContext.contentResolver)
+class MediaStoreVideoDownloadPublisher(context: Context) : VideoDownloadPublisher {
+    private val contentResolver = context.applicationContext.contentResolver
+    private val ownerPackageName = context.applicationContext.packageName
+
+    // Some pre-T providers rewrite dot-prefixed names. IS_PENDING already hides unfinished rows.
+    override fun pendingDisplayName(token: String, extension: String): String =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) "samoyed_pending_$token.$extension"
+        else super.pendingDisplayName(token, extension)
 
     override fun createPending(intent: VideoDownloadPublicationIntent): VideoOwnedMediaStoreAsset {
         require(intent.expectedTotalBytes > 0L)
@@ -57,12 +62,12 @@ class MediaStoreVideoDownloadPublisher internal constructor(
         require(intent.volumeName == VIDEO_DOWNLOAD_MEDIASTORE_VOLUME_NAME)
         require(intent.relativePath == MANAGED_VIDEO_DOWNLOAD_RELATIVE_PATH)
         val ids = mutableListOf<Long>()
-        val cursor = contentResolver.query(
+        val cursor = contentResolver.queryOwnedPending(
             collection,
             arrayOf(MediaStore.Video.Media._ID),
             "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND ${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.IS_PENDING} = ?",
             arrayOf(intent.relativePath, intent.pendingDisplayName, "1"),
-            null,
+            ownerPackageName,
         ) ?: throw IOException("MediaStore.Video pending reconciliation query was unavailable.")
         cursor.use {
             val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)

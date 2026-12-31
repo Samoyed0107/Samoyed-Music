@@ -33,6 +33,20 @@ class BluetoothAudioRouteMonitorTest {
     }
 
     @Test
+    @Config(sdk = [29, 30, 31, 32])
+    fun usesSelectedLegacyRouteRatherThanMerelyAvailableBluetooth() {
+        val shadowRouter = Shadows.shadowOf(mediaRouter)
+        val monitor = BluetoothAudioRouteMonitor(context)
+        assertFalse(monitor.isBluetoothConnected())
+        shadowRouter.addBluetoothRoute()
+        assertTrue(monitor.isBluetoothConnected())
+        // The A2DP route still exists but must no longer trigger lyrics.
+        mediaRouter.selectRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO, mediaRouter.defaultRoute)
+        assertFalse(monitor.isBluetoothConnected())
+        shadowRouter.removeBluetoothRoute()
+    }
+
+    @Test
     fun ignoresConnectedBluetoothWhenActiveMediaRouteIsSpeakerAndTracksMediaRouterAndDeviceSwitches() {
         val shadowAudioManager = Shadows.shadowOf(audioManager)
         val shadowMediaRouter = Shadows.shadowOf(mediaRouter)

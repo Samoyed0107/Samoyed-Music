@@ -10,13 +10,13 @@ internal const val VIDEO_DOWNLOAD_PLATFORM_FALLBACK_BACKOFF_MILLIS = 60_000L
 
 enum class VideoDownloadPlatformRoute {
     UserInitiatedJob,
-    WorkManagerApi33,
+    WorkManager,
 }
 
 internal fun videoDownloadPlatformRoute(sdkInt: Int): VideoDownloadPlatformRoute = when {
     sdkInt >= 34 -> VideoDownloadPlatformRoute.UserInitiatedJob
-    sdkInt == 33 -> VideoDownloadPlatformRoute.WorkManagerApi33
-    else -> throw IllegalArgumentException("Video Download platform execution requires Android API 33 or newer.")
+    sdkInt >= 29 -> VideoDownloadPlatformRoute.WorkManager
+    else -> throw IllegalArgumentException("Video Download platform execution requires Android API 29 or newer.")
 }
 
 enum class VideoDownloadScheduleRejection {

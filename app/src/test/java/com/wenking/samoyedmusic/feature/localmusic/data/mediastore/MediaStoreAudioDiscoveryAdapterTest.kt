@@ -887,11 +887,19 @@ class MediaStoreAudioDiscoveryAdapterTest {
     }
 
     @Test
-    fun manifestRequestsModernAudioPermissionOnly() {
+    fun manifestRequestsLegacyReadOnlyThrough32AndNeverBroadFileAccess() {
         val manifest = File("src/main/AndroidManifest.xml").readText()
 
         assertTrue(manifest.contains("android.permission.READ_MEDIA_AUDIO"))
-        assertFalse(manifest.contains("android.permission.READ_EXTERNAL_STORAGE"))
+        val document = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+        }.newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
+        val elements = document.getElementsByTagName("uses-permission")
+        val androidNs = "http://schemas.android.com/apk/res/android"
+        val legacy = (0 until elements.length).map { elements.item(it) as org.w3c.dom.Element }
+            .single { it.getAttributeNS(androidNs, "name") == "android.permission.READ_EXTERNAL_STORAGE" }
+        assertEquals("32", legacy.getAttributeNS(androidNs, "maxSdkVersion"))
+        assertFalse(manifest.contains("android.permission.WRITE_EXTERNAL_STORAGE"))
         assertFalse(manifest.contains("android.permission.MANAGE_EXTERNAL_STORAGE"))
     }
 

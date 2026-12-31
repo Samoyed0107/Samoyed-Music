@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.provider.MediaStore
+import com.wenking.samoyedmusic.core.transfer.queryOwnedPending
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadMediaStoreGateway
 import com.wenking.samoyedmusic.feature.download.ManagedDownloadPublicationRequest
 import com.wenking.samoyedmusic.feature.download.MediaStoreAssetInspection
@@ -119,7 +120,7 @@ class MediaStoreDownloadPublisher internal constructor(
     override fun cleanupOwnedPendingOrphans(knownTickets: Set<MediaStoreAssetKey>): Int {
         val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         return try {
-            val cursor = contentResolver.query(
+            val cursor = contentResolver.queryOwnedPending(
                 collection,
                 arrayOf(
                     MediaStore.MediaColumns._ID,
@@ -129,7 +130,7 @@ class MediaStoreDownloadPublisher internal constructor(
                 ),
                 "${MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.IS_PENDING}=?",
                 arrayOf(MANAGED_DOWNLOAD_RELATIVE_PATH, "1"),
-                null,
+                ownerPackageName,
             ) ?: return 0
             val candidates = cursor.use { source ->
                 buildList {

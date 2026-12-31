@@ -3,6 +3,7 @@ package com.wenking.samoyedmusic.feature.video.download.platform
 import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.Context
+import android.os.Build
 import android.net.NetworkCapabilities
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
@@ -245,11 +246,11 @@ class VideoDownloadPlatformSchedulerTest {
     }
 
     @Test
-    @Config(sdk = [33])
-    fun api33UsesOneUniqueWorkIdentityWithKeepAndNeverTouchesUidt() {
+    @Config(sdk = [29, 30, 31, 32, 33])
+    fun compatibilityRouteUsesOneUniqueWorkIdentityWithKeepAndNeverTouchesUidt() {
         val jobs = FakeUidtGateway()
         val work = FakeWorkGateway()
-        val scheduler = AndroidVideoDownloadPlatformScheduler(context, 33, jobs, work)
+        val scheduler = AndroidVideoDownloadPlatformScheduler(context, Build.VERSION.SDK_INT, jobs, work)
 
         assertTrue(scheduler.schedule(OPERATION_A) is VideoDownloadScheduleResult.Scheduled)
         assertTrue(scheduler.schedule(OPERATION_A) is VideoDownloadScheduleResult.Scheduled)
@@ -259,14 +260,15 @@ class VideoDownloadPlatformSchedulerTest {
         assertTrue(work.names.all { it == videoDownloadUniqueWorkName(OPERATION_A) })
         assertTrue(work.policies.all { it == ExistingWorkPolicy.KEEP })
         assertEquals(2, work.requests.size)
+        assertTrue(work.requests.all { VideoDownloadCoroutineWorker::class.java.name in it.tags })
     }
 
     @Test
-    @Config(sdk = [33])
-    fun api33ResumeUsesSeparateBoundedUniqueWorkAndCancelsOnlyStaleNormalWork() {
+    @Config(sdk = [29, 30, 31, 32, 33])
+    fun compatibilityRouteResumeUsesSeparateBoundedUniqueWorkAndCancelsOnlyStaleNormalWork() {
         val jobs = FakeUidtGateway()
         val work = FakeWorkGateway()
-        val scheduler = AndroidVideoDownloadPlatformScheduler(context, 33, jobs, work)
+        val scheduler = AndroidVideoDownloadPlatformScheduler(context, Build.VERSION.SDK_INT, jobs, work)
 
         assertTrue(scheduler.schedule(OPERATION_A) is VideoDownloadScheduleResult.Scheduled)
         assertTrue(scheduler.scheduleResume(OPERATION_A) is VideoDownloadScheduleResult.Scheduled)
@@ -287,6 +289,7 @@ class VideoDownloadPlatformSchedulerTest {
             work.cancelledNames,
         )
         assertEquals(setOf(VIDEO_DOWNLOAD_OPERATION_ID_KEY), videoDownloadWorkerData(OPERATION_A).keyValueMap.keys)
+        assertTrue(work.requests.drop(1).all { VideoDownloadResumeCoroutineWorker::class.java.name in it.tags })
     }
 
     @Test
@@ -322,11 +325,11 @@ class VideoDownloadPlatformSchedulerTest {
     }
 
     @Test
-    @Config(sdk = [33])
-    fun api33CancelTargetsBothBoundedStructuralWorkIdentities() {
+    @Config(sdk = [29, 30, 31, 32, 33])
+    fun compatibilityRouteCancelTargetsBothBoundedStructuralWorkIdentities() {
         val jobs = FakeUidtGateway()
         val work = FakeWorkGateway()
-        val scheduler = AndroidVideoDownloadPlatformScheduler(context, 33, jobs, work)
+        val scheduler = AndroidVideoDownloadPlatformScheduler(context, Build.VERSION.SDK_INT, jobs, work)
 
         scheduler.cancelScheduledExecution(OPERATION_A)
 

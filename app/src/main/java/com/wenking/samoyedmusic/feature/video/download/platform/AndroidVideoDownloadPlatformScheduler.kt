@@ -6,7 +6,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Build
 import android.os.PersistableBundle
+import androidx.annotation.RequiresApi
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.Data
@@ -73,7 +75,7 @@ class AndroidVideoDownloadPlatformScheduler internal constructor(
 
     constructor(context: Context) : this(
         context = context,
-        sdkInt = android.os.Build.VERSION.SDK_INT,
+        sdkInt = Build.VERSION.SDK_INT,
         uidtGateway = AndroidVideoDownloadUidtSchedulerGateway(context),
         workGateway = AndroidVideoDownloadWorkSchedulerGateway(context),
     )
@@ -83,7 +85,7 @@ class AndroidVideoDownloadPlatformScheduler internal constructor(
     ) {
         VideoDownloadPlatformRoute.UserInitiatedJob ->
             scheduleUidt(operationId, route, VideoDownloadUidtInvocation.Execute)
-        VideoDownloadPlatformRoute.WorkManagerApi33 -> scheduleWork(operationId, route)
+        VideoDownloadPlatformRoute.WorkManager -> scheduleWork(operationId, route)
     }
 
     override fun scheduleResume(operationId: VideoDownloadOperationId): VideoDownloadScheduleResult = when (
@@ -91,7 +93,7 @@ class AndroidVideoDownloadPlatformScheduler internal constructor(
     ) {
         VideoDownloadPlatformRoute.UserInitiatedJob ->
             scheduleUidt(operationId, route, VideoDownloadUidtInvocation.Resume)
-        VideoDownloadPlatformRoute.WorkManagerApi33 -> scheduleResumeWork(operationId, route)
+        VideoDownloadPlatformRoute.WorkManager -> scheduleResumeWork(operationId, route)
     }
 
     override fun cancelScheduledExecution(operationId: VideoDownloadOperationId) {
@@ -108,7 +110,7 @@ class AndroidVideoDownloadPlatformScheduler internal constructor(
                     }
                 }
             }
-            VideoDownloadPlatformRoute.WorkManagerApi33 -> {
+            VideoDownloadPlatformRoute.WorkManager -> {
                 workGateway.cancelUniqueWork(videoDownloadUniqueWorkName(operationId))
                 workGateway.cancelUniqueWork(videoDownloadResumeUniqueWorkName(operationId))
             }
@@ -120,6 +122,10 @@ class AndroidVideoDownloadPlatformScheduler internal constructor(
         route: VideoDownloadPlatformRoute,
         invocation: VideoDownloadUidtInvocation,
     ): VideoDownloadScheduleResult = synchronized(uidtJobOwnershipLock) {
+        // Never call API 34-only builders on an older host, even if a route was misconfigured.
+        if (Build.VERSION.SDK_INT < 34) {
+            return@synchronized VideoDownloadScheduleResult.Rejected(route, VideoDownloadScheduleRejection.PlatformRejected)
+        }
         val jobId = jobIdFor(operationId)
         val existing = uidtGateway.getPendingJob(jobId)
         if (existing != null) {
@@ -194,6 +200,7 @@ internal enum class VideoDownloadUidtInvocation {
     Resume,
 }
 
+@RequiresApi(34)
 internal fun buildVideoDownloadUidtJobInfo(
     context: Context,
     operationId: VideoDownloadOperationId,

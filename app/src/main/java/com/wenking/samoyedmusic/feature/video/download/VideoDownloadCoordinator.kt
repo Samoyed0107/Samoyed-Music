@@ -124,7 +124,7 @@ class VideoDownloadCoordinator(
             collectionUri = VIDEO_DOWNLOAD_MEDIASTORE_COLLECTION_URI,
             volumeName = VIDEO_DOWNLOAD_MEDIASTORE_VOLUME_NAME,
             relativePath = VIDEO_DOWNLOAD_MEDIASTORE_RELATIVE_PATH,
-            pendingDisplayName = ".samoyed_pending_$publicationToken.$extension",
+            pendingDisplayName = publisher.pendingDisplayName(publicationToken, extension),
             finalDisplayName = finalDisplayName(current.presentation.title, extension),
             containerFamily = extension,
             extension = extension,

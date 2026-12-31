@@ -51,6 +51,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowBuild
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -524,6 +525,7 @@ class MultiOemLyricsReliabilityTest {
     }
 
     @Test
+    @Config(sdk = [29, 32, 33, 36])
     fun oemChannelExceptionsAreIsolatedAcrossAllChannels() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val notifications = context.getSystemService(NotificationManager::class.java)

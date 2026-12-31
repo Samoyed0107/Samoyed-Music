@@ -21,6 +21,28 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class PlaybackSessionContractTest {
     @Test
+    @Config(sdk = [29, 32, 33, 35])
+    fun historicalQueueAndSnapshotAreReadableAndRejectWrongElementTypes() {
+        for (version in listOf(PlaybackSessionContract.LEGACY_SCHEMA_VERSION, PlaybackSessionContract.PREVIOUS_SCHEMA_VERSION)) {
+            val queue = explicitCanonicalV4Fixture().apply { putInt("schema_version", version) }
+            assertNotNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, queue))
+            val snapshot = Bundle().apply {
+                putInt("schema_version", version)
+                putParcelableArrayList("entries", arrayListOf<Bundle>())
+                putInt("current_index", -1)
+                putString("mode", PlaybackMode.Sequential.name)
+                putString("phase", PlaybackPhase.Idle.name)
+            }
+            assertNotNull(PlaybackSessionBundleCodec.decodeSnapshot(snapshot))
+            val malformed = arrayListOf<android.os.Parcelable>(android.net.Uri.parse("content://test.fixture/item"))
+            queue.putParcelableArrayList("entries", malformed)
+            snapshot.putParcelableArrayList("entries", malformed)
+            assertNull(PlaybackSessionBundleCodec.decodeCommand(PlaybackSessionContract.PLAY_QUEUE, queue))
+            assertNull(PlaybackSessionBundleCodec.decodeSnapshot(snapshot))
+        }
+    }
+
+    @Test
     fun playQueueDiagnosticSourceAbsentDefaultsToNone() {
         val encoded = PlaybackSessionBundleCodec.encodePlayQueue(listOf(remoteSeed("absent")), startIndex = 0)
         encoded.remove("diagnostic_source")

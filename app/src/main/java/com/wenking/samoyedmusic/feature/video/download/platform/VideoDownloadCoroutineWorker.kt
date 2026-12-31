@@ -7,7 +7,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 
 /**
- * API 33 compatibility host only. API 34+ uses UIDT so Android 16 ordinary-job quota behavior is
+ * API 29-33 compatibility host. API 34+ uses UIDT so Android 16 ordinary-job quota behavior is
  * not silently substituted for the accepted user-initiated transfer execution class.
  */
 class VideoDownloadCoroutineWorker(
@@ -38,7 +38,7 @@ class VideoDownloadCoroutineWorker(
     }
 }
 
-/** API 33 structural Resume host. Its WorkManager Data still contains only O1. */
+/** API 29-33 structural Resume host. Its WorkManager Data still contains only O1. */
 class VideoDownloadResumeCoroutineWorker(
     appContext: Context,
     workerParameters: WorkerParameters,

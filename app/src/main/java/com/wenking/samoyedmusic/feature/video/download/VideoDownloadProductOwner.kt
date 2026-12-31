@@ -1,10 +1,14 @@
 package com.wenking.samoyedmusic.feature.video.download
 
+import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -1026,6 +1030,11 @@ private fun VideoDownloadScheduleResult.Rejected.diagnostic(): String = buildStr
     append(reason.name)
     detail?.takeIf(String::isNotBlank)?.let { append(": ").append(it) }
 }
+
+// Below API 33 a disabled notification channel is a settings choice, not a runtime permission.
+internal fun hasVideoDownloadNotificationRuntimePermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
 internal fun shouldAutoRequestVideoDownloadNotificationPermission(
     permissionGranted: Boolean,
