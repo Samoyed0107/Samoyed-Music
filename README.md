@@ -4,9 +4,9 @@
 
 项目整合了酷狗音乐（Standard）与酷狗概念版（Lite）双后端，支持在线音乐搜索、播放、歌词、下载、本地音乐管理、私人音乐云盘及 MV 等功能，同时针对 Phone 和 Pad 设计了不同的界面布局。
 
-**当前版本：v1.0.0 Beta 6 (Hotfix R1)** · **当前发布包：Android 13 及以上**
+**当前版本：v1.0.0 Beta 7** · **当前发布包：Android 10 及以上**
 
-**[下载 Beta 6 Hotfix R1 APK](https://github.com/Samoyed0107/Samoyed-Music/releases/download/v1.0.0-beta.6.1/Samoyed-Music-v1.0.0-beta.6-NAV-BACK-OVERLAP-R1.apk)** · [Release 详情](https://github.com/Samoyed0107/Samoyed-Music/releases/tag/v1.0.0-beta.6.1) · [全部版本](https://github.com/Samoyed0107/Samoyed-Music/releases)
+**[下载 Beta 7 APK](https://github.com/Samoyed0107/Samoyed-Music/releases/download/v1.0.0-beta.7/Samoyed-Music-v1.0.0-beta.7.apk)** · [Release 详情](https://github.com/Samoyed0107/Samoyed-Music/releases/tag/v1.0.0-beta.7) · [全部版本](https://github.com/Samoyed0107/Samoyed-Music/releases)
 
 ## Features · 功能特性
 
@@ -165,7 +165,7 @@ app/src/main/java/com/wenking/samoyedmusic/
 
 Android 安装包通过 [GitHub Releases](https://github.com/Samoyed0107/Samoyed-Music/releases) 发布。
 
-- **最低 Android 版本**：当前发布包要求 Android 13（API 33）；本地源码目标为 Android 10（API 29），尚待低版本实机验收。
+- **最低 Android 版本**：Android 10（API 29）；Android 10–12 已通过静态兼容性验证，尚待低版本实机验收。
 - **当前发行系列**：v1.0.0 Beta
 - **应用包名**：`com.wenking.samoyedmusic`
 
